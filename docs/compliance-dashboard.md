@@ -125,6 +125,27 @@ and no dependency.
 Regression coverage lives in `compliance.test_dashboard`, `compliance.test_risk`,
 `compdocDashboard.test.ts` and `ComplianceDashboard.ui.test.ts`.
 
+## Downloading a public dashboard snapshot
+
+On Certification Dashboard Home, select **Download dashboard JSON**. The file
+`certification-dashboard.json` includes all enabled Certification projects for
+which the current session has at least the Compliance Viewer role. Calculations
+use the same Istanbul calendar date across all exported projects.
+
+Schema version 1 contains the Panel and ATA breakdowns and the values used by
+Delivery status, CAT, unissued MoC, Burndown and Flow performance. Project,
+panel, ATA, custom status, CAT and MoC identifiers use aliases scoped to the
+snapshot. Aliases can change between exports. The file contains no individual
+document rows, risk data, or source identifiers. Daily chart dates and aggregate
+counts are preserved.
+
+To update the [separate GitHub Pages dashboard][pages-repository], follow its
+README to validate the approved file and commit it as
+`public/data/certification-dashboard.json`. The site loads that file on open.
+The published JSON and earlier versions in the repository history are public.
+
+[pages-repository]: https://github.com/yacanka/certification-dashboard
+
 ## Downloadable Windows viewer
 
 On Certification Dashboard Home, select **Download executable**, enter the full
