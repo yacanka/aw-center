@@ -20,6 +20,7 @@ DASHBOARD_ROUTES = frozenset({
     "api/users/invitations/inspect/",
     "api/users/invitations/accept/",
     "api/projects/",
+    "api/compliance/dashboard/export/",
     "api/tools/word/analysis-checks/",
     "api/tools/word/analysis-checks/<uuid:check_id>/",
     "api/tools/word/jobs/analyze/",

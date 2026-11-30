@@ -3,6 +3,7 @@
 from django.contrib import admin
 from django.urls import include, path
 
+from compliance.dashboard_export import DashboardExportView
 from compliance.developer import DeveloperResetView
 
 from attention.api import action_center, action_center_decision
@@ -19,6 +20,7 @@ urlpatterns = [
     path("api/session/", SessionView.as_view(), name="session"),
     path("api/management-reports/", include("management_reports.urls")),
     path("api/projects/", include("projects.urls")),
+    path("api/compliance/dashboard/export/", DashboardExportView.as_view(), name="compliance-dashboard-export"),
     path(
         "api/projects/<slug:project_slug>/organization/",
         include("orgs.urls"),

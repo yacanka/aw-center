@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { dashboardSummary } from '../src/features/compliance/models/compdocDashboard.fixtures'
 import { expect, test, type Page } from '@playwright/test'
 
@@ -241,6 +242,46 @@ test('a restricted project URL requests no analytics', async ({ page }) => {
 
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [390, 1440]) {
+    test(`dashboard JSON download in ${theme} at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 850 })
+      await routeShellApi(page, theme)
+      const snapshot = { schema_version: 1, generated_at: '2026-11-30T12:00:00Z', projects: [] }
+      let fail = true
+      let releaseRequest!: () => void
+      const pendingRequest = new Promise<void>((resolve) => (releaseRequest = resolve))
+      await page.route('**/api/compliance/dashboard/export/', async (route) => {
+        expect(route.request().method()).toBe('GET')
+        expect(new URL(route.request().url()).search).toBe('')
+        if (fail) {
+          await pendingRequest
+          fail = false
+          return route.fulfill({
+            status: 503,
+            json: { detail: 'Özet hazırlanamadı.', code: 'SERVICE_UNAVAILABLE' }
+          })
+        }
+        return route.fulfill({
+          headers: { 'content-disposition': 'attachment; filename="certification-dashboard.json"' },
+          json: snapshot
+        })
+      })
+      await page.goto('/app/compdocs/home')
+      await expect(page.getByRole('button', { name: 'Download executable' })).toBeVisible()
+      const button = page.getByRole('button', { name: 'Download dashboard JSON' })
+      await button.click()
+      await expect(button).toBeDisabled()
+      releaseRequest()
+      const error = page.getByRole('alert').filter({ hasText: 'Özet hazırlanamadı.' })
+      await expect(error).toBeVisible()
+      await expect(button).toBeEnabled()
+      const finished = page.waitForEvent('download')
+      await button.click()
+      const download = await finished
+      expect(download.suggestedFilename()).toBe('certification-dashboard.json')
+      expect(JSON.parse(await readFile(await download.path(), 'utf8'))).toEqual(snapshot)
+      await expect(error).toHaveCount(0)
+    })
+
     test(`dashboard executable download in ${theme} at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 850 })
       await routeShellApi(page, theme)

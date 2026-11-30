@@ -9,3 +9,12 @@ export async function exportCompdocWorkbook(project: string): Promise<Blob> {
     })
   ).data
 }
+
+/** Download the anonymized analytics for the projects readable by the current session. */
+export async function exportDashboardJson(): Promise<Blob> {
+  const { data } = await apiClient.get<unknown>('compliance/dashboard/export/')
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+    throw new Error('Dashboard JSON dosyası alınamadı.')
+  }
+  return new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' })
+}

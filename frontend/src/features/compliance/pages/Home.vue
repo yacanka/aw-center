@@ -2,7 +2,11 @@
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useThemeVars } from 'naive-ui'
+import { ArrowDownload24Regular } from '@vicons/fluent'
+import { formatApiError } from '@/shared/api/apiError'
+import { saveBlobAsFile } from '@/shared/services/download'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
+import { exportDashboardJson } from '../api/compdocFiles'
 import { certificationCards } from '../models/certificationProjects'
 import CertificationArtwork from '../components/CertificationArtwork.vue'
 import DashboardExecutableDownload from '../components/DashboardExecutableDownload.vue'
@@ -13,6 +17,22 @@ const theme = useThemeVars()
 const cards = computed(() => certificationCards(catalog.complianceProjects))
 const openFamily = ref('')
 const selected = computed(() => cards.value.find((card) => card.key === openFamily.value))
+const exporting = ref(false)
+const exportError = ref('')
+
+async function downloadDashboardJson() {
+  if (exporting.value) return
+  exporting.value = true
+  exportError.value = ''
+  try {
+    saveBlobAsFile(await exportDashboardJson(), 'certification-dashboard.json')
+  } catch (cause) {
+    exportError.value = formatApiError(cause)
+  } finally {
+    exporting.value = false
+  }
+}
+
 function choose(card: (typeof cards.value)[number]) {
   if (card.members.length === 1) {
     void router.push({ name: 'certificationProject', params: { project: card.members[0].slug } })
@@ -53,9 +73,14 @@ load()
   </section>
   <n-flex v-if="cards.length" class="tools" align="center">
     <DashboardExecutableDownload :project="cards[0].members[0].slug" />
+    <n-button :disabled="exporting" :loading="exporting" @click="downloadDashboardJson">
+      <template #icon><ArrowDownload24Regular aria-hidden="true" /></template>
+      Download dashboard JSON
+    </n-button>
     <router-link :to="{ name: 'docAnalyzer' }">Doc Analyzer</router-link>
     <router-link :to="{ name: 'coverpagecreator' }">Cover Page Creator</router-link>
   </n-flex>
+  <n-alert v-if="exportError" type="error" role="alert">{{ exportError }}</n-alert>
   <n-modal
     :show="!!selected"
     preset="card"
