@@ -420,11 +420,25 @@ function complianceProjects() {
 
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [390, 1440]) {
-    test(`project inventory details render in ${theme} at ${width}px`, async ({ page }) => {
+    test(`project inventory refreshes open details in ${theme} at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 850 })
       await routeShellApi(page, theme)
-      await page.route('**/api/projects/overview/', (route) =>
-        route.fulfill({
+      let requests = 0
+      let finishRefresh!: () => void
+      const pendingRefresh = new Promise<void>((resolve) => {
+        finishRefresh = resolve
+      })
+      const availableConfiguration = {
+        jira_component: { status: 'configured', value: 'Example Component' },
+        aliases: { status: 'missing' },
+        dcc_label: { status: 'configured' },
+        dcc_template_name: { status: 'invalid' },
+        mail_template_name: { status: 'missing' }
+      }
+      await page.route('**/api/projects/overview/', async (route) => {
+        const refreshing = ++requests > 1
+        if (refreshing) await pendingRefresh
+        return route.fulfill({
           json: [
             {
               name: 'Örnek proje',
@@ -432,21 +446,36 @@ for (const theme of ['light', 'dark'] as const) {
               enabled: true,
               capabilities: ['jira'],
               roles: { jira: 'publisher', organization: null, compliance: null },
-              configuration: {
-                jira_component: { status: 'configured', value: 'Example Component' },
-                aliases: { status: 'missing' },
-                dcc_label: { status: 'configured' },
-                dcc_template_name: { status: 'invalid' },
-                mail_template_name: { status: 'missing' }
-              }
+              configuration: refreshing
+                ? availableConfiguration
+                : Object.fromEntries(
+                    Object.keys(availableConfiguration).map((key) => [
+                      key,
+                      { status: 'unavailable' }
+                    ])
+                  )
             }
           ]
         })
-      )
+      })
       await page.goto('/app/projects')
+      const fileWarning = page.getByText('Proje yapılandırma dosyası okunamadı.', { exact: true })
+      await expect(fileWarning).toBeVisible()
       await page.getByText('Örnek proje', { exact: true }).click()
+      const component = page.getByText('JIRA component', { exact: true })
+      const refresh = page.getByRole('button', { name: 'Yenile', exact: true })
+      await refresh.click()
+      try {
+        await expect(refresh).toBeDisabled()
+        await expect(component).toBeVisible()
+      } finally {
+        finishRefresh()
+      }
       await expect(page.getByText('Example Component', { exact: true })).toBeVisible()
       await expect(page.getByText('Geçersiz', { exact: true })).toBeVisible()
+      await expect(fileWarning).toBeHidden()
+      await expect(refresh).toBeEnabled()
+      expect(requests).toBe(2)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width + 1
       )

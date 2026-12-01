@@ -18,6 +18,12 @@ PROJECT_CONFIGURATION_FILE=/absolute/private/config/project-configuration.json
 DDF_ASSESSMENT_POLICY_FILE=/absolute/private/config/ddf-assessment-policy.json
 ```
 
+In Windows Manager, select the `.env` file that directly contains
+`PROJECT_CONFIGURATION_FILE` in the active Local or Prod profile. Manager reads
+settings directly from the selected file and requires each key to appear once.
+Restart the server after changing the setting or selecting a different `.env`.
+After editing the JSON at the same path, use **Projeler → Yenile** to read it again.
+
 These files use the same bounded private-file reader as the DCC signatory policy:
 maximum 64 KiB, schema version 1, no duplicate JSON keys, absolute external path
 including resolved symlink targets, current POSIX owner and no group/other access.
