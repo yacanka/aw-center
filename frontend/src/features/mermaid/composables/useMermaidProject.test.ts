@@ -110,6 +110,18 @@ describe('account-scoped Mermaid workspace', () => {
     vi.advanceTimersByTime(1)
     expect(workspace().state.active.value.code).toBe('saved locally')
   })
+  it('preserves both versions when another tab commits before the delayed save', () => {
+    const first = workspace().state
+    const second = workspace().state
+    first.editCode('saved elsewhere')
+    second.editCode('pending here')
+    first.flush()
+    second.flush()
+    expect(second.storageError.value).toContain('Başka bir sekmede')
+    expect(second.active.value.code).toBe('pending here')
+    expect(second.otherProject.value?.diagrams[0].code).toBe('saved elsewhere')
+    expect(workspace().state.active.value.code).toBe('saved elsewhere')
+  })
   it('retains in-memory edits when browser storage fails', () => {
     const { state } = workspace()
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {

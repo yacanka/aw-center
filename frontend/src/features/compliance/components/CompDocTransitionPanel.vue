@@ -6,7 +6,7 @@ import {
   transitionCompdoc,
   type TransitionRequest
 } from '@/features/compliance/api/compdocLifecycle'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
 
 const props = defineProps<{
   show: boolean
@@ -75,6 +75,10 @@ async function submitTransition(): Promise<void> {
     transition.value = emptyTransition()
     emit('changed')
   } catch (error) {
+    if (getApiErrorCode(error) === 'VERSION_CONFLICT') {
+      transition.value = emptyTransition()
+      emit('changed')
+    }
     window.$message.error(formatApiError(error))
   } finally {
     saving.value = false

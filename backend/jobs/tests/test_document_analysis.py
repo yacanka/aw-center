@@ -75,6 +75,9 @@ class DocumentAnalysisWorkerTests(JobTestCase):
         self.assertNotIn("secret-path", json.dumps(job.result_summary))
         with job.output_file.open("rb") as output:
             report = json.loads(output.read().decode("utf-8"))
+        self.assertEqual(report["analysis_version"], 1)
+        self.assertTrue(report["model_set"])
+        self.assertEqual(report["threshold_profile"], {"success_min": 0.78, "warning_min": 0.58})
         self.assertEqual(len(report["checks"]), 2)
         self.assertEqual(report["checks"][0]["evidence"][0]["text"], "Approval evidence")
         self.assertNotIn("file_path", report["checks"][0]["evidence"][0])

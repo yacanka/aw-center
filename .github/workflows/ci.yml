@@ -17,6 +17,7 @@ concurrency:
 jobs:
   backend:
     name: Backend checks
+    needs: frontend
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -63,6 +64,12 @@ jobs:
           python-version: "3.11"
           cache: pip
 
+      - name: Verify universal Python lock
+        run: |
+          python -m pip install uv==0.13.11
+          uv pip compile --python-version 3.11.5 --universal requirements.in -o requirements.txt
+          git diff --exit-code -- requirements.txt
+
       - name: Install Python dependencies
         run: python -m pip install -r requirements.txt
 
@@ -100,19 +107,50 @@ jobs:
       - name: Run launcher regression tests
         run: python -m unittest scripts.test_launcher scripts.test_launcher_jobs scripts.test_release_metadata
 
+      - name: Exercise POSIX file permissions, fsync and symlink fixtures
+        run: >-
+          python -m unittest
+          scripts.test_launcher_backup.BackupTests.test_posix_parent_and_nested_media_are_synced_before_migration
+          scripts.test_launcher_bootstrap.ToolchainTests.test_inspection_rejects_symlinked_receipt
+          scripts.test_launcher_developer_validation.DeveloperDependencyTests.test_fast_check_rejects_symlinked_required_output_and_cache_location
+          scripts.test_launcher_developer_validation.DeveloperRuntimeTests.test_limited_toolchain_rejects_linked_executable_before_execution
+          scripts.test_launcher_features.FeatureTests.test_owner_catalog_rejects_world_readable_approval_file
+          scripts.test_launcher_local_package_repair.LocalPackageRepairTests.test_unsafe_link_does_not_authorize_replacement
+          scripts.test_launcher_local_package_repair.LocalPackageRepairTests.test_missing_receipt_does_not_allow_archiving_an_unsafe_partial_tree
+          scripts.test_launcher_permissions.PrivateStorageTests.test_unsafe_existing_intermediate_is_rejected_before_creating_descendants
+          scripts.test_launcher_permissions.PrivateStorageTests.test_preflight_never_repairs_persisted_environment_permissions
+          scripts.test_launcher_production_build.ProductionBuildTests.test_unsafe_output_path_is_preserved_without_invoking_npm
+          scripts.test_launcher_profiles.ProfileTests.test_rejects_unsafe_existing_permissions_without_repair
+          scripts.test_launcher_profiles.ProfileStateSeparationTests.test_linked_writable_directory_is_rejected_before_identity_comparison
+          scripts.test_launcher_venv_repair.VenvRepairTests.test_backup_parent_link_is_rejected_without_touching_environment
+
       - name: Scan Python dependencies
         run: python -m pip install pip-audit==2.9.0 && pip-audit -r requirements.txt
 
-      - name: Setup Node.js for integrated artifact smoke test
+      - name: Restore browser-tested frontend artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+
+      - name: Restore browser acceptance checksums
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: frontend-checksums
+          path: frontend
+      - name: Verify Django received the exact browser-tested SPA
+        working-directory: frontend
+        run: sha256sum --strict --quiet --check frontend.sha256
+
+      - name: Setup Node for the real browser and worker acceptance
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Build immutable frontend artifact
-        working-directory: frontend
-        run: npm ci && npm run build
+      - name: Exercise the browser, Django and a real worker on disposable SQLite
+        run: |
+          npm ci --prefix frontend
+          (cd frontend && npx playwright install --with-deps chromium)
+          python scripts/accept_compare.py
 
       - name: Verify Django serves the built frontend artifact
         working-directory: backend
@@ -151,15 +189,42 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Run browser smoke tests
-        run: npm run test:e2e
-
       - name: Build Vite assets
         run: npm run build
         env:
           VITE_API_URL: /
           VITE_VERSION: ci
           VITE_APP_TITLE: AW Center
+
+      - name: Fingerprint the release build before browser acceptance
+        run: find dist -type f -print0 | sort -z | xargs -0 sha256sum > frontend.sha256
+
+      - name: Run browser smoke tests against the release build
+        run: npm run test:e2e
+        env:
+          AWCENTER_TEST_BUILT_DIST: '1'
+
+      - name: Verify service worker across two builds
+        run: npm run test:pwa-upgrade
+
+      - name: Retain failed synthetic browser traces
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: chromium-failure-traces
+          path: frontend/test-results/**/trace.zip
+          retention-days: 3
+          if-no-files-found: ignore
+
+      - name: Check the browser-tested files before delivery
+        run: sha256sum --quiet --check frontend.sha256
+
+      - name: Upload browser-tested SPA checksums
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: frontend-checksums
+          path: frontend/frontend.sha256
+          if-no-files-found: error
 
       - name: Upload immutable frontend artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -197,31 +262,15 @@ jobs:
       - name: Install Python dependencies
         run: python -m pip install -r requirements.txt
 
-      - name: Run managed installation unit contracts
-        shell: cmd
-        env:
-          TEST_EXPECT_PYTHON_VERSION: "3.11.9"
-        run: >-
-          python -m unittest
-          scripts.test_launcher_profiles
-          scripts.test_launcher_sources
-          scripts.test_launcher_bootstrap
-          scripts.test_launcher_bundle
-          scripts.test_launcher_features
-          scripts.test_launcher_install_dependencies
-          scripts.test_launcher_certificates
-          scripts.test_launcher_installation
-          scripts.test_launcher_system_python
-          scripts.test_launcher_env_selection
-          scripts.test_launcher_venv_repair
-          scripts.test_launcher_windows_python_identity
-
       - name: Run native CMD bootstrap and owner-only ACL smoke
         shell: cmd
         timeout-minutes: 20
         env:
           AWCENTER_RUN_WINDOWS_INSTALL_SMOKE: "1"
-        run: python -m unittest scripts.test_launcher_windows_smoke
+        run: >-
+          python -m unittest
+          scripts.test_launcher_windows_smoke
+          scripts.test_launcher_bootstrap.NativeTrustChainSmokeTests
 
       - name: Verify initial administrator provisioning
         shell: cmd
@@ -305,11 +354,14 @@ jobs:
             Remove-Item -LiteralPath $privateDir -Recurse -Force
           }
 
-      - name: Run Windows launcher and worker regressions
-        run: >-
-          python -m unittest
-          scripts.test_launcher
-          scripts.test_launcher_jobs
+      # Windows collects every launcher module, including future modules. The
+      # download/bootstrap scenario above and manager-windows.yml's Node 26 and
+      # TLS-provider gates enable their own optional runtime prerequisites.
+      - name: Discover Windows launcher and worker regressions
+        env:
+          TEST_EXPECT_PYTHON_VERSION: "3.11.9"
+          PYTHONUTF8: "1"
+        run: python -m unittest discover -s scripts -t . -p "test_launcher*.py"
 
       - name: Run Windows production-focused Django regressions
         working-directory: backend

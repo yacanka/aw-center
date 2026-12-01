@@ -1,6 +1,7 @@
 """Workflow-agnostic persistence primitives for durable jobs and artifacts."""
 
 import hashlib
+import logging
 import re
 
 from django.db import IntegrityError, transaction
@@ -58,6 +59,9 @@ def create_job(
         verify_idempotent_request(job, digest, parameters)
         return job, False
     record_event(job, "Job queued.")
+    logging.getLogger(__name__).info(
+        "Job queued", extra={"event": "job_queued", "job_id": str(job.pk), "request_id": job.request_id or "-"},
+    )
     return job, True
 
 

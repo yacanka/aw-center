@@ -110,6 +110,23 @@ class PackageTests(unittest.TestCase):
                 self.assertEqual(entry['size'], len(data))
             self.assertNotIn(str(self.root), json.dumps(manifest))
 
+    def test_interrupted_publication_reuses_matching_checksum(self):
+        source = self.root / 'portable'
+        source.mkdir()
+        (source / 'content').write_bytes(b'stable')
+        output = self.root / 'manager.zip'
+        original_link = os.link
+        def interrupt(source, target, **kwargs):
+            if target == output:
+                raise InterruptedError()
+            original_link(source, target, **kwargs)
+        with patch.object(self.builder.os, 'link', side_effect=interrupt), self.assertRaises(InterruptedError):
+            self.builder.write_portable_archive(source, output, {})
+        self.assertFalse(output.exists())
+        self.builder.write_portable_archive(source, output, {})
+        self.assertEqual(output.with_suffix('.zip.sha256').read_text().split()[0],
+                         hashlib.sha256(output.read_bytes()).hexdigest())
+
     def test_package_never_overwrites_an_existing_archive_or_checksum(self):
         source = self.root / 'portable'
         source.mkdir()

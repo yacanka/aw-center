@@ -145,20 +145,32 @@ const parameters = reactive({
 watch(videoBitratePreset, (value) => applyPreset(value, 'video_bitrate_kbps'))
 watch(audioBitratePreset, (value) => applyPreset(value, 'audio_bitrate_kbps'))
 
+let previewRevision = 0
+watch(
+  [selectedFile, parameters, videoBitratePreset, audioBitratePreset],
+  () => {
+    previewRevision++
+    preview.value = null
+    isPreviewing.value = false
+  },
+  { deep: true, flush: 'sync' }
+)
+
 function setFile(file: File | null) {
   selectedFile.value = file
-  preview.value = null
 }
 
 async function previewSize() {
   if (!selectedFile.value) return
+  const revision = ++previewRevision
   isPreviewing.value = true
   try {
-    preview.value = await previewMediaConversion(selectedFile.value, parameters)
+    const result = await previewMediaConversion(selectedFile.value, { ...parameters })
+    if (revision === previewRevision) preview.value = result
   } catch (error) {
-    window.$message.error(formatApiError(error))
+    if (revision === previewRevision) window.$message.error(formatApiError(error))
   } finally {
-    isPreviewing.value = false
+    if (revision === previewRevision) isPreviewing.value = false
   }
 }
 

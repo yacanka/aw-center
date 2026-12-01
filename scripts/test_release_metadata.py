@@ -1,6 +1,7 @@
 """Unit tests for immutable release manifest and SBOM generation."""
 
 import json
+import os
 import re
 import tempfile
 import unittest
@@ -8,6 +9,15 @@ from pathlib import Path
 from unittest import mock
 
 from scripts import build_release_metadata, deployment_preflight, verify_release_image
+
+
+def create_symlink(link, target, *, target_is_directory=False):
+    try:
+        link.symlink_to(target, target_is_directory=target_is_directory)
+    except OSError as error:
+        if getattr(error, "winerror", None) == 1314:
+            raise unittest.SkipTest("This Windows account lacks symlink creation privileges") from error
+        raise
 
 
 class ReleaseMetadataTests(unittest.TestCase):
@@ -87,7 +97,7 @@ class ReleaseMetadataTests(unittest.TestCase):
             source = root / "source.txt"
             source.write_text("content", encoding="utf-8")
             link = root / "linked.txt"
-            link.symlink_to(source)
+            create_symlink(link, source)
 
             with mock.patch.object(
                 build_release_metadata,
@@ -105,7 +115,7 @@ class ReleaseMetadataTests(unittest.TestCase):
                 (root / "frontend/dist/index.html").write_text("app", encoding="utf-8")
                 (root / "target-directory").mkdir()
                 link = root / "linked-entry"
-                link.symlink_to(root / link_target, target_is_directory=True)
+                create_symlink(link, root / link_target, target_is_directory=True)
 
                 with mock.patch.object(
                     build_release_metadata,
@@ -201,7 +211,9 @@ class ReleaseMetadataTests(unittest.TestCase):
                 "DOCUMENT_TEMPLATE_DIRECTORY": str(document_templates),
             }
 
-            self.assertEqual(deployment_preflight.validate(values), [])
+            # Windows chmod cannot establish the POSIX mode required by container preflight.
+            file_errors = ["TLS_PRIVATE_KEY_PERMISSIONS"] if os.name == "nt" and private_key.stat().st_mode & 0o077 else []
+            self.assertEqual(deployment_preflight.validate(values), file_errors)
             for database_url in (
                 "postgres://awcenter:strong-password@external.internal:5432/awcenter",
                 "postgres://other:strong-password@database:5432/awcenter",
@@ -221,7 +233,7 @@ class ReleaseMetadataTests(unittest.TestCase):
             values["POSTGRES_PASSWORD"] = "replace-password"
             self.assertEqual(
                 deployment_preflight.validate(values),
-                ["AWCENTER_IMAGE", "POSTGRES_PASSWORD"],
+                ["AWCENTER_IMAGE", "POSTGRES_PASSWORD", *file_errors],
             )
 
     def test_release_evidence_writers_do_not_overwrite_existing_files(self):
@@ -311,11 +323,11 @@ class ReleaseMetadataTests(unittest.TestCase):
             private_key_link = root / "private-key-link"
             ai_models_link = root / "ai-models-link"
             document_templates_link = root / "document-templates-link"
-            certificate_link.symlink_to(certificate)
-            private_key_link.symlink_to(private_key)
-            ai_models_link.symlink_to(ai_models, target_is_directory=True)
-            document_templates_link.symlink_to(
-                document_templates,
+            create_symlink(certificate_link, certificate)
+            create_symlink(private_key_link, private_key)
+            create_symlink(ai_models_link, ai_models, target_is_directory=True)
+            create_symlink(
+                document_templates_link, document_templates,
                 target_is_directory=True,
             )
             values = {

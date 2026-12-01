@@ -77,3 +77,36 @@ test('a late overview and history cannot replace the newly selected project', as
   expect(controller.selected.value).toEqual(['piku'])
   wrapper.unmount()
 })
+
+test('compatible history search follows pages independently of the displayed history', async () => {
+  const row = (id: string, captured_at: string) => ({
+    id,
+    title: id,
+    captured_at,
+    schema_version: 1,
+    project_slugs: ['ozgur']
+  })
+  const current = row('current', '2026-11-24T12:00:00Z')
+  vi.mocked(api.fetchReportOptions).mockResolvedValue([{ slug: 'ozgur', display_name: 'Özgür' }])
+  vi.mocked(api.fetchReportOverview).mockResolvedValue({ report: { ...current, id: null } } as any)
+  vi.mocked(api.fetchSavedReport).mockResolvedValue({ report: current } as any)
+  vi.mocked(api.fetchReportHistory).mockImplementation(
+    async (_scope, page, _signal, params) =>
+      ({
+        count: 2,
+        previous: null,
+        next: params?.search && page === 1 ? '/next' : null,
+        results: params?.search ? [row('match-' + page, '2026-10-01T12:00:00Z')] : []
+      }) as any
+  )
+  const { wrapper, controller } = setup()
+  await flushPromises()
+  await controller.openSaved(current.id)
+  await controller.findBaselines('October')
+  expect(controller.moreBaselines.value).toBe(true)
+  await controller.nextBaselines()
+  expect(controller.baselines.value.map((item) => item.id)).toEqual(['match-1', 'match-2'])
+  expect(controller.moreBaselines.value).toBe(false)
+  expect(controller.history.value.results).toEqual([])
+  wrapper.unmount()
+})

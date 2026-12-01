@@ -31,6 +31,16 @@ class ActionCenterDecisionTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 
+    def test_six_hidden_failures_reveal_the_seventh(self):
+        jobs = [create_failed_job(self.user, f"Failure {i}") for i in range(7)]
+        first = self.client.get("/api/attention/").data["items"]
+        self.assertEqual(len(first), 6)
+        for item in first:
+            self.assertEqual(self.post_decision(item["id"], "snooze").status_code, 204)
+        remaining = self.client.get("/api/attention/").data["items"]
+        self.assertEqual({item["id"] for item in remaining},
+                         {f"job:{job.pk}" for job in jobs} - {item["id"] for item in first})
+
     def test_snooze_hides_item_for_one_day_then_reveals_it(self):
         """Expired snoozes no longer suppress an unresolved source item."""
 

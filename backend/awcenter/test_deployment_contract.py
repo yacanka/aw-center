@@ -231,6 +231,25 @@ class DeploymentContractTests(SimpleTestCase):
         self.assertNotIn("--requirepass", services["redis"]["command"][-1])
         self.assertIn("unset REDIS_PASSWORD", services["redis"]["command"][-1])
 
+    def test_windows_launcher_discovery_and_native_opt_in_gates(self):
+        ci_steps = yaml.safe_load(self.read(".github/workflows/ci.yml"))["jobs"]["windows-native"]["steps"]
+        self.assertTrue(any(
+            step.get("run") == 'python -m unittest discover -s scripts -t . -p "test_launcher*.py"'
+            for step in ci_steps
+        ))
+        self.assertTrue(any(
+            step.get("env", {}).get("AWCENTER_RUN_WINDOWS_INSTALL_SMOKE") == "1"
+            and "scripts.test_launcher_windows_smoke" in step.get("run", "")
+            and "scripts.test_launcher_bootstrap.NativeTrustChainSmokeTests" in step.get("run", "")
+            for step in ci_steps
+        ))
+        manager = yaml.safe_load(self.read(".github/workflows/manager-windows.yml"))
+        self.assertTrue(any(
+            step.get("env", {}).get("AWCENTER_RUN_RUNTIME_PROBE_SMOKE") == "1"
+            and "scripts.test_launcher_runtime_validation" in step.get("run", "")
+            for job in manager["jobs"].values() for step in job["steps"]
+        ))
+
     def test_ci_uses_strict_read_only_and_container_quality_gates(self):
         """CI cannot mutate sources or bypass type and artifact checks."""
 

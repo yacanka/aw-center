@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import {
   Add24Regular,
   Branch24Regular,
@@ -9,10 +10,12 @@ import {
   DocumentArrowDown20Regular,
   Settings24Regular
 } from '@vicons/fluent'
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import ImportAuditHistory from '@/features/compliance/components/ImportAuditHistory.vue'
 
-defineProps<{
+const props = defineProps<{
+  searchValue: string
+  quickFilterValue: string | null
   project: string
   canImport: boolean
   canCreate: boolean
@@ -24,6 +27,7 @@ defineProps<{
   checking: boolean
   progress: { completed: number; total: number }
 }>()
+const t = useInterfaceText()
 const emit = defineEmits<{
   import: []
   importDoors: []
@@ -37,7 +41,13 @@ const emit = defineEmits<{
   search: [value: string]
   quickFilter: [value: string]
 }>()
-const search = ref('')
+const search = ref(props.searchValue)
+watch(
+  () => props.searchValue,
+  (value) => {
+    search.value = value
+  }
+)
 
 function updatePageSize(value: number | null) {
   if (value) emit('pageSize', value)
@@ -51,35 +61,36 @@ function updatePageSize(value: number | null) {
         <template #icon
           ><n-icon size="24"><ChannelAdd24Regular /></n-icon
         ></template>
-        Import Excel
+        {{ t('Import Excel') }}
       </n-button>
       <n-button v-if="canImport" @click="emit('importDoors')">
         <template #icon
           ><n-icon size="24"><DatabaseLink20Regular /></n-icon
         ></template>
-        Import DOORS
+        {{ t('Import DOORS') }}
       </n-button>
+      <slot name="allocations" />
       <ImportAuditHistory :allowed="canViewAudits" :project="project" />
       <n-button v-if="canCreate" @click="emit('create')">
         <template #icon
           ><n-icon size="24"><Add24Regular /></n-icon
         ></template>
-        New
+        {{ t('New') }}
       </n-button>
       <n-button v-if="canCreate" :disabled="numberingDisabled" @click="emit('numberMissing')">
-        Assign missing numbers
+        {{ t('Assign missing numbers') }}
       </n-button>
       <n-button @click="emit('summary')">
         <template #icon
           ><n-icon size="24"><DataBarVertical24Regular /></n-icon
         ></template>
-        Summary
+        {{ t('Summary') }}
       </n-button>
       <n-button :loading="checking" :disabled="checking" @click="emit('check')">
         <template #icon
           ><n-icon size="24"><Branch24Regular /></n-icon
         ></template>
-        Check Issues
+        {{ t('Check Issues') }}
       </n-button>
       <n-text v-if="checking || progress.total" depth="3">
         Checked {{ progress.completed }}/{{ progress.total }}
@@ -100,14 +111,14 @@ function updatePageSize(value: number | null) {
           @click="navigate"
         >
           <template #icon><ChartMultiple24Regular aria-hidden="true" /></template>
-          Proje grafikleri
+          {{ t('Project charts') }}
         </n-button>
       </router-link>
       <n-button ghost color="#65B25D" @click="emit('export')">
         <template #icon
           ><n-icon size="24"><DocumentArrowDown20Regular /></n-icon
         ></template>
-        Export Excel
+        {{ t('Export Excel') }}
       </n-button>
     </n-flex>
   </n-flex>
@@ -115,7 +126,7 @@ function updatePageSize(value: number | null) {
     <n-input
       v-model:value="search"
       clearable
-      placeholder="Search documents"
+      :placeholder="t('Search documents')"
       aria-label="Search compliance documents"
       style="width: min(280px, 100%)"
       @keyup.enter="emit('search', search.trim())"
@@ -123,14 +134,14 @@ function updatePageSize(value: number | null) {
     />
     <n-select
       clearable
-      placeholder="Quick filter"
+      :placeholder="t('Quick filter')"
       aria-label="Compliance document quick filter"
       style="width: 180px"
       :options="[{ label: 'Archived', value: 'archived' }]"
       @update:value="emit('quickFilter', $event || '')"
     />
     <n-space>
-      <strong>Page Size:</strong>
+      <strong>{{ t('Page Size') }}:</strong>
       <n-input-number
         :value="pageSize"
         size="tiny"
@@ -141,10 +152,12 @@ function updatePageSize(value: number | null) {
         @update:value="updatePageSize"
       />
     </n-space>
-    <n-text><strong>Total:</strong> {{ count }}</n-text>
+    <n-text
+      ><strong>{{ t('Total') }}:</strong> {{ count }}</n-text
+    >
     <n-button size="tiny" aria-label="Compliance document settings" @click="emit('settings')">
       <template #icon><Settings24Regular /></template>
-      Settings
+      {{ t('Settings') }}
     </n-button>
   </n-flex>
 </template>

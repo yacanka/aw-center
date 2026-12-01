@@ -6,7 +6,8 @@ from django.db.models import Prefetch, Q
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from .dashboard_analytics import UNASSIGNED_PANEL_NAME, aggregate_dashboard
+from .dashboard_analytics import UNASSIGNED_PANEL_NAME, aggregate_dashboard, document_quality
+from .risk import score_document
 from .models import ComplianceDocument, DocumentStatus, WorkflowEvent
 
 
@@ -65,10 +66,10 @@ def _dashboard_record(document):
         "release_date": document.release_date,
         "next_action_due_date": document.next_action_due_date,
     }
-    return fields, [(event.status, event.effective_date) for event in document.dashboard_events]
+    return fields, [(event.status, event.effective_date) for event in getattr(document, "dashboard_events", ())]
 
 
-def filter_dashboard_slice(queryset, *, delivery=None, cat=None, panel=None, panel_id=None):
+def filter_dashboard_slice(queryset, *, delivery=None, cat=None, panel=None, panel_id=None, risk=None, quality=None):
     """Match an active dashboard slice within an already project-scoped queryset."""
     queryset = queryset.filter(is_archived=False)
     if panel is not None:
@@ -84,6 +85,24 @@ def filter_dashboard_slice(queryset, *, delivery=None, cat=None, panel=None, pan
         if not cat:
             category |= Q(cat__isnull=True)
         queryset = queryset.filter(category)
+    if risk or quality:
+        today = timezone.localdate()
+        rows = queryset.select_related("panel", "cover_page")
+        if quality == "out_of_order_dates":
+            rows = rows.prefetch_related(Prefetch(
+                "workflow_events", queryset=WorkflowEvent.objects.only(
+                    "document_id", "sequence", "status", "effective_date",
+                ).order_by("sequence"), to_attr="dashboard_events",
+            ))
+        ids = []
+        for doc in rows.iterator(chunk_size=500):
+            values, entries = _dashboard_record(doc)
+            if risk and score_document(values, today)[1] != risk:
+                continue
+            if quality and not document_quality(values, entries)[quality]:
+                continue
+            ids.append(doc.pk)
+        queryset = queryset.filter(pk__in=ids)
     return _filter_delivery_slice(queryset, delivery) if delivery else queryset
 
 

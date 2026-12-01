@@ -7,7 +7,6 @@ export type ReleaseNoteItem = {
   heading: string
   body_md: string
   item_type: 'feature' | 'fix' | 'breaking' | 'info' | 'security'
-  published_at: string
   order: number
 }
 
@@ -16,6 +15,7 @@ export type ReleaseNote = {
   version: string
   title: string
   requires_ack: boolean
+  published_at?: string
   items: ReleaseNoteItem[]
 }
 
@@ -31,15 +31,28 @@ export const useReleaseNotesStore = defineStore('releaseNotes', {
   }),
 
   actions: {
+    async history(page: number, version: string, type: string | null) {
+      const response = await axios.get<{ count: number; results: ReleaseNote[] }>(
+        'releases/release-notes/history',
+        { params: { page, version, type } }
+      )
+      return response.data
+    },
     async checkUnseen() {
-      if (this._checkedThisSession) return
-      this._checkedThisSession = true
+      if (this._checkedThisSession || this.loading) return
 
       this.loading = true
       try {
-        const res = await axios.get<{ latest: ReleaseNote; mark_seen_ids: Array<number> }>(
-          'releases/release-notes/unseen'
-        )
+        const read = () =>
+          axios.get<{ latest: ReleaseNote; mark_seen_ids: number[] }>(
+            'releases/release-notes/unseen'
+          )
+        const res = await read().catch(async (error) => {
+          if (error?.response?.status && error.response.status < 500) throw error
+          await sleep(500)
+          return read()
+        })
+        this._checkedThisSession = true
 
         if (!res.data) {
           this.current = null

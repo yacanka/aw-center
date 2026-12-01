@@ -47,13 +47,16 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(trigger).toHaveText('Quick command')
 
       await trigger.click()
-      const search = page.getByRole('textbox', { name: 'Search application commands' })
+      const search = page.getByRole('combobox', { name: 'Search application commands' })
       await expect(search).toBeFocused()
       await expect(page.locator('.command-shortcut')).toBeVisible()
       await page.screenshot({
         path: testInfo.outputPath('command-dialog.png'),
         animations: 'disabled'
       })
+      await search.press('ArrowDown')
+      await expect(search).toHaveAttribute('aria-activedescendant', 'command-option-1')
+      await expect(page.locator('#command-option-1')).toHaveAttribute('aria-selected', 'true')
       await search.fill('PDF Split')
       await search.press('Enter')
       await expect(page).toHaveURL(/\/app\/pdf\/split$/)
@@ -176,7 +179,7 @@ for (const theme of ['light', 'dark'] as const) {
       })
       await projectDocuments.click()
       await expect(page).toHaveURL(/compdocs\/hys$/)
-      const projectCharts = page.getByRole('link', { name: 'Proje grafikleri' })
+      const projectCharts = page.getByRole('link', { name: 'Project charts' })
       await expect(projectCharts).toBeVisible()
       if (width === 390) {
         expect((await projectCharts.boundingBox())!.height).toBeGreaterThanOrEqual(44)
@@ -323,6 +326,31 @@ for (const theme of ['light', 'dark'] as const) {
     })
   }
 }
+
+test('language preference, system theme and reduced motion update the active shell', async ({
+  page
+}) => {
+  await routeShellApi(page, 'light')
+  let prefs = { theme: 'system', language: 'en', has_particles: true }
+  await page.route('**/api/users/preferences/', (route) => {
+    if (route.request().method() !== 'GET') prefs = { ...prefs, ...route.request().postDataJSON() }
+    return route.fulfill({ json: prefs })
+  })
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' })
+  await page.goto('/app/settings')
+  await expect(page.getByRole('button', { name: 'Quick command' })).toBeVisible()
+  await expect(page.locator('.particle-background')).toBeVisible()
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await expect(page.locator('.particle-background')).toBeHidden()
+  await page.locator('.language-select').click()
+  await page.getByText('Türkçe', { exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Hızlı komut' })).toBeVisible()
+  await page.goto('/app/compdocs/aesa')
+  await expect(page.getByRole('link', { name: 'Proje grafikleri' })).toBeVisible()
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' })
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+})
 
 async function routeShellApi(
   page: Page,

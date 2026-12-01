@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { useSessionStore } from '@/features/session/stores/session'
+import { computed, ref, watch } from 'vue'
 import { useManagementReports } from '@/features/management-reports/composables/useManagementReports'
 import ReportSummary from '@/features/management-reports/components/ReportSummary.vue'
 import { isoToTurkishDateTime, formatTurkishDate } from '@/shared/utils/time'
@@ -15,6 +16,9 @@ const {
   note,
   baseline,
   baselines,
+  findBaselines,
+  moreBaselines,
+  nextBaselines,
   loading,
   downloading,
   error,
@@ -26,7 +30,14 @@ const {
   refresh,
   save,
   download
-} = useManagementReports()
+} = useManagementReports(useSessionStore().getUser.id)
+const risks = ref<string[]>([])
+watch(
+  () => report.value?.id,
+  () => {
+    risks.value = []
+  }
+)
 const projectOptions = computed(() =>
   options.value.map((item) => ({ label: item.display_name, value: item.slug }))
 )
@@ -98,25 +109,59 @@ const canSave = computed(
               {{ formatTurkishDate(envelope.report.week_start) }}</n-text
             >
           </div>
-          <n-button :disabled="!report?.id || loading" :loading="downloading" @click="download"
+          <n-button :disabled="!report?.id || loading" :loading="downloading" @click="download()"
             >Download saved PDF</n-button
           >
         </n-flex>
+        <n-text v-if="envelope.capture_schedule" depth="3">
+          Last saved capture
+          {{
+            envelope.capture_schedule.latest
+              ? isoToTurkishDateTime(envelope.capture_schedule.latest)
+              : '—'
+          }}
+          · Expected capture week {{ formatTurkishDate(envelope.capture_schedule.next_week) }}
+        </n-text>
         <ReportSummary :envelope="envelope" />
+        <n-card
+          v-if="report?.id && report.project_slugs.length === 1 && report.priorities.length"
+          title="Certification meeting evidence"
+          size="small"
+        >
+          <n-form-item label="Select up to two risks">
+            <n-select
+              v-model:value="risks"
+              multiple
+              :max="2"
+              :options="
+                report.priorities.map((p) => ({ value: p.document_id, label: p.document_name }))
+              "
+            />
+          </n-form-item>
+          <n-button
+            :disabled="!risks.length || risks.length > 2"
+            :loading="downloading"
+            @click="download(risks)"
+            >Download evidence PDF</n-button
+          >
+        </n-card>
         <n-card v-if="report?.id" title="Comparison baseline" size="small">
-          <n-form-item label="Older compatible saved report (from the current history page)">
+          <n-form-item label="Older compatible saved report (search by title or dd.MM.yyyy)">
             <n-select
               :value="baseline"
               :options="baselineOptions"
+              filterable
+              remote
+              @search="findBaselines"
               clearable
               placeholder="Automatic: previous calendar week"
               @update:value="compare"
             />
           </n-form-item>
-          <n-text depth="3"
-            >Clear the selection to restore the previous-week baseline. Browse report history pages
-            to choose other older snapshots.</n-text
+          <n-button v-if="moreBaselines" size="small" @click="nextBaselines"
+            >Load older matches</n-button
           >
+          <n-text depth="3">Clear the selection to restore the previous-week baseline.</n-text>
         </n-card>
       </section>
       <n-empty v-else-if="loading" description="Loading portfolio…" />

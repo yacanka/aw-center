@@ -1,4 +1,5 @@
 import { formatTurkishDate, formatTurkishDateTime } from '@/shared/utils/time'
+import { RouterLink } from 'vue-router'
 import { h, ref } from 'vue'
 import { NTag, useThemeVars, type DataTableColumns } from 'naive-ui'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
@@ -13,6 +14,23 @@ export function useCompdocColumnOverrides(store: CompdocController) {
   const issueColumns = useCompdocIssueColumns()
   const columns = ref<DataTableColumns<ICompDoc>>([
     ...issueColumns.columns,
+    {
+      key: 'document_name',
+      render: (row) =>
+        row.id
+          ? h(
+              RouterLink,
+              {
+                to: {
+                  name: 'compdocs',
+                  params: { project: store.getProjectName },
+                  query: { document: row.id }
+                }
+              },
+              () => row.document_name
+            )
+          : row.document_name
+    },
     ...(
       ['target_date', 'revised_target_date', 'release_date', 'next_action_due_date'] as const
     ).map((key) => ({

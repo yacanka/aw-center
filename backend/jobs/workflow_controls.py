@@ -2,7 +2,8 @@
 
 from datetime import timedelta
 
-from django.db.models import Prefetch
+from django.db import transaction
+from django.db.models import OuterRef, Q, Subquery
 from django.utils import timezone
 
 from .models import Job, JobStatus
@@ -15,31 +16,27 @@ from .workflow_state import ACTIVE_WORKFLOW_STATUSES, set_workflow_state
 def reconcile_active_workflows():
     """Heal workflows interrupted after a durable job state transition."""
 
-    jobs = Job.objects.order_by("workflow_step", "attempt", "created_at")
-    workflows = WorkflowRun.objects.filter(status__in=ACTIVE_WORKFLOW_STATUSES).prefetch_related(
-        Prefetch("jobs", queryset=jobs)
-    )[:100]
-    for workflow in workflows:
-        job = latest_current_job(workflow)
-        if job and job.status in {
-            JobStatus.SUCCEEDED,
-            JobStatus.FAILED,
-            JobStatus.CANCELLED,
-            JobStatus.RECONCILIATION_REQUIRED,
-        }:
-            synchronize_workflow_job(job)
-        elif not job and workflow.created_at < timezone.now() - timedelta(seconds=30):
-            set_workflow_state(
-                workflow, WorkflowStatus.FAILED,
-                "The first workflow step could not be queued.", "WORKFLOW_INITIALIZATION_FAILED",
-            )
-
-
-def latest_current_job(workflow):
-    """Return the newest attempt for the workflow's current step."""
-
-    candidates = [job for job in workflow.jobs.all() if job.workflow_step == workflow.current_step]
-    return max(candidates, key=lambda job: (job.attempt, job.created_at)) if candidates else None
+    terminal = (JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.RECONCILIATION_REQUIRED)
+    cutoff = timezone.now() - timedelta(seconds=30)
+    current = Job.objects.filter(workflow_run=OuterRef("pk"), workflow_step=OuterRef("current_step")).order_by(
+        "-attempt", "-created_at", "-id",
+    )
+    candidates = WorkflowRun.objects.filter(status__in=ACTIVE_WORKFLOW_STATUSES).annotate(
+        current_status=Subquery(current.values("status")[:1])
+    ).filter(Q(current_status__in=terminal) | Q(current_status__isnull=True, created_at__lt=cutoff))
+    for workflow_id in candidates.order_by("created_at", "id").values_list("id", flat=True)[:100]:
+        with transaction.atomic():
+            workflow = WorkflowRun.objects.select_for_update().get(pk=workflow_id)
+            if workflow.status not in ACTIVE_WORKFLOW_STATUSES:
+                continue
+            job = workflow.jobs.filter(workflow_step=workflow.current_step).order_by("-attempt", "-created_at", "-id").first()
+            if job and job.status in terminal:
+                synchronize_workflow_job(job)
+            elif not job and workflow.created_at < cutoff:
+                set_workflow_state(
+                    workflow, WorkflowStatus.FAILED,
+                    "The first workflow step could not be queued.", "WORKFLOW_INITIALIZATION_FAILED",
+                )
 
 
 def cancel_workflow(workflow):

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { formatTurkishDateTime } from '@/shared/utils/time'
-import { h, ref } from 'vue'
+import { h, ref, reactive } from 'vue'
 import { NUpload, NUploadDragger, NButton, NCard, NDataTable } from 'naive-ui'
 import type { NotificationType } from 'naive-ui'
 import { useRouter } from 'vue-router'
@@ -26,6 +26,8 @@ const taskStatus = ref<{
   module: ''
 })
 
+const downloads = reactive(new Map<string, 'pending' | 'downloaded' | 'expired' | 'invalid'>())
+
 const columns = [
   { title: 'Name', key: 'name' },
   {
@@ -39,9 +41,18 @@ const columns = [
     key: 'action',
     render: (row: IAttachment) => {
       if (row.download_capability) {
+        const state = downloads.get(row.download_capability)
+        if (state === 'downloaded') return 'Downloaded. Read the message again for another copy.'
+        if (state === 'expired') return 'Expired or already used. Read the message again.'
+        if (state === 'invalid') return 'Integrity check failed. Read the message again.'
         return h(
           NButton,
-          { text: true, type: 'primary', onClick: () => download(row) },
+          {
+            text: true,
+            type: 'primary',
+            loading: state === 'pending',
+            onClick: () => download(row)
+          },
           () => 'Download'
         )
       }
@@ -91,11 +102,20 @@ function runMailTask(message: IMsg) {
 }
 
 async function download(attachment: IAttachment): Promise<void> {
-  if (!attachment.download_capability) return
+  const key = attachment.download_capability
+  if (!key || downloads.has(key)) return
+  downloads.set(key, 'pending')
   try {
     saveBlobAsFile(await downloadOutlookAttachmentBlob(attachment), attachment.name)
-  } catch {
-    window.$message.error('The private attachment link is unavailable or expired.')
+    downloads.set(key, 'downloaded')
+  } catch (error) {
+    const status = (error as { response?: { status?: number } })?.response?.status
+    if (status === 404) downloads.set(key, 'expired')
+    else if (status === 409) downloads.set(key, 'invalid')
+    else {
+      downloads.delete(key)
+      window.$message.error('Download failed. Retry or read the message again.')
+    }
   }
 }
 
@@ -112,6 +132,7 @@ async function sendFile() {
   try {
     window.$loadingBar.start()
     const res = await parseOutlookMessage(fd)
+    downloads.clear()
     msg.value = res
     runMailTask(res)
   } catch (e: any) {

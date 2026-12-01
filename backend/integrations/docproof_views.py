@@ -28,8 +28,8 @@ LOGGER = logging.getLogger(__name__)
 def search(request):
     """Search DocProof and return the published issue number for a document."""
     document_number = request.query_params.get("document_no")
-    if not document_number:
-        return Response({"detail": "Document number required."}, status=400)
+    if not str(document_number or "").strip():
+        return error_response("Document number required.", "DOCPROOF_NUMBER_REQUIRED", response_status=400)
     normalized = normalize_document_number(document_number)
     if is_dashboard_user(request.user) and not dashboard_can_search_document(
         request.user, document_number, normalized,
@@ -55,7 +55,8 @@ def search_response(document_number: str) -> Response:
         )
     if issue_number is None:
         message = missing_document_message(document_number, failure_reason)
-        return Response({"message": message}, status=400)
+        code = "DOCPROOF_UNPUBLISHED" if failure_reason == "unpublished" else "DOCPROOF_NOT_FOUND"
+        return error_response(message, code, response_status=400)
     return Response(issue_number, status=200)
 
 

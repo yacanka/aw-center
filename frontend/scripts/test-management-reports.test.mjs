@@ -80,18 +80,23 @@ test('report transport submits only editable fields and downloads a saved UUID w
   }
   try {
     assert.deepEqual(await api.fetchReportOptions(controller.signal), [])
-    await api.captureReport(['ozgur'], 'Weekly', 'Context', controller.signal)
+    await api.captureReport(['ozgur'], 'Weekly', 'Context', controller.signal, 'one-capture')
     await api.downloadReportPdf('saved/uuid', 'baseline', controller.signal)
     assert.deepEqual(calls[1], [
       'post',
       '/api/management-reports/reports/',
       { project_slugs: ['ozgur'], title: 'Weekly', management_note: 'Context' },
-      { signal: controller.signal }
+      { signal: controller.signal, headers: { 'Idempotency-Key': 'one-capture' } }
     ])
     assert.deepEqual(calls[2], [
       'get',
       '/api/management-reports/reports/saved%2Fuuid/pdf/',
-      { params: { baseline: 'baseline' }, responseType: 'blob', signal: controller.signal }
+      {
+        params: { baseline: 'baseline', risk: [] },
+        paramsSerializer: { indexes: null },
+        responseType: 'blob',
+        signal: controller.signal
+      }
     ])
   } finally {
     axios.get = originalGet

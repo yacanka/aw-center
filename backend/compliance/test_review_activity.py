@@ -3,11 +3,13 @@
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from orgs.models import Project
+from orgs.models import Project, ProjectRoleAssignment
 from .models import ComplianceDocument, CoverPage, ReviewTask
 
 
@@ -82,3 +84,66 @@ class ReviewActivityTests(TestCase):
         self.assertEqual(len(response.data["results"]), 1)
         self.assertEqual(response.data["results"][0]["id"], str(self.task.pk))
         self.assertTrue(response.data["results"][0]["allowed_actions"]["approve"])
+
+
+    def test_all_tied_review_events_across_pages_are_present_once(self):
+        ReviewTask.objects.bulk_create([
+            ReviewTask(document=self.document, request_note="Tied", source_version=1)
+            for _ in range(135)
+        ])
+        reviews = self.document.review_tasks.all()
+        reviews.update(created_at=self.requested_at)
+        ids = []
+        for page in range(1, 6):
+            result = self.client.get(self.url + "activity/", {"page": page, "page_size": 30})
+            self.assertEqual(result.status_code, 200)
+            ids.extend(item["data"]["id"] for item in result.data["results"] if item["type"] == "review")
+        self.assertEqual(ids, sorted((str(pk) for pk in reviews.values_list("pk", flat=True)), reverse=True))
+
+
+    def test_cursor_remains_at_the_seen_boundary_after_a_newer_event(self):
+        tasks = [ReviewTask(document=self.document, request_note="Tied", source_version=1) for _ in range(11)]
+        ReviewTask.objects.bulk_create(tasks)
+        reviews = self.document.review_tasks.all()
+        reviews.update(created_at=self.requested_at)
+        expected = set(str(pk) for pk in reviews.values_list("pk", flat=True))
+        page = self.client.get(self.url + "activity/", {"page_size": 3}).data
+        late = ReviewTask.objects.create(document=self.document, request_note="Newer arrival", source_version=1)
+        seen = []
+        while True:
+            seen.extend(row["data"]["id"] for row in page["results"] if row["type"] == "review")
+            if not page["next_cursor"]:
+                break
+            page = self.client.get(self.url + "activity/", {"page_size": 3, "cursor": page["next_cursor"]}).data
+        self.assertEqual(len(seen), len(expected))
+        self.assertEqual(set(seen), expected)
+        self.assertNotIn(str(late.pk), seen)
+
+    def test_open_review_permissions_are_resolved_once_per_page(self):
+        self.document.review_tasks.all().delete()
+        assigned = get_user_model().objects.create_user("assigned")
+        viewer = get_user_model().objects.create_user("viewer")
+        manager = get_user_model().objects.create_user("manager")
+        for user, role in ((assigned, "viewer"), (viewer, "viewer"), (manager, "manager")):
+            ProjectRoleAssignment.objects.create(project=self.project, domain="compliance", role=role, user=user)
+        ReviewTask.objects.bulk_create([
+            ReviewTask(document=self.document, assignee=reviewer, request_note="Open review", source_version=1)
+            for reviewer in [assigned, *(get_user_model().objects.create_user(f"peer{i}") for i in range(9))]
+        ])
+        for user in (assigned, viewer, manager):
+            with self.subTest(user=user):
+                self.client.force_authenticate(user)
+                counts = []
+                for size in (1, 10):
+                    with CaptureQueriesContext(connection) as queries:
+                        response = self.client.get(self.url + "reviews/", {"page_size": size})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(len(response.data["results"]), size)
+                    counts.append(len(queries))
+                    for item in response.data["results"]:
+                        self.assertEqual(item["allowed_actions"], {
+                            "approve": user == manager or item["assignee"] == user.pk,
+                            "request_changes": user == manager or item["assignee"] == user.pk,
+                            "cancel": user == manager,
+                        })
+                self.assertEqual(*counts)

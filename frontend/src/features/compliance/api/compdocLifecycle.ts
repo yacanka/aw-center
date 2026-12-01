@@ -11,6 +11,7 @@ export interface TransitionRequest {
 }
 
 interface ActivityResponse {
+  next_cursor: string | null
   results: unknown[]
 }
 
@@ -67,15 +68,20 @@ export interface CompdocReviewPage {
 /** Load the bounded unified audit timeline for one document. */
 export async function fetchCompdocActivity(
   project: string,
-  documentId: string
-): Promise<ICompDocActivity[]> {
+  documentId: string,
+  cursor: string | null = null
+): Promise<{ results: ICompDocActivity[]; nextCursor: string | null }> {
   const response = await axios.get<ActivityResponse>(
-    `${compdocDocumentPath(project, documentId)}/activity/`
+    `${compdocDocumentPath(project, documentId)}/activity/`,
+    { params: { cursor: cursor || undefined } }
   )
   if (!Array.isArray(response.data.results)) {
     throw new Error('The compliance activity response is invalid.')
   }
-  return response.data.results.map(normalizeActivity)
+  return {
+    results: response.data.results.map(normalizeActivity),
+    nextCursor: response.data.next_cursor || null
+  }
 }
 
 function normalizeActivity(value: unknown): ICompDocActivity {

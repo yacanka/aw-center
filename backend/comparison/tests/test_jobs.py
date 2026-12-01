@@ -11,7 +11,7 @@ from rest_framework.test import APIClient
 
 from awcenter.job_executors import resolve_job_executor
 from jobs.models import Job
-from jobs.worker import claim_next_job, execute_claimed_job
+from jobs.worker import claim_next_job, claim_specific_job, execute_claimed_job
 from jobs.tests.base import JobTestCase
 from comparison.tests.test_excel import book
 
@@ -43,6 +43,18 @@ class ComparisonJobTests(JobTestCase):
         job.refresh_from_db()
         self.assertEqual(job.status, 'succeeded', job.message)
         return job
+
+    def test_specific_claim_leaves_older_queued_job_and_recovery_untouched(self):
+        original, changed = word('Old'), word('New')
+        old = self.enqueue('jobs/', original, changed, key='existing-queue-entry')
+        new = self.enqueue('jobs/', original, changed, key='restore-smoke-entry')
+        with patch('jobs.worker.recover_expired_jobs') as recover, patch(
+                'jobs.workflow_controls.reconcile_active_workflows') as reconcile:
+            claim = claim_specific_job('restore', new.data['id'], 'comparison.compare')
+        self.assertEqual(str(claim.pk), new.data['id'])
+        self.assertEqual(Job.objects.get(pk=old.data['id']).status, 'queued')
+        recover.assert_not_called()
+        reconcile.assert_not_called()
 
     def test_document_job_and_idempotent_replay_download(self):
         old, new = word('Pressure 100'), word('Pressure 101')

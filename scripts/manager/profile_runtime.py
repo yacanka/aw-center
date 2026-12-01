@@ -335,7 +335,25 @@ def _serve(project, values, connection, settings, notify):
                                                isolate_integrations=True))
             _ready(children, origin, certificate, frontend, heartbeats, lambda: _startup_diagnostic(project, web, local))
             notify('ready', (frontend or origin) + '/app/')
-            process.supervise(children)
+            # Report application readiness separately from process startup.
+            # A temporary failure is informational and never restarts a process.
+            next_check = 0
+            previous = None
+
+            def report_health():
+                nonlocal next_check, previous
+                if time.monotonic() < next_check:
+                    return
+                next_check = time.monotonic() + 10
+                details = []
+                ok = probe_http(origin + '/health/ready/', certificate, diagnostic=details.append)
+                message = ('Süreçler çalışıyor. Veritabanı, önbellek ve frontend hazır.' if ok else
+                           'Süreçler çalışıyor. Hizmet hazır değil. ' + ' '.join(details))
+                if message != previous:
+                    notify('phase', message)
+                    previous = message
+
+            process.supervise(children, health=report_health)
 
 
 def _create_tls(project, connection):

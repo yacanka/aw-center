@@ -58,6 +58,43 @@
       max-height="800"
     />
   </n-card>
+  <n-modal
+    v-model:show="showAssignments"
+    preset="card"
+    :title="`Project responsibilities · ${selectedPerson?.name || ''}`"
+    class="app-modal app-modal--large"
+  >
+    <n-spin :show="assignmentLoading">
+      <n-alert v-if="assignmentError" type="error">{{ assignmentError }}</n-alert>
+      <n-list v-else-if="assignments.length">
+        <n-list-item v-for="item in assignments" :key="item.id">
+          <n-flex align="center">
+            <n-button text type="primary" @click="openProjectAssignment(item)"
+              >{{ item.project_name }} · {{ item.panel_name }}</n-button
+            >
+            <n-text>{{ item.role }}</n-text>
+            <n-button
+              v-if="store.canManageProject(item.project)"
+              size="small"
+              @click="confirmRemove(item)"
+              >Remove assignment</n-button
+            >
+          </n-flex>
+        </n-list-item>
+      </n-list>
+      <n-empty
+        v-else-if="!assignmentLoading"
+        description="No assignments in your accessible projects."
+      />
+      <n-pagination
+        v-if="assignmentCount > 20"
+        v-model:page="assignmentPage"
+        :page-size="20"
+        :item-count="assignmentCount"
+        @update:page="loadAssignments"
+      />
+    </n-spin>
+  </n-modal>
   <PeoplePopup ref="peoplePopup" />
   <PeopleUpload ref="peopleUpload" />
 </template>
@@ -66,6 +103,11 @@
 import { computed, ref, onMounted, h } from 'vue'
 import { NSpace, NButton } from 'naive-ui'
 
+import {
+  fetchPersonAssignments,
+  removePersonAssignment
+} from '@/features/organization/api/organizationPeople'
+import { formatApiError } from '@/shared/api/apiError'
 import { Edit24Regular, Delete24Regular, Add24Regular } from '@vicons/fluent'
 import { useOrganizationController } from '@/features/organization/composables/organizationController'
 import { useSessionStore } from '@/features/session/stores/session'
@@ -75,8 +117,10 @@ import NSearch from '@/shared/components/NSearch.vue'
 
 const store = useOrganizationController()
 const session = useSessionStore()
-const canManageDirectory = computed(() =>
-  session.hasEffectiveRole('orgs', 'manage_people_directory')
+const canManageDirectory = computed(
+  () =>
+    session.hasEffectiveRole('orgs', 'manage_people_directory') &&
+    store.canManageProject(activeProject.value)
 )
 const peoplePopup = ref(null)
 const peopleUpload = ref(null)
@@ -92,6 +136,70 @@ const pagination = computed(() => ({
   showSizePicker: true,
   pageSizes: [24, 50, 100]
 }))
+
+const emit = defineEmits(['open-assignment'])
+const selectedPerson = ref(null)
+const assignments = ref([])
+const showAssignments = ref(false)
+const assignmentError = ref('')
+const assignmentPage = ref(1)
+const assignmentCount = ref(0)
+const assignmentLoading = ref(false)
+let assignmentRevision = 0
+
+async function loadAssignments() {
+  const request = ++assignmentRevision
+  assignmentLoading.value = true
+  assignmentError.value = ''
+  assignments.value = []
+  try {
+    const result = await fetchPersonAssignments(
+      activeProject.value,
+      selectedPerson.value.id,
+      assignmentPage.value
+    )
+    if (request === assignmentRevision) {
+      assignments.value = result.results
+      assignmentCount.value = result.count
+    }
+  } catch (error) {
+    if (request === assignmentRevision) assignmentError.value = formatApiError(error)
+  } finally {
+    if (request === assignmentRevision) assignmentLoading.value = false
+  }
+}
+
+function showPersonAssignments(person) {
+  selectedPerson.value = person
+  assignmentPage.value = 1
+  assignmentCount.value = 0
+  showAssignments.value = true
+  void loadAssignments()
+}
+
+function openProjectAssignment(item) {
+  showAssignments.value = false
+  emit('open-assignment', item)
+}
+
+function confirmRemove(item) {
+  window.$dialog.warning({
+    title: 'Remove project assignment?',
+    content: `${selectedPerson.value.name} · ${item.project_name} · ${item.panel_name} · ${item.role}. The person stays in the shared directory.`,
+    positiveText: 'Remove assignment',
+    negativeText: 'Cancel',
+    onPositiveClick: async () => {
+      try {
+        await removePersonAssignment(item)
+        if (assignments.value.length === 1 && assignmentPage.value > 1) assignmentPage.value--
+        await loadAssignments()
+      } catch (error) {
+        window.$message.error(formatApiError(error))
+        return false
+      }
+    }
+  })
+}
 
 const columns = [
   {
@@ -117,6 +225,17 @@ const columns = [
       tooltip: true
     },
     width: 320
+  },
+  {
+    title: 'Project responsibilities',
+    key: 'assignments',
+    width: 150,
+    render: (row) =>
+      h(
+        NButton,
+        { size: 'tiny', onClick: () => showPersonAssignments(row) },
+        () => 'View assignments'
+      )
   },
   {
     title: 'Action',
@@ -153,8 +272,8 @@ const columns = [
                 renderIcon: () => h(Delete24Regular),
                 onClick: () => {
                   window.$dialog.error({
-                    title: 'Delete',
-                    content: 'Are you sure to delete?',
+                    title: 'Delete from shared directory?',
+                    content: `Delete ${row.name} from the shared people directory. Remove their project assignments first.`,
                     positiveText: 'Yes',
                     negativeText: 'No',
                     onPositiveClick: () => {

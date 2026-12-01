@@ -39,7 +39,7 @@ from .publication_jobs import enqueue_draft_publication
 
 
 def subject_draft(user, draft_id):
-    queryset = JiraIssueDraft.objects.select_related("source_job").prefetch_related(
+    queryset = JiraIssueDraft.objects.select_related("source_job", "publication_job").prefetch_related(
         "projects", "assigned_users"
     )
     if not user.is_superuser:

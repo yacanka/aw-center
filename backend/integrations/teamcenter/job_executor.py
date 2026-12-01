@@ -3,6 +3,7 @@
 import json
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 
 from jobs.artifacts import materialize_job_input, temporary_output
 from jobs.contracts import (
@@ -45,6 +46,10 @@ def execute_set_properties(job):
             )
         updates = build_property_updates(serializer.validated_data["updates"])
         update_progress(job.id, 20, "Teamcenter update input verified.")
+        if not get_user_model().objects.filter(pk=job.owner_id, is_active=True, is_staff=True).exists():
+            raise JobExecutionFailure(
+                "Administrator access is required for Teamcenter writes.", "TEAMCENTER_WRITE_FORBIDDEN",
+            )
         try:
             execute_with_client(lambda client: client.set_properties(updates))
         except (TeamcenterConnectionError, TeamcenterProtocolError) as error:

@@ -6,13 +6,17 @@ export const DASHBOARD_FILTER_KEYS = [
   'dashboard_delivery',
   'dashboard_cat',
   'dashboard_panel',
-  'dashboard_panel_id'
+  'dashboard_panel_id',
+  'dashboard_risk',
+  'dashboard_quality'
 ] as const
 
 /** Read the dashboard selection and its optional scope from a document table URL. */
 export function compdocDashboardFilters(query: Record<string, unknown>): Record<string, string> {
   const filters: Record<string, string> = {}
-  const [delivery, cat, panel, panelId] = DASHBOARD_FILTER_KEYS.map((key) => query[key])
+  const [delivery, cat, panel, panelId, risk, quality] = DASHBOARD_FILTER_KEYS.map(
+    (key) => query[key]
+  )
   if (
     typeof delivery === 'string' &&
     (/^(delayed|expected|missing_target)$/.test(delivery) ||
@@ -20,6 +24,13 @@ export function compdocDashboardFilters(query: Record<string, unknown>): Record<
   )
     filters.dashboard_delivery = delivery
   if (typeof cat === 'string' && Array.from(cat).length <= 12) filters.dashboard_cat = cat
+  if (typeof risk === 'string' && ['very_high', 'high', 'medium', 'low'].includes(risk))
+    filters.dashboard_risk = risk
+  if (
+    typeof quality === 'string' &&
+    ['missing_panel', 'blank_cover_page', 'unknown_status', 'out_of_order_dates'].includes(quality)
+  )
+    filters.dashboard_quality = quality
   if (!Object.keys(filters).length) return filters
   if (typeof panel === 'string' && panel.length && Array.from(panel).length <= 255)
     filters.dashboard_panel = panel

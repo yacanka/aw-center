@@ -1,13 +1,16 @@
 <script setup lang="ts">
+import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useThemeVars } from 'naive-ui'
+import ReleaseHistory from '@/app/components/ReleaseHistory.vue'
 import ProfileSettings from '@/features/session/components/settings/ProfileSettings.vue'
 import PasswordPopup from '@/features/session/components/settings/PasswordPopup.vue'
 import { useSessionStore } from '@/features/session/stores/session'
 import { applyPreferredTheme } from '@/app/services/theme'
 import type { IPreferences } from '@/features/session/models/auth'
 
+const t = useInterfaceText()
 const router = useRouter()
 const store = useSessionStore()
 const themeVars = useThemeVars()
@@ -35,7 +38,7 @@ const themes = [
 ] as const
 const languages = [
   { label: 'English', value: 'en' },
-  { label: 'Türkçe (coming soon)', value: 'tr', disabled: true }
+  { label: 'Türkçe', value: 'tr' }
 ]
 
 async function updatePreference(preference: IPreferences) {
@@ -72,7 +75,7 @@ async function logoutAction() {
     }"
   >
     <header class="settings-heading">
-      <h1>Settings</h1>
+      <h1>{{ t('Settings') }}</h1>
       <p>Manage your account and make AW Center work for you.</p>
     </header>
 
@@ -150,8 +153,8 @@ async function logoutAction() {
         <section class="settings-section" aria-labelledby="language-heading">
           <div class="setting-row language-row">
             <div>
-              <h2 id="language-heading">Language</h2>
-              <p>Choose your interface language.</p>
+              <h2 id="language-heading">{{ t('Language') }}</h2>
+              <p>{{ t('Choose your interface language.') }}</p>
             </div>
             <n-select
               class="language-select"
@@ -164,6 +167,7 @@ async function logoutAction() {
           </div>
         </section>
 
+        <ReleaseHistory />
         <section id="account-security" class="settings-section" aria-labelledby="security-heading">
           <header class="section-heading">
             <h2 id="security-heading">Account security</h2>

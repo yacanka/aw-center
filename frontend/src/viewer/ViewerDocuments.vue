@@ -52,11 +52,20 @@ watch(
 
 const filters = computed(() => compdocDashboardFilters(route.query))
 const scoped = computed(() => {
-  const { dashboard_delivery, dashboard_cat, dashboard_panel, dashboard_panel_id } = filters.value
+  const {
+    dashboard_delivery,
+    dashboard_cat,
+    dashboard_panel,
+    dashboard_panel_id,
+    dashboard_risk,
+    dashboard_quality
+  } = filters.value
   const term = search.value.trim().toLocaleLowerCase('tr')
   return documents.value.filter(
     (row) =>
       (dashboard_delivery === undefined || row.delivery_bucket === dashboard_delivery) &&
+      (!dashboard_risk || row.risk_level === dashboard_risk) &&
+      (!dashboard_quality || row.quality_issues?.includes(dashboard_quality)) &&
       (dashboard_cat === undefined || row.trimmed_cat === dashboard_cat) &&
       (dashboard_panel === undefined || row.panel === dashboard_panel) &&
       (dashboard_panel_id === undefined || row.panel_id === dashboard_panel_id) &&
@@ -69,6 +78,8 @@ const scoped = computed(() => {
 const scopeLabels = computed(() => {
   const f = filters.value
   return [
+    f.dashboard_risk && `Risk · ${humanizeCompdocStatus(f.dashboard_risk)}`,
+    f.dashboard_quality && humanizeCompdocStatus(f.dashboard_quality),
     f.dashboard_delivery &&
       humanizeCompdocStatus(f.dashboard_delivery.replace(/^issued:/, 'Issued · ')),
     f.dashboard_cat !== undefined && `CAT · ${f.dashboard_cat || 'Unspecified'}`,
@@ -113,7 +124,8 @@ const fields: Array<[keyof ViewerDocument, string]> = [
   ['next_action_due_date', 'Sonraki aksiyon tarihi']
 ]
 function displayField(row: ViewerDocument, key: keyof ViewerDocument) {
-  if (key.endsWith('_date')) return formatTurkishDate(row[key])
+  const value = row[key]
+  if (key.endsWith('_date') && typeof value === 'string') return formatTurkishDate(value)
   if (key === 'status') return humanizeCompdocStatus(row.status)
   return row[key] || '—'
 }

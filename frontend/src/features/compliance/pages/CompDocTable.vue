@@ -6,6 +6,8 @@ import CompDocWorkspace from '@/features/compliance/components/CompDocWorkspace.
 import UploadPopup from '@/features/compliance/components/UploadPopup.vue'
 import DoorsImportPopup from '@/features/compliance/components/DoorsImportPopup.vue'
 import CompDocTableToolbar from '@/features/compliance/components/CompDocTableToolbar.vue'
+import CompDocSavedViews from '@/features/compliance/components/CompDocSavedViews.vue'
+import CompDocOpenAllocations from '@/features/compliance/components/CompDocOpenAllocations.vue'
 import CompDocBulkNumbering from '@/features/compliance/components/CompDocBulkNumbering.vue'
 import GraphComponent from '@/features/compliance/components/Graph.vue'
 import DownloadComponent from '@/features/compliance/components/Downloader.vue'
@@ -42,13 +44,17 @@ const initialFilters = computed(() => compdocRouteFilters(route.query))
 const dashboardFilters = computed(() => compdocDashboardFilters(route.query))
 const dashboardFilterLabel = computed(() => {
   const {
+    dashboard_risk: risk,
+    dashboard_quality: quality,
     dashboard_cat: cat,
     dashboard_delivery: delivery,
     dashboard_panel: panel,
     dashboard_panel_id: panelId
   } = dashboardFilters.value
-  if (cat === undefined && !delivery) return ''
+  if (cat === undefined && !delivery && !risk && !quality) return ''
   const labels = []
+  if (risk) labels.push(`Risk · ${risk.replaceAll('_', ' ')}`)
+  if (quality) labels.push(quality.replaceAll('_', ' '))
   if (delivery) {
     const issued = delivery.startsWith('issued:')
     const status = delivery.replace(/^issued:/, '')
@@ -120,7 +126,7 @@ watch(
       typeof document !== 'string' ||
       !hasAccess ||
       loadedProject !== selectedProject ||
-      workspaceVisible.value
+      (workspaceVisible.value && activeDocument.value?.id === document)
     )
       return
     const match = store.getCompdocs.find((item) => item.id === document)
@@ -133,8 +139,7 @@ watch(
       if (
         requestId === linkedDocumentRequest &&
         route.query.document === document &&
-        project.value === selectedProject &&
-        !workspaceVisible.value
+        project.value === selectedProject
       ) {
         workspace.openWorkspace(fetched)
       }
@@ -144,6 +149,15 @@ watch(
   },
   { immediate: true }
 )
+
+function changeWorkspaceVisibility(visible: boolean) {
+  workspaceVisible.value = visible
+  if (!visible && route.query.document) {
+    const query = { ...route.query }
+    delete query.document
+    void router.replace({ query })
+  }
+}
 
 function permission(minimum: 'viewer' | 'editor' | 'manager') {
   return computed(() => projectCatalog.hasManagementRole(project.value, 'compliance', minimum))
@@ -217,6 +231,8 @@ void projectCatalog.load().catch(() => undefined)
       :can-view-audits="canViewAudits"
       :count="store.pagination.count"
       :page-size="table.pageSize.value"
+      :search-value="table.search.value"
+      :quick-filter-value="table.quickFilter.value"
       :checking="issueChecks.checking.value"
       :progress="issueChecks.progress.value"
       @import="upload.setActive(true)"
@@ -230,7 +246,12 @@ void projectCatalog.load().catch(() => undefined)
       @page-size="table.handlePageSize"
       @search="table.updateCustomFilter('search', $event)"
       @quick-filter="applyQuickFilter"
-    />
+    >
+      <template #saved-views><CompDocSavedViews :project="project" :table="table" /></template>
+      <template #allocations
+        ><CompDocOpenAllocations v-if="canChange" :key="project" :project="project"
+      /></template>
+    </CompDocTableToolbar>
     <n-flex v-if="dashboardFilterLabel" align="center">
       <n-tag type="info">{{ dashboardFilterLabel }}</n-tag>
       <n-button text size="small" @click="clearDashboardFilter">Clear dashboard filter</n-button>
@@ -255,7 +276,7 @@ void projectCatalog.load().catch(() => undefined)
       @update:page-size="table.handlePageSize"
     />
     <n-text depth="3" class="compdoc-table-hint">
-      Double-click a document row to open its workspace. Press Enter or Space when a row is focused.
+      Select a document name to open its workspace. Press Enter or Space when a row is focused.
     </n-text>
 
     <UpdateForm ref="popup" :can-edit="canChange" />
@@ -269,7 +290,8 @@ void projectCatalog.load().catch(() => undefined)
       @updated="store.acceptUpdatedCompdoc"
     />
     <CompDocWorkspace
-      v-model:show="workspaceVisible"
+      :show="workspaceVisible"
+      @update:show="changeWorkspaceVisibility"
       :document="activeDocument"
       :project="project"
       :can-edit="canChange && !activeDocument?.is_archived"

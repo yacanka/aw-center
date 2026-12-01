@@ -11,12 +11,12 @@
     <n-alert v-if="errorMessage" type="error" :bordered="false">{{ errorMessage }}</n-alert>
     <n-skeleton v-else-if="loading && !exceptions.length" text :repeat="3" />
     <n-alert v-else-if="checksPending" type="info" :bordered="false">
-      Integration health checks are still refreshing.
+      {{ checksPending }} integration health check(s) are still refreshing.
     </n-alert>
     <n-alert v-else-if="!exceptions.length" type="success" :bordered="false">
       Configured integrations are healthy.
     </n-alert>
-    <n-list v-else>
+    <n-list v-if="exceptions.length">
       <n-list-item v-for="item in exceptions.slice(0, 4)" :key="item.id">
         <n-thing :title="item.name" :description="exceptionDetail(item)">
           <template #header-extra>
@@ -32,7 +32,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { formatApiError } from '@/shared/api/apiError'
 import { integrationExceptions } from '@/app/services/homeDashboard'
@@ -46,17 +46,26 @@ const exceptions = ref<IntegrationItem[]>([])
 const integrations = ref<IntegrationItem[]>([])
 const loading = ref(false)
 const errorMessage = ref('')
-const checksPending = computed(() =>
-  integrations.value.some((item) => item.health?.status === 'checking')
+const checksPending = computed(
+  () => integrations.value.filter((item) => item.health?.status === 'checking').length
 )
 
+let timer: ReturnType<typeof setTimeout> | undefined
+let disposed = false
 onMounted(loadExceptions)
+onBeforeUnmount(() => {
+  disposed = true
+  clearTimeout(timer)
+})
 
 async function loadExceptions(): Promise<void> {
+  if (loading.value) return
+  clearTimeout(timer)
   loading.value = true
   try {
     integrations.value = await fetchIntegrationCatalog(true)
     exceptions.value = integrationExceptions(integrations.value)
+    if (!disposed && checksPending.value) timer = setTimeout(loadExceptions, 3000)
     errorMessage.value = ''
   } catch (error) {
     errorMessage.value = formatApiError(error)

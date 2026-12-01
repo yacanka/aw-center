@@ -31,9 +31,12 @@
         <n-button @click="templatesVisible = true">Şablon ekle</n-button>
         <n-text depth="3">Kod ve çizimler bu tarayıcıda işlenir.</n-text>
       </n-flex>
-      <n-alert v-if="storageError" type="warning" :bordered="false" class="storage-warning">{{
-        storageError
-      }}</n-alert>
+      <n-alert v-if="storageError" type="warning" :bordered="false" class="storage-warning"
+        >{{ storageError }}
+        <n-button v-if="otherProject" @click="saveOtherProject"
+          >Diğer sürümü indir</n-button
+        ></n-alert
+      >
       <n-flex align="center" :wrap="false">
         <div role="tablist" aria-label="Şema sekmeleri" class="diagram-tabs" @keydown="tabKeydown">
           <div v-for="diagram in project.diagrams" :key="diagram.id" class="diagram-tab">
@@ -280,7 +283,8 @@ const userId = computed(() => session.getUser.id)
 const confirmations = new Set<DialogReactive>()
 let disposed = false
 const state = useMermaidProject(userId)
-const { project, active, dirty, live, editorWidth, storageError, canUndo, canRedo } = state
+const { project, active, dirty, live, editorWidth, storageError, otherProject, canUndo, canRedo } =
+  state
 const projectName = ref(project.value.name),
   diagramTitle = ref(active.value.title)
 const editor = ref<InstanceType<typeof MermaidEditor>>(),
@@ -464,6 +468,14 @@ function chooseFile(event: Event) {
 }
 function dropFile(event: DragEvent) {
   void openFile(event.dataTransfer?.files[0])
+}
+function saveOtherProject() {
+  const other = otherProject.value
+  if (other)
+    saveBlobAsFile(
+      new Blob([serializeProject(other)], { type: 'application/json;charset=utf-8' }),
+      safeName(other.name) + '-diger.mmdproj'
+    )
 }
 function saveProject() {
   try {

@@ -7,7 +7,10 @@ from jobs.artifacts import materialize_job_input, temporary_output
 from jobs.contracts import JobExecutionFailure, JobExecutionResult
 from jobs.execution import update_progress
 from word.analysis_contracts import ANALYSIS_CHECKS, resolve_analysis_checks  # noqa: F401
-from word.analysis_results import bounded_index, bounded_score, score_status
+from word.analysis_results import (
+    ANALYSIS_VERSION, PARTIAL_THRESHOLD, STRONG_THRESHOLD, bounded_index, bounded_score, score_status,
+)
+from word.model_provenance import model_set_id
 from word.service.paraphrase import ExplainableDocxRetriever
 
 
@@ -41,7 +44,14 @@ def analyze_document(job_id, input_path, input_name, checks):
     update_progress(job_id, 25, "Building private semantic index.")
     build_analysis_index(engine)
     results = execute_checks(job_id, engine, checks)
-    return {"document": input_name, "checks": results}, summarize_results(results)
+    report = {
+        "document": input_name,
+        "analysis_version": ANALYSIS_VERSION,
+        "model_set": model_set_id(),
+        "threshold_profile": {"success_min": STRONG_THRESHOLD, "warning_min": PARTIAL_THRESHOLD},
+        "checks": results,
+    }
+    return report, summarize_results(results)
 
 
 def create_analysis_engine():

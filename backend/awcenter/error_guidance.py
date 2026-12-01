@@ -17,6 +17,31 @@ class ErrorGuidance:
 
 
 _EXACT_GUIDANCE = {
+    "DOORS_OPEN_MODULE": ErrorGuidance(False, "Check the formal module path, the current DOORS database, and your read permission."),
+    "DOORS_DXL_FAILED": ErrorGuidance(False, "Check the DOORS DXL output and client readiness, then submit again."),
+    "RECONCILIATION_REQUIRED": ErrorGuidance(False, "Verify the external system before deciding whether to submit a new write."),
+    "WORD_ANALYZER_EXECUTION_FAILED": ErrorGuidance(False, "Verify the local analyzer runtime and model health, then retry."),
+    "WORD_ANALYZER_EMPTY": ErrorGuidance(False, "Upload a document containing readable paragraphs or table content."),
+    "WORD_ANALYZER_UNIT_LIMIT": ErrorGuidance(False, "Split the document into smaller sections and analyze them separately."),
+    "COVER_PAGE_COLUMNS_MISSING": ErrorGuidance(False, "Add every required workbook column and upload a corrected file."),
+    "COVER_PAGE_ROWS_EMPTY": ErrorGuidance(False, "Provide at least one row with both cover-page number and issue."),
+    "COVER_PAGE_ROW_LIMIT": ErrorGuidance(False, "Split the workbook into smaller batches and queue each batch separately."),
+    "MEDIA_CONVERSION_FAILED": ErrorGuidance(False, "Verify that the selected output format is compatible with the source media."),
+    "OUTLOOK_MESSAGE_INVALID": ErrorGuidance(False, "Export the message again as an Outlook MSG file and start a new job."),
+    "OUTLOOK_WORD_ATTACHMENT_MISSING": ErrorGuidance(False, "Attach one DOCX document to the message, then start a new workflow."),
+    "OUTLOOK_WORD_ATTACHMENT_AMBIGUOUS": ErrorGuidance(False, "Keep only the DOCX document to analyze in the message, then try again."),
+    "OUTLOOK_ATTACHMENT_UNSUPPORTED": ErrorGuidance(False, "Save the attachment as a standard DOCX document and try again."),
+    "OUTLOOK_ATTACHMENT_UNSAFE": ErrorGuidance(False, "Open and re-save the attachment as a clean DOCX document before retrying."),
+    "OUTLOOK_ATTACHMENT_LIMIT": ErrorGuidance(False, "Remove unnecessary attachments or split them across smaller messages."),
+    "DCC_PROJECT_INVALID": ErrorGuidance(False, "Create a new job after an administrator corrects the project registry mapping."),
+    "DCC_SNAPSHOT_INVALID": ErrorGuidance(False, "Capture the JIRA task again to create a new immutable source snapshot."),
+    "DCC_OUTPUT_INVALID": ErrorGuidance(False, "Ask an administrator to verify the project DOCX template before retrying."),
+    "JIRA_RECONNECT_REQUIRED": ErrorGuidance(False, "Reconnect JIRA, then use the feature-specific safe resume action."),
+    "JIRA_SUBTASK_MARKER_LOOKUP_FAILED": ErrorGuidance(False, "Reconnect JIRA and resume the batch so AW Center can reconcile its markers."),
+    "JIRA_SUBTASK_CREATE_REJECTED": ErrorGuidance(False, "Correct the rejected subtask values and start a new reviewed batch."),
+    "WORKFLOW_ADVANCE_FAILED": ErrorGuidance(False, "Open the completed source step, verify its artifact, then start a new workflow or share the request ID with support."),
+    "WORKFLOW_INITIALIZATION_FAILED": ErrorGuidance(False, "Start the workflow again; if initialization fails repeatedly, share the request ID with support."),
+    "TEAMCENTER_WRITE_FORBIDDEN": ErrorGuidance(False, "Ask an administrator to review Teamcenter write access."),
     "AUTHENTICATION_FAILED": ErrorGuidance(
         False, "Verify your credentials and sign in again."
     ),

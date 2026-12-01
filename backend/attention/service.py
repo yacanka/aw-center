@@ -1,11 +1,12 @@
 """Permission-aware attention signals spanning AW Center workflows."""
 
 from datetime import timedelta
+from itertools import islice
 
 from django.db.models import Count, F, Q, Subquery
 from django.utils import timezone
 
-from compliance.attention import compliance_attention_items
+from compliance.attention import compliance_attention_items, first_assignment
 from compliance.models import ImportAudit
 from integrations.jira.issue_draft_models import JiraIssueDraft, JiraIssueDraftStatus
 from jobs.models import Job, JobStatus
@@ -14,7 +15,7 @@ from orgs.access_policy import authorized_project_ids
 from orgs.models import ProjectRoleAssignment
 from users.models import UserInvitation
 
-from .decisions import filter_user_decisions
+from .decisions import hidden_item_keys
 
 MAX_SOURCE_ITEMS = 6
 MAX_ITEMS = 12
@@ -22,31 +23,39 @@ RECENT_WINDOW = timedelta(days=14)
 INVITATION_WARNING_WINDOW = timedelta(hours=6)
 SEVERITY_ORDER = {"critical": 0, "warning": 1}
 
-def build_action_center(user):
+def build_action_center(user, *, onboarding=False):
     """Return one user's bounded and decision-filtered attention payload."""
 
     items = sorted(available_items(user), key=item_sort_key)
-    visible_items = filter_user_decisions(user, items)[:MAX_ITEMS]
+    visible_items = items[:MAX_ITEMS]
     return {
+        **({"first_task": first_assignment(user)} if onboarding else {}),
         "generated_at": timezone.now(),
         "summary": item_summary(visible_items),
         "items": [public_item(item) for item in visible_items],
     }
 
 
-def available_items(user):
+def available_items(user, requested_id=None):
     """Return all currently authorized attention candidates for one user."""
 
-    items = job_items(user)
-    items.extend(jira_draft_items(user))
-    items.extend(import_items(user))
+    hidden = hidden_item_keys(user)
+    hidden.discard(requested_id)
+
+    def visible(query, factory):
+        candidates = map(factory, query.iterator(chunk_size=32))
+        return list(islice((item for item in candidates if item["id"] not in hidden), MAX_SOURCE_ITEMS))
+
+    items = job_items(user, visible)
+    items.extend(jira_draft_items(user, visible))
+    items.extend(import_items(user, visible))
     if can_manage_invitations(user):
-        items.extend(invitation_items())
-    items.extend(compliance_attention_items(user, attention_item, MAX_SOURCE_ITEMS))
+        items.extend(invitation_items(visible))
+    items.extend(compliance_attention_items(user, attention_item, visible))
     return items
 
 
-def job_items(user):
+def job_items(user, visible):
     """Return unresolved recent failures owned by the current user."""
 
     retried_ids = Job.objects.filter(owner=user, retry_of__isnull=False).values("retry_of_id")
@@ -57,9 +66,9 @@ def job_items(user):
             updated_at__gte=recent_boundary(),
         )
         .exclude(pk__in=Subquery(retried_ids))
-        .order_by("-updated_at")[:MAX_SOURCE_ITEMS]
+        .order_by("-updated_at", "pk")
     )
-    return [job_item(job) for job in jobs]
+    return visible(jobs, job_item)
 
 
 def job_item(job):
@@ -78,7 +87,7 @@ def job_item(job):
     )
 
 
-def jira_draft_items(user):
+def jira_draft_items(user, visible):
     """Return approved or failed bridge drafts that still need a human action."""
 
     project_ids = authorized_project_ids(
@@ -104,9 +113,9 @@ def jira_draft_items(user):
             project_count__gt=0,
             project_count=F("authorized_project_count"),
         )
-        .order_by("-updated_at")[:MAX_SOURCE_ITEMS]
+        .order_by("-updated_at", "pk")
     )
-    return [jira_draft_item(draft) for draft in drafts]
+    return visible(drafts, jira_draft_item)
 
 
 def jira_draft_item(draft):
@@ -124,7 +133,7 @@ def jira_draft_item(draft):
     )
 
 
-def import_items(user):
+def import_items(user, visible):
     """Return recent failed or partially rejected import audits."""
 
     project_ids = authorized_project_ids(
@@ -136,8 +145,8 @@ def import_items(user):
         project_id__in=project_ids,
         status__in=[ImportAudit.Status.FAILED, ImportAudit.Status.PARTIAL],
         started_at__gte=recent_boundary(),
-    ).select_related("project").order_by("-started_at")[:MAX_SOURCE_ITEMS]
-    return [import_item(audit) for audit in audits]
+    ).select_related("project").order_by("-started_at", "pk")
+    return visible(audits, import_item)
 
 
 def import_item(audit):
@@ -151,14 +160,14 @@ def import_item(audit):
         severity="critical" if failed else "warning",
         title=f"CompDoc import: {audit.source_filename}",
         detail=detail,
-        guidance="Review the rejected rows, download the remediation report, and import again.",
+        guidance="Review the recorded row errors, correct the source file, and import again.",
         action_label="Review import",
         action_path=f"/compdocs/{audit.project.slug}?audit={audit.pk}",
         occurred_at=audit.started_at,
     )
 
 
-def invitation_items():
+def invitation_items(visible):
     """Return active invitations approaching their expiry boundary."""
 
     now = timezone.now()
@@ -167,8 +176,8 @@ def invitation_items():
         revoked_at__isnull=True,
         expires_at__gt=now,
         expires_at__lte=now + INVITATION_WARNING_WINDOW,
-    ).order_by("expires_at")[:MAX_SOURCE_ITEMS]
-    return [invitation_item(invitation) for invitation in invitations]
+    ).order_by("expires_at", "pk")
+    return visible(invitations, invitation_item)
 
 
 def invitation_item(invitation):

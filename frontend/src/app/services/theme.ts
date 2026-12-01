@@ -10,7 +10,10 @@ export function getSystemTheme(): ThemeName {
 }
 
 /** Account preferences take precedence over the last preference used in this browser. */
-export function resolvePreferredTheme(preferences?: Partial<IPreferences>): ThemeName {
+export function resolvePreferredTheme(
+  preferences?: Partial<IPreferences>,
+  systemTheme?: ThemeName
+): ThemeName {
   let preference = preferences?.theme
   if (!preference) {
     try {
@@ -20,11 +23,16 @@ export function resolvePreferredTheme(preferences?: Partial<IPreferences>): Them
       // Browser storage may be disabled; system preference remains available.
     }
   }
-  return preference === 'dark' || preference === 'light' ? preference : getSystemTheme()
+  return preference === 'dark' || preference === 'light'
+    ? preference
+    : (systemTheme ?? getSystemTheme())
 }
 
 /** Applies the theme and remembers only the non-sensitive color preference across sessions. */
-export function applyPreferredTheme(preferences?: Partial<IPreferences>): ThemeName {
+export function applyPreferredTheme(
+  preferences?: Partial<IPreferences>,
+  systemTheme?: ThemeName
+): ThemeName {
   const preference = preferences?.theme
   if (preference === 'light' || preference === 'dark' || preference === 'system') {
     try {
@@ -33,7 +41,7 @@ export function applyPreferredTheme(preferences?: Partial<IPreferences>): ThemeN
       // A storage failure must not prevent applying the authenticated preference.
     }
   }
-  const theme = resolvePreferredTheme(preferences)
+  const theme = resolvePreferredTheme(preferences, systemTheme)
   document.documentElement.setAttribute('data-theme', theme)
   return theme
 }

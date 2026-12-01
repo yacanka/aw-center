@@ -51,7 +51,7 @@ class SlideWriteConcurrencyTests(TransactionTestCase):
             connections.close_all()
 
     def stored_files(self):
-        return {str(path.relative_to(self.private_root))
+        return {path.relative_to(self.private_root).as_posix()
                 for path in self.private_root.rglob("*") if path.is_file()}
 
     def test_overlapping_replacements_remove_intermediate_files(self):

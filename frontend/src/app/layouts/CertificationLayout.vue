@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useThemeVars } from 'naive-ui'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
+import CommandPalette from '@/app/components/navigation/CommandPalette.vue'
 import Popup from '@/app/components/GlobalPopup.vue'
 import { useSessionStore } from '@/features/session/stores/session'
 
@@ -45,6 +46,7 @@ async function logout(): Promise<void> {
         <n-button tag="a" quaternary :href="href" @click="navigate">Projeler</n-button>
       </RouterLink>
       <div class="certification-account">
+        <CommandPalette v-if="route.params.project" :options="[]" documents-only />
         <n-dropdown trigger="click" :options="themes" @select="changeTheme">
           <n-button quaternary :disabled="session.loading">Tema</n-button>
         </n-dropdown>

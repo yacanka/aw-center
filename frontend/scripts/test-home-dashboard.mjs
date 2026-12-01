@@ -69,6 +69,6 @@ test('application home composes attention, work, quick access, and integration e
   assert.match(home, /ActionCenter[\s\S]*JobOverview[\s\S]*QuickAccess[\s\S]*IntegrationExceptions/)
   assert.match(mainView, /provide\(MAIN_MENU_OPTIONS_KEY, menuOptions\)/)
   assert.match(commandPalette, /watch\(\(\) => route\.path, rememberVisitedCommand/)
-  assert.match(jobs, /Promise\.all\(\[fetchJobs\(1, 20\), fetchJobSystemStatus\(\)\]\)/)
+  assert.match(jobs, /fetchJobs\(1, 4, \{ status: 'succeeded', ordering: '-completed_at' \}\)/)
   assert.match(integrations, /fetchIntegrationCatalog\(true\)/)
 })

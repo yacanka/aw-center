@@ -52,6 +52,27 @@ class ProjectRolePolicyTests(TestCase):
             ProjectRoleAssignment.Role.MANAGER,
         )
 
+    def test_invalid_role_requirements_deny_normal_and_superuser_access(self):
+        from .access_policy import authorized_project_ids, has_project_role
+        for admin in [False, True]:
+            self.user.is_superuser = admin
+            for domain, minimum in [("compliance", "typo"), ("unknown_domain", "viewer")]:
+                self.assertFalse(has_project_role(self.user, self.project, domain, minimum))
+                self.assertFalse(authorized_project_ids(self.user, domain, minimum).exists())
+
+    def test_catalog_role_query_count_is_independent_of_project_count(self):
+        from .access_policy import catalog_roles
+        projects = list(Project.objects.filter(enabled=True)[:3])
+        group = Group.objects.create(name="Catalog managers")
+        group.user_set.add(self.user)
+        for project in projects:
+            ProjectRoleAssignment.objects.create(project=project, user=self.user, role="viewer", domain="compliance")
+            ProjectRoleAssignment.objects.create(project=project, group=group, role="manager", domain="compliance")
+        for count in (1, 2, 3):
+            with self.assertNumQueries(1):
+                roles = catalog_roles(self.user, projects[:count])
+            self.assertEqual(roles, {(p.pk, "compliance"): "manager" for p in projects[:count]})
+
     def test_assignment_accepts_exactly_one_subject_and_valid_domain_role(self):
         assignment = ProjectRoleAssignment(
             project=self.project,
@@ -142,6 +163,57 @@ class OrganizationApiTests(TestCase):
         self.assertEqual(listed.status_code, 200)
         self.assertEqual(listed.data["count"], 1)
         self.assertEqual(rejected.status_code, 403)
+
+    def test_turkish_directory_search_fixture_finds_expected_first_match(self):
+        samples = [
+            ("T-100", "İpek Işık"),
+            ("T-101", "Işıl İnce-Yılmaz"),
+            ("T-102", "Büşra Gök Yıldırım"),
+            ("T-103", "İdil Işıklı"),
+            ("T-104", "İl"),
+        ]
+        for code, name in samples:
+            Person.objects.create(person_id=code, name=name, email=f"{code}@example.test")
+        self.client.force_authenticate(self.viewer)
+        for search, expected in [
+            ("ipek isik", "T-100"), ("ışıl", "T-101"), ("ince-yilmaz", "T-101"),
+            ("gok yildirim", "T-102"), ("IDIL ISIKLI", "T-103"), ("T-102", "T-102"), ("il", "T-104"),
+        ]:
+            with self.subTest(search=search):
+                result = self.client.get(f"{self.root}people/", {"search": search, "page_size": 1})
+                self.assertEqual(result.data["results"][0]["person_id"], expected)
+
+    def test_directory_usage_only_shows_authorized_projects(self):
+        visible = ResponsibleAssignment.objects.create(panel=self.panel, person=self.person, responsibility_role="AS")
+        hidden_panel = Panel.objects.create(project=Project.objects.get(slug="hys"), name="Hidden", ata="28")
+        hidden = ResponsibleAssignment.objects.create(panel=hidden_panel, person=self.person, responsibility_role="AS")
+        self.client.force_authenticate(self.manager)
+        listing = self.client.get(f"{self.root}people/{self.person.pk}/assignments/").data
+        self.assertEqual([item["id"] for item in listing["results"]], [visible.pk])
+        self.assertEqual(self.client.delete(f"{self.root}responsible-assignments/{visible.pk}/").status_code, 204)
+        self.assertTrue(ResponsibleAssignment.objects.filter(pk=hidden.pk).exists())
+        self.assertTrue(Person.objects.filter(pk=self.person.pk).exists())
+
+    def test_people_workbook_preview_then_partial_accept(self):
+        self.client.force_authenticate(self.manager)
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(["Person ID", "Name", "Email"])
+        sheet.append(["test-ok", "Synthetic Person", "valid@example.test"])
+        sheet.append(["test-bad", "Invalid Email", "invalid"])
+        content = BytesIO()
+        workbook.save(content)
+        for preview in (True, False):
+            file = SimpleUploadedFile("people.xlsx", content.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            data = {"file": file}
+            if preview:
+                data["preview"] = "true"
+            response = self.client.post(f"{self.root}people/import/", data, format="multipart")
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual((response.data["accepted_count"], response.data["rejected_count"]), (1, 1))
+            self.assertEqual(response.data["rejected"][0]["row"], 3)
+            self.assertEqual(Person.objects.filter(person_id="test-ok").exists(), not preview)
+            self.assertFalse(Person.objects.filter(person_id="test-bad").exists())
 
     def test_manager_with_global_permission_updates_people_directory(self):
         self.client.force_authenticate(self.manager)

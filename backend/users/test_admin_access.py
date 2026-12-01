@@ -59,10 +59,25 @@ class AdminAccessTests(TestCase):
         response = self.client.post('/api/users/groups/', {'name': 'User readers', 'permission_ids': [permission.pk]}, format='json')
         self.assertEqual(response.status_code, 201)
         role_id = response.data['id']
-        response = self.client.patch(f'/api/users/groups/{role_id}/', {'permission_ids': []}, format='json')
+        initial_version = response.data["version"]
+        response = self.client.patch(f'/api/users/groups/{role_id}/', {'permission_ids': [], 'version': initial_version}, format='json')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['permissions'], [])
-        self.assertEqual(self.client.delete(f'/api/users/groups/{role_id}/').status_code, 204)
+        self.assertEqual(self.client.patch(f'/api/users/groups/{role_id}/', {'name': 'stale', 'version': initial_version}, format='json').status_code, 409)
+        self.assertEqual(self.client.delete(f'/api/users/groups/{role_id}/', {'version': initial_version}, format='json').status_code, 409)
+        self.assertEqual(self.client.delete(f'/api/users/groups/{role_id}/', {'version': response.data['version']}, format='json').status_code, 204)
+
+    def test_role_impact_counts_members_who_inherit_permission_elsewhere(self):
+        permission = Permission.objects.get(codename='view_user')
+        self.group.permissions.add(permission)
+        self.group.user_set.add(self.user, self.staff)
+        other = Group.objects.create(name='Other role')
+        other.permissions.add(permission)
+        other.user_set.add(self.staff)
+        self.client.force_authenticate(self.admin)
+        result = self.client.get(f'/api/users/groups/{self.group.pk}/').data
+        self.assertEqual(result['member_count'], 2)
+        self.assertEqual(result['other_role_members'][str(permission.pk)], 1)
 
     def test_filters_are_applied_before_pagination(self):
         self.client.force_authenticate(self.admin)

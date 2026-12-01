@@ -22,10 +22,15 @@ export async function fetchReportOverview(projects: string[], signal?: AbortSign
   ).data
 }
 
-export async function fetchReportHistory(projects: string[], page: number, signal?: AbortSignal) {
+export async function fetchReportHistory(
+  projects: string[],
+  page: number,
+  signal?: AbortSignal,
+  filters?: { compatible_with?: string; search?: string }
+) {
   return (
     await apiClient.get<ReportPage>(`${base}reports/`, {
-      params: { projects: projects.join(','), page },
+      params: { projects: projects.join(','), page, ...filters },
       signal
     })
   ).data
@@ -35,13 +40,14 @@ export async function captureReport(
   project_slugs: string[],
   title: string,
   management_note: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  operationKey?: string
 ) {
   return (
     await apiClient.post<ReportEnvelope>(
       `${base}reports/`,
       { project_slugs, title, management_note },
-      { signal }
+      { signal, headers: operationKey ? { 'Idempotency-Key': operationKey } : undefined }
     )
   ).data
 }
@@ -56,10 +62,16 @@ export async function fetchSavedReport(id: string, baseline?: string, signal?: A
 }
 
 /** Download only server-rendered bytes of an immutable saved report. */
-export async function downloadReportPdf(id: string, baseline?: string, signal?: AbortSignal) {
+export async function downloadReportPdf(
+  id: string,
+  baseline?: string,
+  signal?: AbortSignal,
+  risks: string[] = []
+) {
   try {
     const response = await apiClient.get<Blob>(`${base}reports/${encodeURIComponent(id)}/pdf/`, {
-      params: baseline ? { baseline } : {},
+      params: { baseline, risk: risks },
+      paramsSerializer: { indexes: null },
       responseType: 'blob',
       signal
     })

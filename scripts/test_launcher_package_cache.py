@@ -9,6 +9,7 @@ from pathlib import Path, PureWindowsPath
 from unittest import mock
 
 from scripts.launcher import installation_dependencies as deps
+from scripts.launcher_test_support import directory_link
 from scripts.launcher.installation_sources import SourceSettings
 from scripts.launcher.model import LauncherError
 from scripts.launcher.process import OperationCancelled, operation_control
@@ -180,7 +181,7 @@ class PersistentPackageAcquisitionTests(unittest.TestCase):
                     saved['identity'] = '0' * 64
                     manifest.write_text(json.dumps(saved))
                 else:
-                    (manifest.parent / 'data/external').symlink_to(self.root, target_is_directory=True)
+                    directory_link(manifest.parent / 'data/external', self.root)
                 before = (len(self.downloads), len(self.installs))
                 with self.assertRaises(LauncherError):
                     self.install()

@@ -1,7 +1,11 @@
 import type { AxiosResponse } from 'axios'
 import { inject, provide, ref, type InjectionKey, type Ref } from 'vue'
 import { apiClient } from '@/shared/api/http'
-import type { Presentation, PresentationSlide } from '@/features/tools/models/presentation'
+import type {
+  Presentation,
+  PresentationSlide,
+  PresentationSummary
+} from '@/features/tools/models/presentation'
 import { API_PATHS } from '@/shared/api/apiPaths'
 import type { Job } from '@/features/jobs/api/jobs'
 import { getPaginatedResults, type PaginatedResponse } from '@/shared/services/pagination'
@@ -10,9 +14,12 @@ const presentationPath = `${API_PATHS.presentations}/presentations`
 
 export interface PresentationController {
   loading: Ref<boolean>
-  presentations: Ref<Presentation[]>
+  presentations: Ref<PresentationSummary[]>
+  page: Ref<number>
+  count: Ref<number>
+  pageSize: number
   uploadPresentation(form: FormData, idempotencyKey: string): Promise<Job>
-  fetchPresentations(): Promise<Presentation[]>
+  fetchPresentations(page?: number): Promise<PresentationSummary[]>
   removePresentation(id: string): Promise<void>
   reconvertPresentation(id: string, idempotencyKey: string): Promise<Job>
   deleteSlide(id: string): Promise<void>
@@ -26,7 +33,11 @@ const presentationControllerKey: InjectionKey<PresentationController> =
 /** Create state owned by one presentation route visit. */
 export function createPresentationController(): PresentationController {
   const loading = ref(false)
-  const presentations = ref<Presentation[]>([])
+  const presentations = ref<PresentationSummary[]>([])
+  const page = ref(1)
+  const count = ref(0)
+  const pageSize = 25
+  let listRequest = 0
 
   async function request<T>(operation: () => Promise<AxiosResponse<T>>): Promise<T> {
     loading.value = true
@@ -45,19 +56,27 @@ export function createPresentationController(): PresentationController {
     )
   }
 
-  async function fetchPresentations(): Promise<Presentation[]> {
+  async function fetchPresentations(nextPage = page.value): Promise<PresentationSummary[]> {
+    const sequence = ++listRequest
     const payload = await request(() =>
-      apiClient.get<PaginatedResponse<Presentation>>(`${presentationPath}/`, {
-        params: { page_size: 100 }
+      apiClient.get<PaginatedResponse<PresentationSummary>>(`${presentationPath}/`, {
+        params: { page: nextPage, page_size: pageSize }
       })
     )
-    presentations.value = getPaginatedResults<Presentation>(payload).map(normalizePresentation)
+    if (sequence !== listRequest) return []
+    count.value = payload.count
+    page.value = nextPage
+    presentations.value = getPaginatedResults<PresentationSummary>(payload).map((row) => ({
+      ...row,
+      id: String(row.id)
+    }))
     return presentations.value
   }
 
   async function removePresentation(id: string): Promise<void> {
     await request(() => apiClient.delete<void>(`${presentationPath}/${id}/`))
-    presentations.value = presentations.value.filter((presentation) => presentation.id !== id)
+    const remaining = Math.max(0, count.value - 1)
+    await fetchPresentations(Math.max(1, Math.min(page.value, Math.ceil(remaining / pageSize))))
   }
 
   async function reconvertPresentation(id: string, idempotencyKey: string): Promise<Job> {
@@ -97,6 +116,9 @@ export function createPresentationController(): PresentationController {
   return {
     loading,
     presentations,
+    page,
+    count,
+    pageSize,
     uploadPresentation,
     fetchPresentations,
     removePresentation,

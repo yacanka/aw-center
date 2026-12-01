@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import test from 'node:test'
 
 const sourceRoot = join(process.cwd(), 'src')
@@ -41,15 +41,12 @@ test('keeps the frontend inside app, shared, and explicit feature roots', () => 
 
 test('components and pages never bypass feature APIs with an HTTP client', () => {
   const presentationFiles = sourceFiles(sourceRoot).filter((file) =>
-    /\/(components|pages|layouts)\//.test(file)
+    /(?:^|\/)(components|pages|layouts)\//.test(sourcePath(file))
   )
   const offenders = presentationFiles.filter((file) =>
     /from\s+['"](?:axios|@\/shared\/api\/http)['"]/.test(read(file))
   )
-  assert.deepEqual(
-    offenders.map((file) => relative(sourceRoot, file)),
-    []
-  )
+  assert.deepEqual(offenders.map(sourcePath), [])
 })
 
 test('keeps feature stores out of the global window namespace', () => {
@@ -58,17 +55,14 @@ test('keeps feature stores out of the global window namespace', () => {
   )
   const declarations = read(join(sourceRoot, 'shared/types/global.d.ts'))
 
-  assert.deepEqual(
-    offenders.map((file) => relative(sourceRoot, file)),
-    []
-  )
+  assert.deepEqual(offenders.map(sourcePath), [])
   assert.doesNotMatch(declarations, /\$(?:compdocStore|jiraStore|ddfStore|orgsStore|outlookStore)/)
 })
 
 test('limits Pinia to application-lifetime state', () => {
   const piniaStores = sourceFiles(sourceRoot)
     .filter((file) => /\bdefineStore\s*\(/.test(read(file)))
-    .map((file) => relative(sourceRoot, file))
+    .map(sourcePath)
     .sort()
 
   assert.deepEqual(piniaStores, [
@@ -126,6 +120,10 @@ test('keeps registered projects read-only in organization screens', () => {
   assert.match(projectView, /project\.capabilities/)
   assert.match(projectView, /project\.roles/)
 })
+
+function sourcePath(file) {
+  return relative(sourceRoot, file).split(sep).join('/')
+}
 
 function sourceFiles(directory) {
   if (!existsSync(directory)) return []

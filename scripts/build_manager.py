@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import platform
 import shutil
@@ -92,7 +93,8 @@ def _require_new_output(output: Path) -> None:
     require_unlinked(output)
     if output.suffix.lower() != '.zip':
         raise LauncherError('Manager output must have the .zip extension')
-    if output.exists() or _archive_checksum_path(output).exists():
+    require_unlinked(_archive_checksum_path(output))
+    if output.exists():
         raise LauncherError('Manager archive and checksum outputs must not exist')
 
 
@@ -109,19 +111,42 @@ def write_portable_archive(directory: Path, output: Path, metadata: dict) -> Non
         manifest = {**metadata, 'format_version': 1, 'target': 'windows-x64',
                     'python': '3.11', 'pyinstaller': PYINSTALLER_VERSION, 'artifacts': artifacts}
     serialized = json.dumps(manifest, sort_keys=True, indent=2) + '\n'
-    (directory / MANAGER_MANIFEST).write_text(serialized, encoding='utf-8')
     output.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(output, 'x', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-        for entry in [*artifacts, {'path': MANAGER_MANIFEST}]:
-            path = directory / entry['path']
-            # Fixed metadata avoids leaking local timestamps, permissions or paths.
-            info = zipfile.ZipInfo(entry['path'], date_time=(2026, 1, 1, 0, 0, 0))
-            info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = 0o100644 << 16
-            with path.open('rb') as stream, archive.open(info, 'w', force_zip64=True) as destination:
-                shutil.copyfileobj(stream, destination)
-    with _archive_checksum_path(output).open('x', encoding='ascii') as stream:
-        stream.write(file_sha256(output) + '  ' + output.name + '\n')
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix='.manager-package-') as temp:
+        staged = Path(temp) / output.name
+        with zipfile.ZipFile(staged, 'x', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+            for entry in [*artifacts, {'path': MANAGER_MANIFEST}]:
+                path = directory / entry['path']
+                # Fixed metadata avoids leaking local timestamps, permissions or paths.
+                info = zipfile.ZipInfo(entry['path'], date_time=(2026, 1, 1, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.external_attr = 0o100644 << 16
+                if entry['path'] == MANAGER_MANIFEST:
+                    archive.writestr(info, serialized)
+                else:
+                    with path.open('rb') as stream, archive.open(info, 'w', force_zip64=True) as destination:
+                        shutil.copyfileobj(stream, destination)
+        with zipfile.ZipFile(staged) as archive:
+            if archive.testzip() is not None:
+                raise LauncherError('Manager ZIP verification failed')
+        digest = file_sha256(staged)
+        checksum = _archive_checksum_path(output)
+        staged_checksum = _archive_checksum_path(staged)
+        content = (digest + '  ' + output.name + '\n').encode('ascii')
+        staged_checksum.write_bytes(content)
+        # The ZIP is the publication marker. Retry can finish after a crash
+        # between the two no-overwrite links only with the exact same bytes.
+        try:
+            os.link(staged_checksum, checksum)
+        except FileExistsError:
+            require_unlinked(checksum)
+            if checksum.stat().st_size != len(content) or checksum.read_bytes() != content:
+                raise LauncherError('An unrelated Manager checksum already exists') from None
+        try:
+            os.link(staged, output)
+        except FileExistsError:
+            raise LauncherError('Manager archive already exists') from None
+
 
 
 def _run_build(command: list[str], *, cwd: Path, env: dict, timeout: int = 900) -> None:

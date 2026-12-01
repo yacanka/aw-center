@@ -55,6 +55,15 @@ class JiraIssueDraftApiTests(JobTestCase):
         self.assertEqual(response.status_code, 200)
         return response.data
 
+    def test_job_reference_observes_revocation_on_every_project(self):
+        self.grant_all(self.user, ProjectRoleAssignment.Role.OPERATOR)
+        draft_id = self.create_draft().data["id"]
+        url = f"/api/jobs/{self.source_job.pk}/"
+        self.assertEqual(self.client.get(url).data["jira_draft"]["id"], draft_id)
+        ProjectRoleAssignment.objects.filter(user=self.user, project=self.second).delete()
+        self.assertIsNone(self.client.get(url).data["jira_draft"])
+        self.assertIsNone(self.client.get("/api/jobs/").data["results"][0]["jira_draft"])
+
     def test_create_requires_operator_on_every_project_and_is_exactly_replayable(self):
         self.grant(self.user, self.first, ProjectRoleAssignment.Role.OPERATOR)
         blocked = self.client.post(

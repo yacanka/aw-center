@@ -25,6 +25,13 @@ const ALLOCATION_REFRESH_MILLISECONDS = 1500
 
 export function useCompDocEditor(canEdit: Ref<boolean>) {
   const compdocStore = useCompdocController()
+  type ComparedFields = Pick<ICompDoc, 'document_name' | 'target_date' | 'version'>
+  const conflict = ref<{ opened: ComparedFields; attempted: ComparedFields } | null>(null)
+  const comparedFields = ({ document_name, target_date, version }: ICompDoc): ComparedFields => ({
+    document_name,
+    target_date,
+    version
+  })
   const formRef = ref<FormInst | null>(null)
   const showModal = ref(false)
   const compdoc = ref<ICompDoc>({} as ICompDoc)
@@ -116,9 +123,10 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
   function openModal(value: ICompDoc, mode: string): void {
     editorRevision += 1
     stopAllocationRefresh()
+    conflict.value = null
     popupMode.value = mode
     const draft = JSON.parse(JSON.stringify(value)) as ICompDoc
-    originalCompdoc.value = { ...draft }
+    originalCompdoc.value = JSON.parse(JSON.stringify(draft)) as ICompDoc
     compdoc.value = { ...draft }
     allocation.value = null
     allocationPollError.value = ''
@@ -361,6 +369,17 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
     if (!isCurrent()) return
     const latest = await compdocStore.fetchCompdoc(documentId)
     if (!isCurrent()) return
+    const baseline = originalCompdoc.value
+    conflict.value = {
+      opened: comparedFields(baseline),
+      attempted: comparedFields(draft)
+    }
+    // Refresh fields the user left alone, preserving intentional edits across the CAS retry.
+    for (const key of Object.keys(latest) as Array<keyof ICompDoc>) {
+      if (JSON.stringify(draft[key]) === JSON.stringify(baseline[key])) {
+        Object.assign(draft, { [key]: latest[key] })
+      }
+    }
     originalCompdoc.value = JSON.parse(JSON.stringify(latest)) as ICompDoc
     compdoc.value.version = latest.version
     // A cover has its own CAS version; never apply it to another number in the user's draft.
@@ -383,6 +402,7 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
 
   return {
     compdoc,
+    conflict,
     allocationActive,
     allocationFailed,
     allocationMessage,

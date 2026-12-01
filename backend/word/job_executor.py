@@ -4,6 +4,7 @@ from jobs.artifacts import materialize_job_input, temporary_output
 from jobs.contracts import JobExecutionFailure, JobExecutionResult
 from jobs.execution import update_progress
 from jobs.kind_contracts import SUPPORTED_TRANSLATIONS, WORD_TRANSLATION_LABELS
+from word.model_provenance import model_set_id
 from word.service.translator import get_text_generator
 
 
@@ -18,7 +19,8 @@ def execute_word_translation(job):
         translate_document(job.id, input_path, output_path, translation_type)
         filename = translated_filename(job.input_name, translation_type)
         result_ready = True
-        return JobExecutionResult(output_path, filename, "Word translation completed.")
+        return JobExecutionResult(output_path, filename, "Word translation completed.",
+                                  {"model_set": model_set_id()})
     finally:
         input_path.unlink(missing_ok=True)
         if not result_ready:

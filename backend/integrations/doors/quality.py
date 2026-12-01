@@ -190,6 +190,11 @@ def analyze_module(exported, progress):
     return {
         "type": "doors_module_quality", "schema_version": 1, "outcome": outcome,
         "complete": complete, "attributes": attributes,
+        "finding_coverage_complete": bool(rows) and resolved and not (
+            exported["truncated"] or exported["attributes_truncated"] or counts["unassigned_objects"]
+            or finding_count > MAX_FINDINGS
+            or any(item["evidence_count"] > len(item["evidence"]) for item in conflicts)
+        ),
         "warnings": coverage_warnings(exported, attributes, counts),
         "summary": {"scanned_objects": len(rows), "chapters": len(assignments), **counts,
                     "conflicting_chapters": len(conflicts),

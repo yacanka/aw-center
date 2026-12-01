@@ -42,6 +42,32 @@ from .base import JobTestCase
 class JobWorkerTests(JobTestCase):
     """Verify worker leasing, artifacts, cancellation, and recovery."""
 
+    def test_submission_queue_claim_and_terminal_logs_share_the_http_reference(self):
+        import logging
+        from awcenter.request_context import RequestIdLogFilter
+
+        class CapturingHandler(logging.Handler):
+            def emit(self, record):
+                events[getattr(record, "event", "")] = record.request_id
+
+        events = {}
+        sink = CapturingHandler()
+        sink.addFilter(RequestIdLogFilter())
+        logger = logging.getLogger("jobs")
+        logger.addHandler(sink)
+        try:
+            response = self.client.post(
+                "/api/tools/media/jobs/", {"file": self.image_upload(), "output_extension": "png"},
+                format="multipart", HTTP_IDEMPOTENCY_KEY="job-log-test", HTTP_X_REQUEST_ID="job-log-reference",
+            )
+            self.assertEqual(response.status_code, 201)
+            result = JobExecutionResult(self.output_file(b"result"), "result.png")
+            execute_claimed_job(claim_next_job("worker"), lambda kind: lambda job: result)
+        finally:
+            logger.removeHandler(sink)
+        for event in ("job_submission", "job_queued", "job_started", "job_terminal"):
+            self.assertEqual(events[event], response["X-Request-ID"])
+
     def test_worker_claims_and_completes_job(self):
         """A claimed executor result becomes an owned downloadable artifact."""
 

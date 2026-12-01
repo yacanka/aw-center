@@ -74,11 +74,27 @@ export async function fetchExistingCoverPageAllocation(
 
 export async function resumeCoverPageAllocation(
   project: string,
-  allocation: CoverPageAllocation
+  allocation: Pick<CoverPageAllocation, 'id' | 'version'>
 ): Promise<CoverPageAllocation> {
   const response = await apiClient.post<CoverPageAllocation>(
     `${allocationPath(project, allocation.id)}resume/`,
     { version: allocation.version }
+  )
+  return response.data
+}
+
+export type OpenAllocation = Pick<
+  CoverPageAllocation,
+  'id' | 'version' | 'status' | 'number' | 'updated_at'
+> & {
+  document_name: string
+  job_status: string | null
+}
+
+export async function listOpenAllocations(project: string, page: number, status: string | null) {
+  const response = await apiClient.get<{ count: number; results: OpenAllocation[] }>(
+    allocationPath(project),
+    { params: { page, page_size: 20, status: status || undefined } }
   )
   return response.data
 }
