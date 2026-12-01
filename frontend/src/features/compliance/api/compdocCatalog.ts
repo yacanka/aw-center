@@ -31,15 +31,15 @@ export const mocOptions: CompdocOption[] = [
 ]
 
 const EMPTY_COMPDOC: ICompDoc = {
-  name: '',
+  document_name: '',
   panel: null,
   panel_name: '',
   signature_panel: [],
   ata: null,
   cover_page_no: '',
   cover_page_issue: '',
-  number: '',
-  issue: '',
+  document_no: '',
+  document_issue: '',
   responsible: '',
   cat: null,
   moc: null,
@@ -50,7 +50,6 @@ const EMPTY_COMPDOC: ICompDoc = {
   target_date: null,
   revised_target_date: null,
   release_date: null,
-  path: '',
   notes: '',
   authority_sharing_number: '',
   created_time: '',

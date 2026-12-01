@@ -37,32 +37,27 @@ This baseline does not upgrade earlier development databases; see the
 
 Known status codes retain existing delay, approval and risk calculations. Custom codes appear in counts/charts under their own label but acquire no implicit workflow semantics.
 
-## Document field contract (issue #123)
+## Document field contract (issue #139)
 
-Document metadata uses `number` and `issue`, distinct from the nested
-`cover_page.number` and `cover_page.issue`. The field metadata schema is version 4.
-Document CRUD, search/filter/sort, register export, DocProof, numbering snapshots,
-notifications and dashboard consumers use the canonical names. Existing risk
-weights and workflow behavior are unchanged; the revised target still takes precedence.
+The document API and Excel export use `document_name`, `document_no` and
+`document_issue`. Cover pages use the nested `cover_page.number` and
+`cover_page.issue` fields. Field metadata schema version 5 migrates saved version 4
+browser layouts to the new keys and removes the `path` column.
 
-The fresh baseline creates `number`, `issue`, `target_date`, `revised_target_date`
-and `release_date` directly in live and historical document tables. The removed
-`delivered_tech_doc_issue`, `delivered_tech_doc_issue_2`, `tech_doc_no_2` and
-`tech_doc_issue_2` columns do not exist. The second reference and delivered-issue
-UI, search and DocProof lookup support are removed. A document has one reference.
+Excel and DOORS imports accept Turkish and English headers, including earlier
+workbook headings such as `Name`, `Number`, `Issue` and `Tech Doc No`. Exact
+matches take priority over fuzzy matches. The required targets are `document_name`
+and `cover_page_no`. Path headers and retired secondary reference headers are
+excluded from automatic mapping. Preview the import again if its confirmation
+token was issued before the upgrade.
 
-Excel/DOORS source headers using the former primary names remain recognized, but
-mapping targets and API fields use only the new names. Removed-field headers are
-excluded before fuzzy matching so they cannot overwrite a primary reference.
-Newly saved DOORS mappings use canonical targets. Fresh installs contain no
-previous import audits, saved mappings or pending numbering snapshots.
-
-Install the backend and frontend together on an empty database. Earlier local
-schemas require a deliberate reset following the local runbook. No compatibility
-migration, content-copy step or unfinished-allocation guard is needed in this
-fresh-only baseline. Browser-local column layouts from earlier metadata versions
-reset to recommended columns; other preferences are unaffected. No legacy API
-aliases are provided.
+`compliance/0005_document_fields` upgrades databases at `0004` in place. It renames
+the live and historical fields, drops `path`, and updates saved DOORS mappings
+and Numarator document snapshots. Stop the web and worker processes and take the
+standard database backup before applying the migration. Run the migration and
+pending-migration check, then start the matching backend and frontend release.
+Distribute the rebuilt Windows reader for upgraded SQLite files. It also reads
+files from the earlier schema. [Deployment runbook](deployment.md)
 
 ## Status presentation (issue #124)
 

@@ -15,13 +15,13 @@ export function useCompdocIssueColumns() {
       render: (row) => issueCell(row.cover_page_no, row.cover_page_issue, issueValues.value)
     },
     {
-      key: 'number',
-      render: (row) => row.number
+      key: 'document_no',
+      render: (row) => row.document_no
     },
     {
-      key: 'issue',
+      key: 'document_issue',
       align: 'center',
-      render: (row) => issueCell(row.number, row.issue, issueValues.value)
+      render: (row) => issueCell(row.document_no, row.document_issue, issueValues.value)
     }
   ]
   return { columns, issueValues }

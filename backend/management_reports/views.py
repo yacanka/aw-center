@@ -26,6 +26,14 @@ def _snapshot(request, pk):
 
 def _envelope(request, report, explicit_baseline=False):
     baseline = request.query_params.get("baseline") if explicit_baseline else None
+    priorities = []
+    for item in report["priorities"]:
+        # Old report snapshots stay immutable while their public projection uses the current key.
+        if "name" in item:
+            item = dict(item)
+            item.setdefault("document_name", item.pop("name"))
+        priorities.append(item)
+    report = {**report, "priorities": priorities}
     return {"report": report, "comparison": compare_report(request.user, report, baseline)}
 
 

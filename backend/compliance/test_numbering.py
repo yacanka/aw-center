@@ -71,14 +71,14 @@ class CoverPageNumberingTests(TestCase):
             "document": {
                 "panel": self.panel.pk,
                 "cover_page": {"issue": "A"},
-                "name": name,
+                "document_name": name,
             },
         }
 
     def test_numbering_draft_does_not_conflict_with_a_real_placeholder_named_cover(self):
         cover = CoverPage.objects.create(project=self.project, number="NUMARATOR-PENDING")
         ComplianceDocument.objects.create(
-            project=self.project, cover_page=cover, name="Generated document",
+            project=self.project, cover_page=cover, document_name="Generated document",
         )
         response = self.client.post(self.url, self.payload(), format="json")
         self.assertEqual(response.status_code, 202, response.data)
@@ -239,9 +239,9 @@ class CoverPageNumberingTests(TestCase):
             project=self.project,
             panel=self.panel,
             cover_page=cover_page,
-            name="Waiting for a number",
+            document_name="Waiting for a number",
             owner=self.editor,
-            number="TD-ORIGINAL",
+            document_no="TD-ORIGINAL",
         )
         profile = TrackingProfile.objects.create(
             document=document, docproof_issue="A", docproof_status="current",
@@ -264,9 +264,9 @@ class CoverPageNumberingTests(TestCase):
         client.mark_used.return_value = GeneratedNumber(
             43, "CP-2026-0043", "COVER_PAGE", "used", "num-request-2"
         )
-        payload = self.payload(name=document.name)
+        payload = self.payload(name=document.document_name)
         payload["document_id"] = str(document.id)
-        payload["document"]["number"] = "TD-EDITED"
+        payload["document"]["document_no"] = "TD-EDITED"
 
         response = self.client.post(self.url, payload, format="json")
         execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
@@ -288,12 +288,12 @@ class CoverPageNumberingTests(TestCase):
             project=self.project,
             panel=self.panel,
             cover_page=cover_page,
-            name="Archived document",
+            document_name="Archived document",
             is_archived=True,
         )
         archived_response = self.client.post(
             self.url,
-            {**self.payload(name=archived.name), "document_id": str(archived.pk)},
+            {**self.payload(name=archived.document_name), "document_id": str(archived.pk)},
             format="json",
         )
         archived.is_archived = False
@@ -302,11 +302,11 @@ class CoverPageNumberingTests(TestCase):
             project=self.project,
             panel=self.panel,
             cover_page=cover_page,
-            name="Shared-cover document",
+            document_name="Shared-cover document",
         )
         shared_response = self.client.post(
             self.url,
-            {**self.payload(name=archived.name), "document_id": str(archived.pk)},
+            {**self.payload(name=archived.document_name), "document_id": str(archived.pk)},
             format="json",
         )
 
@@ -321,7 +321,7 @@ class CoverPageNumberingTests(TestCase):
             {
                 "panel": self.panel.pk,
                 "cover_page": {"number": "", "issue": "A"},
-                "name": "Number later",
+                "document_name": "Number later",
             },
             format="json",
         )
@@ -400,7 +400,7 @@ class CoverPageNumberingTests(TestCase):
     def existing_payload(self):
         cover = CoverPage.objects.create(project=self.project, number="", issue="A")
         document = ComplianceDocument.objects.create(
-            project=self.project, panel=self.panel, cover_page=cover, name="Unnumbered",
+            project=self.project, panel=self.panel, cover_page=cover, document_name="Unnumbered",
         )
         payload = self.payload(name="Edited before numbering")
         payload["document_id"] = str(document.pk)
@@ -421,7 +421,7 @@ class CoverPageNumberingTests(TestCase):
         document.refresh_from_db()
         self.assertEqual(replay.status_code, 200)
         self.assertEqual(replay.data["id"], response.data["id"])
-        self.assertEqual(document.name, "Edited before numbering")
+        self.assertEqual(document.document_name, "Edited before numbering")
         self.assertEqual(document.notes, "Saved with the selected number")
         self.assertEqual(document.cover_page.number, "CP-0045")
         self.assertEqual(document.cover_page.issue, "B")
@@ -464,7 +464,7 @@ class CoverPageNumberingTests(TestCase):
         response = self.client.post(self.url, payload, format="json")
         def concurrent_edit(**kwargs):
             document.version += 1
-            document.name = "Another editor's change"
+            document.document_name = "Another editor's change"
             document.save()
             return GeneratedNumber(46, "CP-0046", "COVER_PAGE", "active", "")
         client_class.return_value.generate_number.side_effect = concurrent_edit
@@ -473,7 +473,7 @@ class CoverPageNumberingTests(TestCase):
         document.refresh_from_db()
         self.assertEqual(allocation.status, CoverPageNumberAllocation.Status.RECONCILIATION_REQUIRED)
         self.assertEqual(document.cover_page.number, "")
-        self.assertEqual(document.name, "Another editor's change")
+        self.assertEqual(document.document_name, "Another editor's change")
         client_class.return_value.mark_used.assert_not_called()
 
     def test_missing_cover_page_filter_is_scoped_paginated_and_excludes_archived(self):
@@ -487,7 +487,7 @@ class CoverPageNumberingTests(TestCase):
         numbered.cover_page.save()
         other_project = Project.objects.exclude(pk=self.project.pk).first()
         other_cover = CoverPage.objects.create(project=other_project, number="", issue="A")
-        ComplianceDocument.objects.create(project=other_project, cover_page=other_cover, name="Other project")
+        ComplianceDocument.objects.create(project=other_project, cover_page=other_cover, document_name="Other project")
         url = self.url.replace("number-allocations/", "")
         self.client.force_authenticate(self.viewer)
         response = self.client.get(url, {"missing_cover_page": "true", "page_size": 1})
@@ -630,7 +630,7 @@ class CoverPageNumberingTests(TestCase):
     def test_existing_document_keywords_use_existing_values_when_omitted(self):
         cover = CoverPage.objects.create(project=self.project, number="")
         document = ComplianceDocument.objects.create(
-            project=self.project, panel=self.panel, cover_page=cover, name="Existing", moc="2",
+            project=self.project, panel=self.panel, cover_page=cover, document_name="Existing", moc="2",
         )
         payload = self.payload(name="Existing")
         del payload["document"]["panel"]

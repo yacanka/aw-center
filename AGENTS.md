@@ -16,6 +16,8 @@
 
 ## Arayüz ve tema sözleşmesi
 
+- Certification Dashboard değişikliklerinde AW Center Vue arayüzünü ve Windows EXE’nin `frontend/src/viewer/` altındaki Vue arayüzünü aynı değişiklikte değerlendir ve ilgili davranışları senkron tut. Proje seçimi, dashboard bileşenleri, filtreler, grafikler, detay ve belge geçişleri için mümkün olduğunda ortak Compliance bileşenlerini ve modellerini kullan. EXE’nin ayrı SQLite veri kaynağı ve salt okunur yetki sınırını koru. Her iki arayüzü de ilgili testlerle doğrula ve EXE arayüzü değiştiğinde `build:viewer` ile Windows EXE şablonunu yeniden derle.
+
 - Mevcut arayüz Naive UI temelli, ortak uygulama kabuğu içinde sade, okunabilir ve responsive iş ekranlarından oluşur. Yeni veya güncellenen sayfalar bu görsel bağlamı korur; bağımsız renk paleti, font veya ayrı tasarım konsepti oluşturma.
 - Tema kaynağı `frontend/src/app/App.vue` içindeki ortak `NConfigProvider` ve `app/services/theme.ts` tercih çözümlemesidir. Login dahil public sayfalar ve users altındaki kart, rol rozeti, tablo ve modal içerikleri aynı temayı miras alır. Sayfa içinde `lightTheme`, `:theme="null"` veya yerel marka rengi override'larıyla temayı ezme.
 - Kontrollerde Naive UI bileşenlerini kullan. Özel yerleşim CSS'inde yüzey, metin, kenarlık, vurgu ve font değerlerini `useThemeVars()` üzerinden al; sabit beyaz/koyu yüzey veya temadan bağımsız renk ekleme. Mevcut responsive yerleşimi ve erişilebilir etkileşimleri koru.

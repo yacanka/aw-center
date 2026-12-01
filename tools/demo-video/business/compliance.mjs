@@ -37,7 +37,7 @@ export const register = {id:'compliance-register',title:'Belge listesinden yeni 
   }),
   beat('Yeni belge formu','Teslim dizini için belge adı ve kapak numarasını giriyoruz. Bu numara, sonraki güncellemelerde de aynı kaydı tanımlıyor.',async d=>{
     await clickButton(d,'New')
-    await d.fill(input(modal(d),'Name'),title)
+    await d.fill(input(modal(d),'Document Name'),title)
     await d.fill(input(modal(d),'Cover Page No'),'ATL-KPK-900')
   }),
   beat('Kayıt oluşturma ve tam detay','Kaydı oluşturduğumuzda listede beliriyor. Çalışma alanından tüm alanları ve geçmişi açıyoruz.',async d=>{
@@ -50,7 +50,7 @@ export const register = {id:'compliance-register',title:'Belge listesinden yeni 
   }),
   beat('Kayıt düzenleme','Yeni sürümü adında da belirtiyoruz. Güncellemenin sonucunu doğrudan belge listesinde kontrol edebiliriz.',async d=>{
     await clickButton(d,'Edit compliance document',modal(d))
-    await d.fill(input(modal(d),'Name'),updatedTitle)
+    await d.fill(input(modal(d),'Document Name'),updatedTitle)
     await clickButton(d,'Update',modal(d))
     await gone(modal(d))
     if (await drawer(d).isVisible()) await d.click(drawer(d).locator('.n-drawer-header__close'))
@@ -240,7 +240,7 @@ export const numbering = {id:'compliance-numbering',title:'Numaratör ile kapak 
   beat('Yeni belgede numara biçimi','Kapak numarası için proje biçimini seçip seri alanını dolduruyoruz. Atama tamamlandığında belge bu numarayla açılıyor.',async d=>{
     await clickButton(d,'New')
     await clickText(d,modal(d),'Create with Numarator')
-    await d.fill(input(modal(d),'Name'),'Atlas teslim numarası örneği')
+    await d.fill(input(modal(d),'Document Name'),'Atlas teslim numarası örneği')
     await d.fill(modal(d).getByLabel('seri',{exact:false}).and(D(d).locator('input')),'ATL')
     await clickButton(d,'Get number from Numarator',modal(d))
     await gone(modal(d))

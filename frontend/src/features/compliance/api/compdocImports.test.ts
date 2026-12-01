@@ -16,7 +16,7 @@ describe('compliance DOORS import API', () => {
 
   it('keeps source, preview, and confirmation project-scoped', async () => {
     const collection = 'projects/ozgur/compliance-documents/'
-    const mapping = { 'Document Title': 'name', 'Cover Code': 'cover_page_no' }
+    const mapping = { 'Document Title': 'document_name', 'Cover Code': 'cover_page_no' }
     http.get.mockResolvedValue({ data: { job_id: 'job-1' } })
     http.post.mockResolvedValue({ data: { confirmation_token: 'signed' } })
 
@@ -42,7 +42,7 @@ describe('Excel manual mapping API', () => {
     http.post.mockClear()
     http.post.mockResolvedValue({ data: {} })
     const file = new File(['workbook'], 'documents.xlsx')
-    const mapping = { ' Custom title ': 'name' }
+    const mapping = { ' Custom title ': 'document_name' }
     await previewCompdocImport('collection/', file, mapping)
     await confirmCompdocImport('collection/', file, 'reviewed', mapping)
     const preview = http.post.mock.calls[0][1] as FormData

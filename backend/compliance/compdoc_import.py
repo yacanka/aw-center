@@ -4,16 +4,32 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 import re
 
-REQUIRED_IMPORT_FIELDS = ("name", "cover_page_no")
+REQUIRED_IMPORT_FIELDS = ("document_name", "cover_page_no")
 
 LIST_IMPORT_FIELDS = ("signature_panel", "requirements")
 HEADER_SCAN_ROWS = 5
 FUZZY_MATCH_THRESHOLD = 0.84
 
 FIELD_ALIASES = {
-    "name": ("name", "document name", "doc name", "document title", "title", "isim", "ad"),
-    "panel": ("panel", "discipline", "komite", "kurul"),
-    "signature_panel": ("signature panel", "sign panel", "approval panel", "imza paneli"),
+    "id": ("record id", "document id", "kayıt kimliği", "belge kimliği"),
+    "document_name": (
+        "name", "document name", "doc name", "document title", "title", "isim", "ad",
+        "technical document name", "technical doc name", "tech document name", "tech doc name",
+        "uyum dokümanı", "doküman adı", "belge adı", "doküman ismi",
+    ),
+    "document_no": (
+        "number", "document number", "doc no", "tech doc no", "technical doc no",
+        "technical document no", "technical document number", "technical doc number",
+        "tech document number", "tech doc number", "td no", "belge no", "doküman numarası",
+        "teknik doküman no", "uyum dokümanı no",
+    ),
+    "document_issue": (
+        "issue", "document revision", "doc issue", "tech doc issue", "technical document issue",
+        "technical doc issue", "tech document issue", "td issue", "belge revizyonu",
+        "doküman revizyonu", "doküman sürümü",
+    ),
+    "panel": ("panel", "panel name", "discipline", "panel adı", "komite", "kurul"),
+    "signature_panel": ("signature panel", "sign panel", "approval panel", "imza paneli", "onay paneli"),
     "ata": (
         "ata",
         "ata chapter",
@@ -26,22 +42,29 @@ FIELD_ALIASES = {
         "ata bölümü",
         "ata numarası",
     ),
-    "responsible": ("responsible", "owner", "assignee", "person in charge", "sorumlu"),
-    "status": ("status", "state", "document status", "durum"),
-    "cat": ("cat", "category", "loi", "classification", "kategori"),
-    "moc": ("moc", "means of compliance", "compliance method"),
-    "mom_no": ("mom no", "mom number", "meeting minutes no", "minutes no"),
-    "cover_page_no": ("cover page no", "cover page number", "cover no", "cp no"),
-    "cover_page_issue": ("cover page issue", "cover issue", "cp issue"),
-    "number": ("tech doc no", "technical document no", "tech document number", "td no"),
-    "issue": ("tech doc issue", "technical document issue", "td issue"),
-    "target_date": ("ubm target date", "target date", "planned date", "hedef tarih"),
-    "revised_target_date": ("ubm revised target date", "revised target date", "revised planned date", "revize hedef tarih"),
-    "release_date": ("ubm delivery date", "delivery date", "delivered date", "teslim tarih"),
-    "requirements": ("requirements", "requirement", "reqs", "gereksinimler"),
+    "responsible": ("responsible", "owner", "document owner", "assignee", "person in charge", "sorumlu", "belge sorumlusu"),
+    "status": ("status", "state", "document status", "durum", "belge durumu"),
+    "cat": ("cat", "category", "loi", "classification", "kategori", "sınıflandırma"),
+    "moc": ("moc", "means of compliance", "compliance method", "uyum yöntemi", "uyum gösterim yöntemi"),
+    "mom_no": ("mom no", "mom number", "meeting minutes no", "minutes no", "toplantı tutanağı no", "tutanak numarası"),
+    "cover_page_no": (
+        "cover page no", "cover page number", "cover no", "cp no",
+        "uyum kapagı no", "uyum kapağı no", "coverpage no", "kapak no", "kapak numarası",
+    ),
+    "cover_page_issue": (
+        "cover page issue", "cover page revision", "cover issue", "cp issue",
+        "kapak revizyonu", "kapak sürümü", "uyum kapağı revizyonu",
+    ),
+    "effective_date": ("status effective date", "geçerlilik tarihi", "durum tarihi"),
+    "target_date": ("ubm target date", "target date", "planned date", "hedef tarih", "planlanan tarih"),
+    "revised_target_date": (
+        "ubm revised target date", "revised target date", "revised planned date",
+        "revize hedef tarih", "güncellenen hedef tarih",
+    ),
+    "release_date": ("ubm delivery date", "delivery date", "delivered date", "teslim tarih", "teslim tarihi", "yayın tarihi"),
+    "requirements": ("requirements", "requirement", "reqs", "gereksinim", "gereksinimler"),
     "status_flow": ("status flow", "workflow", "status history", "flow"),
-    "notes": ("notes", "note", "comments", "remarks", "açıklama", "not"),
-    "path": ("path", "file path", "document path", "location"),
+    "notes": ("notes", "note", "comments", "remarks", "açıklama", "not", "notlar"),
 }
 
 # Removed references must never fuzzy-match the surviving primary reference.
@@ -49,8 +72,13 @@ REMOVED_FIELD_HEADERS = frozenset({
     "delivered tech doc issue", "delivered technical document issue",
     "delivered issue", "delivery issue", "delivered tech doc issue 2",
     "delivered technical document issue 2", "delivered issue 2", "delivery issue 2",
-    "tech doc no 2", "technical document no 2", "tech document number 2", "td no 2",
-    "tech doc issue 2", "technical document issue 2", "td issue 2",
+    "document no 2", "document number 2", "doc no 2",
+    "tech doc no 2", "technical doc no 2", "technical document no 2", "td no 2",
+    "tech doc number 2", "technical doc number 2", "tech document number 2", "technical document number 2",
+    "document issue 2", "document revision 2", "doc issue 2",
+    "tech doc issue 2", "technical doc issue 2", "tech document issue 2", "technical document issue 2", "td issue 2",
+    "path", "file path", "document path", "reference path", "location",
+    "dosya yolu", "belge yolu", "doküman yolu", "konum",
 })
 
 
@@ -74,7 +102,7 @@ def normalize_header(value) -> str:
     """Normalize a model or spreadsheet header for deterministic matching."""
 
     text = "" if value is None else str(value)
-    text = text.strip().casefold().replace("ı", "i").replace("_", " ")
+    text = text.strip().casefold().replace("\u0307", "").replace("ı", "i").replace("_", " ")
     text = re.sub(r"[^\w\s]", " ", text, flags=re.UNICODE)
     return re.sub(r"\s+", " ", text).strip()
 
@@ -88,23 +116,12 @@ def model_field_to_header(field_name: str) -> str:
 def build_alias_lookup(model_fields: set[str]) -> dict[str, str]:
     """Create a normalized alias-to-model-field lookup for importable fields."""
 
-    lookup = {model_field_to_header(field): field for field in model_fields}
+    lookup = {model_field_to_header(field): field for field in sorted(model_fields)}
     for field, aliases in FIELD_ALIASES.items():
         if field not in model_fields:
             continue
         lookup.update({normalize_header(alias): field for alias in aliases})
     return lookup
-
-
-def resolve_header_field(header, alias_lookup: dict[str, str]) -> str | None:
-    """Resolve a spreadsheet header to a model field using aliases and fuzzy text."""
-
-    normalized_header = normalize_header(header)
-    if not normalized_header or normalized_header in REMOVED_FIELD_HEADERS:
-        return None
-    if normalized_header in alias_lookup:
-        return alias_lookup[normalized_header]
-    return find_fuzzy_field(normalized_header, alias_lookup)
 
 
 def find_fuzzy_field(normalized_header: str, alias_lookup: dict[str, str]) -> str | None:
@@ -122,17 +139,29 @@ def find_fuzzy_field(normalized_header: str, alias_lookup: dict[str, str]) -> st
 
 
 def map_headers(columns, model_fields: set[str]) -> dict[str, str]:
-    """Map dataframe columns to serializer/model fields without duplicates."""
+    """Reserve exact matches before assigning fuzzy matches to the remaining fields."""
 
     mapping = {}
     used_fields = set()
     alias_lookup = build_alias_lookup(model_fields)
-    for column in columns:
-        field = resolve_header_field(column, alias_lookup)
+    candidates = [(column, normalize_header(column)) for column in columns]
+    fuzzy_candidates = []
+    for column, normalized in candidates:
+        if not normalized or normalized in REMOVED_FIELD_HEADERS:
+            continue
+        if normalized not in alias_lookup:
+            fuzzy_candidates.append((column, normalized))
+            continue
+        field = alias_lookup[normalized]
+        if field not in used_fields:
+            mapping[column] = field
+            used_fields.add(field)
+    for column, normalized in fuzzy_candidates:
+        field = find_fuzzy_field(normalized, alias_lookup)
         if field and field not in used_fields:
             mapping[column] = field
             used_fields.add(field)
-    return mapping
+    return {column: mapping[column] for column, _ in candidates if column in mapping}
 
 
 def choose_header_row(excel_file, pandas_module, model_fields: set[str], *, sheet_name=0) -> HeaderMappingResult:

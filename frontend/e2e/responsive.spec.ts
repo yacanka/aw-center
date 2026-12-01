@@ -137,10 +137,16 @@ async function routeResponsiveApi(
     }
     if (path.endsWith('/compliance-documents/fields/')) {
       return json(route, {
-        schema_version: 1,
+        schema_version: 5,
         project: 'aesa',
         fields: [
-          { key: 'name', label: 'Name', required: true, read_only: false, visible: true },
+          {
+            key: 'document_name',
+            label: 'Document Name',
+            required: true,
+            read_only: false,
+            visible: true
+          },
           { key: 'status', label: 'Status', required: false, read_only: false, visible: true }
         ]
       })

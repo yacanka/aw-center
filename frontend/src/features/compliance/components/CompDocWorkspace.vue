@@ -33,7 +33,6 @@ const emit = defineEmits<{
   view: [document: ICompDoc]
   edit: [document: ICompDoc]
   export: []
-  copy: [document: ICompDoc]
   delete: [document: ICompDoc]
   changed: []
 }>()
@@ -94,7 +93,9 @@ watch(
           <n-text depth="3" class="workspace-eyebrow">
             {{ project.toUpperCase() }} · COMPLIANCE DOCUMENT
           </n-text>
-          <n-ellipsis :line-clamp="2" class="workspace-title">{{ document.name }}</n-ellipsis>
+          <n-ellipsis :line-clamp="2" class="workspace-title">{{
+            document.document_name
+          }}</n-ellipsis>
           <n-flex align="center" size="small">
             <n-tag :color="statusColor" :bordered="false" size="small">
               {{ statusLabel }}
@@ -116,7 +117,6 @@ watch(
             @view="emit('view', document)"
             @edit="emit('edit', document)"
             @export="emit('export')"
-            @copy="emit('copy', document)"
           />
         </n-tab-pane>
         <n-tab-pane name="tracking" tab="Tracking & Alerts" display-directive="show:lazy">

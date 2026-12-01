@@ -43,7 +43,7 @@ export function serializeCompdocFilters(filters: CompdocFilterValue) {
 
 /** Return unique non-empty document numbers for DocProof lookups. */
 export function collectUniqueTechDocumentNumbers(rows: ICompDoc[]) {
-  return [...new Set(rows.map((row) => row.number).filter(Boolean))] as string[]
+  return [...new Set(rows.map((row) => row.document_no).filter(Boolean))] as string[]
 }
 
 /** Wait for the requested retry delay. */

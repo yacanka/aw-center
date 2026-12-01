@@ -43,8 +43,12 @@ class FreshMigrationBaselineTests(TestCase):
                     columns = {column.name for column in connection.introspection.get_table_description(
                         cursor, model._meta.db_table,
                     )}
-                self.assertTrue({"number", "issue", "target_date", "revised_target_date", "release_date"} <= columns)
+                self.assertTrue({
+                    "document_name", "document_no", "document_issue",
+                    "target_date", "revised_target_date", "release_date",
+                } <= columns)
                 self.assertFalse({
+                    "name", "number", "issue", "path",
                     "tech_doc_no", "tech_doc_issue", "ubm_target_date", "ubm_revised_target_date",
                     "ubm_delivery_date", "tech_doc_no_2", "tech_doc_issue_2",
                     "delivered_tech_doc_issue", "delivered_tech_doc_issue_2",

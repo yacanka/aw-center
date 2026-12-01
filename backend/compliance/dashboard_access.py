@@ -38,6 +38,6 @@ def dashboard_can_search_document(user, raw_number, document_number):
     return ComplianceDocument.objects.filter(
         project__in=dashboard_projects(user, ProjectRoleAssignment.Role.VIEWER),
     ).filter(
-        Q(number__iexact=raw_number) | Q(number__iexact=document_number)
-        | Q(number__istartswith=f"{document_number}/")
+        Q(document_no__iexact=raw_number) | Q(document_no__iexact=document_number)
+        | Q(document_no__istartswith=f"{document_number}/")
     ).exists()

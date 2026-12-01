@@ -9,8 +9,8 @@ export interface ViewerSource {
 
 export interface ViewerDocument {
   id: string
-  name: string
-  number: string | null
+  document_name: string
+  document_no: string | null
   status: string
   panel: string
   panel_id: string
@@ -19,7 +19,7 @@ export interface ViewerDocument {
   trimmed_cat: string
   delivery_bucket: string
   moc: string | null
-  issue: string | null
+  document_issue: string | null
   cover_page_no: string | null
   cover_page_issue: string | null
   target_date: string | null

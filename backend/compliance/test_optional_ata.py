@@ -47,7 +47,7 @@ class OptionalAtaTests(TestCase):
         self.assertEqual(len(preview.data["panel_changes"]), 2)
         self.assertEqual(Panel.objects.filter(project=self.project, ata="").count(), 0)
         self.assertEqual(self.confirm(content, preview.data["confirmation_token"]).status_code, 201)
-        documents = {doc.name: doc for doc in ComplianceDocument.objects.select_related("panel")}
+        documents = {doc.document_name: doc for doc in ComplianceDocument.objects.select_related("panel")}
         self.assertEqual(documents["A"].panel_id, documents["B"].panel_id)
         self.assertNotEqual(documents["A"].panel_id, documents["C"].panel_id)
         self.assertEqual(documents["A"].panel.ata, "")
@@ -60,9 +60,9 @@ class OptionalAtaTests(TestCase):
             {"name": "First", "cover_page_no": "CP", "panel": self.panel.name, "ata": 27},
             {"name": "Second", "cover_page_no": "CP", "panel": self.panel.name, "ata": 28},
         ])
-        self.assertEqual(ComplianceDocument.objects.get(name="Empty").panel.ata, "")
-        self.assertEqual(ComplianceDocument.objects.get(name="First").panel.ata, "27-00")
-        self.assertEqual(ComplianceDocument.objects.get(name="Second").panel.ata, "28-00")
+        self.assertEqual(ComplianceDocument.objects.get(document_name="Empty").panel.ata, "")
+        self.assertEqual(ComplianceDocument.objects.get(document_name="First").panel.ata, "27-00")
+        self.assertEqual(ComplianceDocument.objects.get(document_name="Second").panel.ata, "28-00")
 
     def test_missing_ata_does_not_infer_even_a_single_populated_panel(self):
         self.import_rows([{"name": "A", "cover_page_no": "CP", "panel": self.panel.name}])
@@ -77,7 +77,7 @@ class OptionalAtaTests(TestCase):
     def test_blank_ata_without_panel_column_preserves_existing_panel_name(self):
         cover = CoverPage.objects.create(project=self.project, number="CP")
         document = ComplianceDocument.objects.create(
-            project=self.project, cover_page=cover, name="A", panel=self.panel,
+            project=self.project, cover_page=cover, document_name="A", panel=self.panel,
         )
         self.import_rows([{"name": "A", "cover_page_no": "CP", "ata": None}])
         document.refresh_from_db()
@@ -88,7 +88,7 @@ class OptionalAtaTests(TestCase):
     def test_omitted_ata_preserves_existing_reference_but_blank_cell_clears_only_ata(self):
         cover = CoverPage.objects.create(project=self.project, number="CP")
         document = ComplianceDocument.objects.create(
-            project=self.project, cover_page=cover, name="A", panel=self.panel,
+            project=self.project, cover_page=cover, document_name="A", panel=self.panel,
         )
         self.import_rows([{"name": "A", "cover_page_no": "CP", "panel": self.panel.name}])
         document.refresh_from_db()
@@ -105,13 +105,13 @@ class OptionalAtaTests(TestCase):
             {"name": "A", "cover_page_no": "CP", "panel": self.panel.name},
             {"name": "B", "cover_page_no": "CP", "panel": self.panel.name},
         ])
-        sibling = ComplianceDocument.objects.get(name="B")
+        sibling = ComplianceDocument.objects.get(document_name="B")
         empty_panel_id = sibling.panel_id
         self.import_rows([{"name": "A", "cover_page_no": "CP", "panel": self.panel.name, "ata": 27}])
         sibling.refresh_from_db()
         self.assertEqual(sibling.panel_id, empty_panel_id)
         self.assertEqual(sibling.panel.ata, "")
-        self.assertEqual(ComplianceDocument.objects.get(name="A").panel_id, self.panel.pk)
+        self.assertEqual(ComplianceDocument.objects.get(document_name="A").panel_id, self.panel.pk)
 
     def test_invalid_rows_do_not_create_panels_and_document_failure_rolls_back(self):
         content = self.workbook([
@@ -155,7 +155,7 @@ class OptionalAtaTests(TestCase):
     def test_named_empty_panel_save_and_clear_preserve_siblings(self):
         base = "/api/projects/ozgur/compliance-documents/"
         created = self.client.post(base, {
-            "name": "A", "cover_page": {"number": "CP"},
+            "document_name": "A", "cover_page": {"number": "CP"},
             "panel": None, "panel_name": self.panel.name, "ata": None,
         }, format="json")
         self.assertEqual(created.status_code, 201, created.data)
@@ -213,7 +213,7 @@ class OptionalAtaTests(TestCase):
     def test_invalid_or_stale_named_panel_edits_do_not_create_catalog_entries(self):
         base = "/api/projects/ozgur/compliance-documents/"
         created = self.client.post(base, {
-            "name": "A", "cover_page": {"number": "CP"},
+            "document_name": "A", "cover_page": {"number": "CP"},
         }, format="json")
         url = base + created.data["id"] + "/"
         response = self.client.patch(url, {

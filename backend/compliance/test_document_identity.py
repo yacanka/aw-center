@@ -24,7 +24,7 @@ class DocumentIdentityTests(TestCase):
 
     def create(self, name="Document", cover="CP-1", **extra):
         return self.client.post(self.base, {
-            "name": name, "cover_page": {"number": cover}, **extra,
+            "document_name": name, "cover_page": {"number": cover}, **extra,
         }, format="json")
 
     def preview(self, rows):
@@ -47,25 +47,25 @@ class DocumentIdentityTests(TestCase):
         self.assertEqual(accepted.status_code, 201, accepted.data)
         self.assertEqual(accepted.data["status"], "unknown")
         self.assertIsNone(accepted.data["panel"])
-        self.assertIsNone(accepted.data["number"])
+        self.assertIsNone(accepted.data["document_no"])
         fields = self.client.get(self.base + "fields/").data["fields"]
-        self.assertEqual({field["key"] for field in fields if field["required"]}, {"name", "cover_page"})
+        self.assertEqual({field["key"] for field in fields if field["required"]}, {"document_name", "cover_page"})
         for blank in ("", "  ", None):
             self.assertEqual(self.create(name=blank, cover="CP-2").status_code, 400)
             self.assertEqual(self.create(name="Other", cover=blank).status_code, 400)
-        for payload in ({"name": "Missing cover"}, {"name": "Missing number", "cover_page": {}}, {"cover_page": {"number": "CP-3"}}):
+        for payload in ({"document_name": "Missing cover"}, {"document_name": "Missing number", "cover_page": {}}, {"cover_page": {"number": "CP-3"}}):
             self.assertEqual(self.client.post(self.base, payload, format="json").status_code, 400)
 
     def test_identity_is_a_project_scoped_pair_and_technical_numbers_may_repeat(self):
-        self.assertEqual(self.create(number="TD-SHARED").status_code, 201)
-        self.assertEqual(self.create(name="Other", number="TD-SHARED").status_code, 201)
-        self.assertEqual(self.create(cover="CP-2", number="TD-SHARED").status_code, 201)
+        self.assertEqual(self.create(document_no="TD-SHARED").status_code, 201)
+        self.assertEqual(self.create(name="Other", document_no="TD-SHARED").status_code, 201)
+        self.assertEqual(self.create(cover="CP-2", document_no="TD-SHARED").status_code, 201)
         duplicate = self.create()
         self.assertEqual(duplicate.status_code, 400, duplicate.data)
         other = Project.objects.get(slug="aesa")
         ProjectRoleAssignment.objects.create(project=other, user=self.user, domain="compliance", role="editor")
         response = self.client.post("/api/projects/aesa/compliance-documents/", {
-            "name": "Document", "cover_page": {"number": "CP-1"},
+            "document_name": "Document", "cover_page": {"number": "CP-1"},
         }, format="json")
         self.assertEqual(response.status_code, 201, response.data)
 
@@ -73,7 +73,7 @@ class DocumentIdentityTests(TestCase):
         first = self.create().data
         second = self.create(name="Other").data
         url = self.base + second["id"] + "/"
-        for payload in ({"name": " "}, {"cover_page": {"number": ""}}, {"name": first["name"]}):
+        for payload in ({"document_name": " "}, {"cover_page": {"number": ""}}, {"document_name": first["document_name"]}):
             response = self.client.patch(url, {"version": 1, **payload}, format="json")
             self.assertEqual(response.status_code, 400, response.data)
         response = self.client.patch(url, {"version": 1, "notes": "Optional edit"}, format="json")
@@ -84,7 +84,7 @@ class DocumentIdentityTests(TestCase):
         with self.assertRaises(ValidationError):
             cover.full_clean()
         legacy = CoverPage.objects.create(project=self.project, number="")
-        document = ComplianceDocument(project=self.project, cover_page=legacy, name="Document")
+        document = ComplianceDocument(project=self.project, cover_page=legacy, document_name="Document")
         with self.assertRaises(ValidationError):
             document.full_clean()
 
@@ -103,7 +103,7 @@ class DocumentIdentityTests(TestCase):
         self.assertEqual(ComplianceDocument.objects.count(), 1)
 
     def test_import_matches_only_cover_and_name_and_allows_shared_technical_number(self):
-        self.create(name="Existing", number="TD-SHARED")
+        self.create(name="Existing", document_no="TD-SHARED")
         preview = self.preview([
             {"Document Name": "New", "Cover Page Number": "CP-1", "Technical Document No": "TD-SHARED"},
             {"Document Name": "Existing", "Cover Page Number": "CP-1", "Technical Document No": "TD-UPDATED"},
@@ -112,4 +112,4 @@ class DocumentIdentityTests(TestCase):
         self.assertEqual(preview.data["updated_count"], 1, preview.data)
         self.assertEqual(self.confirm(preview).status_code, 201)
         self.assertEqual(ComplianceDocument.objects.count(), 2)
-        self.assertEqual(ComplianceDocument.objects.get(name="Existing").number, "TD-UPDATED")
+        self.assertEqual(ComplianceDocument.objects.get(document_name="Existing").document_no, "TD-UPDATED")

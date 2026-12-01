@@ -25,7 +25,7 @@ class SharedCoverReviewTests(TestCase):
         self.user = get_user_model().objects.create_superuser("a10001")
         self.cover = CoverPage.objects.create(project=self.project, number="CP-SHARED", issue="A")
         self.documents = [ComplianceDocument.objects.create(
-            project=self.project, cover_page=self.cover, name=name,
+            project=self.project, cover_page=self.cover, document_name=name,
         ) for name in ("First document", "Second document")]
         self.reviews = [ReviewTask.objects.create(
             document=document, kind=ReviewTask.Kind.APPROVAL, assignee=self.user,
@@ -58,7 +58,7 @@ class SharedCoverReviewTests(TestCase):
 
     def test_creating_a_document_with_revised_shared_cover_invalidates_existing_reviews(self):
         response = self.client.post(self.base, {
-            "name": "Third document",
+            "document_name": "Third document",
             "cover_page": {"number": "CP-SHARED", "issue": "B", "version": 1},
         }, format="json")
         self.assertEqual(response.status_code, 201)
@@ -83,7 +83,7 @@ class SharedCoverReviewTests(TestCase):
     def test_import_can_update_both_documents_when_the_first_row_revises_their_cover(self):
         output = BytesIO()
         pd.DataFrame([{
-            "Document Name": document.name, "Cover Page Number": "CP-SHARED",
+            "Document Name": document.document_name, "Cover Page Number": "CP-SHARED",
             "Cover Page Issue": "B", "Notes": "Imported changes",
         } for document in self.documents]).to_excel(output, index=False)
         def upload():
@@ -110,7 +110,7 @@ class SharedCoverConcurrencyTests(TransactionTestCase):
         user = get_user_model().objects.create_superuser("a10001")
         cover = CoverPage.objects.create(project=project, number="CP-RACE", issue="A")
         documents = [ComplianceDocument.objects.create(
-            project=project, cover_page=cover, name=name,
+            project=project, cover_page=cover, document_name=name,
         ) for name in ("First document", "Second document")]
         start = Barrier(2)
         def update(proposal):
@@ -131,4 +131,4 @@ class SharedCoverConcurrencyTests(TransactionTestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             outcomes = list(pool.map(update, zip(documents, ("B", "C")), timeout=30))
         self.assertCountEqual(outcomes, [200, 409])
-        self.assertEqual(list(ComplianceDocument.objects.order_by("name").values_list("version", flat=True)), [2, 2])
+        self.assertEqual(list(ComplianceDocument.objects.order_by("document_name").values_list("version", flat=True)), [2, 2])

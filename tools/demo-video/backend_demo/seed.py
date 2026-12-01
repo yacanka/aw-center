@@ -77,7 +77,7 @@ def make_docs(project, panels, admin, editor):
         target = REFERENCE + timedelta(days=n%21-8)
         issued = n%5 in [0,4]
         cover = CoverPage.objects.create(id=identifier(f'cover-{n}'),project=project,number=f'ATL-KP-{n:03}',issue='B' if issued else 'A')
-        doc = ComplianceDocument.objects.create(id=identifier(f'document-{n}'),project=project,panel=panels[(n-1)%len(panels)],cover_page=cover,name=source_title(n),number=f'ATL-DOK-{n:03}',issue=cover.issue,cat=str(1+n%3),moc=str(n%5),requirements=[f'ATL-GER-{n:03}'],target_date=target, release_date=(REFERENCE-timedelta(days=n%4)) if issued else None,owner=admin if n%3 else editor, responsible=editor.get_full_name(), notes='Atlas Demo Projesi için hazırlanan örnek kayıt.',created_at=datetime.combine(start,time(10),ZoneInfo('Europe/Istanbul')))
+        doc = ComplianceDocument.objects.create(id=identifier(f'document-{n}'),project=project,panel=panels[(n-1)%len(panels)],cover_page=cover,document_name=source_title(n),document_no=f'ATL-DOK-{n:03}',document_issue=cover.issue,cat=str(1+n%3),moc=str(n%5),requirements=[f'ATL-GER-{n:03}'],target_date=target, release_date=(REFERENCE-timedelta(days=n%4)) if issued else None,owner=admin if n%3 else editor, responsible=editor.get_full_name(), notes='Atlas Demo Projesi için hazırlanan örnek kayıt.',created_at=datetime.combine(start,time(10),ZoneInfo('Europe/Istanbul')))
         sequence = [statuses[0][0]]
         if n%5: sequence.append(statuses[n%5][0])
         for index, status in enumerate(sequence):

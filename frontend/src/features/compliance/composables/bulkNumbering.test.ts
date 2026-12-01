@@ -51,7 +51,7 @@ describe('bulk cover page numbering', () => {
   const document = (id: string) => ({
     ...createEmptyCompdoc(),
     id,
-    name: id,
+    document_name: id,
     version: 3,
     cover_page_version: 2
   })

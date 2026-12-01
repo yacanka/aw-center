@@ -32,7 +32,7 @@ class DeveloperResetTests(TestCase):
         self.person = Person.objects.create(person_id="test-person", name="Test", email="test@example.invalid")
         ResponsibleAssignment.objects.create(panel=self.panel, person=self.person, responsibility_role="AS")
         self.cover = CoverPage.objects.create(project=self.project, number="CP-TEST")
-        self.document = ComplianceDocument.objects.create(project=self.project, panel=self.panel, cover_page=self.cover, name="Test")
+        self.document = ComplianceDocument.objects.create(project=self.project, panel=self.panel, cover_page=self.cover, document_name="Test")
 
     def payload(self):
         response = self.client.get(self.url)

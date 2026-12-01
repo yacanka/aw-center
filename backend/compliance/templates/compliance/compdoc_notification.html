@@ -18,7 +18,7 @@
                 </div>
                 <h1 style="font-size: 22px; margin: 10px 0 20px">{{ event_type|title }}</h1>
                 <p style="font-size: 16px; margin: 0 0 18px">
-                  <strong>{{ document.name }}</strong> requires attention.
+                  <strong>{{ document.document_name }}</strong> requires attention.
                 </p>
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="8">
                   <tr>
@@ -26,12 +26,12 @@
                     <td>{{ document.panel.ata|default:"Not assigned" }}</td>
                   </tr>
                   <tr>
-                    <td style="color: #64748b">Technical document</td>
-                    <td>{{ document.number|default:"Not assigned" }}</td>
+                    <td style="color: #64748b">Document No</td>
+                    <td>{{ document.document_no|default:"Not assigned" }}</td>
                   </tr>
                   <tr>
-                    <td style="color: #64748b">Recorded issue</td>
-                    <td>{{ document.issue|default:"Not recorded" }}</td>
+                    <td style="color: #64748b">Document Issue</td>
+                    <td>{{ document.document_issue|default:"Not recorded" }}</td>
                   </tr>
                   {% if document.tracking_profile.docproof_issue %}
                   <tr>

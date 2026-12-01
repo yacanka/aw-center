@@ -44,7 +44,7 @@
                 {{ priority.score }} / {{ risk.policy.max_score }}
               </n-tag>
               <div class="priority-name">
-                <strong>{{ priority.name }}</strong>
+                <strong>{{ priority.document_name }}</strong>
                 <n-text depth="3">
                   {{ priority.panel }} · ATA {{ priority.ata || '—' }} ·
                   {{ statusLabel(priority.status) }}

@@ -56,7 +56,7 @@ class ComplianceNotificationTests(TestCase):
             project=project,
             panel=panel,
             cover_page=cover,
-            name="Notification document",
+            document_name="Notification document",
             status="to_be_issued",
             target_date=timezone.localdate() - timedelta(days=1),
         )
@@ -75,8 +75,8 @@ class ComplianceNotificationTests(TestCase):
         self.assertEqual(first.message_id, f"<{first.event_key}@awcenter>")
 
     def test_same_revision_for_changed_number_sends_once_per_number(self):
-        self.profile.document.number = "DOC-ONE"
-        self.profile.document.save(update_fields=["number"])
+        self.profile.document.document_no = "DOC-ONE"
+        self.profile.document.save(update_fields=["document_no"])
         self.profile.notification_events = ["revision_available"]
         self.profile.docproof_status = "revision_available"
         self.profile.docproof_issue = "B"
@@ -84,8 +84,8 @@ class ComplianceNotificationTests(TestCase):
         self.assertEqual(scan_notifications()["sent"], 1)
         first = NotificationLog.objects.get()
 
-        self.profile.document.number = "DOC-TWO"
-        self.profile.document.save(update_fields=["number"])
+        self.profile.document.document_no = "DOC-TWO"
+        self.profile.document.save(update_fields=["document_no"])
         self.assertEqual(scan_notifications()["sent"], 1)
         self.assertEqual(scan_notifications()["sent"], 0)
         self.assertEqual(NotificationLog.objects.count(), 2)
@@ -139,14 +139,26 @@ class ComplianceNotificationTests(TestCase):
         self.assertEqual(mail.outbox[0].extra_headers["Message-ID"], log.message_id)
 
     def test_delivery_sanitizes_a_legacy_multiline_document_name(self):
-        self.profile.document.name = "Legacy\nDocument"
-        self.profile.document.save(update_fields=["name"])
+        self.profile.document.document_name = "Legacy\nDocument"
+        self.profile.document.save(update_fields=["document_name"])
         materialize_profile_events(self.profile)
         log_id, token = claim_notifications()[0]
 
         self.assertTrue(deliver_notification(log_id, token))
 
         self.assertEqual(mail.outbox[0].subject, "AW Center compliance alert: Legacy Document")
+
+    def test_delivery_renders_the_document_name_number_and_issue(self):
+        document = self.profile.document
+        document.document_no = "DOCUMENT-784"
+        document.document_issue = "REV-3"
+        document.save(update_fields=["document_no", "document_issue"])
+        self.assertEqual(scan_notifications()["sent"], 1)
+
+        html = next(content for content, mimetype in mail.outbox[0].alternatives if mimetype == "text/html")
+        self.assertIn("<strong>Notification document</strong>", html)
+        self.assertIn("<td>DOCUMENT-784</td>", html)
+        self.assertIn("<td>REV-3</td>", html)
 
     def test_project_scan_does_not_claim_another_projects_notification(self):
         other_project = Project.objects.get(slug="piku")
@@ -171,7 +183,7 @@ class ComplianceNotificationTests(TestCase):
                 project=other_project,
                 panel=other_panel,
                 cover_page=CoverPage.objects.create(project=other_project, number="CP-O"),
-                name="Other notification document",
+                document_name="Other notification document",
                 status="to_be_issued",
                 target_date=timezone.localdate() - timedelta(days=1),
             ),
@@ -213,6 +225,8 @@ class ComplianceNotificationTests(TestCase):
         self.profile.save()
         materialize_profile_events(self.profile)
         second = NotificationLog.objects.get(event_type="revision_available")
+        # Make the queue order explicit even when Windows timestamps tie.
+        NotificationLog.objects.filter(pk=first.pk).update(created_at=second.created_at - timedelta(seconds=1))
 
         def smtp_send(subject, body, recipients, **kwargs):
             if kwargs["message_id"] == first.message_id:

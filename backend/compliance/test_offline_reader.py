@@ -50,27 +50,28 @@ class OfflineParityTests(TestCase):
         day = timedelta(days=1)
         DocumentStatus.objects.create(project=self.project, value="review", label="Custom review")
         self.doc = ComplianceDocument.objects.create(
-            project=self.project, name="Reference", cover_page=self.cover, number="D-1", issue="3",
+            project=self.project, document_name="Reference", cover_page=self.cover,
+            document_no="D-1", document_issue="3",
             panel=panel, status="review", cat="  A\u00a0", moc="2", release_date=self.today - day,
             target_date=self.today - 80 * day, next_action_due_date=self.today - day,
-            notes="Private notes", path="private/path",
+            notes="Private notes",
         )
         WorkflowEvent.objects.bulk_create([
             WorkflowEvent(document=self.doc, sequence=seq, status=status, effective_date=self.today - age * day)
             for seq, status, age in [(2, "authority_review", 3), (1, "to_be_issued", 10)]
         ])
         self.late = ComplianceDocument.objects.create(
-            project=self.project, name="Replanned", cover_page=self.cover, panel=other_panel,
+            project=self.project, document_name="Replanned", cover_page=self.cover, panel=other_panel,
             target_date=self.today + day, revised_target_date=self.today - day,
         )
         self.unassigned = ComplianceDocument.objects.create(
-            project=self.project, name="Unassigned document", cover_page=self.cover, target_date=self.today,
+            project=self.project, document_name="Unassigned document", cover_page=self.cover, target_date=self.today,
         )
         ComplianceDocument.objects.create(
-            project=self.project, name="Archived", cover_page=self.cover, is_archived=True,
+            project=self.project, document_name="Archived", cover_page=self.cover, is_archived=True,
         )
         other_cover = CoverPage.objects.create(project=self.other, number="CP-OTHER")
-        ComplianceDocument.objects.create(project=self.other, name="Other", cover_page=other_cover)
+        ComplianceDocument.objects.create(project=self.other, document_name="Other", cover_page=other_cover)
         Project.objects.filter(slug="iha").update(enabled=False)
         Project.objects.create(slug="unknown-local-project", name="Out of catalog")
 
@@ -92,7 +93,7 @@ class OfflineParityTests(TestCase):
         self.assertEqual(len(docs), expected["total"])
         rows = {item["id"]: item for item in docs}
         self.assertEqual(rows[str(self.doc.pk)], {
-            "id": str(self.doc.pk), "name": "Reference", "number": "D-1", "issue": "3",
+            "id": str(self.doc.pk), "document_name": "Reference", "document_no": "D-1", "document_issue": "3",
             "status": "review", "panel": "Systems", "panel_id": str(self.doc.panel_id), "ata": "27",
             "cover_page_no": "CP-TEST", "cover_page_issue": "2", "cat": "  A\u00a0", "trimmed_cat": "A",
             "moc": "2", "delivery_bucket": "issued:review", "target_date": "2026-05-03",
@@ -113,7 +114,7 @@ class OfflineParityTests(TestCase):
                     operation(slug)
 
     def test_real_changes_visible_at_next_read_and_source_is_query_only(self):
-        with self.reader._snapshot() as db:
+        with self.reader._snapshot() as (db, _):
             self.assertEqual(db.execute("PRAGMA trusted_schema").fetchone()[0], 0)
             self.assertEqual(db.execute("PRAGMA query_only").fetchone()[0], 1)
             with self.assertRaises(sqlite3.OperationalError):

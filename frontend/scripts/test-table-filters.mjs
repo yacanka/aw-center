@@ -50,32 +50,32 @@ test('serializes remote date operators and multi-select filters', () => {
 
 test('reconciles preferences with the current server field schema', () => {
   const fields = [
-    field('name', true, 'text'),
+    field('document_name', true, 'text'),
     field('status', true, 'select'),
     field('notes', false, 'text')
   ]
   const settings = reconcileColumnSettings(
     [
       { key: 'removed', width: 10, sorter: true, filter: true, ellipsis: true },
-      { key: 'name', width: 900, sorter: true, filter: true, ellipsis: false },
-      { key: 'name', width: 100, sorter: true, filter: true, ellipsis: true }
+      { key: 'document_name', width: 900, sorter: true, filter: true, ellipsis: false },
+      { key: 'document_name', width: 100, sorter: true, filter: true, ellipsis: true }
     ],
     fields
   )
 
   assert.deepEqual(
     settings.map((setting) => setting.key),
-    ['name']
+    ['document_name']
   )
   assert.equal(settings[0].width, 600)
   assert.deepEqual(
     createDefaultColumnSettings(fields).map((setting) => setting.key),
-    ['name', 'status']
+    ['document_name', 'status']
   )
 })
 
 test('restores recommended columns only when no saved columns remain valid', () => {
-  const fields = [field('name', true, 'text'), field('status', true, 'select')]
+  const fields = [field('document_name', true, 'text'), field('status', true, 'select')]
   assert.deepEqual(
     reconcileColumnSettings([{ key: 'removed' }], fields),
     createDefaultColumnSettings(fields)

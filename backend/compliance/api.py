@@ -90,16 +90,15 @@ from .services import (
 
 TEXT_FILTER_FIELDS = frozenset(
     {
-        "name",
+        "document_name",
         "cover_page_no",
         "cover_page_issue",
-        "number",
-        "issue",
+        "document_no",
+        "document_issue",
         "responsible",
         "moc",
         "cat",
         "mom_no",
-        "path",
     }
 )
 SELECT_FILTER_FIELDS = frozenset({"panel", "panel_name", "ata", "status"})
@@ -205,9 +204,9 @@ class DocumentCollectionView(ProjectComplianceMixin, APIView):
         search = request.query_params.get("search", "").strip()[:200]
         if search:
             queryset = queryset.filter(
-                Q(name__icontains=search)
+                Q(document_name__icontains=search)
                 | Q(cover_page__number__icontains=search)
-                | Q(number__icontains=search)
+                | Q(document_no__icontains=search)
             )
         queryset = _apply_document_filters(queryset, request.query_params)
         queryset = _apply_dashboard_slice(queryset, request.query_params)
@@ -420,7 +419,7 @@ class DocumentFieldsView(ProjectComplianceMixin, APIView):
             {
                 "key": field.name,
                 "label": str(field.verbose_name).replace("_", " ").title(),
-                "required": field.name in {"name", "cover_page"},
+                "required": field.name in {"document_name", "cover_page"},
                 "read_only": not field.editable,
                 **_field_capabilities(field.name, options),
             }
@@ -429,7 +428,7 @@ class DocumentFieldsView(ProjectComplianceMixin, APIView):
         ]
         fields.insert(1, {"key": "ata", "label": "ATA", "required": False, "read_only": False, **_field_capabilities("ata", options)})
         return Response(
-            {"schema_version": 4, "project": self.project.slug, "fields": fields}
+            {"schema_version": 5, "project": self.project.slug, "fields": fields}
         )
 
 
@@ -1131,14 +1130,14 @@ class ExportView(ProjectComplianceMixin, APIView):
 def _export_document_row(document):
     return {
         "id": str(document.pk),
-        "name": document.name,
+        "document_name": document.document_name,
         "panel": document.panel.name if document.panel else "",
         "ata": document.panel.ata if document.panel else "",
         "signature_panel": "; ".join(document.signature_panel or ()),
         "cover_page_no": document.cover_page.number,
         "cover_page_issue": document.cover_page.issue,
-        "number": document.number,
-        "issue": document.issue,
+        "document_no": document.document_no,
+        "document_issue": document.document_issue,
         "responsible": document.responsible,
         "cat": document.cat,
         "moc": document.moc,
@@ -1149,7 +1148,6 @@ def _export_document_row(document):
         "target_date": document.target_date,
         "revised_target_date": document.revised_target_date,
         "release_date": document.release_date,
-        "path": document.path,
         "notes": document.notes,
     }
 

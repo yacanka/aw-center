@@ -16,8 +16,8 @@ TODAY = date(2026, 7, 22)
 def document(**values):
     """Complete metadata with an unreleased target outside the approach window."""
     return {
-        "id": uuid4(), "name": "Document", "panel": "Panel A", "ata": "00-00",
-        "number": "TD-1", "cover_page_no": "CP-1", "status": "authority_approved",
+        "id": uuid4(), "document_name": "Document", "panel": "Panel A", "ata": "00-00",
+        "document_no": "TD-1", "cover_page_no": "CP-1", "status": "authority_approved",
         "target_date": date(2026, 9, 1), "revised_target_date": None,
         "release_date": None, **values,
     }
@@ -114,12 +114,12 @@ class CompDocRiskAssessmentTests(SimpleTestCase):
     def test_workflow_age_cycles_and_technical_number_do_not_score(self):
         entries = [("to_be_re-submitted", date(2026, 1, 1)),
                    ("to_be_re-submitted", date(2026, 2, 1))]
-        risk = assess_document_risk(document(number=None), entries, "to_be_updated", TODAY)
+        risk = assess_document_risk(document(document_no=None), entries, "to_be_updated", TODAY)
         self.assertEqual(risk["score"], 0)
         self.assertEqual(risk["level"], "low")
         self.assertEqual(risk["signals"], [])
         self.assertEqual(risk["stage_age_days"], 171)
-        self.assertNotIn("number", risk)
+        self.assertNotIn("document_no", risk)
 
     def test_review_and_missing_signals_add_independently(self):
         risk = assess(status="authority_review", release_date=date(2026, 5, 22),
@@ -137,7 +137,7 @@ class CompDocRiskAssessmentTests(SimpleTestCase):
     def test_zero_scores_are_low_but_only_positive_scores_enter_bounded_priorities(self):
         state = create_risk_state()
         for index in reversed(range(30)):
-            accumulate_document_risk(state, document(name=f"Document {index:02}", target_date=None),
+            accumulate_document_risk(state, document(document_name=f"Document {index:02}", target_date=None),
                                      [], "expected", TODAY, DEFAULT_RISK_POLICY)
         accumulate_document_risk(state, document(), [], "expected", TODAY, DEFAULT_RISK_POLICY)
         result = serialize_risk(state, 31)
@@ -145,7 +145,7 @@ class CompDocRiskAssessmentTests(SimpleTestCase):
         self.assertEqual(result["at_risk_count"], 30)
         self.assertEqual(result["average_score"], 19.4)
         self.assertEqual(len(result["priorities"]), 25)
-        self.assertEqual([item["name"] for item in result["priorities"]],
+        self.assertEqual([item["document_name"] for item in result["priorities"]],
                          [f"Document {index:02}" for index in range(25)])
         self.assertEqual(result["policy"], {"version": 2, "very_high_score": 90, "high_score": 70,
                                           "medium_score": 30, "max_score": 100, "priority_limit": 25})

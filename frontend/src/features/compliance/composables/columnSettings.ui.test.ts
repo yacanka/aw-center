@@ -11,7 +11,7 @@ for (const theme of [null, darkTheme]) {
   it(`highlights active text and select filters and preserves independent state in ${theme ? 'dark' : 'light'} theme`, async () => {
     const filters = ref<Record<string, unknown>>({})
     const columns = ref<DataTableColumns<ICompDoc>>([])
-    const fields = ['name', 'panel', 'ata'].map((key) => ({
+    const fields = ['document_name', 'panel', 'ata'].map((key) => ({
       key,
       label: key,
       type: 'CharField',
@@ -21,7 +21,7 @@ for (const theme of [null, darkTheme]) {
       default_visible: true,
       sortable: true,
       ellipsis: false,
-      filter_kind: key === 'name' ? 'text' : 'select',
+      filter_kind: key === 'document_name' ? 'text' : 'select',
       choices: [],
       option_source: key === 'panel' ? 'panels' : key === 'ata' ? 'atas' : null
     })) as ICompDocFieldMetadata[]
@@ -60,7 +60,7 @@ for (const theme of [null, darkTheme]) {
     )
     try {
       expect(wrapper.findAll('.compdoc-filter-icon--active')).toHaveLength(0)
-      filters.value.name = 'flight'
+      filters.value.document_name = 'flight'
       filters.value.ata = ['27-00']
       await wrapper.vm.$nextTick()
       expect(wrapper.findAll('.compdoc-filter-icon--active')).toHaveLength(2)
@@ -73,7 +73,7 @@ for (const theme of [null, darkTheme]) {
       delete filters.value.ata
       await wrapper.vm.$nextTick()
       expect(wrapper.findAll('.compdoc-filter-icon--active')).toHaveLength(1)
-      expect(filters.value.name).toBe('flight')
+      expect(filters.value.document_name).toBe('flight')
     } finally {
       wrapper.unmount()
     }

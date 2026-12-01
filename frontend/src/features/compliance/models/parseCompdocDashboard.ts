@@ -112,7 +112,7 @@ function isRisk(value: unknown) {
 function isPriority(value: unknown) {
   return (
     isRecord(value) &&
-    hasValues(value, ['document_id', 'name', 'panel', 'status'], isText) &&
+    hasValues(value, ['document_id', 'document_name', 'panel', 'status'], isText) &&
     typeof value.ata === 'string' &&
     isCount(value.score) &&
     isCount(value.stage_age_days) &&

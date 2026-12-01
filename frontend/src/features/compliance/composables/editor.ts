@@ -89,8 +89,13 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
         trigger: ['change', 'blur']
       }
     ],
-    name: [
-      { required: true, whitespace: true, message: 'Name is required.', trigger: ['blur', 'input'] }
+    document_name: [
+      {
+        required: true,
+        whitespace: true,
+        message: 'Document name is required.',
+        trigger: ['blur', 'input']
+      }
     ],
     cover_page_no:
       numberSource.value === 'numarator'

@@ -3,6 +3,11 @@ import type { IColumnSetting, ICompDocFieldMetadata } from '@/features/complianc
 const STORAGE_PREFIX = 'compdocs>column_settings'
 const MINIMUM_WIDTH = 60
 const MAXIMUM_WIDTH = 600
+const RENAMED_DOCUMENT_COLUMNS = new Map([
+  ['name', 'document_name'],
+  ['number', 'document_no'],
+  ['issue', 'document_issue']
+])
 
 interface StoredColumnSettings {
   schema_version: number
@@ -20,9 +25,19 @@ export function readCompdocColumnSettings(
   if (!raw) return createDefaultColumnSettings(fields)
   try {
     const stored = JSON.parse(raw) as StoredColumnSettings
-    if (stored.project !== project || stored.schema_version !== schemaVersion) {
-      throw new Error('Column schema mismatch')
+    if (stored.project !== project) throw new Error('Column project mismatch')
+    if (stored.schema_version === 4 && schemaVersion === 5) {
+      const renamed = validSettings(stored.settings)
+        .filter((setting) => setting.key !== 'path')
+        .map((setting) => ({
+          ...setting,
+          key: RENAMED_DOCUMENT_COLUMNS.get(setting.key) ?? setting.key
+        }))
+      const migrated = reconcileColumnSettings(renamed, fields)
+      saveCompdocColumnSettings(project, schemaVersion, migrated)
+      return migrated
     }
+    if (stored.schema_version !== schemaVersion) throw new Error('Column schema mismatch')
     return reconcileColumnSettings(stored.settings, fields)
   } catch {
     localStorage.removeItem(storageKey(project))

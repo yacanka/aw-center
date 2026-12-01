@@ -7,14 +7,14 @@ export interface ICompDoc {
   panel_name: string
   discipline?: string
   title?: string
-  name: string
+  document_name: string
   signature_panel: string[]
   ata: string | null
   cover_page_no: string
   cover_page_issue: string
   cover_page_version?: number
-  number: string
-  issue: string
+  document_no: string
+  document_issue: string
   responsible: string
   cat: string | null
   moc: string | null
@@ -32,7 +32,6 @@ export interface ICompDoc {
   target_date: string | null
   revised_target_date: string | null
   release_date: string | null
-  path: string
   notes: string
   authority_sharing_number: string
   created_time: string

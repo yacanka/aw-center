@@ -156,10 +156,10 @@ class ComplianceDocument(models.Model):
         on_delete=models.PROTECT,
         related_name="compliance_documents",
     )
-    name = models.CharField(max_length=256)
+    document_name = models.CharField(max_length=256)
     signature_panel = models.JSONField(default=list, blank=True)
-    number = models.CharField(max_length=64, null=True, blank=True)
-    issue = models.CharField(max_length=255, null=True, blank=True)
+    document_no = models.CharField(max_length=64, null=True, blank=True)
+    document_issue = models.CharField(max_length=255, null=True, blank=True)
     responsible = models.CharField(max_length=64, null=True, blank=True)
     cat = models.CharField(max_length=12, null=True, blank=True)
     moc = models.CharField(max_length=1, null=True, blank=True)
@@ -174,7 +174,6 @@ class ComplianceDocument(models.Model):
     target_date = models.DateField(null=True, blank=True, db_index=True)
     revised_target_date = models.DateField(null=True, blank=True, db_index=True)
     release_date = models.DateField(null=True, blank=True, db_index=True)
-    path = models.CharField(max_length=512, null=True, blank=True)
     notes = models.TextField(null=True, blank=True)
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -207,10 +206,10 @@ class ComplianceDocument(models.Model):
     history = HistoricalRecords()
 
     class Meta:
-        ordering = ["-created_at", "name", "id"]
+        ordering = ["-created_at", "document_name", "id"]
         constraints = [
             models.UniqueConstraint(
-                fields=["project", "cover_page", "name"],
+                fields=["project", "cover_page", "document_name"],
                 name="compliance_unique_cover_page_document_name",
             ),
         ]
@@ -226,8 +225,8 @@ class ComplianceDocument(models.Model):
 
     def clean(self):
         super().clean()
-        if not self.name or not self.name.strip():
-            raise ValidationError({"name": "Document name is required."})
+        if not self.document_name or not self.document_name.strip():
+            raise ValidationError({"document_name": "Document name is required."})
         if self.cover_page_id and not self.cover_page.number.strip():
             raise ValidationError({"cover_page": "Cover page number is required."})
         if self.cover_page_id and self.cover_page.project_id != self.project_id:
@@ -236,7 +235,7 @@ class ComplianceDocument(models.Model):
             raise ValidationError({"panel": "Panel must belong to the project."})
 
     def __str__(self):
-        return self.name
+        return self.document_name
 
 
 class WorkflowEvent(models.Model):

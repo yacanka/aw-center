@@ -36,7 +36,7 @@ class NotificationConcurrencyTests(TransactionTestCase):
         ResponsibleAssignment.objects.create(panel=panel, person=person, responsibility_role="AS")
         self.profile = TrackingProfile.objects.create(
             document=ComplianceDocument.objects.create(
-                project=project, panel=panel, name="Test document", number="DOC-ONE",
+                project=project, panel=panel, document_name="Test document", document_no="DOC-ONE",
                 cover_page=CoverPage.objects.create(project=project, number="CP-RACE"),
             ),
             notification_enabled=True, notification_events=["revision_available"],
@@ -76,8 +76,8 @@ class NotificationConcurrencyTests(TransactionTestCase):
             try:
                 with transaction.atomic():
                     document = ComplianceDocument.objects.select_for_update().get(pk=self.profile.document_id)
-                    document.number = "DOC-TWO"
-                    document.save(update_fields=["number"])
+                    document.document_no = "DOC-TWO"
+                    document.save(update_fields=["document_no"])
                     TrackingProfile.objects.filter(pk=self.profile.pk).update(
                         docproof_status="never_checked", docproof_issue="",
                     )
@@ -128,10 +128,12 @@ class NotificationIdentityMigrationTests(TransactionTestCase):
         old_target = [("compliance", "0003_seed_default_statuses")]
         new_target = [("compliance", "0004_revision_notification_identity")]
         executor = MigrationExecutor(connection)
+        latest_target = executor.loader.graph.leaf_nodes()
+        self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest_target))
+        executor.migrate(new_target)
         # This data-only migration has no reverse transform: on this empty test
         # database, reset only its migration record to exercise the real upgrade.
-        executor.migrate(old_target, fake=True)
-        self.addCleanup(lambda: MigrationExecutor(connection).migrate(new_target))
+        MigrationExecutor(connection).migrate(old_target, fake=True)
         old_apps = executor.loader.project_state(old_target).apps
         projects = old_apps.get_model("orgs", "Project")
         project, _ = projects.objects.get_or_create(slug="ozgur", defaults={"name": "Ozgur"})
@@ -158,6 +160,7 @@ class NotificationIdentityMigrationTests(TransactionTestCase):
             )
             saved.append(logs.objects.values().get(pk=log.pk))
         MigrationExecutor(connection).migrate(new_target)
+        MigrationExecutor(connection).migrate(latest_target)
         for before in saved:
             after = NotificationLog.objects.values().get(pk=before["id"])
             self.assertNotEqual(after.pop("event_key"), before.pop("event_key"))
@@ -173,8 +176,8 @@ class NotificationIdentityMigrationTests(TransactionTestCase):
         self.assertEqual(scan_notifications()["sent"], 0)
         self.assertEqual(len(mail.outbox), 0)
         document = sent.profile.document
-        document.number = "DOC-NEW"
-        document.save(update_fields=["number"])
+        document.document_no = "DOC-NEW"
+        document.save(update_fields=["document_no"])
         self.assertEqual(materialize_profile_events(sent.profile), 1)
         self.assertEqual(materialize_profile_events(sent.profile), 0)
         self.assertEqual(NotificationLog.objects.count(), 6)

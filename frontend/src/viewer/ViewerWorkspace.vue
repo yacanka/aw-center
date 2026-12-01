@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { ThemeName } from '@/app/services/theme'
 import ComplianceDashboard from '@/features/compliance/components/ComplianceDashboard.vue'
+import CertificationProjectPicker from '@/features/compliance/components/CertificationProjectPicker.vue'
+import { certificationCards } from '@/features/compliance/models/certificationProjects'
 import { formatApiError } from '@/shared/api/apiError'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { readDashboard, readDocuments, readSource, type ViewerSource } from './api'
@@ -13,20 +15,19 @@ const router = useRouter()
 const route = useRoute()
 const source = shallowRef<ViewerSource>()
 const sourceError = ref('')
-const loadingSource = ref(false)
+const loadingSource = ref(true)
 const bootstrap = new AbortController()
 const project = computed(() =>
   source.value?.projects.find((item) => item.slug === route.params.project)
 )
-const projectOptions = computed(
-  () => source.value?.projects.map(({ name, slug }) => ({ label: name, value: slug })) || []
-)
+const cards = computed(() => certificationCards(source.value?.projects ?? []))
+const selectingProject = computed(() => route.name === 'projects')
 const viewingDocuments = computed(() => route.name === 'compdocs')
 
 async function selectSource(next: ViewerSource) {
   source.value = next
-  if (!project.value && next.projects.length) {
-    await router.replace({ name: 'dashboard', params: { project: next.projects[0].slug } })
+  if (!selectingProject.value && !project.value) {
+    await router.replace({ name: 'projects' })
   }
 }
 
@@ -72,21 +73,20 @@ onBeforeUnmount(() => bootstrap.abort())
 </script>
 
 <template>
-  <main class="viewer">
+  <main class="viewer" :style="{ colorScheme: themeName }">
     <header>
-      <n-flex align="center" justify="space-between">
-        <h1>Certification Dashboard</h1>
-        <n-flex align="center" class="project-controls">
-          <label v-if="projectOptions.length" for="viewer-project">Proje</label>
-          <n-select
-            v-if="projectOptions.length"
-            :value="project?.slug"
-            :options="projectOptions"
-            :input-props="{ id: 'viewer-project', 'aria-label': 'Proje' }"
-            @update:value="
-              (slug: string) => router.push({ name: route.name!, params: { project: slug } })
-            "
-          />
+      <n-flex v-if="!selectingProject" align="center" justify="space-between">
+        <h1>
+          Certification Dashboard <template v-if="project">· {{ project.name }}</template>
+        </h1>
+        <n-flex align="center">
+          <router-link
+            custom
+            :to="{ name: 'projects', query: viewingDocuments ? { view: 'documents' } : {} }"
+            v-slot="{ href, navigate }"
+          >
+            <n-button tag="a" secondary :href="href" @click="navigate">Proje seçimi</n-button>
+          </router-link>
           <router-link
             v-if="project"
             custom
@@ -108,8 +108,18 @@ onBeforeUnmount(() => bootstrap.abort())
       </n-text>
     </header>
     <n-alert v-if="source?.warning" type="warning">{{ source.warning }}</n-alert>
-    <n-alert v-if="sourceError" type="error">{{ sourceError }}</n-alert>
-    <n-spin v-if="loadingSource" />
+    <CertificationProjectPicker
+      v-if="selectingProject"
+      :cards="cards"
+      :route-name="route.query.view === 'documents' ? 'compdocs' : 'dashboard'"
+      :loading="loadingSource"
+      :error="sourceError"
+      empty-description="Kaynakta görüntülenebilecek proje bulunamadı."
+      @retry="initialize(true)"
+    >
+      <template #empty-actions><n-button @click="initialize(true)">Yenile</n-button></template>
+    </CertificationProjectPicker>
+    <n-spin v-else-if="loadingSource" />
     <template v-else-if="project">
       <ViewerDocuments
         v-if="viewingDocuments"
@@ -124,10 +134,10 @@ onBeforeUnmount(() => bootstrap.abort())
         keep-last-result
       />
     </template>
-    <n-flex v-else align="center">
-      <n-text v-if="!sourceError">Kaynakta görüntülenebilecek proje bulunamadı.</n-text>
+    <n-alert v-else-if="sourceError" type="error">
+      {{ sourceError }}
       <n-button @click="initialize(true)">Yenile</n-button>
-    </n-flex>
+    </n-alert>
   </main>
 </template>
 
@@ -145,11 +155,5 @@ header,
 h1 {
   margin: 0 0 4px;
   font-size: clamp(1.35rem, 3vw, 2rem);
-}
-.project-controls {
-  max-width: 100%;
-}
-.project-controls .n-select {
-  width: min(220px, 100%);
 }
 </style>

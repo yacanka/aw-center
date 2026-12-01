@@ -23,8 +23,8 @@ class TrackingEvidenceMutationTests(TestCase):
         self.user = get_user_model().objects.create_superuser("a10001")
         cover = CoverPage.objects.create(project=self.project, number="CP-EVIDENCE")
         self.document = ComplianceDocument.objects.create(
-            project=self.project, cover_page=cover, name="Evidence document",
-            number="TD-ONE", issue="A",
+            project=self.project, cover_page=cover, document_name="Evidence document",
+            document_no="TD-ONE", document_issue="A",
         )
         self.checked_at = timezone.now()
         self.profile = TrackingProfile.objects.create(
@@ -44,7 +44,7 @@ class TrackingEvidenceMutationTests(TestCase):
         self.profile.document = self.document
 
     def test_matching_revision_recomputes_evidence_and_fences_stale_tracking_save(self):
-        self.patch_document(issue="B")
+        self.patch_document(document_issue="B")
         self.assertEqual(self.profile.docproof_status, "current")
         self.assertEqual(self.profile.docproof_checked_at, self.checked_at)
         self.assertEqual(self.profile.version, 2)
@@ -56,7 +56,7 @@ class TrackingEvidenceMutationTests(TestCase):
         self.assertEqual(stale.status_code, 409)
 
     def test_changed_identity_discards_remote_evidence_and_preserves_preferences(self):
-        self.patch_document(number="TD-TWO")
+        self.patch_document(document_no="TD-TWO")
         self.assertEqual(self.profile.docproof_status, "never_checked")
         self.assertEqual(self.profile.docproof_issue, "")
         self.assertIsNone(self.profile.docproof_checked_at)
@@ -68,7 +68,7 @@ class TrackingEvidenceMutationTests(TestCase):
         self.profile.docproof_status = "current"
         self.profile.docproof_issue = "A"
         self.profile.save()
-        self.patch_document(issue="B")
+        self.patch_document(document_issue="B")
         self.assertEqual(self.profile.docproof_status, "revision_available")
         self.assertEqual(self.profile.version, 2)
 
@@ -82,7 +82,7 @@ class TrackingEvidenceMutationTests(TestCase):
         self.profile.docproof_status = "not_found"
         self.profile.docproof_issue = ""
         self.profile.save()
-        self.patch_document(issue="B")
+        self.patch_document(document_issue="B")
         self.assertEqual(self.profile.docproof_status, "not_found")
         self.assertEqual(self.profile.version, 2)
 
@@ -93,7 +93,7 @@ class TrackingEvidenceMutationTests(TestCase):
         self.profile.save()
 
         def document_changes_during_lookup(_number):
-            self.patch_document(issue="B")
+            self.patch_document(document_issue="B")
             return "A", None
 
         with patch("compliance.services.search_document_issue", side_effect=document_changes_during_lookup):
@@ -107,7 +107,7 @@ class TrackingEvidenceMutationTests(TestCase):
     def test_imported_revision_recomputes_tracking_evidence(self):
         workbook = Workbook()
         workbook.active.append(["Document Name", "Cover Page Number", "Technical Document No", "Technical Document Issue"])
-        workbook.active.append([self.document.name, "CP-EVIDENCE", "TD-ONE", "B"])
+        workbook.active.append([self.document.document_name, "CP-EVIDENCE", "TD-ONE", "B"])
         content = BytesIO()
         workbook.save(content)
 
@@ -126,7 +126,7 @@ class TrackingEvidenceMutationTests(TestCase):
         self.assertEqual(self.profile.version, 2)
 
     def test_serializer_write_used_by_number_allocation_updates_evidence(self):
-        serializer = ComplianceDocumentSerializer(self.document, data={"number": "TD-TWO"},
+        serializer = ComplianceDocumentSerializer(self.document, data={"document_no": "TD-TWO"},
             partial=True, context={"project": self.project, "request": SimpleNamespace(user=self.user)})
         serializer.is_valid(raise_exception=True)
         serializer.save(version=2)

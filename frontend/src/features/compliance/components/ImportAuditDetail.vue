@@ -77,7 +77,13 @@ const mappingColumns = [
 ]
 const errorColumns: DataTableColumns<ImportAuditError> = [
   { title: 'Row', key: 'row', width: 70 },
-  { title: 'Document', key: 'name', minWidth: 240, ellipsis: { tooltip: true } },
+  {
+    title: 'Document Name',
+    key: 'document_name',
+    minWidth: 240,
+    ellipsis: { tooltip: true },
+    render: (row) => row.document_name || row.name || '—'
+  },
   { title: 'Code', key: 'code', width: 190 },
   {
     title: 'Detail',

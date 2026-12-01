@@ -95,7 +95,7 @@ def notification_event_key(profile, event_type, evidence):
     legacy_key = hashlib.sha256(f"{profile.pk}:{event_type}:{evidence}".encode()).hexdigest()
     if event_type != "revision_available":
         return legacy_key
-    number = (profile.document.number or "").strip()
+    number = (profile.document.document_no or "").strip()
     return hashlib.sha256(f"{legacy_key}:{number}".encode()).hexdigest()
 
 
@@ -315,7 +315,7 @@ def cancel_ineligible_notifications(*, project_slug=None):
 
 def send_notification_email(log, recipients):
     document = log.profile.document
-    safe_document_name = " ".join(str(document.name).splitlines()).strip()
+    safe_document_name = " ".join(str(document.document_name).splitlines()).strip()
     context = {
         "document": document,
         "event_type": log.event_type,

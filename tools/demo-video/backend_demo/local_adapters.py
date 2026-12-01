@@ -145,8 +145,8 @@ class Teamcenter:
 
 def docproof(value):
     from compliance.models import ComplianceDocument
-    row = ComplianceDocument.objects.filter(number__iexact=value).first()
-    return (1 + int(row.issue == 'B'),None) if row else (None,'missing')
+    row = ComplianceDocument.objects.filter(document_no__iexact=value).first()
+    return (1 + int(row.document_issue == 'B'),None) if row else (None,'missing')
 
 
 def analyze(job):

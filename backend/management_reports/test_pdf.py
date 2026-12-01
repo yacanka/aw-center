@@ -37,7 +37,7 @@ def sample_report():
         "projects": [{"slug": "ozgur", "display_name": "Özgür", **metrics}],
         "priorities": [{
             "document_id": "doc-1", "project_slug": "ozgur",
-            "project_name": "Özgür", "name": "Gövde inceleme dosyası",
+            "project_name": "Özgür", "document_name": "Gövde inceleme dosyası",
             "status": "authority_review", "score": 65, "level": "high",
             "stage_age_days": 35, "reason": "Otorite incelemesi uzadı.",
             "owner": "Çağrı Şahin", "next_action_due_date": "2026-10-30",
@@ -88,7 +88,7 @@ class ManagementReportPdfTests(TestCase):
         report = sample_report()
         report["title"] = "<b>Literal title & context</b>"
         report["management_note"] = ("Ölçüm & karar <review> ayrıntıları. " * 55) + " END-OF-NOTE"
-        report["priorities"][0]["name"] = "x" * 256
+        report["priorities"][0]["document_name"] = "x" * 256
         report["priorities"][0]["reason"] = "Uzayan inceleme için karar gerekiyor. " * 12
         report["priorities"] = [deepcopy(report["priorities"][0]) for _ in range(5)]
         data = build_report_pdf(report, unavailable_comparison())

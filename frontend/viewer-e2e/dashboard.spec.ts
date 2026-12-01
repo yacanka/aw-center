@@ -38,8 +38,8 @@ for (const [width, theme] of [
     summary.panels[1].id = '22'
     const first: ViewerDocument = {
       id: summary.risk.priorities[0].document_id,
-      name: 'Read-only document',
-      number: 'DOC-01',
+      document_name: 'Read-only document',
+      document_no: 'DOC-01',
       status: 'to_be_issued',
       panel: 'Systems',
       panel_id: '21',
@@ -48,7 +48,7 @@ for (const [width, theme] of [
       trimmed_cat: 'A',
       delivery_bucket: 'delayed',
       moc: '0',
-      issue: '2',
+      document_issue: '2',
       cover_page_no: 'C1',
       cover_page_issue: '1',
       target_date: '2026-11-25',
@@ -61,12 +61,12 @@ for (const [width, theme] of [
       {
         ...first,
         id: randomUUID(),
-        name: 'Other ATA',
+        document_name: 'Other ATA',
         panel_id: '22',
         ata: '28',
         delivery_bucket: 'expected',
         trimmed_cat: 'B',
-        number: 'DOC-02'
+        document_no: 'DOC-02'
       }
     ]
     let failRefresh = false
@@ -84,7 +84,7 @@ for (const [width, theme] of [
             body: index.replace('__DASHBOARD_SESSION__', session)
           })
         }
-        if (/^\/assets\/[\w.-]+\.(js|css)$/.test(pathname))
+        if (/^\/assets\/[\w.-]+\.(js|css|webp)$/.test(pathname))
           return route.fulfill({ path: resolve(dist, pathname.slice(1)) })
         if (
           pathname.startsWith('/viewer/') &&
@@ -112,6 +112,16 @@ for (const [width, theme] of [
 
     await page.goto('/ui/test/')
     await expect(page.getByText('Son okuma', { exact: false })).toContainText('25.11.2026 12:00:00')
+    const family = page.getByRole('button', { name: 'Özgür', exact: true })
+    await expect(family).toBeVisible()
+    await expect(family).toHaveCSS('color-scheme', theme)
+    await expect
+      .poll(() => family.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth))
+      .toBeGreaterThan(0)
+    expect(queries).toEqual(['GET /viewer/projects'])
+    await family.press('Enter')
+    const picker = page.getByRole('dialog', { name: 'Özgür' })
+    await picker.getByRole('link', { name: 'OZGUR', exact: true }).click()
     await expect(page.getByText('Active documents', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Refresh', exact: true }).click()
     await expect(page.getByText('Son okuma', { exact: false })).toContainText('12:10:00')
@@ -129,12 +139,27 @@ for (const [width, theme] of [
     await page.getByRole('row', { name: 'Focus Systems · 27', exact: true }).press('Enter')
     await page.getByRole('link', { name: 'Delayed', exact: true }).click()
     await expect(page).toHaveURL(/dashboard_panel_id=21/)
-    await expect(page.getByRole('button', { name: first.name })).toBeVisible()
+    const firstDocument = page.getByRole('button', { name: first.document_name })
+    await expect(firstDocument).toBeVisible()
     await expect(page.getByRole('button', { name: 'Other ATA' })).toHaveCount(0)
-    await page.getByRole('button', { name: first.name }).click()
+    const search = page.getByRole('textbox', { name: 'Ad veya numara ara' })
+    await search.fill('DOC-02')
+    await expect(firstDocument).toHaveCount(0)
+    await search.fill('doc-01')
+    await expect(firstDocument).toBeVisible()
+    await search.fill('read-only')
+    await firstDocument.click()
     const detail = page.getByRole('dialog')
     await expect(detail).toContainText('25.11.2026')
     await expect(detail).toContainText('DOC-01')
+    for (const [label, value] of [
+      ['Doküman revizyonu', '2'],
+      ['Kapak revizyonu', '1']
+    ]) {
+      await expect(
+        detail.getByText(label, { exact: true }).locator('xpath=following-sibling::dd[1]')
+      ).toHaveText(value)
+    }
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: 'Yenile' }).click()
     await expect
@@ -142,21 +167,22 @@ for (const [width, theme] of [
       .toEqual(['POST /viewer/refresh', 'GET /viewer/projects/ozgur/documents'])
     await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
     await page.getByRole('link', { name: 'A', exact: true }).click()
-    await expect(page.getByRole('button', { name: first.name })).toBeVisible()
+    await expect(firstDocument).toBeVisible()
     await expect(page.getByRole('button', { name: 'Other ATA' })).toHaveCount(0)
     await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
     await page.getByText('Synthetic overdue document', { exact: true }).click()
     await page.getByRole('button', { name: 'Review document' }).click()
-    await expect(detail).toContainText(first.name)
+    await expect(detail).toContainText(first.document_name)
     await expect(detail).toContainText('DOC-01')
     await page.keyboard.press('Escape')
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
     ).toBe(true)
-    await page.locator('.project-controls .n-select').click()
-    await page.getByText('AESA', { exact: true }).click()
+    await page.getByRole('link', { name: 'Proje seçimi' }).click()
+    await family.click()
+    await picker.getByRole('link', { name: 'AESA', exact: true }).click()
     await expect.poll(() => queries.at(-1)).toBe('GET /viewer/projects/aesa/documents')
-    await expect(page.getByRole('button', { name: first.name })).toHaveCount(0)
+    await expect(firstDocument).toHaveCount(0)
     returnAesaRows()
     await expect(page.getByText('0 doküman', { exact: true })).toBeVisible()
     source.projects = []

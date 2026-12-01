@@ -61,7 +61,9 @@ const scoped = computed(() => {
       (dashboard_panel === undefined || row.panel === dashboard_panel) &&
       (dashboard_panel_id === undefined || row.panel_id === dashboard_panel_id) &&
       (!term ||
-        [row.name, row.number].some((value) => value?.toLocaleLowerCase('tr').includes(term)))
+        [row.document_name, row.document_no].some((value) =>
+          value?.toLocaleLowerCase('tr').includes(term)
+        ))
   )
 })
 const scopeLabels = computed(() => {
@@ -78,17 +80,17 @@ const scopeLabels = computed(() => {
 const selected = computed(() => documents.value.find((row) => row.id === route.query.document))
 const columns: DataTableColumns<ViewerDocument> = [
   {
-    title: 'Doküman',
-    key: 'name',
+    title: 'Doküman adı',
+    key: 'document_name',
     minWidth: 220,
     render: (row) =>
       h(
         NButton,
         { text: true, type: 'primary', onClick: () => openDocument(row.id) },
-        () => row.name
+        () => row.document_name
       )
   },
-  { title: 'Numara', key: 'number' },
+  { title: 'Doküman no', key: 'document_no' },
   { title: 'Durum', key: 'status', render: (row) => humanizeCompdocStatus(row.status) },
   { title: 'Panel', key: 'panel' },
   { title: 'ATA', key: 'ata' },
@@ -96,15 +98,15 @@ const columns: DataTableColumns<ViewerDocument> = [
   { title: 'MoC', key: 'moc' }
 ]
 const fields: Array<[keyof ViewerDocument, string]> = [
-  ['number', 'Numara'],
-  ['issue', 'Issue'],
+  ['document_no', 'Doküman no'],
+  ['document_issue', 'Doküman revizyonu'],
   ['status', 'Durum'],
   ['panel', 'Panel'],
   ['ata', 'ATA'],
   ['cat', 'CAT'],
   ['moc', 'MoC'],
   ['cover_page_no', 'Kapak numarası'],
-  ['cover_page_issue', 'Kapak issue'],
+  ['cover_page_issue', 'Kapak revizyonu'],
   ['target_date', 'Hedef tarih'],
   ['revised_target_date', 'Revize hedef tarih'],
   ['release_date', 'Yayın tarihi'],
@@ -162,7 +164,7 @@ function closeDocument() {
     <NModal
       :show="!!selected"
       preset="card"
-      :title="selected?.name"
+      :title="selected?.document_name"
       class="document-modal"
       :style="{ width: 'min(600px, calc(100vw - 24px))' }"
       @update:show="

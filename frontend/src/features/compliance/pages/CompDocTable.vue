@@ -86,14 +86,8 @@ const doorsImport = ref()
 const graph = ref()
 const download = ref()
 const workspace = useCompdocWorkspace(store)
-const {
-  activeDocument,
-  closeWorkspace,
-  confirmDocumentDeletion,
-  copyDocumentPath,
-  rowProps,
-  workspaceVisible
-} = workspace
+const { activeDocument, closeWorkspace, confirmDocumentDeletion, rowProps, workspaceVisible } =
+  workspace
 const overrides = useCompdocColumnOverrides(store)
 const table = useCompdocRemoteTable({
   project,
@@ -284,7 +278,6 @@ void projectCatalog.load().catch(() => undefined)
       @view="popup?.openModal($event, 'view')"
       @edit="popup?.openModal($event, 'update')"
       @export="download?.openModal('Compliance Document Register')"
-      @copy="copyDocumentPath"
       @delete="confirmDocumentDeletion"
       @changed="refreshWorkspaceDocument"
     />
