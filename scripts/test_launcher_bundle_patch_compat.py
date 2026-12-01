@@ -16,7 +16,7 @@ class WheelPatchCompatibilityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             project = create_project(root)
-            project.requirements.write_text('old-patch==2 ; python_full_version < "3.11.3"\n')
+            project.requirements.write_text('old-patch==2 ; python_full_version < "3.11.8"\n')
             original_capture = bundle._capture
             resolutions = []
             def capture(command, project, overrides, *, progress=None):
@@ -38,20 +38,23 @@ class WheelPatchCompatibilityTests(unittest.TestCase):
             project = create_project(root)
             original = (
                 'always==1\n'
-                'old-patch==2 ; python_full_version < "3.11.3"\n'
+                'old-patch==2 ; python_full_version < "3.11.8"\n'
                 'exact-patch==3 ; python_full_version == "3.11.7"\n'
                 'future-patch==4 ; python_full_version > "3.11.40"\n'
                 'wrong-platform==5 ; sys_platform == "not-a-platform"\n'
                 'wrong-python==6 ; python_version == "3.12"\n'
+                'floor-patch==8 ; python_full_version == "3.11.5"\n'
+                'unsupported-patch==7 ; python_full_version < "3.11.5"\n'
             )
             project.requirements.write_text(original)
             output = root / 'acquisition.txt'
             bundle._patch_requirements(project, sys.executable, output, {})
             self.assertEqual(output.read_text().splitlines(),
-                             ['always==1', 'old-patch==2', 'exact-patch==3', 'future-patch==4'])
+                             ['always==1', 'old-patch==2', 'exact-patch==3', 'future-patch==4',
+                              'floor-patch==8'])
             self.assertEqual(project.requirements.read_text(), original)
 
-    def test_current_lock_keeps_async_timeout_for_early_311(self):
+    def test_current_lock_wheel_acquisition_includes_patched_soupsieve(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             project = create_project(root)
@@ -59,5 +62,8 @@ class WheelPatchCompatibilityTests(unittest.TestCase):
             project.requirements.write_bytes(lock.read_bytes())
             output = root / 'acquisition.txt'
             bundle._patch_requirements(project, sys.executable, output, {})
-            self.assertIn('async-timeout==5.0.1', output.read_text().splitlines())
-            self.assertNotIn(' ; ', output.read_text())
+            resolved = output.read_text()
+            soup_pin = next(line for line in lock.read_text().splitlines() if line.startswith('soupsieve==4.'))
+            self.assertIn(soup_pin, resolved.splitlines())
+            self.assertNotIn('async-timeout==', resolved)
+            self.assertNotIn(' ; ', resolved)
