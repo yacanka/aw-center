@@ -74,9 +74,9 @@ describe('DOORS import field linking', () => {
       module_path: '/Project/Module',
       row_count: 2,
       columns: [' Başlık ', 'Other'],
-      default_mapping: { ' Başlık ': 'name' },
+      default_mapping: { ' Başlık ': 'document_name' },
       target_fields: [
-        { key: 'name', label: 'Name', required: true },
+        { key: 'document_name', label: 'Document Name', required: true },
         { key: 'notes', label: 'Notes', required: false }
       ],
       column_summaries: {
@@ -97,7 +97,7 @@ describe('DOORS import field linking', () => {
         {
           row: 2,
           code: 'VALIDATION_ERROR',
-          fields: { name: 'Required' },
+          fields: { document_name: 'Required' },
           doors_object: { absolute_number: 42, identifier: 'REQ-42' }
         }
       ]
@@ -140,7 +140,7 @@ describe('DOORS import field linking', () => {
       expect(wrapper.text()).toContain('1 / 2')
       expect(wrapper.text()).toContain('Document title')
       expect(
-        wrapper.findAll('select')[1].find('option[value="name"]').attributes('disabled')
+        wrapper.findAll('select')[1].find('option[value="document_name"]').attributes('disabled')
       ).toBeDefined()
       await wrapper
         .findAll('button')
@@ -148,7 +148,7 @@ describe('DOORS import field linking', () => {
         .trigger('click')
       await flushPromises()
       expect(mocks.preview).toHaveBeenCalledWith('projects/ozgur/compliance-documents/', 'job-1', {
-        ' Başlık ': 'name'
+        ' Başlık ': 'document_name'
       })
       expect(wrapper.text()).toContain('REQ-42')
       expect(wrapper.text()).not.toContain('Hydraulics')

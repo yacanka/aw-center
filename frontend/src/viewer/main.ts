@@ -12,6 +12,8 @@ import {
   NFlex,
   NGi,
   NGrid,
+  NIcon,
+  NModal,
   NProgress,
   NScrollbar,
   NSelect,
@@ -28,7 +30,8 @@ import ViewerWorkspace from './ViewerWorkspace.vue'
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
-    { path: '/:project?', name: 'dashboard', component: ViewerWorkspace },
+    { path: '/', name: 'projects', component: ViewerWorkspace },
+    { path: '/:project', name: 'dashboard', component: ViewerWorkspace },
     { path: '/:project/documents', name: 'compdocs', component: ViewerWorkspace },
     { path: '/:pathMatch(.*)*', redirect: '/' }
   ]
@@ -49,6 +52,8 @@ createApp(ViewerApp)
         NFlex,
         NGi,
         NGrid,
+        NIcon,
+        NModal,
         NProgress,
         NScrollbar,
         NSelect,

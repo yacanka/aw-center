@@ -144,7 +144,7 @@ const mappingColumns: DataTableColumns<ImportMappingRow> = [
 ]
 const validationColumns: DataTableColumns<ImportInvalidDocument> = [
   { title: 'Row', key: 'row', width: 80 },
-  { title: 'Name', key: 'name', minWidth: 240 },
+  { title: 'Document Name', key: 'document_name', minWidth: 240 },
   {
     title: 'Validation Error',
     key: 'fields',

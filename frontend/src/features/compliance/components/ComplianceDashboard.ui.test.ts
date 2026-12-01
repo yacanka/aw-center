@@ -314,7 +314,7 @@ describe('compliance dashboard scope', () => {
       (level, index) => ({
         ...source,
         document_id: `priority-${index}`,
-        name: `Priority ${index}`,
+        document_name: `Priority ${index}`,
         level,
         score: [90, 70, 30, 20][index]
       })

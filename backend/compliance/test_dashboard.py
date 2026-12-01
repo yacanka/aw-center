@@ -30,7 +30,7 @@ class DashboardTests(TestCase):
     def document(self, name="Document", events=(), **values):
         document = ComplianceDocument.objects.create(
             project=self.project,
-            **{"cover_page": self.cover, "panel": self.panel, "name": name, "number": name, **values},
+            **{"cover_page": self.cover, "panel": self.panel, "document_name": name, "document_no": name, **values},
         )
         WorkflowEvent.objects.bulk_create([
             WorkflowEvent(
@@ -64,13 +64,13 @@ class DashboardTests(TestCase):
         ComplianceDocument.objects.bulk_create([
             ComplianceDocument(
                 project=self.project, cover_page=self.cover,
-                **{"name": name, "panel": self.panel, **values},
+                **{"document_name": name, "panel": self.panel, **values},
             )
             for name, values in rows
         ])
         other_cover = CoverPage.objects.create(project=self.other_project, number="CP-OTHER")
         ComplianceDocument.objects.create(
-            project=self.other_project, cover_page=other_cover, name="Other project", cat="A",
+            project=self.other_project, cover_page=other_cover, document_name="Other project", cat="A",
         )
         cases = [
             ({"dashboard_delivery": "issued:authority_review"}, {"Issued"}),
@@ -94,7 +94,7 @@ class DashboardTests(TestCase):
                 with self.subTest(query=query):
                     response = self.client.get(self.url.removesuffix("dashboard/"), query)
                     self.assertEqual(response.status_code, 200)
-                    self.assertEqual({row["name"] for row in response.data["results"]}, expected)
+                    self.assertEqual({row["document_name"] for row in response.data["results"]}, expected)
                     self.assertEqual(response.data["count"], len(expected))
 
     def test_document_list_rejects_unknown_dashboard_delivery_bucket(self):
@@ -111,7 +111,7 @@ class DashboardTests(TestCase):
         ComplianceDocument.objects.bulk_create([
             ComplianceDocument(
                 project=self.project, cover_page=self.cover, panel=self.panel,
-                name=f"Document {index}", status="authority_approved",
+                document_name=f"Document {index}", status="authority_approved",
             )
             for index in range(205)
         ])
@@ -131,7 +131,7 @@ class DashboardTests(TestCase):
     def test_panel_scopes_share_all_chart_and_risk_inputs(self):
         self.document(
             "Overdue", status="to_be_issued", target_date=date(2026, 7, 1),
-            next_action_due_date=date(2026, 7, 21), number=None,
+            next_action_due_date=date(2026, 7, 21), document_no=None,
             events=[("to_be_issued", date(2026, 7, 1))],
         )
         self.document(
@@ -159,8 +159,8 @@ class DashboardTests(TestCase):
         self.assertEqual(review["timeline"]["today"], [{"x": "22.07.2026", "y": 0}])
         self.assertEqual(review["performance"]["actual"]["percentage"], 100)
         self.assertEqual(overdue["performance"]["actual"]["percentage"], 0)
-        self.assertEqual(overdue["risk"]["priorities"][0]["name"], "Overdue")
-        self.assertEqual(review["risk"]["priorities"][0]["name"], "In review")
+        self.assertEqual(overdue["risk"]["priorities"][0]["document_name"], "Overdue")
+        self.assertEqual(review["risk"]["priorities"][0]["document_name"], "In review")
         self.assertEqual(summary["pending_days"]["authority"], review["pending_days"]["authority"])
 
     def test_unassigned_archived_and_other_project_documents_are_isolated(self):
@@ -168,7 +168,7 @@ class DashboardTests(TestCase):
         self.document("Archived", is_archived=True)
         other_cover = CoverPage.objects.create(project=self.other_project, number="CP-OTHER")
         ComplianceDocument.objects.create(
-            project=self.other_project, cover_page=other_cover, name="Other project",
+            project=self.other_project, cover_page=other_cover, document_name="Other project",
         )
 
         summary = build_dashboard(self.project, today=TODAY)
@@ -237,7 +237,7 @@ class DashboardTests(TestCase):
         self.document("Archived CAT", cat="C", is_archived=True)
         other_cover = CoverPage.objects.create(project=self.other_project, number="CP-CAT-OTHER")
         ComplianceDocument.objects.create(
-            project=self.other_project, cover_page=other_cover, name="Other CAT", cat="C",
+            project=self.other_project, cover_page=other_cover, document_name="Other CAT", cat="C",
         )
 
         with self.assertNumQueries(4):
@@ -340,16 +340,16 @@ class DashboardTests(TestCase):
         risk = summary["risk"]
         self.assertEqual(risk["counts"], {"very_high": 0, "high": 0, "medium": 1, "low": 3})
         self.assertEqual(risk["at_risk_count"], 3)
-        self.assertEqual({item["name"]: item["score"] for item in risk["priorities"]},
+        self.assertEqual({item["document_name"]: item["score"] for item in risk["priorities"]},
                          {"Review": 30, "Unknown": 20, "No cover": 20})
         self.assertEqual(summary["panels"][0]["analytics"]["risk"], risk)
         self.assertEqual(summary["panel_groups"][0]["analytics"]["risk"], risk)
-        unknown = next(item for item in risk["priorities"] if item["name"] == "Unknown")
+        unknown = next(item for item in risk["priorities"] if item["document_name"] == "Unknown")
         self.assertEqual(unknown["signals"][0]["code"], "missing_status")
         self.assertEqual(unknown["status"], "unknown")
 
     def test_dashboard_preserves_project_authorization_and_response_privacy(self):
-        self.document(number=None, notes="Internal notes", path="private/path")
+        self.document(document_no=None, notes="Internal notes")
         self.assertEqual(self.client.get(self.url).status_code, 403)
         self.client.force_authenticate(self.user)
         self.assertEqual(self.client.get(self.url).status_code, 403)
@@ -360,7 +360,7 @@ class DashboardTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["project"], self.project.slug)
         self.assertEqual(response.data["risk"]["at_risk_count"], 1)
-        for private_field in ("notes", "path", "actor_username", "number", "workflow_events"):
+        for private_field in ("notes", "path", "actor_username", "document_no", "workflow_events"):
             self.assertNotIn(f'"{private_field}"', response.content.decode())
         self.assertEqual(
             self.client.get(self.url.replace("ozgur", "aesa")).status_code, 403,

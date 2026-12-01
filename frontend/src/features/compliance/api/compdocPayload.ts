@@ -6,10 +6,10 @@ export interface CompDocWritePayload {
   panel_name?: string
   ata: string | null
   cover_page: { number: string; issue: string; version?: number }
-  name: string
+  document_name: string
   signature_panel: string[]
-  number: string
-  issue: string
+  document_no: string
+  document_issue: string
   responsible: string
   cat: string | null
   moc: string | null
@@ -18,7 +18,6 @@ export interface CompDocWritePayload {
   target_date: string | null
   revised_target_date: string | null
   release_date: string | null
-  path: string
   notes: string
   change_reason?: string
 }
@@ -52,10 +51,10 @@ function buildWritePayload(document: ICompDoc): CompDocWritePayload {
       issue: document.cover_page_issue,
       version: document.cover_page_version
     }) as CompDocWritePayload['cover_page'],
-    name: document.name,
+    document_name: document.document_name,
     signature_panel: document.signature_panel,
-    number: document.number,
-    issue: document.issue,
+    document_no: document.document_no,
+    document_issue: document.document_issue,
     responsible: document.responsible,
     cat: document.cat,
     moc: document.moc,
@@ -64,7 +63,6 @@ function buildWritePayload(document: ICompDoc): CompDocWritePayload {
     target_date: document.target_date || null,
     revised_target_date: document.revised_target_date || null,
     release_date: document.release_date || null,
-    path: document.path,
     notes: document.notes,
     change_reason: document.change_reason
   }) as CompDocWritePayload

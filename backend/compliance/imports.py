@@ -41,12 +41,12 @@ from .services import (
 )
 
 
-CONFIRMATION_SALT = "awcenter.compliance-import.v2"
+CONFIRMATION_SALT = "awcenter.compliance-import.v3"
 MAX_IMPORT_COLUMNS = 100
 SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 IMPORT_FIELDS = {
     "id",
-    "name",
+    "document_name",
     "panel",
     "ata",
     "signature_panel",
@@ -56,8 +56,8 @@ IMPORT_FIELDS = {
     "mom_no",
     "cover_page_no",
     "cover_page_issue",
-    "number",
-    "issue",
+    "document_no",
+    "document_issue",
     "requirements",
     "status",
     "effective_date",
@@ -65,20 +65,18 @@ IMPORT_FIELDS = {
     "revised_target_date",
     "release_date",
     "notes",
-    "path",
 }
 MODEL_FIELDS = {
-    "name",
+    "document_name",
     "signature_panel",
     "responsible",
     "cat",
     "moc",
     "mom_no",
-    "number",
-    "issue",
+    "document_no",
+    "document_issue",
     "requirements",
     "notes",
-    "path",
 }
 LIST_FIELDS = {"signature_panel", "requirements"}
 
@@ -272,10 +270,10 @@ def _load_import_targets(normalized, project, *, lock_existing):
         # identity between the metadata scan and candidate hydration.
         identity_query = identity_query.select_for_update(of=("self",))
     identities = identity_query.values_list(
-        "pk", "name", "cover_page__number",
+        "pk", "document_name", "cover_page__number",
     ).iterator(chunk_size=1000)
     for document_id, name, number in identities:
-        key = ("name", _canonical_identity(number), _canonical_identity(name))
+        key = ("document_name", _canonical_identity(number), _canonical_identity(name))
         if str(document_id) in requested_ids or key in requested_keys:
             candidate_ids.append(document_id)
             identity_ids.setdefault((number, name), set()).add(document_id)
@@ -535,16 +533,16 @@ def prepare_tabular_plan(
 def _normalize_row(source, panels):
     values = {key: _scalar(value) for key, value in source.items()}
     # Sparse numeric Excel columns can turn whole-number issues into floats.
-    for field in ("issue", "cover_page_issue"):
+    for field in ("document_issue", "cover_page_issue"):
         value = values.get(field)
         if isinstance(value, float) and value.is_integer():
             values[field] = str(int(value))
     if values.get("moc") not in (None, ""):
         values["moc"] = _normalize_import_moc(values["moc"])
-    name = str(values["name"]) if values.get("name") is not None else ""
+    name = str(values["document_name"]) if values.get("document_name") is not None else ""
     cover_number = str(values["cover_page_no"]) if values.get("cover_page_no") is not None else ""
     if not name:
-        raise ValidationError({"name": "Document name is required."})
+        raise ValidationError({"document_name": "Document name is required."})
     if not cover_number:
         raise ValidationError({"cover_page_no": "Cover page number is required."})
 
@@ -556,7 +554,7 @@ def _normalize_row(source, panels):
         for field in MODEL_FIELDS
         if values.get(field) not in (None, "")
     }
-    payload["name"] = name
+    payload["document_name"] = name
     # Omitted optional columns preserve existing values; explicit blank cells clear them.
     if "panel" in values or "ata" in values:
         payload["panel"] = panel.pk if panel else None
@@ -640,13 +638,13 @@ def _list_value(value):
 def _payload_keys(values):
     payload = values["payload"]
     cover = _canonical_identity(payload["cover_page"]["number"])
-    keys = {("name", cover, _canonical_identity(payload["name"]))}
+    keys = {("document_name", cover, _canonical_identity(payload["document_name"]))}
     return frozenset(keys)
 
 
 def _document_keys(document):
     cover = _canonical_identity(document.cover_page.number)
-    keys = {("name", cover, _canonical_identity(document.name))}
+    keys = {("document_name", cover, _canonical_identity(document.document_name))}
     return frozenset(keys)
 
 

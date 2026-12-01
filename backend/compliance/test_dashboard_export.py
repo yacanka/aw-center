@@ -74,14 +74,15 @@ class DashboardExportTests(TestCase):
         DocumentStatus.objects.filter(project=self.project, value="unknown").update(label="Private unknown title")
         document = ComplianceDocument.objects.create(
             project=self.project, cover_page=cover, panel=first_panel,
-            name="PRIVATE-DOCUMENT-TITLE", number="PRIVATE-DOCUMENT-NUMBER", status="secret-status",
+            document_name="PRIVATE-DOCUMENT-TITLE", document_no="PRIVATE-DOCUMENT-NUMBER",
+            document_issue="PRIVATE-DOCUMENT-ISSUE", status="secret-status",
             target_date=date(2026, 11, 25), release_date=REPORT_DAY, cat="private-cat",
         )
         ComplianceDocument.objects.create(
-            project=self.project, cover_page=cover, panel=second_panel, name="Pending document",
+            project=self.project, cover_page=cover, panel=second_panel, document_name="Pending document",
             target_date=date(2026, 11, 29), revised_target_date=REPORT_DAY, cat="private-cat", moc="Q",
         )
-        ComplianceDocument.objects.create(project=self.project, cover_page=cover, name="Unassigned document")
+        ComplianceDocument.objects.create(project=self.project, cover_page=cover, document_name="Unassigned document")
 
         with patch("compliance.dashboard_export.timezone.now", return_value=CAPTURED_AT):
             response = self.client.get(EXPORT_URL)
@@ -90,7 +91,8 @@ class DashboardExportTests(TestCase):
         raw = response.content.decode()
         for private in (
             str(document.pk), f'"{first_panel.pk}"', self.project.slug, self.project.name, cover.number,
-            document.name, document.number, first_panel.name, '"27"', '"28"', '"Q"', "secret-status",
+            document.document_name, document.document_no, document.document_issue, first_panel.name,
+            '"27"', '"28"', '"Q"', "secret-status",
             "Private status title", "Private unknown title", "private-cat", "risk", "priorities",
             "pending_days", "data_quality", "overdue", "archived", "last_scheduled",
         ):
@@ -130,7 +132,7 @@ class DashboardExportTests(TestCase):
         self.grant(Project.objects.get(slug="aesa"), user=self.user)
         self.client.force_login(self.user)
         cover = CoverPage.objects.create(project=self.project, number="SYNTHETIC-COVER")
-        ComplianceDocument.objects.create(project=self.project, cover_page=cover, name="Synthetic document")
+        ComplianceDocument.objects.create(project=self.project, cover_page=cover, document_name="Synthetic document")
 
         def digest(namespace, value, **kwargs):
             if namespace != "compliance.dashboard.export.project":

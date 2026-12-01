@@ -1,10 +1,5 @@
 <script setup lang="ts">
-import {
-  ArrowDownload24Regular,
-  Clipboard24Regular,
-  Edit24Regular,
-  Eye24Regular
-} from '@vicons/fluent'
+import { ArrowDownload24Regular, Edit24Regular, Eye24Regular } from '@vicons/fluent'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
 import { joinCompdocValues } from '@/features/compliance/api/compdocWorkspace'
 import { useCompdocController } from '@/features/compliance/composables/compdocController'
@@ -17,7 +12,6 @@ const emit = defineEmits<{
   view: []
   edit: []
   export: []
-  copy: []
 }>()
 
 function panelLabel(): string {
@@ -49,10 +43,6 @@ function panelAta(): string {
         <template #icon><ArrowDownload24Regular /></template>
         Export register
       </n-button>
-      <n-button v-if="document.path" @click="emit('copy')">
-        <template #icon><Clipboard24Regular /></template>
-        Copy path
-      </n-button>
     </n-flex>
   </section>
   <section class="workspace-section">
@@ -63,8 +53,11 @@ function panelAta(): string {
       <n-descriptions-item label="Cover page">
         {{ joinCompdocValues([document.cover_page_no, document.cover_page_issue]) }}
       </n-descriptions-item>
-      <n-descriptions-item label="Technical document">
-        {{ joinCompdocValues([document.number, document.issue]) }}
+      <n-descriptions-item label="Document No">
+        {{ document.document_no || '—' }}
+      </n-descriptions-item>
+      <n-descriptions-item label="Document Issue">
+        {{ document.document_issue || '—' }}
       </n-descriptions-item>
       <n-descriptions-item label="Responsible">
         {{ document.responsible || 'Not assigned' }}

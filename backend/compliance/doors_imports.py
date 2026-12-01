@@ -23,7 +23,7 @@ from .imports import (
 from .models import DoorsImportMapping, ImportAudit
 
 
-DOORS_CONFIRMATION_SALT = "awcenter.compliance-doors-import.v2"
+DOORS_CONFIRMATION_SALT = "awcenter.compliance-doors-import.v3"
 
 
 def load_doors_source(job):

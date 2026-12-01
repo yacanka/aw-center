@@ -68,7 +68,7 @@ class ImportConcurrencyTests(TransactionTestCase):
         panel = Panel.objects.get(project=project, ata="29-00")
         self.assertEqual(panel.name, winning_name)
         document = ComplianceDocument.objects.get(project=project)
-        self.assertEqual(document.name, winning_name)
+        self.assertEqual(document.document_name, winning_name)
         self.assertEqual(document.panel_id, panel.pk)
         self.assertCountEqual(
             ImportAudit.objects.values_list("status", flat=True),

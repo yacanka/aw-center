@@ -81,8 +81,8 @@ const transitionSource = optionalReasonSources[3]
 test('builds safe operator-facing compliance document labels', () => {
   assert.equal(humanizeCompdocStatus('authority_approved'), 'Authority approved')
   assert.equal(humanizeCompdocStatus('to_be_re-submitted'), 'To be re submitted')
-  assert.equal(getCompdocReference({ number: 'TD-42', cover_page_no: 'CP-7' }), 'TD-42')
-  assert.equal(getCompdocReference({ number: '', cover_page_no: 'CP-7' }), 'CP-7')
+  assert.equal(getCompdocReference({ document_no: 'TD-42', cover_page_no: 'CP-7' }), 'TD-42')
+  assert.equal(getCompdocReference({ document_no: '', cover_page_no: 'CP-7' }), 'CP-7')
   assert.equal(joinCompdocValues(['Panel A', '', 'Panel B']), 'Panel A, Panel B')
   assert.equal(joinCompdocValues(['CP-1', null, undefined]), 'CP-1')
   assert.equal(joinCompdocValues([]), 'Not assigned')
@@ -185,7 +185,9 @@ test('regular document updates send only canonical editable fields and version',
   const payload = buildCompdocUpdatePayload({
     id: 'document-id',
     version: 3,
-    name: 'Document',
+    document_name: 'Document',
+    document_no: 'TD-7',
+    document_issue: 'B',
     panel: 4,
     cover_page_no: 'CP-7',
     cover_page_issue: 'A',
@@ -199,9 +201,11 @@ test('regular document updates send only canonical editable fields and version',
   })
 
   assert.equal(payload.version, 3)
-  assert.equal(payload.name, 'Document')
+  assert.equal(payload.document_name, 'Document')
+  assert.equal(payload.document_no, 'TD-7')
+  assert.equal(payload.document_issue, 'B')
   assert.deepEqual(payload.cover_page, { number: 'CP-7', issue: 'A' })
-  assert.equal(payload.path, 'controlled/reference')
+  assert.equal('path' in payload, false)
   assert.equal(payload.revised_target_date, '2026-09-25')
   assert.equal(payload.release_date, '2026-09-10')
   assert.equal('id' in payload, false)
@@ -227,16 +231,17 @@ test('normalizes canonical nested document and bounded field contracts', () => {
     panel: 7,
     panel_name: 'Flight Controls',
     ata: '27-00',
-    path: 'controlled/reference',
     cover_page: { number: 'CP-7', issue: 'A' },
-    name: 'Flight manual',
+    document_name: 'Flight manual',
+    document_no: 'TD-7',
+    document_issue: 'B',
     signature_panel: ['Panel A'],
     requirements: ['CS-25'],
     version: 4,
     created_at: '2026-08-01T10:00:00Z'
   })
   const fields = normalizeCompdocFields({
-    schema_version: 4,
+    schema_version: 5,
     project: 'ozgur',
     fields: [
       {
@@ -249,6 +254,9 @@ test('normalizes canonical nested document and bounded field contracts', () => {
         option_source: 'panels'
       },
       { key: 'cover_page', label: 'Cover Page', required: true, read_only: false },
+      { key: 'document_name', label: 'Document Name', required: true, read_only: false },
+      { key: 'document_no', label: 'Document No', required: false, read_only: false },
+      { key: 'document_issue', label: 'Document Issue', required: false, read_only: false },
       {
         key: 'path',
         label: 'Path',
@@ -266,10 +274,12 @@ test('normalizes canonical nested document and bounded field contracts', () => {
   assert.equal(document.ata, '27-00')
   assert.equal(document.cover_page_no, 'CP-7')
   assert.equal(document.cover_page_issue, 'A')
-  assert.equal(document.path, 'controlled/reference')
+  assert.equal(document.document_name, 'Flight manual')
+  assert.equal(document.document_no, 'TD-7')
+  assert.equal(document.document_issue, 'B')
   assert.deepEqual(
     fields.fields.map((field) => field.key),
-    ['panel', 'cover_page_no', 'cover_page_issue', 'path']
+    ['panel', 'cover_page_no', 'cover_page_issue', 'document_name', 'document_no', 'document_issue']
   )
   assert.equal(fields.fields.find((field) => field.key === 'panel').filter_kind, 'select')
   assert.equal(fields.fields.find((field) => field.key === 'cover_page_no').sortable, true)

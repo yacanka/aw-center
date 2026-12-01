@@ -1,21 +1,21 @@
 <template>
   <n-card title="References" size="small">
     <n-grid responsive="self" item-responsive :x-gap="12" :y-gap="4" :cols="12">
-      <n-form-item-gi span="0:12 700:9" path="number" label="Number">
+      <n-form-item-gi span="0:12 700:9" path="document_no" label="Document No">
         <n-input
-          v-model:value="compdoc.number"
+          v-model:value="compdoc.document_no"
           maxlength="64"
           :readonly="readonly"
-          :status="changed('number')"
+          :status="changed('document_no')"
           @keydown.enter.prevent
         />
       </n-form-item-gi>
-      <n-form-item-gi span="0:12 700:3" path="issue" label="Issue">
+      <n-form-item-gi span="0:12 700:3" path="document_issue" label="Document Issue">
         <n-input
-          v-model:value="compdoc.issue"
+          v-model:value="compdoc.document_issue"
           maxlength="255"
           :readonly="readonly"
-          :status="changed('issue')"
+          :status="changed('document_issue')"
           @keydown.enter.prevent
         />
       </n-form-item-gi>
@@ -50,16 +50,6 @@
       <n-form-item-gi span="12" path="requirements" label="Requirements">
         <n-dynamic-tags v-model:value="compdoc.requirements" :disabled="readonly" />
       </n-form-item-gi>
-      <n-form-item-gi span="12" path="path" label="Reference Path">
-        <n-input
-          v-model:value="compdoc.path"
-          maxlength="512"
-          :readonly="readonly"
-          :status="changed('path')"
-          @click="readonly ? copyPath() : undefined"
-          @keydown.enter.prevent
-        />
-      </n-form-item-gi>
     </n-grid>
   </n-card>
 </template>
@@ -76,18 +66,5 @@ const props = defineProps<{
 
 function changed(field: keyof ICompDoc): '' | 'warning' {
   return props.original[field] === props.compdoc[field] ? '' : 'warning'
-}
-
-async function copyPath(): Promise<void> {
-  if (!props.compdoc.path) {
-    window.$message.warning('Document path is unavailable.')
-    return
-  }
-  try {
-    await navigator.clipboard.writeText(props.compdoc.path)
-    window.$message.success('Path copied')
-  } catch {
-    window.$message.error('The path could not be copied.')
-  }
 }
 </script>

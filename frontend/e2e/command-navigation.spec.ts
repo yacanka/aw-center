@@ -374,7 +374,7 @@ async function routeShellApi(
       return route.fulfill({ json: dashboardSummary(complianceProject) })
     }
     if (complianceProject && path.endsWith('/compliance-documents/fields/')) {
-      return route.fulfill({ json: { schema_version: 4, project: complianceProject, fields: [] } })
+      return route.fulfill({ json: { schema_version: 5, project: complianceProject, fields: [] } })
     }
     if (path === '/api/attention/') {
       return route.fulfill({

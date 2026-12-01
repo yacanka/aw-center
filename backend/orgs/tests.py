@@ -196,7 +196,7 @@ class OrganizationApiTests(TestCase):
             project=self.project,
             panel=self.panel,
             cover_page=cover_page,
-            name="Flight controls compliance",
+            document_name="Flight controls compliance",
         )
         self.client.force_authenticate(self.manager)
 

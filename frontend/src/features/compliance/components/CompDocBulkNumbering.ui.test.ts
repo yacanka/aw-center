@@ -43,7 +43,11 @@ async function open(canEdit = true) {
     props: {
       project: 'ozgur',
       canEdit,
-      documents: ['first', 'second'].map((id) => ({ ...createEmptyCompdoc(), id, name: id }))
+      documents: ['first', 'second'].map((id) => ({
+        ...createEmptyCompdoc(),
+        id,
+        document_name: id
+      }))
     },
     global: {
       components: {

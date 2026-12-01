@@ -49,7 +49,7 @@ export interface DashboardRiskSignal {
 
 export interface DashboardRiskPriority {
   document_id: string
-  name: string
+  document_name: string
   panel: string
   ata: string
   status: string

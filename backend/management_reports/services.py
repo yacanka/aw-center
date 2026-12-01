@@ -56,7 +56,7 @@ def build_report(definitions, title="Executive summary", management_note=""):
     )
     priorities.sort(key=lambda item: (
         -item["score"], -item["stage_age_days"],
-        item["name"].casefold(), item["document_id"],
+        item["document_name"].casefold(), item["document_id"],
     ))
     return {
         "id": None,
@@ -144,7 +144,7 @@ def _priority(item, definition, document):
         owner = document.owner.get_username()
     elif document.owner_group:
         owner = document.owner_group.name
-    fields = ("document_id", "name", "status", "score", "level", "stage_age_days")
+    fields = ("document_id", "document_name", "status", "score", "level", "stage_age_days")
     return {
         **{key: item[key] for key in fields},
         "project_slug": definition.slug,

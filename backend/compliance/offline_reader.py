@@ -27,15 +27,20 @@ _REQUIRED_COLUMNS = {
     "orgs_panel": {"id", "project_id", "name", "ata"},
     "compliance_coverpage": {"id", "project_id", "number", "issue"},
     "compliance_compliancedocument": {
-        "id", "project_id", "panel_id", "cover_page_id", "name", "number", "issue", "status",
+        "id", "project_id", "panel_id", "cover_page_id", "status",
         "cat", "moc", "target_date", "revised_target_date", "release_date", "next_action_due_date",
         "is_archived", "created_at",
     },
     "compliance_workflowevent": {"document_id", "sequence", "status", "effective_date"},
     "compliance_documentstatus": {"project_id", "value", "label"},
 }
+# Only these fixed layouts may supply identifiers to the reader's SQL.
+_DOCUMENT_COLUMN_LAYOUTS = (
+    ("document_name", "document_no", "document_issue"),
+    ("name", "number", "issue"),
+)
 _DOCUMENT_FIELDS = """
-    d.id, d.name, d.number, d.issue, d.status, d.cat, d.moc,
+    d.id, d.{0} AS document_name, d.{1} AS document_no, d.{2} AS document_issue, d.status, d.cat, d.moc,
     panel.id AS panel_id, panel.name AS panel, panel.ata,
     cover.number AS cover_page_no, cover.issue AS cover_page_issue,
     d.target_date, d.revised_target_date, d.release_date, d.next_action_due_date
@@ -45,7 +50,7 @@ _DOCUMENT_TABLES = """
     JOIN compliance_coverpage AS cover ON cover.id = d.cover_page_id AND cover.project_id = d.project_id
     LEFT JOIN orgs_panel AS panel ON panel.id = d.panel_id AND panel.project_id = d.project_id
 """
-_ACTIVE_DOCUMENTS = "WHERE d.project_id = ? AND d.is_archived = 0 ORDER BY d.created_at DESC, d.name, d.id"
+_ACTIVE_DOCUMENTS = "WHERE d.project_id = ? AND d.is_archived = 0 ORDER BY d.created_at DESC, d.{0}, d.id"
 _DATE_FIELDS = ("target_date", "revised_target_date", "release_date", "next_action_due_date")
 _COMPLIANCE_PROJECTS = frozenset(item.slug for item in get_project_definitions_by_capability("compliance"))
 try:
@@ -58,6 +63,7 @@ except ZoneInfoNotFoundError:
 def _validate_schema(db):
     # Require ordinary tables and stored columns. A similarly named view or virtual table
     # must never redirect dashboard reads into unrelated database content.
+    document_columns = set()
     for table, required in _REQUIRED_COLUMNS.items():
         table_info = db.execute(f"PRAGMA main.table_list('{table}')").fetchone()
         if table_info is None or table_info["type"] != "table":
@@ -66,6 +72,12 @@ def _validate_schema(db):
         stored = {column["name"] for column in columns if column["hidden"] == 0}
         if not required.issubset(stored):
             raise DashboardReadError("The selected file does not have a supported AW Center schema.")
+        if table == "compliance_compliancedocument":
+            document_columns = stored
+    for layout in _DOCUMENT_COLUMN_LAYOUTS:
+        if document_columns.issuperset(layout):
+            return layout
+    raise DashboardReadError("The selected file does not have a supported AW Center schema.")
 
 
 def _project_id(db, slug):
@@ -85,12 +97,12 @@ def _read_document(row):
     return result
 
 
-def _analytics_records(db, project_id):
+def _analytics_records(db, project_id, layout):
     rows = db.execute(
-        f"""SELECT {_DOCUMENT_FIELDS}, event.status AS event_status, event.effective_date AS event_date
+        f"""SELECT {_DOCUMENT_FIELDS.format(*layout)}, event.status AS event_status, event.effective_date AS event_date
             {_DOCUMENT_TABLES}
             LEFT JOIN compliance_workflowevent AS event ON event.document_id = d.id
-            {_ACTIVE_DOCUMENTS}, event.sequence""",
+            {_ACTIVE_DOCUMENTS.format(*layout)}, event.sequence""",
         (project_id,),
     )
     for _, group in groupby(rows, key=itemgetter("id")):
@@ -143,8 +155,8 @@ class DashboardReader:
                 db.execute("PRAGMA trusted_schema = OFF")
                 db.execute("PRAGMA query_only = ON")
                 db.execute("BEGIN")
-                _validate_schema(db)
-                yield db
+                layout = _validate_schema(db)
+                yield db, layout
         except DashboardReadError:
             raise
         except (sqlite3.Error, OSError, ValueError, TypeError, AttributeError, OverflowError) as exc:
@@ -152,7 +164,7 @@ class DashboardReader:
 
     def projects(self):
         """Validate the source and return enabled projects with the installed compliance capability."""
-        with self._snapshot() as db:
+        with self._snapshot() as (db, _):
             if self.immutable:
                 # Verify the copied register pages before replacing the last good backup.
                 # Scope checks to the six dashboard tables, including empty registers.
@@ -165,7 +177,7 @@ class DashboardReader:
 
     def dashboard(self, slug):
         """Return the same analytics contract as the project-scoped web dashboard."""
-        with self._snapshot() as db:
+        with self._snapshot() as (db, layout):
             project_id = _project_id(db, slug)
             now = datetime.now(timezone.utc)
             statuses = db.execute(
@@ -177,14 +189,17 @@ class DashboardReader:
                 (project_id,),
             ).fetchone()[0]
             return aggregate_dashboard(
-                slug, _analytics_records(db, project_id), [dict(row) for row in statuses],
+                slug, _analytics_records(db, project_id, layout), [dict(row) for row in statuses],
                 archived, now.astimezone(_ISTANBUL).date(), now,
             )
 
     def documents(self, slug):
         """Return safe, active document fields and canonical delivery/CAT slices for drill-down."""
-        with self._snapshot() as db:
+        with self._snapshot() as (db, layout):
             project_id = _project_id(db, slug)
             today = datetime.now(_ISTANBUL).date()
-            rows = db.execute(f"SELECT {_DOCUMENT_FIELDS} {_DOCUMENT_TABLES} {_ACTIVE_DOCUMENTS}", (project_id,))
+            rows = db.execute(
+                f"SELECT {_DOCUMENT_FIELDS.format(*layout)} {_DOCUMENT_TABLES} {_ACTIVE_DOCUMENTS.format(*layout)}",
+                (project_id,),
+            )
             return [_public_document(row, today) for row in rows]

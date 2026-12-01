@@ -35,7 +35,7 @@ export function dashboardAnalytics(total = 3, pending = 20): DashboardAnalytics 
       priorities: [
         {
           document_id: `00000000-0000-4000-8000-00000000000${total}`,
-          name: 'Synthetic overdue document',
+          document_name: 'Synthetic overdue document',
           panel: 'Systems',
           ata: '27',
           status: 'delayed',

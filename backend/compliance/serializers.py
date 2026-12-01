@@ -29,11 +29,10 @@ CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 LINE_BREAKS = re.compile(r"[\r\n]")
 SINGLE_LINE_FIELDS = frozenset(
     {
-        "name",
-        "number",
-        "issue",
+        "document_name",
+        "document_no",
+        "document_issue",
         "responsible",
-        "path",
     }
 )
 
@@ -142,10 +141,10 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
             "panel_name",
             "ata",
             "cover_page",
-            "name",
+            "document_name",
             "signature_panel",
-            "number",
-            "issue",
+            "document_no",
+            "document_issue",
             "responsible",
             "cat",
             "moc",
@@ -156,7 +155,6 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
             "target_date",
             "revised_target_date",
             "release_date",
-            "path",
             "notes",
             "owner",
             "owner_group",
@@ -258,24 +256,26 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
         # Allocation drafts have no real cover number yet; binding validates it later.
         if self.context.get("numbering_draft", False):
             return
-        name = attributes.get("name", self.instance.name if self.instance is not None else "")
+        document_name = attributes.get(
+            "document_name", self.instance.document_name if self.instance is not None else "",
+        )
         identity_ids = self.context.get("import_identity_ids")
         if identity_ids is not None:
-            matching_ids = identity_ids.get((number, name), set())
+            matching_ids = identity_ids.get((number, document_name), set())
             own_id = self.instance.pk if self.instance is not None else None
             if matching_ids - {own_id}:
                 raise serializers.ValidationError({
-                    "name": "A document with this cover page number and name already exists in this project.",
+                    "document_name": "A document with this cover page number and name already exists in this project.",
                 })
             return
         duplicate = ComplianceDocument.objects.filter(
-            project=project, cover_page__number=number, name=name,
+            project=project, cover_page__number=number, document_name=document_name,
         )
         if self.instance is not None:
             duplicate = duplicate.exclude(pk=self.instance.pk)
         if duplicate.exists():
             raise serializers.ValidationError({
-                "name": "A document with this cover page number and name already exists in this project.",
+                "document_name": "A document with this cover page number and name already exists in this project.",
             })
 
     @staticmethod
@@ -371,7 +371,7 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
 
     @transaction.atomic
     def update(self, instance, validated_data):
-        previous_number, previous_issue = instance.number, instance.issue
+        previous_number, previous_issue = instance.document_no, instance.document_issue
         self._materialize_panel(validated_data)
         cover_page_data = validated_data.pop("cover_page", None)
         if cover_page_data is not None:
@@ -390,9 +390,9 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
 
         number_changed = (
             normalize_document_number(previous_number or "")
-            != normalize_document_number(document.number or "")
+            != normalize_document_number(document.document_no or "")
         )
-        issue_changed = str(previous_issue or "").strip() != str(document.issue or "").strip()
+        issue_changed = str(previous_issue or "").strip() != str(document.document_issue or "").strip()
         if not number_changed and not issue_changed:
             return
         profile = TrackingProfile.objects.select_for_update().filter(document=document).first()
@@ -407,7 +407,7 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
             and profile.docproof_checked_at
         ):
             profile.docproof_status = (
-                "current" if profile.docproof_issue == str(document.issue or "").strip()
+                "current" if profile.docproof_issue == str(document.document_issue or "").strip()
                 else "revision_available"
             )
         # Advance the same fence used by preference writes and in-flight checks.

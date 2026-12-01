@@ -186,7 +186,7 @@ def _priorities(priorities):
         result.append(_paragraph("No risk priorities in this report.", "muted"))
     for item in priorities:
         details = [
-            _paragraph(f'{item["project_name"]} / {item["name"]}'),
+            _paragraph(f'{item["project_name"]} / {item["document_name"]}'),
             _paragraph(
                 f'{item["level"].upper()} ({item["score"]}/100) | '
                 f'{item["stage_age_days"]} days in stage | '

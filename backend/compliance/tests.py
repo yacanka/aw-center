@@ -75,8 +75,8 @@ class ComplianceApiTests(TestCase):
             project=self.project,
             panel=self.panel,
             cover_page=cover,
-            name="Flight Controls Compliance",
-            number="TD-001",
+            document_name="Flight Controls Compliance",
+            document_no="TD-001",
             owner=owner or self.editor,
         )
 
@@ -84,8 +84,8 @@ class ComplianceApiTests(TestCase):
         payload = {
             "panel": self.panel.pk,
             "cover_page": {"number": "CP-API", "issue": "A"},
-            "name": "API-created document",
-            "number": "TD-API",
+            "document_name": "API-created document",
+            "document_no": "TD-API",
         }
         self.client.force_authenticate(self.viewer)
         rejected = self.client.post(self.collection_url, payload, format="json")
@@ -165,7 +165,7 @@ class ComplianceApiTests(TestCase):
 
         response = self.client.patch(
             f"{self.collection_url}{document.pk}/",
-            {"version": document.version, "name": document.name},
+            {"version": document.version, "document_name": document.document_name},
             format="json",
         )
 
@@ -178,8 +178,8 @@ class ComplianceApiTests(TestCase):
             project=self.project,
             panel=self.panel,
             cover_page=first.cover_page,
-            name="Second shared-cover document",
-            number="TD-SHARED",
+            document_name="Second shared-cover document",
+            document_no="TD-SHARED",
         )
         self.client.force_authenticate(self.editor)
 
@@ -221,13 +221,13 @@ class ComplianceApiTests(TestCase):
             project=self.project,
             panel=self.panel,
             cover_page=document.cover_page,
-            name="Alpha secondary document",
-            number="TD-002",
+            document_name="Alpha secondary document",
+            document_no="TD-002",
         )
         self.client.force_authenticate(self.viewer)
 
-        filtered = self.client.get(self.collection_url, {"name": "secondary"})
-        ordered = self.client.get(self.collection_url, {"ordering": "name"})
+        filtered = self.client.get(self.collection_url, {"document_name": "secondary"})
+        ordered = self.client.get(self.collection_url, {"ordering": "document_name"})
         invalid = self.client.get(self.collection_url, {"ordering": "owner"})
         invalid_panel = self.client.get(self.collection_url, {"panel": "not-an-id"})
         invalid_archive = self.client.get(self.collection_url, {"archived": "sometimes"})
@@ -238,10 +238,10 @@ class ComplianceApiTests(TestCase):
 
         self.assertEqual(filtered.status_code, 200)
         self.assertEqual(filtered.data["count"], 1)
-        self.assertEqual(filtered.data["results"][0]["name"], "Alpha secondary document")
+        self.assertEqual(filtered.data["results"][0]["document_name"], "Alpha secondary document")
         self.assertEqual(ordered.status_code, 200)
         self.assertEqual(
-            [row["name"] for row in ordered.data["results"]],
+            [row["document_name"] for row in ordered.data["results"]],
             ["Alpha secondary document", "Flight Controls Compliance"],
         )
         self.assertEqual(invalid.status_code, 400)
@@ -255,9 +255,9 @@ class ComplianceApiTests(TestCase):
         response = self.client.get(f"{self.collection_url}fields/")
 
         fields = {field["key"]: field for field in response.data["fields"]}
-        self.assertEqual(response.data["schema_version"], 4)
-        self.assertEqual(fields["name"]["filter_kind"], "text")
-        self.assertTrue(fields["name"]["sortable"])
+        self.assertEqual(response.data["schema_version"], 5)
+        self.assertEqual(fields["document_name"]["filter_kind"], "text")
+        self.assertTrue(fields["document_name"]["sortable"])
         self.assertEqual(fields["panel"]["option_source"], "panels")
         self.assertTrue(fields["status"]["choices"])
         self.assertEqual(fields["cat"]["filter_kind"], "text")
@@ -373,8 +373,8 @@ class ComplianceApiTests(TestCase):
     @patch("compliance.services.search_document_issue", return_value=(2, None))
     def test_docproof_refresh_persists_versioned_revision_evidence(self, search_issue):
         document = self.create_document()
-        document.issue = "1"
-        document.save(update_fields=["issue"])
+        document.document_issue = "1"
+        document.save(update_fields=["document_issue"])
         self.client.force_authenticate(self.editor)
         url = f"{self.collection_url}{document.pk}/tracking/docproof/"
 
@@ -436,18 +436,18 @@ class ComplianceApiTests(TestCase):
             self.collection_url,
             {
                 "cover_page": {"number": "CP-LINE", "issue": "A"},
-                "name": "Unsafe\nsubject",
+                "document_name": "Unsafe\nsubject",
             },
             format="json",
         )
 
         self.assertEqual(response.status_code, 400)
-        self.assertFalse(ComplianceDocument.objects.filter(name__contains="Unsafe").exists())
+        self.assertFalse(ComplianceDocument.objects.filter(document_name__contains="Unsafe").exists())
 
     def test_export_neutralizes_untrusted_formula_values(self):
         document = self.create_document()
-        document.name = "=1+1"
-        document.save(update_fields=["name"])
+        document.document_name = "=1+1"
+        document.save(update_fields=["document_name"])
         self.client.force_authenticate(self.viewer)
 
         response = self.client.get(f"{self.collection_url}export/")
@@ -455,7 +455,7 @@ class ComplianceApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         worksheet = load_workbook(BytesIO(response.content), data_only=False).active
         headers = {cell.value: cell.column for cell in worksheet[1]}
-        name_cell = worksheet.cell(row=2, column=headers["name"])
+        name_cell = worksheet.cell(row=2, column=headers["document_name"])
         self.assertEqual(name_cell.data_type, "s")
         self.assertEqual(name_cell.value, "'=1+1")
 
@@ -491,7 +491,7 @@ class ComplianceApiTests(TestCase):
                 number="CP-002",
                 issue="A",
             ),
-            name="Second document",
+            document_name="Second document",
         )
         self.client.force_authenticate(self.viewer)
 
@@ -590,7 +590,7 @@ class ComplianceApiTests(TestCase):
             self.collection_url,
             {
                 "cover_page": {"number": "CP-GROUP", "issue": "A"},
-                "name": "Group-created document",
+                "document_name": "Group-created document",
             },
             format="json",
         )

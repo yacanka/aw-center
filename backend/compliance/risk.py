@@ -55,7 +55,7 @@ def assess_document_risk(document, entries, status, today, policy=DEFAULT_RISK_P
     score = min(policy.max_score, sum(signal["points"] for signal in signals))
     return {
         "document_id": str(document["id"]),
-        "name": str(document.get("name") or "Unnamed document"),
+        "document_name": str(document.get("document_name") or "Unnamed document"),
         "panel": str(document.get("panel") or "Unassigned"),
         "ata": str(document.get("ata") or ""),
         "status": status,
@@ -96,4 +96,4 @@ def _retain_priority(priorities, item, limit):
 
 
 def _priority_sort_key(item):
-    return (-item["score"], -item["stage_age_days"], item["name"].casefold(), item["document_id"])
+    return (-item["score"], -item["stage_age_days"], item["document_name"].casefold(), item["document_id"])

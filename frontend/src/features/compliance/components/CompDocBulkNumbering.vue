@@ -52,18 +52,18 @@ const columns = computed<DataTableColumns<NumberingRow>>(() => [
       h(NCheckbox, {
         checked: row.selected,
         disabled: started.value || !props.canEdit,
-        'aria-label': `Select ${row.document.name}`,
+        'aria-label': `Select ${row.document.document_name}`,
         'onUpdate:checked': (checked: boolean) => {
           row.selected = checked
         }
       })
   },
-  { title: 'Document', key: 'document.name', minWidth: 220 },
+  { title: 'Document Name', key: 'document.document_name', minWidth: 220 },
   {
-    title: 'Technical document no.',
-    key: 'document.number',
+    title: 'Document No',
+    key: 'document.document_no',
     minWidth: 180,
-    render: (row) => row.document.number || '—'
+    render: (row) => row.document.document_no || '—'
   },
   {
     title: 'Result',

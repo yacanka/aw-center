@@ -1,6 +1,8 @@
 """Acceptance checks for the database source and browser session of the local viewer."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from datetime import datetime, timezone
 from http.client import HTTPConnection
 import json
 import os
@@ -34,6 +36,58 @@ class SampleReader:
 
     def documents(self, slug):
         return self.projects()
+
+
+class ViewerSchemaTests(unittest.TestCase):
+    def test_legacy_and_current_columns_produce_the_same_canonical_payloads(self):
+        from compliance.offline_reader import DashboardReader
+
+        now = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
+        with TemporaryDirectory() as directory:
+            legacy = Path(directory) / 'legacy.db'
+            current = Path(directory) / 'current.db'
+            seed(legacy, 1, legacy=True)
+            seed(current, 1)
+            with patch('compliance.offline_reader.datetime', wraps=datetime) as clock:
+                clock.now.side_effect = now.astimezone
+                current_reader = DashboardReader(current)
+                legacy_reader = DashboardReader(legacy)
+                documents = current_reader.documents('ozgur')
+                self.assertEqual(legacy_reader.documents('ozgur'), documents)
+                dashboard = current_reader.dashboard('ozgur')
+                self.assertEqual(legacy_reader.dashboard('ozgur'), dashboard)
+
+        self.assertEqual(dashboard['risk']['priorities'][0]['document_name'], 'Test document 1')
+
+        document, = documents
+        self.assertEqual(document['document_name'], 'Test document 1')
+        self.assertEqual(document['document_no'], '1')
+        self.assertEqual(document['document_issue'], '2')
+        self.assertEqual(document['cover_page_issue'], '1')
+        self.assertFalse({'name', 'number', 'issue', 'path'}.intersection(document))
+
+    def test_schema_prefers_a_complete_current_trio_and_rejects_a_mixed_trio(self):
+        from compliance.offline_reader import DashboardReadError, DashboardReader
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'schema.db'
+            seed(path, 1)
+            with closing(sqlite3.connect(path)) as db, db:
+                db.executescript("""
+                    ALTER TABLE compliance_compliancedocument ADD COLUMN name TEXT DEFAULT 'old name';
+                    ALTER TABLE compliance_compliancedocument ADD COLUMN number TEXT DEFAULT 'old number';
+                    ALTER TABLE compliance_compliancedocument ADD COLUMN issue TEXT DEFAULT 'old issue';
+                """)
+            reader = DashboardReader(path)
+            document, = reader.documents('ozgur')
+            self.assertEqual(document['document_name'], 'Test document 1')
+            with closing(sqlite3.connect(path)) as db, db:
+                db.executescript("""
+                    ALTER TABLE compliance_compliancedocument DROP COLUMN document_name;
+                    ALTER TABLE compliance_compliancedocument DROP COLUMN number;
+                """)
+            with self.assertRaises(DashboardReadError):
+                reader.projects()
 
 
 class ViewerTests(unittest.TestCase):

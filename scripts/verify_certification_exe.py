@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT / 'backend'))
 from compliance.executable_config import database_path_trailer
 
 
-def seed(path, count):
+def seed(path, count, *, legacy=False):
     with closing(sqlite3.connect(path)) as db:
         db.executescript("""
             CREATE TABLE orgs_project (id INTEGER PRIMARY KEY, slug TEXT, name TEXT, enabled INTEGER);
@@ -33,17 +33,24 @@ def seed(path, count):
             CREATE TABLE compliance_compliancedocument (
                 id TEXT PRIMARY KEY, project_id INTEGER, panel_id INTEGER, cover_page_id INTEGER, name TEXT,
                 number TEXT, issue TEXT, status TEXT, cat TEXT, moc TEXT, target_date TEXT, revised_target_date TEXT,
-                release_date TEXT, next_action_due_date TEXT, is_archived INTEGER, created_at TEXT);
+                release_date TEXT, next_action_due_date TEXT, is_archived INTEGER, created_at TEXT, path TEXT);
             INSERT INTO orgs_project VALUES (1, 'ozgur', 'Test project', 1);
             INSERT INTO orgs_panel VALUES (1, 1, 'Test panel', '27');
             INSERT INTO compliance_coverpage VALUES (1, 1, 'T-1', '1');
             INSERT INTO compliance_documentstatus VALUES (1, 'to_be_issued', 'To be issued');
         """)
         db.executemany(
-            "INSERT INTO compliance_compliancedocument VALUES (?,1,1,1,?,?,'1','to_be_issued','A','1',"
-            "'2025-01-01',NULL,NULL,NULL,0,'2025-01-01')",
+            "INSERT INTO compliance_compliancedocument VALUES (?,1,1,1,?,?,'2','to_be_issued','A','1',"
+            "'2025-01-01',NULL,NULL,NULL,0,'2025-01-01','private/legacy/path')",
             ((f'{i:032x}', f'Test document {i}', str(i)) for i in range(1, count + 1)),
         )
+        if not legacy:
+            db.executescript("""
+                ALTER TABLE compliance_compliancedocument RENAME COLUMN name TO document_name;
+                ALTER TABLE compliance_compliancedocument RENAME COLUMN number TO document_no;
+                ALTER TABLE compliance_compliancedocument RENAME COLUMN issue TO document_issue;
+                ALTER TABLE compliance_compliancedocument DROP COLUMN path;
+            """)
         db.commit()
 
 
@@ -67,9 +74,9 @@ def publish_backup(database, destination):
     staging.replace(destination)
 
 
-def run(directory, count, share=None):
+def run(directory, count, share=None, *, legacy=False):
     db = directory / 'Test kaynağı.sqlite3'
-    seed(db, count)
+    seed(db, count, legacy=legacy)
     selected = share / 'Dashboard yedeği.db' if share else db
     if share:
         publish_backup(db, selected)
@@ -101,6 +108,10 @@ def run(directory, count, share=None):
             page.feed(reply.read().decode())
         with opener.open(origin + page.script, timeout=10) as script:
             assert len(script.read()) > 1000
+        artwork = next((ROOT / 'frontend/dist-viewer/assets').glob('ozgur-*.webp'))
+        with opener.open(f'{origin}/assets/{artwork.name}', timeout=10) as image:
+            assert image.headers.get_content_type() == 'image/webp'
+            assert image.read() == artwork.read_bytes()
 
         def query(path, method='GET'):
             request = Request(origin + '/viewer/' + path, method=method, headers={'X-Dashboard-Session': page.session})
@@ -110,9 +121,16 @@ def run(directory, count, share=None):
         initial = query('projects')
         assert initial['source_kind'] == ('backup' if share else 'local')
         assert initial['projects'] == [{'slug': 'ozgur', 'name': 'Test project'}]
-        assert query('projects/ozgur/dashboard')['total'] == count
+        dashboard = query('projects/ozgur/dashboard')
+        assert dashboard['total'] == count
+        assert dashboard['risk']['priorities'][0]['document_name'] == 'Test document 1'
         first_read = monotonic() - start
-        assert len(query('projects/ozgur/documents')) == count
+        documents = query('projects/ozgur/documents')
+        assert len(documents) == count
+        document = next(item for item in documents if item['document_no'] == '1')
+        assert document['document_name'] == 'Test document 1' and document['document_issue'] == '2'
+        assert document['cover_page_no'] == 'T-1' and document['cover_page_issue'] == '1'
+        assert not {'name', 'number', 'issue', 'path'}.intersection(document)
         with closing(sqlite3.connect(db)) as writer:
             writer.execute("UPDATE compliance_compliancedocument SET is_archived=1 WHERE id=?", (f'{1:032x}',))
             writer.commit()
@@ -132,7 +150,8 @@ def run(directory, count, share=None):
         query('refresh', 'POST')
         latest = query('projects/ozgur/dashboard')
         assert latest['total'] == count - 1 and latest['archived'] == 1
-        print(f'EXE {exe.stat().st_size:,} bytes; {count} documents; '
+        schema = 'legacy' if legacy else 'canonical'
+        print(f'EXE {exe.stat().st_size:,} bytes; {schema} schema; {count} documents; '
               f'launch to first dashboard response {first_read:.2f}s; refresh {monotonic() - refresh:.2f}s.')
     finally:
         if proc.poll() is None:
@@ -147,9 +166,10 @@ if __name__ == '__main__':
     parser = ArgumentParser()
     parser.add_argument('--share-root', type=Path, help='Existing disposable UNC share for the SMB acceptance test.')
     args = parser.parse_args()
-    with TemporaryDirectory(prefix='certification-smoke-', ignore_cleanup_errors=True) as temp:
-        if args.share_root:
-            with TemporaryDirectory(dir=args.share_root) as share:
-                run(Path(temp), 2500, Path(share))
-        else:
-            run(Path(temp), 2500)
+    for legacy in (False, True):
+        with TemporaryDirectory(prefix='certification-smoke-', ignore_cleanup_errors=True) as temp:
+            if args.share_root:
+                with TemporaryDirectory(dir=args.share_root) as share:
+                    run(Path(temp), 2500, Path(share), legacy=legacy)
+            else:
+                run(Path(temp), 2500, legacy=legacy)

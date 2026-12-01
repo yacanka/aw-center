@@ -37,7 +37,7 @@ class StatusConcurrencyTests(TransactionTestCase):
     def test_assignment_and_delete_never_leave_dangling_current_status(self):
         option = create_status(self.project, "Concurrent Review")
         document = ComplianceDocument.objects.create(
-            project=self.project, name="Document",
+            project=self.project, document_name="Document",
             cover_page=CoverPage.objects.create(project=self.project, number="CP"),
         )
         outcomes = self.race([

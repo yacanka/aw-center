@@ -31,7 +31,7 @@ def main(scene):
         elif scene == "compliance-numbering":
             names = ["Numara bekleyen belge kaydı", "Numara bekleyen teslim listesi",
                      "Atlas teslim numarası örneği"]
-            previous = ComplianceDocument.objects.filter(project=project,name__in=names)
+            previous = ComplianceDocument.objects.filter(project=project,document_name__in=names)
             cover_ids = list(previous.values_list("cover_page_id",flat=True))
             CoverPageNumberAllocation.objects.filter(project=project,document__in=previous).delete()
             previous.delete()
@@ -40,17 +40,17 @@ def main(scene):
                     cover.delete()
             for index,name in enumerate(names[:2]):
                 blank=CoverPage.objects.create(project=project,number="",issue="A")
-                ComplianceDocument.objects.create(project=project,cover_page=blank,name=name,
-                    number=f"ATL-SIRA-{index+1:02}",owner=owner)
+                ComplianceDocument.objects.create(project=project,cover_page=blank,document_name=name,
+                    document_no=f"ATL-SIRA-{index+1:02}",owner=owner)
         elif scene == "compliance-archive":
             from compliance.services import set_archive_state
-            doc=ComplianceDocument.objects.get(project=project,number="ATL-DOK-017")
+            doc=ComplianceDocument.objects.get(project=project,document_no="ATL-DOK-017")
             if doc.is_archived:
                 set_archive_state(project=project,document_id=doc.id,expected_version=doc.version,
                                   archived=False,reason="Demo başlangıç durumu.",user=owner)
         elif scene == "compliance-decisions":
             from compliance.services import request_review
-            doc=ComplianceDocument.objects.get(project=project,number="ATL-DOK-019")
+            doc=ComplianceDocument.objects.get(project=project,document_no="ATL-DOK-019")
             for kind,note in [("review","Teslim listesinin sürümünü incele."),
                               ("approval","Dizin taslağını onayla.")]:
                 ReviewTask.objects.filter(document=doc,request_note=note).delete()
@@ -58,7 +58,7 @@ def main(scene):
                     kind=kind,assignee=owner,due_date=None,request_note=note,user=owner)
         elif scene == "compliance-workflow":
             ReviewTask.objects.filter(document__project=project,
-                document__number="ATL-DOK-011",request_note="Dizin ve sürüm eşleşmesini doğrula.").delete()
+                document__document_no="ATL-DOK-011",request_note="Dizin ve sürüm eşleşmesini doğrula.").delete()
         elif scene == "compliance-settings":
             DocumentStatus.objects.filter(project=project,label="Yayın sırası").delete()
         elif scene == "jira-watcher":

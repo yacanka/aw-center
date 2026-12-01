@@ -30,7 +30,7 @@ class StatusCatalogTests(TestCase):
     def document(self, status="unknown", **kwargs):
         cover = CoverPage.objects.create(project=self.project, number="CP")
         return ComplianceDocument.objects.create(
-            project=self.project, cover_page=cover, name="Document", status=status, **kwargs,
+            project=self.project, cover_page=cover, document_name="Document", status=status, **kwargs,
         )
 
     def import_rows(self, rows, confirm=True, expected_status=201):

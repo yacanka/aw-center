@@ -12,6 +12,7 @@ from zipfile import ZipFile
 import pandas as pd
 from openpyxl import Workbook, load_workbook
 from django.contrib.auth import get_user_model
+from django.core import signing
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.db.models.signals import post_init
@@ -24,7 +25,7 @@ from rest_framework.exceptions import ValidationError
 from orgs.models import Panel, Person, Project, ProjectRoleAssignment, ResponsibleAssignment
 
 from .models import ComplianceDocument, CoverPage, ImportAudit, ReviewTask, TrackingProfile, WorkflowEvent
-from .imports import execute_plan, plan_fingerprint, prepare_plan, prepare_tabular_plan, read_workbook
+from .imports import CONFIRMATION_SALT, execute_plan, plan_fingerprint, prepare_plan, prepare_tabular_plan, read_workbook
 
 
 def workbook_bytes(sheets):
@@ -41,6 +42,27 @@ def workbook_bytes(sheets):
 
 
 class ComplianceWorkbookSearchTests(SimpleTestCase):
+    def test_reads_turkish_headers_on_a_later_sheet(self):
+        content = workbook_bytes([
+            ("Summary", [["Export overview"]]),
+            ("Documents", [
+                ["Document list"], [],
+                ["Documnt Name", "Uyum Dokümanı", "Uyum Dokümanı No", "Doküman Revizyonu",
+                 "Uyum Kapağı No", "Kapak Revizyonu", "Dosya Yolu"],
+                ["Unselected document", "Selected document", "TD-SELECTED", "B", "CP-SELECTED", "C", "private/path"],
+            ]),
+        ])
+
+        rows, mapping = read_workbook(BytesIO(content))
+
+        self.assertEqual(mapping["header_row"], 3)
+        self.assertEqual(mapping["missing_columns"], [])
+        self.assertEqual(mapping["unmapped_columns"], ["Documnt Name", "Dosya Yolu"])
+        self.assertEqual(rows, ((4, {
+            "document_name": "Selected document", "document_no": "TD-SELECTED", "document_issue": "B",
+            "cover_page_no": "CP-SELECTED", "cover_page_issue": "C",
+        }),))
+
     def test_reads_first_matching_sheet_with_header_in_each_of_first_five_rows(self):
         for header_row in range(1, 6):
             with self.subTest(header_row=header_row):
@@ -58,7 +80,7 @@ class ComplianceWorkbookSearchTests(SimpleTestCase):
                 ])
                 rows, mapping = read_workbook(BytesIO(content))
                 self.assertEqual(rows, ((header_row + 1, {
-                    "name": "Selected document", "cover_page_no": "CP-SELECTED",
+                    "document_name": "Selected document", "cover_page_no": "CP-SELECTED",
                 }),))
                 self.assertEqual(mapping["header_row"], header_row)
                 self.assertEqual(mapping["missing_columns"], [])
@@ -73,7 +95,7 @@ class ComplianceWorkbookSearchTests(SimpleTestCase):
         ])
         rows, mapping = read_workbook(BytesIO(content))
         self.assertEqual(rows, ((4, {
-            "name": "Selected document", "cover_page_no": "CP-SELECTED",
+            "document_name": "Selected document", "cover_page_no": "CP-SELECTED",
         }),))
         self.assertEqual(mapping["header_row"], 3)
 
@@ -98,7 +120,7 @@ class ComplianceWorkbookSearchTests(SimpleTestCase):
         ])
         rows, mapping = read_workbook(BytesIO(content))
         self.assertEqual(rows, ((2, {
-            "name": "Selected document", "cover_page_no": "CP-SELECTED",
+            "document_name": "Selected document", "cover_page_no": "CP-SELECTED",
         }),))
         self.assertEqual(mapping["missing_columns"], [])
 
@@ -117,7 +139,7 @@ class ComplianceWorkbookSearchTests(SimpleTestCase):
                 workbook.close()
                 rows, mapping = read_workbook(BytesIO(output.getvalue()))
                 self.assertEqual(rows, ((2, {
-                    "name": "Selected document", "cover_page_no": "CP-SELECTED",
+                    "document_name": "Selected document", "cover_page_no": "CP-SELECTED",
                 }),))
                 self.assertEqual(mapping["missing_columns"], [])
 
@@ -263,7 +285,7 @@ class ComplianceImportTests(TestCase):
         self.assertEqual(automatic.status_code, 200)
         self.assertEqual(automatic.data["created_count"], 1)
         self.assertEqual(automatic.data["header_row"], 5)
-        mapping = {"Document Name": "name", "Cover Page Number": "cover_page_no", "Custom Note": "notes"}
+        mapping = {"Document Name": "document_name", "Cover Page Number": "cover_page_no", "Custom Note": "notes"}
         preview = self.manual_request(content, mapping)
         self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.data["created_count"], 1)
@@ -271,7 +293,7 @@ class ComplianceImportTests(TestCase):
         confirmed = self.manual_request(content, mapping, preview.data["confirmation_token"])
         self.assertEqual(confirmed.status_code, 201)
         document = ComplianceDocument.objects.get()
-        self.assertEqual(document.name, "Selected document")
+        self.assertEqual(document.document_name, "Selected document")
         self.assertEqual(document.cover_page.number, "CP-SELECTED")
         self.assertEqual(document.notes, "Imported note")
         self.assertEqual(ImportAudit.objects.get().header_row, 5)
@@ -441,7 +463,7 @@ class ComplianceImportTests(TestCase):
         request = SimpleNamespace(user=self.user)
 
         def plan_rows(count):
-            return tuple((index + 2, {"name": f"Doc {index}", "cover_page_no": f"CP-{index}"})
+            return tuple((index + 2, {"document_name": f"Doc {index}", "cover_page_no": f"CP-{index}"})
                          for index in range(count))
 
         with CaptureQueriesContext(connection) as one:
@@ -456,7 +478,7 @@ class ComplianceImportTests(TestCase):
         cover = CoverPage.objects.create(project=self.project, number="UNRELATED")
         for index in range(15):
             ComplianceDocument.objects.create(project=self.project, cover_page=cover,
-                                              name=f"Unrelated {index}", notes="Long payload " * 100)
+                                              document_name=f"Unrelated {index}", notes="Long payload " * 100)
         hydrated = []
 
         def record_document(sender, instance, **kwargs):
@@ -464,7 +486,7 @@ class ComplianceImportTests(TestCase):
 
         post_init.connect(record_document, sender=ComplianceDocument)
         try:
-            plan = prepare_tabular_plan(((2, {"name": "New document", "cover_page_no": "NEW"}),),
+            plan = prepare_tabular_plan(((2, {"document_name": "New document", "cover_page_no": "NEW"}),),
                                        self.project, SimpleNamespace(user=self.user), mapping={})
         finally:
             post_init.disconnect(record_document, sender=ComplianceDocument)
@@ -474,7 +496,7 @@ class ComplianceImportTests(TestCase):
     def test_confirmation_parses_once_before_lock_and_rechecks_changed_target(self):
         cover = CoverPage.objects.create(project=self.project, number="CP-I")
         document = ComplianceDocument.objects.create(project=self.project, cover_page=cover,
-                                                      name="Imported Document")
+                                                      document_name="Imported Document")
         content = self.workbook(tech="New technical document")
         preview = self.preview(content)
         original_read = pd.read_excel
@@ -494,7 +516,7 @@ class ComplianceImportTests(TestCase):
                 # Simulate an edit completing after source parsing and before
                 # confirmation obtains the project fence.
                 ComplianceDocument.objects.filter(pk=document.pk).update(
-                    name="Concurrent edit", version=document.version + 1,
+                    document_name="Concurrent edit", version=document.version + 1,
                 )
             return frame
 
@@ -506,8 +528,8 @@ class ComplianceImportTests(TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.data["code"], "VERSION_CONFLICT")
         document.refresh_from_db()
-        self.assertEqual(document.name, "Concurrent edit")
-        self.assertIsNone(document.number)
+        self.assertEqual(document.document_name, "Concurrent edit")
+        self.assertIsNone(document.document_no)
         self.assertEqual(ImportAudit.objects.get().status, ImportAudit.Status.FAILED)
 
     def test_confirmation_source_rejection_still_records_failed_audit(self):
@@ -529,18 +551,18 @@ class ComplianceImportTests(TestCase):
     def test_candidate_selection_preserves_unicode_casefold_and_project_scope(self):
         cover = CoverPage.objects.create(project=self.project, number="CP-STRASSE")
         document = ComplianceDocument.objects.create(project=self.project, cover_page=cover,
-                                                      name="Straße")
+                                                      document_name="Straße")
         other_project = Project.objects.exclude(pk=self.project.pk).first()
         other_cover = CoverPage.objects.create(project=other_project, number="CP-STRASSE")
         other_document = ComplianceDocument.objects.create(project=other_project,
-                                                           cover_page=other_cover, name="STRASSE")
-        plan = prepare_tabular_plan(((2, {"name": "STRASSE", "cover_page_no": "cp-straße"}),),
+                                                           cover_page=other_cover, document_name="STRASSE")
+        plan = prepare_tabular_plan(((2, {"document_name": "STRASSE", "cover_page_no": "cp-straße"}),),
                                    self.project, SimpleNamespace(user=self.user), mapping={})
         self.assertEqual(plan.errors, ())
         self.assertEqual(plan.rows[0].target.pk, document.pk)
         self.assertNotEqual(plan.rows[0].target.pk, other_document.pk)
         foreign_id_plan = prepare_tabular_plan(
-            ((2, {"id": str(other_document.pk), "name": "STRASSE", "cover_page_no": "cp-straße"}),),
+            ((2, {"id": str(other_document.pk), "document_name": "STRASSE", "cover_page_no": "cp-straße"}),),
             self.project, SimpleNamespace(user=self.user), mapping={},
         )
         self.assertEqual(foreign_id_plan.rows, ())
@@ -550,12 +572,12 @@ class ComplianceImportTests(TestCase):
         for value, expected in ((1.0, "1"), (0.0, "0"), (-2.0, "-2")):
             with self.subTest(issue=value):
                 plan = prepare_tabular_plan(
-                    ((2, {"name": "Issue document", "cover_page_no": "CP-ISSUE",
-                          "issue": value, "cover_page_issue": value}),),
+                    ((2, {"document_name": "Issue document", "cover_page_no": "CP-ISSUE",
+                          "document_issue": value, "cover_page_issue": value}),),
                     self.project, SimpleNamespace(user=self.user), mapping={},
                 )
                 self.assertEqual(plan.errors, ())
-                self.assertEqual(plan.rows[0].payload["issue"], expected)
+                self.assertEqual(plan.rows[0].payload["document_issue"], expected)
                 self.assertEqual(plan.rows[0].payload["cover_page"]["issue"], expected)
 
     def test_excel_sparse_numeric_issues_preview_confirm_and_reimport(self):
@@ -578,9 +600,9 @@ class ComplianceImportTests(TestCase):
         for index, expected in enumerate(("1", "0", "-2", "1.5", None)):
             with self.subTest(issue=expected):
                 document = ComplianceDocument.objects.select_related("cover_page").get(
-                    name=f"Issue document {index}",
+                    document_name=f"Issue document {index}",
                 )
-                self.assertEqual(document.issue, expected)
+                self.assertEqual(document.document_issue, expected)
                 self.assertEqual(document.cover_page.issue, expected)
 
         repeated = self.preview(content)
@@ -596,8 +618,8 @@ class ComplianceImportTests(TestCase):
         workbook.save(output)
         workbook.close()
         content = output.getvalue()
-        mapping = {"Custom name": "name", "Custom cover": "cover_page_no",
-                   "Custom issue": "issue", "Custom cover issue": "cover_page_issue"}
+        mapping = {"Custom name": "document_name", "Custom cover": "cover_page_no",
+                   "Custom issue": "document_issue", "Custom cover issue": "cover_page_issue"}
 
         preview = self.manual_request(content, mapping)
         self.assertEqual(preview.data["rejected_count"], 0, preview.data)
@@ -606,9 +628,9 @@ class ComplianceImportTests(TestCase):
         for index, expected in enumerate(("A", "1A", "Rev 1.0", "001", "1.2")):
             with self.subTest(issue=expected):
                 document = ComplianceDocument.objects.select_related("cover_page").get(
-                    name=f"Text issue {index}",
+                    document_name=f"Text issue {index}",
                 )
-                self.assertEqual(document.issue, expected)
+                self.assertEqual(document.document_issue, expected)
                 self.assertEqual(document.cover_page.issue, expected)
 
     def test_import_normalizes_single_and_multiple_mocs(self):
@@ -624,7 +646,7 @@ class ComplianceImportTests(TestCase):
         for value, expected in cases:
             with self.subTest(moc=value):
                 plan = prepare_tabular_plan(
-                    ((2, {"name": "MOC document", "cover_page_no": "CP-M", "moc": value}),),
+                    ((2, {"document_name": "MOC document", "cover_page_no": "CP-M", "moc": value}),),
                     self.project, SimpleNamespace(user=self.user), mapping={},
                 )
                 self.assertEqual(plan.errors, ())
@@ -634,7 +656,7 @@ class ComplianceImportTests(TestCase):
         for value in ("12", "1.2", "2.0", "A", "1,A", "1,", ",1", "1:M", "1:2", "M,1", 12, 1.2, True):
             with self.subTest(moc=value):
                 plan = prepare_tabular_plan(
-                    ((2, {"name": "Invalid MOC", "cover_page_no": "CP-M", "moc": value}),),
+                    ((2, {"document_name": "Invalid MOC", "cover_page_no": "CP-M", "moc": value}),),
                     self.project, SimpleNamespace(user=self.user), mapping={},
                 )
                 self.assertEqual(plan.counts["rejected_count"], 1)
@@ -690,33 +712,46 @@ class ComplianceImportTests(TestCase):
         content = output.getvalue()
         automatic = self.preview(content)
         self.assertEqual(automatic.status_code, 200)
-        self.assertEqual(automatic.data["missing_columns"], ["name", "cover_page_no"])
+        self.assertEqual(automatic.data["missing_columns"], ["document_name", "cover_page_no"])
         self.assertEqual(automatic.data["confirmation_token"], "")
         self.assertEqual(automatic.data["source_columns"], ["Custom heading", "Custom notes", "Custom cover"])
-        mapping = {"Custom heading": "name", "Custom notes": "notes", "Custom cover": "cover_page_no"}
+        mapping = {"Custom heading": "document_name", "Custom notes": "notes", "Custom cover": "cover_page_no"}
         preview = self.manual_request(content, mapping)
         self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.data["created_count"], 1)
         self.assertFalse(ComplianceDocument.objects.exists())
         confirmed = self.manual_request(content, mapping, preview.data["confirmation_token"])
         self.assertEqual(confirmed.status_code, 201)
-        self.assertEqual(ComplianceDocument.objects.get().name, "Manual document")
+        self.assertEqual(ComplianceDocument.objects.get().document_name, "Manual document")
         self.assertEqual(ImportAudit.objects.get().mapped_columns, preview.data["mapped_columns"])
 
     def test_manual_confirmation_rejects_changed_or_omitted_links(self):
         content = self.workbook()
-        mapping = {"Document Name": "name", "Cover Page Number": "cover_page_no"}
+        mapping = {"Document Name": "document_name", "Cover Page Number": "cover_page_no"}
         preview = self.manual_request(content, mapping)
         token = preview.data["confirmation_token"]
-        changed = self.manual_request(content, {"Technical Document No": "name", "Cover Page Number": "cover_page_no"}, token)
+        changed = self.manual_request(content, {"Technical Document No": "document_name", "Cover Page Number": "cover_page_no"}, token)
         self.assertEqual(changed.status_code, 400)
         self.assertEqual(self.confirm(content, token).status_code, 400)
         self.assertFalse(ComplianceDocument.objects.exists())
 
+    def test_confirmation_requires_a_new_preview_after_document_fields_change(self):
+        content = self.workbook()
+        preview = self.preview(content)
+        self.assertEqual(preview.status_code, 200, preview.data)
+        payload = signing.loads(preview.data["confirmation_token"], salt=CONFIRMATION_SALT)
+        legacy_token = signing.dumps(payload, salt="awcenter.compliance-import.v2")
+
+        response = self.confirm(content, legacy_token)
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("confirmation_token", response.data["errors"])
+        self.assertFalse(ComplianceDocument.objects.exists())
+
     def test_manual_mapping_rejects_invalid_links_and_requires_name(self):
         content = self.workbook()
-        for mapping in [[], {"Document Name": "project"}, {"Missing": "name"},
-                        {"Document Name": "name", "Technical Document No": "name"}]:
+        for mapping in [[], {"Document Name": "project"}, {"Document Name": "path"}, {"Missing": "document_name"},
+                        {"Document Name": "document_name", "Technical Document No": "document_name"}]:
             with self.subTest(mapping=mapping):
                 self.assertEqual(self.manual_request(content, mapping).status_code, 400)
         missing = self.manual_request(content, {})
@@ -726,13 +761,13 @@ class ComplianceImportTests(TestCase):
 
     def test_manual_mapping_ignores_unselected_column_with_target_field_name(self):
         output = BytesIO()
-        pd.DataFrame([{"Title": "Selected", "name": "Ignored", "Cover": "CP-M"}]).to_excel(output, index=False)
+        pd.DataFrame([{"Title": "Selected", "document_name": "Ignored", "Cover": "CP-M"}]).to_excel(output, index=False)
         content = output.getvalue()
-        mapping = {"Title": "name", "Cover": "cover_page_no"}
+        mapping = {"Title": "document_name", "Cover": "cover_page_no"}
         preview = self.manual_request(content, mapping)
         self.assertEqual(preview.data["created_count"], 1)
         self.assertEqual(self.manual_request(content, mapping, preview.data["confirmation_token"]).status_code, 201)
-        self.assertEqual(ComplianceDocument.objects.get().name, "Selected")
+        self.assertEqual(ComplianceDocument.objects.get().document_name, "Selected")
 
     def test_import_without_cover_column_requires_a_new_preview(self):
         output = BytesIO()
@@ -761,7 +796,7 @@ class ComplianceImportTests(TestCase):
 
     def test_import_by_uuid_still_requires_number_and_allows_explicit_rename(self):
         cover = CoverPage.objects.create(project=self.project, number="CP-ALLOCATED")
-        document = ComplianceDocument.objects.create(project=self.project, cover_page=cover, name="Before")
+        document = ComplianceDocument.objects.create(project=self.project, cover_page=cover, document_name="Before")
         row = {"id": str(document.pk), "Document Name": "After"}
         output = BytesIO()
         pd.DataFrame([row]).to_excel(output, index=False)
@@ -769,7 +804,7 @@ class ComplianceImportTests(TestCase):
         self.assertEqual(preview.data["missing_columns"], ["cover_page_no"])
         self.assertEqual(preview.data["confirmation_token"], "")
         document.refresh_from_db()
-        self.assertEqual(document.name, "Before")
+        self.assertEqual(document.document_name, "Before")
         output = BytesIO()
         pd.DataFrame([{**row, "Cover Page Number": cover.number}]).to_excel(output, index=False)
         content = output.getvalue()
@@ -777,7 +812,7 @@ class ComplianceImportTests(TestCase):
         self.assertEqual(preview.data["updated_count"], 1, preview.data)
         self.assertEqual(self.confirm(content, preview.data["confirmation_token"]).status_code, 201)
         document.refresh_from_db()
-        self.assertEqual(document.name, "After")
+        self.assertEqual(document.document_name, "After")
         self.assertEqual(document.cover_page_id, cover.pk)
         self.assertEqual(document.cover_page.number, "CP-ALLOCATED")
 
@@ -797,8 +832,8 @@ class ComplianceImportTests(TestCase):
         document = ComplianceDocument.objects.create(
             project=self.project,
             cover_page=cover,
-            name="Imported Document",
-            number=None,
+            document_name="Imported Document",
+            document_no=None,
             panel=None,
         )
         content = self.workbook()
@@ -810,16 +845,16 @@ class ComplianceImportTests(TestCase):
         self.assertEqual(preview.data["updated_count"], 1)
         self.assertEqual(confirmed.status_code, 201)
         document.refresh_from_db()
-        self.assertEqual(document.name, "Imported Document")
+        self.assertEqual(document.document_name, "Imported Document")
         self.assertIsNone(document.panel_id)
 
     def test_omitted_columns_preserve_panel_and_shared_cover_issue(self):
         cover = CoverPage.objects.create(project=self.project, number="CP-I", issue="A")
         document = ComplianceDocument.objects.create(
-            project=self.project, cover_page=cover, name="Imported Document", panel=self.panel,
+            project=self.project, cover_page=cover, document_name="Imported Document", panel=self.panel,
         )
         sibling = ComplianceDocument.objects.create(
-            project=self.project, cover_page=cover, name="Not imported", panel=self.panel,
+            project=self.project, cover_page=cover, document_name="Not imported", panel=self.panel,
         )
         review = ReviewTask.objects.create(
             document=sibling, kind=ReviewTask.Kind.REVIEW, assignee=self.user,
@@ -839,7 +874,7 @@ class ComplianceImportTests(TestCase):
         cover.refresh_from_db()
         sibling.refresh_from_db()
         review.refresh_from_db()
-        self.assertEqual(document.number, "TD-I")
+        self.assertEqual(document.document_no, "TD-I")
         self.assertEqual(document.panel_id, self.panel.pk)
         self.assertEqual(cover.issue, "A")
         self.assertEqual(cover.version, 1)
@@ -849,8 +884,8 @@ class ComplianceImportTests(TestCase):
     def test_omitted_columns_do_not_make_an_unchanged_row_an_update(self):
         cover = CoverPage.objects.create(project=self.project, number="CP-I", issue="A")
         document = ComplianceDocument.objects.create(
-            project=self.project, cover_page=cover, name="Imported Document",
-            number="TD-I", panel=self.panel,
+            project=self.project, cover_page=cover, document_name="Imported Document",
+            document_no="TD-I", panel=self.panel,
         )
         content = self.workbook()
 
@@ -867,14 +902,14 @@ class ComplianceImportTests(TestCase):
     def test_explicit_blank_columns_still_clear_panel_and_shared_cover_issue(self):
         cover = CoverPage.objects.create(project=self.project, number="CP-I", issue="A")
         document = ComplianceDocument.objects.create(
-            project=self.project, cover_page=cover, name="Imported Document", panel=self.panel,
+            project=self.project, cover_page=cover, document_name="Imported Document", panel=self.panel,
         )
         sibling = ComplianceDocument.objects.create(
-            project=self.project, cover_page=cover, name="Not imported",
+            project=self.project, cover_page=cover, document_name="Not imported",
         )
         output = BytesIO()
         pd.DataFrame([{
-            "Document Name": document.name, "Cover Page Number": cover.number,
+            "Document Name": document.document_name, "Cover Page Number": cover.number,
             "Panel": None, "ATA Chapter": None, "Cover Page Issue": None,
         }]).to_excel(output, index=False)
         content = output.getvalue()
@@ -899,8 +934,8 @@ class ComplianceImportTests(TestCase):
         ComplianceDocument.objects.create(
             project=self.project,
             cover_page=cover,
-            name="Imported Document",
-            number="TD-I",
+            document_name="Imported Document",
+            document_no="TD-I",
         )
 
         response = self.confirm(content, preview.data["confirmation_token"])
@@ -916,8 +951,8 @@ class ComplianceImportTests(TestCase):
         document = ComplianceDocument.objects.create(
             project=self.project,
             cover_page=cover,
-            name="Imported Document",
-            number=None,
+            document_name="Imported Document",
+            document_no=None,
         )
         content = self.workbook()
 
@@ -929,7 +964,7 @@ class ComplianceImportTests(TestCase):
         self.assertEqual(confirmed.status_code, 201)
         self.assertEqual(ComplianceDocument.objects.count(), 1)
         document.refresh_from_db()
-        self.assertEqual(document.number, "TD-I")
+        self.assertEqual(document.document_no, "TD-I")
 
     def test_workbook_change_after_preview_is_rejected(self):
         first = self.workbook(name="First")
@@ -945,8 +980,8 @@ class ComplianceImportTests(TestCase):
         document = ComplianceDocument.objects.create(
             project=self.project,
             cover_page=cover,
-            name="Existing document",
-            number="TD-DUP",
+            document_name="Existing document",
+            document_no="TD-DUP",
         )
         output = BytesIO()
         pd.DataFrame(
@@ -1006,7 +1041,7 @@ class ComplianceImportTests(TestCase):
         document = ComplianceDocument.objects.create(
             project=self.project,
             cover_page=cover,
-            name="Before ID import",
+            document_name="Before ID import",
         )
         output = BytesIO()
         pd.DataFrame(
@@ -1026,7 +1061,7 @@ class ComplianceImportTests(TestCase):
         self.assertEqual(preview.data["updated_count"], 1)
         self.assertEqual(confirmed.status_code, 201)
         document.refresh_from_db()
-        self.assertEqual(document.name, "After ID import")
+        self.assertEqual(document.document_name, "After ID import")
 
     def test_import_resolves_flexibly_formatted_ata_column(self):
         for index, ata_value in enumerate((27, 2700, "27-00", "27.00", "ATA 27"), start=1):
@@ -1048,7 +1083,7 @@ class ComplianceImportTests(TestCase):
                 )
                 self.assertEqual(confirmed.status_code, 201)
                 self.assertEqual(
-                    ComplianceDocument.objects.get(name=f"ATA document {index}").panel,
+                    ComplianceDocument.objects.get(document_name=f"ATA document {index}").panel,
                     self.panel,
                 )
 
@@ -1406,7 +1441,7 @@ class ComplianceImportTests(TestCase):
     def test_legacy_future_workflow_event_does_not_block_independent_dates(self):
         cover = CoverPage.objects.create(project=self.project, number="CP-I")
         document = ComplianceDocument.objects.create(
-            project=self.project, cover_page=cover, name="Imported Document",
+            project=self.project, cover_page=cover, document_name="Imported Document",
             status="to_be_issued", target_date=date(2028, 9, 20),
         )
         WorkflowEvent.objects.create(
@@ -1430,7 +1465,7 @@ class ComplianceImportTests(TestCase):
     def test_explicit_out_of_order_transition_is_reported_in_preview(self):
         cover = CoverPage.objects.create(project=self.project, number="CP-I")
         document = ComplianceDocument.objects.create(
-            project=self.project, cover_page=cover, name="Imported Document",
+            project=self.project, cover_page=cover, document_name="Imported Document",
             status="to_be_issued",
         )
         WorkflowEvent.objects.create(

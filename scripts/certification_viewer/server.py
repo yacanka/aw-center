@@ -129,7 +129,8 @@ class ViewerHandler(BaseHTTPRequestHandler):
         if re.fullmatch(r'/assets/[A-Za-z0-9_.$-]+', path):
             asset = self.server.assets / path.lstrip('/')
             if asset.is_file():
-                mime = {'.js': 'text/javascript', '.css': 'text/css'}.get(asset.suffix, 'application/octet-stream')
+                mime = {'.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp'}.get(
+                    asset.suffix, 'application/octet-stream')
                 return self.reply(200, asset.read_bytes(), mime)
         if not path.startswith('/viewer/'):
             return self.reply(404)

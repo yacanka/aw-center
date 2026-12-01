@@ -36,7 +36,7 @@ class ComplianceDocumentAdminTests(TestCase):
         return ComplianceDocument.objects.create(
             project=self.project,
             cover_page=self.cover_page,
-            name=f"Admin document {uuid.uuid4()}",
+            document_name=f"Admin document {uuid.uuid4()}",
             is_archived=archived,
             archived_by=self.superuser if archived else None,
             archive_reason="Ready for purge" if archived else "",
@@ -56,7 +56,7 @@ class ComplianceDocumentAdminTests(TestCase):
             actor=self.superuser,
             client_operation_id=uuid.uuid4(),
             request_hash="a" * 64,
-            document_snapshot={"name": document.name},
+            document_snapshot={"document_name": document.document_name},
             format_code="CP",
             credential_fingerprint="fingerprint",
             status=CoverPageNumberAllocation.Status.COMPLETED,

@@ -44,9 +44,9 @@ for (const theme of ['light', 'dark'] as const) {
           ]
         else if (path.endsWith('/compliance-documents/fields/'))
           body = {
-            schema_version: 4,
+            schema_version: 5,
             project: 'ozgur',
-            fields: ['name', 'panel', 'ata'].map((key) => ({
+            fields: ['document_name', 'panel', 'ata'].map((key) => ({
               key,
               label: key,
               required: false,
@@ -55,7 +55,7 @@ for (const theme of ['light', 'dark'] as const) {
               default_visible: true,
               sortable: true,
               ellipsis: false,
-              filter_kind: key === 'name' ? 'text' : 'select',
+              filter_kind: key === 'document_name' ? 'text' : 'select',
               choices: [],
               option_source: key === 'panel' ? 'panels' : key === 'ata' ? 'atas' : null
             }))
@@ -138,13 +138,12 @@ for (const theme of ['light', 'dark'] as const) {
         has: page.getByText('References', { exact: true })
       })
       await expect(references.locator('.n-form-item-label')).toHaveText([
-        'Number',
-        'Issue',
+        'Document No',
+        'Document Issue',
         'Cat',
         'MoC',
         'MoM No',
-        'Requirements',
-        'Reference Path'
+        'Requirements'
       ])
       const number = references.locator('input').nth(0)
       const issue = references.locator('input').nth(1)
@@ -174,7 +173,7 @@ for (const theme of ['light', 'dark'] as const) {
         identity.locator('.n-form-item').filter({
           has: page.getByText(label, { exact: true })
         })
-      await field('Name').locator('input').fill('ATA-less document')
+      await field('Document Name').locator('input').fill('ATA-less document')
       await field('Cover Page No').locator('input').fill('CP-EMPTY')
       await field('Panel').locator('.n-base-selection').click()
       await page
@@ -196,7 +195,15 @@ for (const theme of ['light', 'dark'] as const) {
       await dialog.getByRole('button', { name: 'Create', exact: true }).click()
       await expect(dialog).not.toBeVisible()
       expect(writes).toHaveLength(1)
-      expect(writes[0]).toMatchObject({ panel: 4, ata: null, name: 'ATA-less document' })
+      expect(writes[0]).toMatchObject({
+        panel: 4,
+        ata: null,
+        document_name: 'ATA-less document',
+        document_no: 'TD-123',
+        document_issue: 'B',
+        cover_page: { number: 'CP-EMPTY' }
+      })
+      expect(writes[0]).not.toHaveProperty('path')
       expect(browserErrors).toEqual([])
     })
   }

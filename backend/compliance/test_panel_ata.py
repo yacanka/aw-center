@@ -42,7 +42,7 @@ class DocumentPanelAtaTests(DocumentIdentityTests):
         self.assertEqual(by_name.data["count"], 2)
         narrowed = self.client.get(self.base, {"panel_name": ["Systems"], "ata": ["28-00"]})
         self.assertEqual(narrowed.data["count"], 1)
-        self.assertEqual(narrowed.data["results"][0]["name"], "Second")
+        self.assertEqual(narrowed.data["results"][0]["document_name"], "Second")
         self.assertEqual(self.client.get(self.base, {"panel": [self.first.pk], "ata": ["28-00"]}).data["count"], 0)
         fields = {field["key"]: field for field in self.client.get(self.base + "fields/").data["fields"]}
         self.assertEqual(fields["ata"]["filter_kind"], "select")

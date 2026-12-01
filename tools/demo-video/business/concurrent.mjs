@@ -8,11 +8,11 @@ async function changeFromEditor(page) {
   const {context}=await openSession(page.context().browser(),'editor')
   try {
     const list=await context.request.get(api,{params:{search:number}})
-    const document=(await list.json()).results.find(row=>row.number===number)
+    const document=(await list.json()).results.find(row=>row.document_no===number)
     const csrf=(await context.cookies(origin)).find(cookie=>cookie.name==='csrftoken')
     const revised=await context.request.patch(api+document.id+'/',{
       headers:{Origin:origin,'X-CSRFToken':csrf.value},
-      data:{version:document.version,name:'Atlas teslim denetimi · sürüm '+(document.version+1)}
+      data:{version:document.version,document_name:'Atlas teslim denetimi · sürüm '+(document.version+1)}
     })
     if(!revised.ok() || (await revised.json()).version!==document.version+1)
       throw Error('The second editor could not commit the expected version.')
@@ -28,7 +28,7 @@ export const concurrent={id:'compliance-conflict',title:'İki kişinin aynı bel
     await enterRow(d,number)
     await clickButton(d,'Full details',drawer(d))
     await clickButton(d,'Edit compliance document',modal(d))
-    const name=input(modal(d),'Name')
+    const name=input(modal(d),'Document Name')
     d.conflictDraft=(await name.inputValue()).endsWith('B')?'Atlas teslim denetimi · A':'Atlas teslim denetimi · B'
     await d.fill(name,d.conflictDraft)
     await changeFromEditor(d.page)
@@ -39,7 +39,7 @@ export const concurrent={id:'compliance-conflict',title:'İki kişinin aynı bel
   }),
   beat('Taslağı koruyarak çözüm','Güncel sürümü karşılaştırma için yüklüyoruz. Düzenlediğimiz başlığı kontrol edip yeni sürüm üzerine kaydediyoruz.',async d=>{
     await clickButton(d,'Reload and compare',d.page.locator('.n-dialog'))
-    const name=input(modal(d),'Name')
+    const name=input(modal(d),'Document Name')
     if(await name.inputValue()!==d.conflictDraft) throw Error('The editor draft was lost on reload.')
     await clickButton(d,'Update',modal(d))
     await gone(modal(d))

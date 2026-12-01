@@ -28,8 +28,8 @@ const file = new File(['workbook'], 'documents.xlsx')
 const result: ImportPreview = {
   header_row: 1,
   source_columns: ['Custom title'],
-  target_fields: [{ key: 'name', label: 'Name', required: true }],
-  mapped_columns: [{ source: 'Custom title', target: 'name' }],
+  target_fields: [{ key: 'document_name', label: 'Document Name', required: true }],
+  mapped_columns: [{ source: 'Custom title', target: 'document_name' }],
   unmapped_columns: [],
   missing_columns: [],
   invalid_documents: [],
@@ -77,16 +77,16 @@ describe('Excel linking preview workflow', () => {
     await flow.confirmImport()
     expect(mocks.confirm).not.toHaveBeenCalled()
     await flow.validateImport()
-    expect(mocks.preview).toHaveBeenLastCalledWith(path, file, { 'Custom title': 'name' })
+    expect(mocks.preview).toHaveBeenLastCalledWith(path, file, { 'Custom title': 'document_name' })
     expect(flow.canConfirm.value).toBe(true)
     flow.mapping.value = { 'Custom title': 'notes' }
     expect(flow.preview.value).toBeNull()
     expect(flow.canConfirm.value).toBe(false)
-    flow.mapping.value = { 'Custom title': 'name' }
+    flow.mapping.value = { 'Custom title': 'document_name' }
     await flow.validateImport()
     await flow.confirmImport()
     expect(mocks.confirm).toHaveBeenLastCalledWith(path, file, 'reviewed', {
-      'Custom title': 'name'
+      'Custom title': 'document_name'
     })
     expect(mocks.fetch).toHaveBeenCalledOnce()
     expect(mocks.panels).toHaveBeenCalledOnce()
@@ -97,7 +97,7 @@ describe('Excel linking preview workflow', () => {
     mocks.preview.mockResolvedValueOnce({
       ...result,
       mapped_columns: [],
-      missing_columns: ['name'],
+      missing_columns: ['document_name'],
       confirmation_token: ''
     })
     const flow = setup()
@@ -105,14 +105,14 @@ describe('Excel linking preview workflow', () => {
     expect(flow.showPreviewModal.value).toBe(true)
     expect(flow.canConfirm.value).toBe(false)
     flow.mode.value = 'manual'
-    flow.mapping.value = { 'Custom title': 'name' }
+    flow.mapping.value = { 'Custom title': 'document_name' }
     await flow.validateImport()
     expect(flow.canConfirm.value).toBe(true)
     mocks.preview.mockRejectedValueOnce(new Error('Validation failed'))
     await flow.validateImport()
     expect(flow.preview.value).toBeNull()
     expect(flow.canConfirm.value).toBe(false)
-    expect(flow.mapping.value).toEqual({ 'Custom title': 'name' })
+    expect(flow.mapping.value).toEqual({ 'Custom title': 'document_name' })
   })
 
   it('does not restore stale validation and revalidates when returning to automatic mode', async () => {

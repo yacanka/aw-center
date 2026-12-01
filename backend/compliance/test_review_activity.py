@@ -17,7 +17,7 @@ class ReviewActivityTests(TestCase):
         self.requester = get_user_model().objects.create_superuser("a10001")
         self.reviewer = get_user_model().objects.create_superuser("a10002")
         cover = CoverPage.objects.create(project=self.project, number="CP-REVIEW")
-        self.document = ComplianceDocument.objects.create(project=self.project, cover_page=cover, name="Review document")
+        self.document = ComplianceDocument.objects.create(project=self.project, cover_page=cover, document_name="Review document")
         self.task = ReviewTask.objects.create(document=self.document, kind="approval", assignee=self.reviewer,
             assignee_username=self.reviewer.username, requested_by=self.requester,
             requested_by_username=self.requester.username, request_note="Please approve this document.", source_version=1)

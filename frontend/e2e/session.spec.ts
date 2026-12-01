@@ -367,9 +367,11 @@ for (const theme of ['light', 'dark'] as const) {
       )
       await page.route('**/api/projects/aesa/compliance-documents/fields/', (route) =>
         json(route, {
-          schema_version: 1,
+          schema_version: 5,
           project: 'aesa',
-          fields: [{ key: 'name', label: 'Name', required: true, read_only: false }]
+          fields: [
+            { key: 'document_name', label: 'Document Name', required: true, read_only: false }
+          ]
         })
       )
       await page.route('**/api/projects/aesa/compliance-documents/?*', (route) =>
@@ -548,7 +550,7 @@ function completedLinkerJob() {
 function importPreview(confirmationToken: string, updatedCount: number) {
   return {
     header_row: 1,
-    mapped_columns: [{ source: 'Name', target: 'name' }],
+    mapped_columns: [{ source: 'Name', target: 'document_name' }],
     unmapped_columns: [],
     missing_columns: [],
     invalid_documents: [],

@@ -1,5 +1,13 @@
 import type { ProjectRegistryItem } from '@/features/projects/models/projectRegistry'
 
+type CertificationProject = Pick<ProjectRegistryItem, 'slug' | 'name'>
+
+export type CertificationCard = {
+  key: string
+  label: string
+  members: CertificationProject[]
+}
+
 const families = [
   { key: 'gokbey', label: 'GÖKBEY', slugs: ['gokbey', 'gokbey_jandarma', 'gokbey_sivil'] },
   { key: 'kaan', label: 'KAAN', slugs: ['mmu'] },
@@ -10,7 +18,7 @@ const families = [
   { key: 'ozgur', label: 'Özgür', slugs: ['aesa', 'blok30', 'blok4050', 'hys', 'ozgur'] }
 ]
 
-export function certificationCards(projects: ProjectRegistryItem[]) {
+export function certificationCards(projects: readonly CertificationProject[]): CertificationCard[] {
   const remaining = new Map(projects.map((project) => [project.slug, project]))
   const cards = families.flatMap(({ key, label, slugs }) => {
     const members = slugs.flatMap((slug) => {

@@ -28,8 +28,8 @@ export function useCompdocWorkspace(store: CompdocController) {
     return {
       class: selectedDocument.value?.id === document.id ? 'compdoc-row--selected' : '',
       tabindex: 0,
-      title: `Double-click to open ${document.name}`,
-      'aria-label': `Double-click or press Enter to open document workspace for ${document.name}`,
+      title: `Double-click to open ${document.document_name}`,
+      'aria-label': `Double-click or press Enter to open document workspace for ${document.document_name}`,
       onDblclick: () => openWorkspace(document),
       onKeydown: (event: KeyboardEvent) => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -37,16 +37,6 @@ export function useCompdocWorkspace(store: CompdocController) {
           openWorkspace(document)
         }
       }
-    }
-  }
-
-  async function copyDocumentPath(document: ICompDoc) {
-    if (!document.path) return
-    try {
-      await navigator.clipboard.writeText(document.path)
-      window.$message.success('Reference path copied.')
-    } catch {
-      window.$message.error('Reference path could not be copied.')
     }
   }
 
@@ -58,7 +48,7 @@ export function useCompdocWorkspace(store: CompdocController) {
       content: () =>
         h(NInput, {
           value: reason.value,
-          placeholder: `Reason for ${restoring ? 'restoring' : 'archiving'} “${document.name}” (optional)`,
+          placeholder: `Reason for ${restoring ? 'restoring' : 'archiving'} “${document.document_name}” (optional)`,
           maxlength: 255,
           'onUpdate:value': (value: string) => (reason.value = value)
         }),
@@ -86,7 +76,6 @@ export function useCompdocWorkspace(store: CompdocController) {
     activeDocument,
     closeWorkspace,
     confirmDocumentDeletion,
-    copyDocumentPath,
     openWorkspace,
     rowProps,
     selectedDocument,

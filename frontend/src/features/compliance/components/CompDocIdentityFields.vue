@@ -39,12 +39,12 @@
           @update:value="selectAta"
         />
       </n-form-item-gi>
-      <n-form-item-gi span="0:12 700:7" path="name" label="Name">
+      <n-form-item-gi span="0:12 700:7" path="document_name" label="Document Name">
         <n-input
-          v-model:value="compdoc.name"
+          v-model:value="compdoc.document_name"
           maxlength="256"
           :readonly="readonly"
-          :status="changed('name')"
+          :status="changed('document_name')"
           @keydown.enter.prevent
         />
       </n-form-item-gi>

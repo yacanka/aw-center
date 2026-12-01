@@ -138,7 +138,7 @@ class DashboardRoleTests(TestCase):
         self.grant(self.project, "compliance", "viewer")
         for project, number in ((self.project, "VISIBLE/01"), (self.other_project, "PRIVATE")):
             cover_page = CoverPage.objects.create(project=project, number="CP-1")
-            ComplianceDocument.objects.create(project=project, cover_page=cover_page, name=number, number=number)
+            ComplianceDocument.objects.create(project=project, cover_page=cover_page, document_name=number, document_no=number)
         self.login()
 
         url = "/api/integrations/docproof/search/"

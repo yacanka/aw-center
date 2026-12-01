@@ -12,12 +12,12 @@ const statuses = [
 ]
 const documents = statuses.map((status, index) => ({
   id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
-  name: `Color document ${index}`,
+  document_name: `Color document ${index}`,
   status,
   version: 1,
   cover_page: { number: `CP-${index}`, issue: 'A', version: 1 },
-  number: `TD-${index}`,
-  issue: 'B',
+  document_no: `TD-${index}`,
+  document_issue: 'B',
   target_date: null,
   revised_target_date: null,
   release_date: null,
@@ -33,7 +33,7 @@ for (const theme of ['light', 'dark'] as const) {
       const errors: string[] = []
       page.on('pageerror', (error) => errors.push(error.message))
       await page.route('**/api/**', async (route) => {
-        const path = new URL(route.request().url()).pathname
+        const { pathname: path, searchParams } = new URL(route.request().url())
         if (!path.startsWith('/api/')) return route.fallback()
         let body: unknown = { count: 0, results: [], next: null, previous: null }
         if (path === '/api/session/')
@@ -59,12 +59,12 @@ for (const theme of ['light', 'dark'] as const) {
           ]
         else if (path.endsWith('/fields/'))
           body = {
-            schema_version: 4,
+            schema_version: 5,
             project: 'ozgur',
-            fields: ['name', 'status'].map((key) => ({
+            fields: ['document_name', 'status'].map((key) => ({
               key,
-              label: key,
-              required: key === 'name',
+              label: key === 'document_name' ? 'Document Name' : 'Status',
+              required: key === 'document_name',
               read_only: key === 'status',
               width: 180,
               default_visible: true,
@@ -82,14 +82,18 @@ for (const theme of ['light', 'dark'] as const) {
             supports: [],
             formats: []
           }
-        else if (path.endsWith('/compliance-documents/'))
+        else if (path.endsWith('/compliance-documents/')) {
+          const search = searchParams.get('search')
+          const matches = search
+            ? documents.filter((document) => document.document_no === search)
+            : documents
           body = {
-            count: documents.length,
-            results: documents,
+            count: matches.length,
+            results: matches,
             next: null,
             previous: null
           }
-        else if (path.startsWith('/api/releases/')) return route.fulfill({ status: 204 })
+        } else if (path.startsWith('/api/releases/')) return route.fulfill({ status: 204 })
         else {
           const document = documents.find((item) => path.endsWith(`/${item.id}/`))
           if (document) body = document
@@ -100,9 +104,19 @@ for (const theme of ['light', 'dark'] as const) {
       const tableTags = page.locator('.n-data-table-td .n-tag')
       await expect(tableTags).toHaveCount(statuses.length)
       for (const tag of await tableTags.all()) await assertContrast(tag)
+      const search = page.getByPlaceholder('Search documents')
+      await search.fill('TD-1')
+      await search.press('Enter')
+      await expect(tableTags).toHaveCount(1)
       await page.getByText('Color document 1', { exact: true }).dblclick()
       const drawer = page.locator('.n-drawer-content')
       await expect(drawer).toBeVisible()
+      await expect(drawer.locator('.workspace-title')).toHaveText('Color document 1')
+      await expect(drawer.getByText('Document No', { exact: true })).toBeVisible()
+      await expect(drawer.getByRole('cell', { name: 'TD-1', exact: true })).toBeVisible()
+      await expect(drawer.getByText('Document Issue', { exact: true })).toBeVisible()
+      await expect(drawer.getByRole('cell', { name: 'B', exact: true })).toBeVisible()
+      await expect(drawer.getByRole('button', { name: 'Copy path' })).toHaveCount(0)
       await assertContrast(drawer.locator('.workspace-heading .n-tag'))
       await page.screenshot({
         path: `test-results/status-drawer-${theme}-${width}.png`,

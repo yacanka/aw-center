@@ -34,7 +34,7 @@ export interface ReportPriority {
   document_id: string
   project_slug: string
   project_name: string
-  name: string
+  document_name: string
   status: string
   score: number
   level: string

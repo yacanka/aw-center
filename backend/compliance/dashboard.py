@@ -29,7 +29,7 @@ def build_dashboard(project, *, today=None):
         documents.filter(is_archived=False)
         .select_related("panel", "cover_page")
         .only(
-            "id", "name", "status", "cat", "moc", "target_date", "revised_target_date", "release_date",
+            "id", "document_name", "status", "cat", "moc", "target_date", "revised_target_date", "release_date",
             "next_action_due_date",
             "panel__id", "panel__name", "panel__ata", "cover_page__number",
         )
@@ -52,7 +52,7 @@ def build_dashboard(project, *, today=None):
 def _dashboard_record(document):
     fields = {
         "id": document.pk,
-        "name": document.name,
+        "document_name": document.document_name,
         "status": document.status,
         "cat": document.cat,
         "moc": document.moc,

@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from django.contrib.auth import get_user_model
+from django.core import signing
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
@@ -17,6 +18,7 @@ from rest_framework.test import APIClient
 from jobs.models import Job, JobStatus
 from orgs.models import Panel, Project, ProjectRoleAssignment
 
+from .doors_imports import DOORS_CONFIRMATION_SALT
 from .models import ComplianceDocument, CoverPage, DoorsImportMapping, ImportAudit, WorkflowEvent
 
 
@@ -54,9 +56,9 @@ class ComplianceDoorsImportTests(TestCase):
             ]
         )
         mapping = {
-            "Document Title": "name",
+            "Document Title": "document_name",
             "Cover Code": "cover_page_no",
-            "Technical Number": "number",
+            "Technical Number": "document_no",
         }
 
         preview = self.client.post(self.preview_url(), {"job_id": job.pk, "mapping": mapping}, format="json")
@@ -74,9 +76,9 @@ class ComplianceDoorsImportTests(TestCase):
         self.assertEqual(preview.data["created_count"], 1)
         self.assertEqual(confirmed.status_code, 201)
         document = ComplianceDocument.objects.get()
-        self.assertEqual(document.name, "DOORS Document")
+        self.assertEqual(document.document_name, "DOORS Document")
         self.assertEqual(document.cover_page.number, "CP-D")
-        self.assertEqual(document.number, "TD-D")
+        self.assertEqual(document.document_no, "TD-D")
         self.assertEqual(ImportAudit.objects.get().status, ImportAudit.Status.SUCCESS)
         saved = DoorsImportMapping.objects.get(project=self.project)
         self.assertEqual(saved.module_path, "/Project/Compliance")
@@ -88,6 +90,19 @@ class ComplianceDoorsImportTests(TestCase):
         remembered = self.client.get("/api/projects/ozgur/compliance-documents/imports/doors/settings/")
         self.assertEqual(remembered.status_code, 200)
         self.assertEqual(remembered.data["module_path"], "/Project/Compliance")
+
+    def test_source_suggests_bilingual_document_fields_and_omits_removed_path(self):
+        job = self.export_job([{
+            "Uyum Dokümanı": "Document", "Document No": "TD-1", "Doküman Revizyonu": "B",
+            "Kapak No": "CP-1", "Cover Page Revision": "C", "Dosya Yolu": "private/path",
+        }])
+        source = self.client.get(self.source_url(job))
+        self.assertEqual(source.status_code, 200, source.data)
+        self.assertEqual(source.data["default_mapping"], {
+            "Uyum Dokümanı": "document_name", "Document No": "document_no", "Doküman Revizyonu": "document_issue",
+            "Kapak No": "cover_page_no", "Cover Page Revision": "cover_page_issue",
+        })
+        self.assertNotIn("path", {field["key"] for field in source.data["target_fields"]})
 
     def test_remembered_source_is_project_scoped_and_editor_only(self):
         url = "/api/projects/ozgur/compliance-documents/imports/doors/settings/"
@@ -107,7 +122,7 @@ class ComplianceDoorsImportTests(TestCase):
         ])
         values = {
             "job_id": job.pk,
-            "mapping": {"Title": "name", "Cover": "cover_page_no", "MOC": "moc"},
+            "mapping": {"Title": "document_name", "Cover": "cover_page_no", "MOC": "moc"},
         }
         preview = self.client.post(self.preview_url(), values, format="json")
         self.assertEqual(preview.status_code, 200)
@@ -119,7 +134,7 @@ class ComplianceDoorsImportTests(TestCase):
         }, format="json")
         self.assertEqual(confirmed.status_code, 201)
         document = ComplianceDocument.objects.get()
-        self.assertEqual(document.name, "Multiple MOCs")
+        self.assertEqual(document.document_name, "Multiple MOCs")
         self.assertEqual(document.moc, "M")
 
     def test_iso_export_dates_survive_preview_confirmation_independently(self):
@@ -129,7 +144,7 @@ class ComplianceDoorsImportTests(TestCase):
             {"Title": "01 October 2026 Thursday", "Cover": "CP-D", "Target": "", "Delivery": "", "Effective": "2026-10-01", "Status": "To Be Issued"},
         ])
         mapping = {
-            "Title": "name", "Cover": "cover_page_no", "Target": "target_date",
+            "Title": "document_name", "Cover": "cover_page_no", "Target": "target_date",
             "Revised": "revised_target_date", "Delivery": "release_date", "Effective": "effective_date", "Status": "status",
         }
         values = {"job_id": job.pk, "mapping": mapping}
@@ -141,7 +156,7 @@ class ComplianceDoorsImportTests(TestCase):
             **values, "confirmation_token": preview.data["confirmation_token"],
         }, format="json")
         self.assertEqual(confirmed.status_code, 201)
-        document = ComplianceDocument.objects.get(name="Dated")
+        document = ComplianceDocument.objects.get(document_name="Dated")
         self.assertEqual(document.target_date, date(2028, 2, 29))
         self.assertEqual(document.revised_target_date, date(2028, 3, 15))
         self.assertEqual(document.release_date, date(2028, 2, 1))
@@ -149,17 +164,17 @@ class ComplianceDoorsImportTests(TestCase):
             list(document.workflow_events.order_by("sequence").values_list("effective_date", flat=True)),
             [],
         )
-        undated = ComplianceDocument.objects.get(name="Undated")
+        undated = ComplianceDocument.objects.get(document_name="Undated")
         self.assertIsNone(undated.target_date)
         self.assertIsNone(undated.release_date)
-        effective = ComplianceDocument.objects.get(name="01 October 2026 Thursday")
+        effective = ComplianceDocument.objects.get(document_name="01 October 2026 Thursday")
         self.assertEqual(effective.workflow_events.get().effective_date, date(2026, 10, 1))
 
     def test_invalid_export_date_is_rejected_with_doors_object_context(self):
         job = self.export_job([{"Title": "Invalid date", "Cover": "CP-D", "Target": "2026-02-29"}])
         preview = self.client.post(self.preview_url(), {
             "job_id": job.pk,
-            "mapping": {"Title": "name", "Cover": "cover_page_no", "Target": "target_date"},
+            "mapping": {"Title": "document_name", "Cover": "cover_page_no", "Target": "target_date"},
         }, format="json")
         self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.data["rejected_count"], 1)
@@ -171,7 +186,7 @@ class ComplianceDoorsImportTests(TestCase):
     def test_explicit_out_of_order_transition_is_rejected_in_doors_preview(self):
         cover = CoverPage.objects.create(project=self.project, number="CP-D")
         document = ComplianceDocument.objects.create(
-            project=self.project, cover_page=cover, name="Existing", status="to_be_issued",
+            project=self.project, cover_page=cover, document_name="Existing", status="to_be_issued",
         )
         WorkflowEvent.objects.create(
             document=document, sequence=1, status="to_be_issued",
@@ -184,7 +199,7 @@ class ComplianceDoorsImportTests(TestCase):
         preview = self.client.post(self.preview_url(), {
             "job_id": job.pk,
             "mapping": {
-                "Title": "name", "Cover": "cover_page_no", "Status": "status",
+                "Title": "document_name", "Cover": "cover_page_no", "Status": "status",
                 "Effective": "effective_date", "Delivery": "release_date",
             },
         }, format="json")
@@ -199,7 +214,7 @@ class ComplianceDoorsImportTests(TestCase):
             {"Title": "First", "Cover": "CP-P", "Panel": "New", "ATA": "29"},
             {"Title": "Second", "Cover": "CP-P", "Panel": "Renamed", "ATA": "27"},
         ])
-        values = {"job_id": job.pk, "mapping": {"Title": "name", "Cover": "cover_page_no", "Panel": "panel", "ATA": "ata"}}
+        values = {"job_id": job.pk, "mapping": {"Title": "document_name", "Cover": "cover_page_no", "Panel": "panel", "ATA": "ata"}}
         preview = self.client.post(self.preview_url(), values, format="json")
         self.assertEqual(preview.data["created_count"], 2)
         self.assertEqual(len(preview.data["panel_changes"]), 2)
@@ -210,21 +225,21 @@ class ComplianceDoorsImportTests(TestCase):
         self.assertEqual(response.status_code, 201)
         existing.refresh_from_db()
         self.assertEqual(existing.name, "Renamed")
-        self.assertEqual(ComplianceDocument.objects.get(name="Second").panel, existing)
-        self.assertEqual(ComplianceDocument.objects.get(name="First").panel.ata, "29-00")
+        self.assertEqual(ComplianceDocument.objects.get(document_name="Second").panel, existing)
+        self.assertEqual(ComplianceDocument.objects.get(document_name="First").panel.ata, "29-00")
 
     def test_confirmation_is_bound_to_reviewed_mapping(self):
         job = self.export_job(
             [{"Document Title": "DOORS Document", "Cover Code": "CP-D"}]
         )
-        mapping = {"Document Title": "name", "Cover Code": "cover_page_no"}
+        mapping = {"Document Title": "document_name", "Cover Code": "cover_page_no"}
         preview = self.client.post(self.preview_url(), {"job_id": job.pk, "mapping": mapping}, format="json")
 
         response = self.client.post(
             self.confirm_url(),
             {
                 "job_id": job.pk,
-                "mapping": {"Document Title": "cover_page_no", "Cover Code": "name"},
+                "mapping": {"Document Title": "cover_page_no", "Cover Code": "document_name"},
                 "confirmation_token": preview.data["confirmation_token"],
             },
             format="json",
@@ -232,6 +247,23 @@ class ComplianceDoorsImportTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertIn(response.data["code"], {"IMPORT_PREVIEW_MISMATCH", "VALIDATION_ERROR"})
+        self.assertFalse(ComplianceDocument.objects.exists())
+
+    def test_confirmation_requires_a_new_preview_after_document_fields_change(self):
+        job = self.export_job([{"Document Title": "DOORS Document", "Cover Code": "CP-D"}])
+        values = {
+            "job_id": job.pk,
+            "mapping": {"Document Title": "document_name", "Cover Code": "cover_page_no"},
+        }
+        preview = self.client.post(self.preview_url(), values, format="json")
+        self.assertEqual(preview.status_code, 200, preview.data)
+        payload = signing.loads(preview.data["confirmation_token"], salt=DOORS_CONFIRMATION_SALT)
+        legacy_token = signing.dumps(payload, salt="awcenter.compliance-doors-import.v2")
+
+        response = self.client.post(self.confirm_url(), {**values, "confirmation_token": legacy_token}, format="json")
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("confirmation_token", response.data["errors"])
         self.assertFalse(ComplianceDocument.objects.exists())
 
     def test_source_reports_real_values_and_canonical_required_fields(self):
@@ -251,7 +283,7 @@ class ComplianceDoorsImportTests(TestCase):
         })
         self.assertEqual(
             [field["key"] for field in response.data["target_fields"] if field["required"]],
-            ["cover_page_no", "name"],
+            ["cover_page_no", "document_name"],
         )
 
     def test_exact_attribute_mapping_reports_the_empty_object_only(self):
@@ -261,7 +293,7 @@ class ComplianceDoorsImportTests(TestCase):
         ])
 
         response = self.client.post(self.preview_url(), {
-            "job_id": job.pk, "mapping": {" Başlık ": "name", "Cover": "cover_page_no"},
+            "job_id": job.pk, "mapping": {" Başlık ": "document_name", "Cover": "cover_page_no"},
         }, format="json")
 
         self.assertEqual(response.status_code, 200)
@@ -270,11 +302,11 @@ class ComplianceDoorsImportTests(TestCase):
         error = response.data["invalid_documents"][0]
         self.assertEqual(error["row"], 2)
         self.assertEqual(error["doors_object"], {"absolute_number": 2, "identifier": "REQ-2"})
-        self.assertIn("name", error["fields"])
+        self.assertIn("document_name", error["fields"])
 
     def test_zero_attribute_is_preserved_through_preview_and_confirmation(self):
         job = self.export_job([{"Title": 0, "Cover": 0}])
-        mapping = {"Title": "name", "Cover": "cover_page_no"}
+        mapping = {"Title": "document_name", "Cover": "cover_page_no"}
         preview = self.client.post(self.preview_url(), {
             "job_id": job.pk, "mapping": mapping,
         }, format="json")
@@ -288,14 +320,14 @@ class ComplianceDoorsImportTests(TestCase):
         }, format="json")
         self.assertEqual(response.status_code, 201)
         document = ComplianceDocument.objects.get()
-        self.assertEqual(document.name, "0")
+        self.assertEqual(document.document_name, "0")
         self.assertEqual(document.cover_page.number, "0")
 
     def test_partial_import_does_not_replace_last_successful_mapping(self):
         previous = DoorsImportMapping.objects.create(
             project=self.project,
             module_path="/Project/Compliance",
-            mapping={"Old Name": "name", "Old Cover": "cover_page_no"},
+            mapping={"Old Name": "document_name", "Old Cover": "cover_page_no"},
             source_columns=["Old Name", "Old Cover"],
             updated_by=self.user,
             successful_at="2026-01-01T00:00:00Z",
@@ -306,7 +338,7 @@ class ComplianceDoorsImportTests(TestCase):
                 {"Document Title": "", "Cover Code": "CP-INVALID"},
             ]
         )
-        mapping = {"Document Title": "name", "Cover Code": "cover_page_no"}
+        mapping = {"Document Title": "document_name", "Cover Code": "cover_page_no"}
         preview = self.client.post(self.preview_url(), {"job_id": job.pk, "mapping": mapping}, format="json")
         response = self.client.post(
             self.confirm_url(),
@@ -321,7 +353,7 @@ class ComplianceDoorsImportTests(TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data["status"], ImportAudit.Status.PARTIAL)
         previous.refresh_from_db()
-        self.assertEqual(previous.mapping, {"Old Name": "name", "Old Cover": "cover_page_no"})
+        self.assertEqual(previous.mapping, {"Old Name": "document_name", "Old Cover": "cover_page_no"})
 
     def test_source_is_owner_scoped(self):
         job = self.export_job([{"Document Title": "Doc", "Cover Code": "CP"}])

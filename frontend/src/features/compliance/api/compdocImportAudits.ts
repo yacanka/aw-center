@@ -22,6 +22,7 @@ export interface ImportAudit {
 
 export interface ImportAuditError {
   row?: number
+  document_name?: string
   name?: string
   code: string
   detail?: string

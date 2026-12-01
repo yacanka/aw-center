@@ -70,12 +70,12 @@ class ManagementReportTests(TestCase):
 
     def test_weighted_totals_snapshot_immutability_and_priority_context(self):
         self.grant(self.user, "piku")
-        self.document(name="Approved", cover_page_no="CP-1", status_flow=[
+        self.document(document_name="Approved", cover_page_no="CP-1", status_flow=[
             {"status": "to_be_issued", "date": "2020-01-01"},
             {"status": "authority_approved", "date": "2020-01-02"},
         ])
         for index in range(3):
-            self.document(project_slug="piku", name=f"Pending {index}", cover_page_no=f"CP-P-{index}",
+            self.document(project_slug="piku", document_name=f"Pending {index}", cover_page_no=f"CP-P-{index}",
                 status_flow=[{"status": "to_be_issued", "date": "2020-01-01"}], owner=self.user)
         response = self.create_report(project_slugs=["piku", "ozgur"])
         self.assertEqual(response.status_code, 201, response.data)
@@ -86,9 +86,11 @@ class ManagementReportTests(TestCase):
         self.assertEqual(report["totals"]["issued_count"], 1)
         self.assertEqual(report["totals"]["schedule_variance"], -3)
         self.assertTrue(report["priorities"])
+        self.assertIn("document_name", report["priorities"][0])
+        self.assertNotIn("name", report["priorities"][0])
         self.assertIn("owner", report["priorities"][0])
         self.assertIn("next_action_due_date", report["priorities"][0])
-        self.document(name="Added later", cover_page_no="CP-2")
+        self.document(document_name="Added later", cover_page_no="CP-2")
         detail = self.client.get(f'/api/management-reports/reports/{report["id"]}/')
         self.assertEqual(detail.data["report"]["totals"], report["totals"])
         self.assertEqual(self.client.patch(f'/api/management-reports/reports/{report["id"]}/', {}, format="json").status_code, 405)
@@ -99,6 +101,36 @@ class ManagementReportTests(TestCase):
         self.assertIsNone(response.data["report"]["id"])
         self.assertEqual(response.data["report"]["totals"]["approval_percentage"], 0)
         self.assertEqual(response.data["comparison"], {"available": False, "baseline": None, "elapsed_days": None, "deltas": None})
+
+    def test_saved_legacy_document_reference_is_projected_without_changing_snapshot(self):
+        from io import BytesIO
+
+        from pypdf import PdfReader
+
+        self.document(document_name="Legacy priority document", status_flow=[{
+            "status": "to_be_issued", "date": "2020-01-01",
+        }])
+        response = self.create_report()
+        self.assertEqual(response.status_code, 201, response.data)
+        snapshot = ReportSnapshot.objects.get(pk=response.data["report"]["id"])
+        prior_payload = snapshot.payload
+        for item in prior_payload["priorities"]:
+            item["name"] = item.pop("document_name")
+        ReportSnapshot.objects.filter(pk=snapshot.pk).update(payload=prior_payload)
+
+        url = f"/api/management-reports/reports/{snapshot.pk}/"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.data)
+        priority = response.data["report"]["priorities"][0]
+        self.assertEqual(priority["document_name"], "Legacy priority document")
+        self.assertNotIn("name", priority)
+
+        pdf = self.client.get(f"{url}pdf/")
+        self.assertEqual(pdf.status_code, 200)
+        text = "\n".join(page.extract_text() for page in PdfReader(BytesIO(pdf.content)).pages)
+        self.assertIn("Legacy priority document", text)
+        snapshot.refresh_from_db()
+        self.assertEqual(snapshot.payload, prior_payload)
 
     def test_owner_isolation_and_revoked_permissions_for_every_read(self):
         report_id = self.create_report().data["report"]["id"]
@@ -225,7 +257,7 @@ class ManagementReportTests(TestCase):
     def test_priority_document_disappearing_during_capture_does_not_break_report(self):
         from compliance.dashboard import build_dashboard
 
-        document = self.document(name="Concurrent", cover_page_no="CP-CONCURRENT",
+        document = self.document(document_name="Concurrent", cover_page_no="CP-CONCURRENT",
             status_flow=[{"status": "to_be_issued", "date": "2020-01-01"}])
         dashboard = build_dashboard(self.project)
         document.delete()
@@ -276,10 +308,10 @@ class ManagementReportTests(TestCase):
         from django.utils import timezone
 
         today = timezone.localdate()
-        active = self.document(name="Active", next_action_due_date=today - timedelta(days=1))
-        self.document(name="Soon", next_action_due_date=today + timedelta(days=7), owner=self.user)
-        archived = self.document(name="Archived", is_archived=True)
-        other = self.document(project_slug="piku", name="Other")
+        active = self.document(document_name="Active", next_action_due_date=today - timedelta(days=1))
+        self.document(document_name="Soon", next_action_due_date=today + timedelta(days=7), owner=self.user)
+        archived = self.document(document_name="Archived", is_archived=True)
+        other = self.document(project_slug="piku", document_name="Other")
         for document in (active, archived, other):
             ReviewTask.objects.create(document=document, kind="review", assignee=self.user,
                 assignee_username=self.user.username, requested_by=self.user,

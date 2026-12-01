@@ -79,7 +79,7 @@ describe('cover page numbering in the document editor', () => {
       {
         id: 'document-id',
         version: 4,
-        name: 'Compliance document',
+        document_name: 'Compliance document',
         cover_page_no: cover,
         cover_page_issue: 'A',
         cover_page_version: 2
@@ -109,7 +109,7 @@ describe('cover page numbering in the document editor', () => {
               },
               {
                 default: () => [
-                  h(NFormItem, { path: 'name' }),
+                  h(NFormItem, { path: 'document_name' }),
                   h(NFormItem, { path: 'cover_page_no' })
                 ]
               }
@@ -119,10 +119,10 @@ describe('cover page numbering in the document editor', () => {
     )
     await expect(form.value!.validate()).rejects.toBeDefined()
     state.compdoc.value.cover_page_no = 'CP-1'
-    state.compdoc.value.name = '   '
+    state.compdoc.value.document_name = '   '
     await flushPromises()
     await expect(form.value!.validate()).rejects.toBeDefined()
-    state.compdoc.value.name = 'Document'
+    state.compdoc.value.document_name = 'Document'
     state.compdoc.value.cover_page_no = '   '
     await flushPromises()
     await expect(form.value!.validate()).rejects.toBeDefined()
@@ -189,14 +189,14 @@ describe('cover page numbering in the document editor', () => {
     const state = await editor()
     state.numberSource.value = 'numarator'
     state.numberingFormat.value = 'CP_ALT'
-    state.compdoc.value.name = 'Edited name'
+    state.compdoc.value.document_name = 'Edited name'
     await flushPromises()
     await state.save()
     expect(mocks.create).toHaveBeenCalledWith(
       'ozgur',
       expect.any(String),
       expect.objectContaining({
-        name: 'Edited name',
+        document_name: 'Edited name',
         version: 4,
         cover_page: { number: '', issue: 'A', version: 2 }
       }),
@@ -225,7 +225,7 @@ describe('cover page numbering in the document editor', () => {
 
   it('refreshes the matching cover version while retaining the user draft after a conflict', async () => {
     const state = await editor('update', 'MANUAL-1')
-    state.compdoc.value.name = 'My unsaved name'
+    state.compdoc.value.document_name = 'My unsaved name'
     state.compdoc.value.cover_page_issue = 'C'
     mocks.controller.updateCompdoc.mockRejectedValueOnce(
       new RequestError('Cover changed', 409, 'COVER_PAGE_VERSION_CONFLICT')
@@ -247,7 +247,7 @@ describe('cover page numbering in the document editor', () => {
       'document-id',
       expect.objectContaining({
         version: 5,
-        name: 'My unsaved name',
+        document_name: 'My unsaved name',
         cover_page: { number: 'MANUAL-1', issue: 'C', version: 3 }
       })
     )
@@ -278,7 +278,7 @@ describe('cover page numbering in the document editor', () => {
           {
             ...original,
             id: scenario === 'same document' ? original.id : 'other-id',
-            name: 'Reopened draft'
+            document_name: 'Reopened draft'
           },
           'update'
         )
@@ -297,11 +297,11 @@ describe('cover page numbering in the document editor', () => {
     mocks.controller.updateCompdoc.mockRejectedValueOnce(new RequestError('Document changed', 409))
     await state.save()
     const confirm = vi.mocked(window.$dialog.warning).mock.calls[0][0].onPositiveClick
-    state.openModal({ ...state.compdoc.value, name: 'Reopened draft' }, 'update')
+    state.openModal({ ...state.compdoc.value, document_name: 'Reopened draft' }, 'update')
     const previousCalls = mocks.controller.fetchCompdoc.mock.calls.length
     await confirm?.(new MouseEvent('click'))
     expect(mocks.controller.fetchCompdoc.mock.calls).toHaveLength(previousCalls)
-    expect(state.compdoc.value.name).toBe('Reopened draft')
+    expect(state.compdoc.value.document_name).toBe('Reopened draft')
   })
 
   it('does not attach another cover version to a new cover number during conflict reload', async () => {
@@ -494,7 +494,7 @@ describe('cover page numbering in the document editor', () => {
     else {
       mocks.existing.mockResolvedValue(null)
       state.openModal(
-        { id: 'another', name: 'Another draft', cover_page_no: 'CP-2' } as ICompDoc,
+        { id: 'another', document_name: 'Another draft', cover_page_no: 'CP-2' } as ICompDoc,
         'update'
       )
       await flushPromises()
@@ -558,7 +558,7 @@ describe('cover page numbering in the document editor', () => {
     const retrying = state.retryAllocation()
     mocks.existing.mockResolvedValue(null)
     state.openModal(
-      { id: 'another', name: 'Another draft', cover_page_no: 'CP-2' } as ICompDoc,
+      { id: 'another', document_name: 'Another draft', cover_page_no: 'CP-2' } as ICompDoc,
       'update'
     )
     await flushPromises()

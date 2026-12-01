@@ -108,7 +108,7 @@ const columns: DataTableColumns<ProjectReportMetrics> = [
         v-for="priority in envelope.report.priorities"
         :key="`${priority.project_slug}:${priority.document_id}`"
       >
-        <n-thing :title="`${priority.project_name} · ${priority.name}`">
+        <n-thing :title="`${priority.project_name} · ${priority.document_name}`">
           <n-space align="center">
             <n-tag
               :type="['high', 'very_high'].includes(priority.level) ? 'error' : 'warning'"

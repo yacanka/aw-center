@@ -61,7 +61,7 @@ for (const theme of ['light', 'dark'] as const) {
             (level, index) => ({
               ...source,
               document_id: `priority-${index}`,
-              name: `Risk level ${index}`,
+              document_name: `Risk level ${index}`,
               level,
               score: [100, 80, 30, 20][index],
               signals: [
@@ -80,7 +80,7 @@ for (const theme of ['light', 'dark'] as const) {
             panel_groups: [...summary.panel_groups, { ...structures, id: 'panel:Structures' }]
           }
         } else if (path.endsWith('/compliance-documents/fields/')) {
-          body = { schema_version: 4, project: 'ozgur', fields: [] }
+          body = { schema_version: 5, project: 'ozgur', fields: [] }
         } else if (path.endsWith('/compliance-documents/options/')) {
           body = {
             count: 1,
