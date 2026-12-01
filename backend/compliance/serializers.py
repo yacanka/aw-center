@@ -7,8 +7,7 @@ from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.exceptions import APIException
 
-from orgs.access_policy import has_project_role
-from orgs.models import Panel, Person, ProjectRoleAssignment, normalize_panel_name
+from orgs.models import Panel, Person, normalize_panel_name
 from integrations.docproof import normalize_document_number
 
 from .notifications import SUPPORTED_EVENTS
@@ -465,16 +464,10 @@ class ReviewTaskSerializer(serializers.ModelSerializer):
     def get_allowed_actions(self, task):
         request = self.context.get("request")
         user = getattr(request, "user", None)
-        project = self.context.get("project") or task.document.project
         if not user or not user.is_authenticated or task.status != ReviewTask.Status.PENDING:
             return {"approve": False, "request_changes": False, "cancel": False}
         is_current = not task.document.is_archived and task.source_version == task.document.version
-        is_manager = has_project_role(
-            user,
-            project,
-            ProjectRoleAssignment.Domain.COMPLIANCE,
-            ProjectRoleAssignment.Role.MANAGER,
-        )
+        is_manager = self.context.get("is_review_manager", False)
         can_decide = is_current and (task.assignee_id == user.pk or is_manager)
         return {
             "approve": can_decide,

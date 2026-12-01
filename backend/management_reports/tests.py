@@ -51,6 +51,19 @@ class ManagementReportTests(TestCase):
         data.update(overrides)
         return self.client.post("/api/management-reports/reports/", data, format="json")
 
+    def test_lost_response_reuses_one_capture_but_new_operation_is_distinct(self):
+        from uuid import uuid4
+        route = "/api/management-reports/reports/"
+        data = {"project_slugs": ["ozgur"], "title": "Weekly"}
+        key = str(uuid4())
+        def submit(key, body):
+            return self.client.post(route, body, format="json", HTTP_IDEMPOTENCY_KEY=key)
+        first = submit(key, data)
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(submit(key, data).data["report"]["id"], first.data["report"]["id"])
+        self.assertEqual(submit(key, {**data, "title": "Different"}).status_code, 409)
+        self.assertNotEqual(submit(str(uuid4()), data).data["report"]["id"], first.data["report"]["id"])
+
     def test_authentication_and_authorized_options(self):
         self.client.force_authenticate(None)
         self.assertIn(self.client.get("/api/management-reports/options/").status_code, (401, 403))
@@ -184,6 +197,36 @@ class ManagementReportTests(TestCase):
         self.assertEqual(pdf["Content-Type"], "application/pdf")
         self.assertEqual(pdf.content, b"%PDF-example")
         self.assertEqual(builder.call_args.args[0]["id"], first["id"])
+
+    def test_baseline_search_across_history_and_expected_capture_week(self):
+        previous_date = datetime(2026, 10, 19, 15, tzinfo=dt_timezone.utc)
+        with patch("management_reports.services.timezone.now", return_value=previous_date):
+            old = self.create_report(title="Archive candidate").data["report"]
+        current = self.create_report(title="Current").data["report"]
+        route = "/api/management-reports/reports/"
+        for term in ("candidate", "19.10.2026"):
+            page = self.client.get(route, {"compatible_with": current["id"], "search": term})
+            self.assertEqual([item["id"] for item in page.data["results"]], [old["id"]])
+        comparison = self.client.get(route + current["id"] + "/", {"baseline": old["id"]})
+        self.assertEqual(comparison.data["comparison"]["project_deltas"][0]["document_count"], 0)
+        schedule = self.client.get("/api/management-reports/overview/", {"projects": "ozgur"})
+        self.assertIsNotNone(schedule.data["capture_schedule"]["latest"])
+
+    def test_evidence_packet_uses_captured_decision_reference_only(self):
+        from io import BytesIO
+        from pypdf import PdfReader
+        doc = self.document(document_name="Synthetic risk", status_flow=[
+            {"status": "authority_review", "date": "2020-01-01"}])
+        report = self.create_report().data["report"]
+        reference = str(doc.workflow_events.get().pk)
+        self.assertEqual(report["priorities"][0]["decision_reference"], reference)
+        path = f'/api/management-reports/reports/{report["id"]}/pdf/'
+        pdf = self.client.get(path, {"risk": str(doc.pk)})
+        self.assertEqual(pdf.status_code, 200)
+        self.assertIn(reference, "".join(page.extract_text() for page in PdfReader(BytesIO(pdf.content)).pages))
+        self.assertEqual(self.client.get(path, {"risk": "another-document"}).status_code, 400)
+        ProjectRoleAssignment.objects.filter(user=self.user).delete()
+        self.assertEqual(self.client.get(path, {"risk": str(doc.pk)}).status_code, 403)
 
     def test_default_baseline_is_only_previous_week_and_latest_matching_capture(self):
         monday = datetime(2026, 10, 26, 12, tzinfo=dt_timezone.utc)

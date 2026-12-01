@@ -254,13 +254,11 @@ if sys.argv[4] != 'exit':
                     sys.executable, '-c', parent_code, leaf_code, str(marker), str(ready),
                     'exit' if exit_parent else 'wait',
                 ], root)
-                leaf_pid = None
                 try:
                     deadline = time.monotonic() + 5
                     while not ready.exists() and time.monotonic() < deadline:
                         time.sleep(0.01)
                     self.assertTrue(ready.exists(), 'Synthetic descendant did not start')
-                    leaf_pid = json.loads(ready.read_text())
                     if exit_parent:
                         process.wait(timeout=5)
                     terminate([process])
@@ -271,18 +269,10 @@ if sys.argv[4] != 'exit':
                     self.assertIsNotNone(process.poll())
                     terminate([process])  # Cleanup is safe to repeat.
                 finally:
-                    if process.poll() is None:
-                        process.kill()
+                    # The process-tree owner retains the native job handle even
+                    # after parent exit. Avoid terminating a recycled numeric PID.
+                    terminate([process])
                     process.wait(timeout=5)
-                    if leaf_pid:
-                        try:
-                            os.kill(leaf_pid, 9 if os.name != 'nt' else 15)
-                        except ProcessLookupError:
-                            pass
-                        except OSError as error:
-                            # Windows reports an already terminated PID as ERROR_INVALID_PARAMETER.
-                            if os.name != 'nt' or error.winerror != 87:
-                                raise
 
     def test_unreaped_exited_child_does_not_prevent_sibling_cleanup(self):
         from scripts.launcher.process import start, terminate
@@ -291,8 +281,8 @@ if sys.argv[4] != 'exit':
             root = Path(directory)
             done = root / "done"
             exited = start([sys.executable, "-c",
-                            "import pathlib,sys; pathlib.Path(sys.argv[1]).touch()", str(done)], root)
-            sibling = start([sys.executable, "-c", "import time; time.sleep(30)"], root)
+                            "import pathlib,sys; pathlib.Path(sys.argv[1]).touch()", str(done)], Path.cwd())
+            sibling = start([sys.executable, "-c", "import time; time.sleep(30)"], Path.cwd())
             try:
                 deadline = time.monotonic() + 5
                 while not done.exists() and time.monotonic() < deadline:

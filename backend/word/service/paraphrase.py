@@ -14,8 +14,10 @@ import re
 # CONSTANTS
 # =========================================================
 # Nihai karar için sabit eşikler
-FINAL_STRONG_THRESHOLD = 0.78
-FINAL_PARTIAL_THRESHOLD = 0.58
+from word.analysis_results import (
+    STRONG_THRESHOLD as FINAL_STRONG_THRESHOLD,
+    PARTIAL_THRESHOLD as FINAL_PARTIAL_THRESHOLD,
+)
 
 # İlk aşama retrieval ayarları
 DEFAULT_CHUNK_CHAR_LIMIT = 900

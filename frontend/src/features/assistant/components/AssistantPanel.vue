@@ -56,9 +56,28 @@
           >AI service configuration needs attention. You can still open the available applications
           below.</n-alert
         >
+        <div v-if="showFallback" class="guide-search">
+          <n-input
+            v-model:value="guideQuery"
+            clearable
+            placeholder="Search available guides"
+            :input-props="{ 'aria-label': 'Search available guides' }"
+          />
+          <n-flex v-if="exampleTasks.length" size="small" aria-label="Example tasks">
+            <n-button
+              v-for="task in exampleTasks"
+              :key="task.id"
+              text
+              @click="guideQuery = task.title"
+            >
+              {{ task.question }}
+            </n-button>
+          </n-flex>
+        </div>
         <div
           ref="conversation"
           class="conversation"
+          @scroll="trackScroll"
           role="log"
           aria-label="Assistant conversation"
           aria-live="polite"
@@ -79,11 +98,13 @@
             :message="{
               role: 'assistant',
               content: '',
-              applications: store.catalog.applications
+              applications: matchingGuides
             }"
           />
+          <p v-if="showFallback && !matchingGuides.length">No matching applications.</p>
           <p v-if="store.pending" role="status">Assistant is thinking…</p>
         </div>
+        <n-button v-if="newReply" @click="scrollToLatest">New reply</n-button>
         <n-alert v-if="store.error" type="warning" class="panel-alert" role="alert"
           ><span class="plain-error">{{ store.error }}</span>
           <p v-if="store.errorCode === 'THROTTLED'">Wait a minute before trying again.</p>
@@ -146,6 +167,41 @@ const configured = computed(() => store.catalog?.status === 'configured')
 const showFallback = computed(() =>
   Boolean(store.catalog && (!configured.value || store.errorCode === 'AI_CONFIGURATION_ERROR'))
 )
+const guideQuery = ref('')
+const questions: Record<string, string> = {
+  'pdf-split': 'How do I split a PDF?',
+  translator: 'How do I translate a document?',
+  jobs: 'Where can I download my job output?',
+  compare: 'How do I compare two documents?'
+}
+const exampleTasks = computed(() =>
+  (store.catalog?.applications || [])
+    .filter((guide) => questions[guide.id])
+    .map((guide) => ({ ...guide, question: questions[guide.id] }))
+)
+const matchingGuides = computed(() => {
+  const terms = guideQuery.value.toLocaleLowerCase().trim().split(/\s+/)
+  return (store.catalog?.applications || []).filter((guide) => {
+    const text = [guide.title, guide.description, questions[guide.id] || '']
+      .join(' ')
+      .toLocaleLowerCase()
+    return terms.every((term) => text.includes(term))
+  })
+})
+let following = true
+const newReply = ref(false)
+function trackScroll() {
+  const el = conversation.value
+  if (!el) return
+  following = el.scrollHeight - el.clientHeight - el.scrollTop < 32
+  if (following) newReply.value = false
+}
+function scrollToLatest() {
+  const el = conversation.value
+  if (el) el.scrollTop = el.scrollHeight
+  following = true
+  newReply.value = false
+}
 const characterCount = computed(() => assistantCharacterCount(draft.value))
 const tooLong = computed(() => characterCount.value > 4000)
 const canSend = computed(
@@ -166,7 +222,8 @@ watch(
   () => [store.messages.length, store.pending],
   async () => {
     await nextTick()
-    if (conversation.value) conversation.value.scrollTop = conversation.value.scrollHeight
+    if (following) scrollToLatest()
+    else if (!store.pending && store.messages.at(-1)?.role === 'assistant') newReply.value = true
   }
 )
 
@@ -178,6 +235,7 @@ function restoreFocus(): void {
   returnFocus?.focus()
 }
 async function newConversation(): Promise<void> {
+  scrollToLatest()
   store.resetConversation()
   draft.value = ''
   await focusInput()
@@ -187,7 +245,7 @@ async function submit(): Promise<void> {
   const message = draft.value
   draft.value = ''
   await store.send(message, route.path)
-  if (props.show) await focusInput()
+  if (props.show && following) await focusInput()
 }
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return

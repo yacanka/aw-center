@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('@/shared/api/http', () => ({ apiClient: http }))
 
-import { enqueueTeamcenterPropertyUpdate } from '@/features/integrations/api/teamcenter'
+import {
+  enqueueTeamcenterPropertyUpdate,
+  reviewTeamcenterUpdates
+} from '@/features/integrations/api/teamcenter'
 
 describe('Teamcenter durable mutations', () => {
   beforeEach(() => vi.clearAllMocks())
@@ -25,4 +28,18 @@ describe('Teamcenter durable mutations', () => {
       { headers: { 'Idempotency-Key': 'attempt-1' } }
     )
   })
+})
+
+it('pairs a proposal with each object property and keeps unavailable values explicit', async () => {
+  http.post.mockResolvedValue({
+    data: { ServiceData: { modelObjects: { A: { props: { name: { dbValues: ['old'] } } } } } }
+  })
+  const rows = await reviewTeamcenterUpdates([
+    { object: { uid: 'A' }, properties: { name: ['new'] } },
+    { object: { uid: 'B' }, properties: { name: ['other'] } }
+  ])
+  expect(rows).toEqual([
+    { uid: 'A', field: 'name', current: ['old'], proposed: ['new'] },
+    { uid: 'B', field: 'name', current: null, proposed: ['other'] }
+  ])
 })

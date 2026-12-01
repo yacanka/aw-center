@@ -54,6 +54,7 @@ async function refreshGallery(presentationId?: string | number): Promise<void> {
     const presentations = await controller.fetchPresentations()
     const presentation = presentations.find((item) => item.id === String(presentationId || ''))
     if (presentation) onSelect(presentation)
+    else if (presentationId) onSelect(await controller.loadPresentation(String(presentationId)))
   } catch {
     // The domain store already presents the refresh error.
   }

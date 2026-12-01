@@ -3,7 +3,12 @@ import type { Job } from '@/features/jobs/api/jobs'
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('@/shared/api/http', () => ({ apiClient: http }))
-import { enqueueDoorsQualityCheck, fetchDoorsQualityResult } from './doorsQuality'
+import {
+  compareQualityReports,
+  enqueueDoorsQualityCheck,
+  fetchDoorsQualityResult,
+  type DoorsQualityResult
+} from './doorsQuality'
 
 export function report() {
   return {
@@ -75,4 +80,23 @@ describe('DOORS quality report API', () => {
     http.get.mockResolvedValue({ data })
     await expect(fetchDoorsQualityResult(job)).rejects.toThrow('invalid or unsupported')
   })
+})
+
+it('does not mark an unobserved object as resolved in a bounded report', () => {
+  const older = report() as DoorsQualityResult
+  older.findings.push({
+    code: 'invalid_value',
+    message: '',
+    suggestion: '',
+    chapter: '',
+    panels: [],
+    evidence_count: 1,
+    evidence: [{ absolute_number: 72, identifier: '', ata_value: '', panel_value: '' }]
+  })
+  const newer = { ...report(), complete: false } as DoorsQualityResult
+  expect(compareQualityReports(older, newer)).toMatchObject({
+    currentComplete: false,
+    missing: ['72 · invalid_value']
+  })
+  expect(() => compareQualityReports(older, { ...newer, module_path: '/Other' })).toThrow()
 })

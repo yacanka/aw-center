@@ -71,7 +71,13 @@ def require_projects_role(user, projects, minimum_role):
 def project_records_for_user(user):
     """Return subject-bound records readable across every enabled project in SQL."""
 
-    records = JiraTrackedIssue.objects.prefetch_related("projects", "assigned_users").annotate(
+    return readable_resources(user, JiraTrackedIssue.objects.prefetch_related("projects", "assigned_users"))
+
+
+def readable_resources(user, queryset):
+    """Restrict JIRA resources to subjects with current access to all projects."""
+
+    records = queryset.annotate(
         dcc_project_count=Count("projects", distinct=True),
         dcc_enabled_project_count=Count(
             "projects",

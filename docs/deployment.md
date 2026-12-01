@@ -195,6 +195,28 @@ kopyalar tam yedek sayılmaz.
 5. Periyodik olarak boş bir dizine restore edin; `manage.py check`, `migrate --check`,
    login, private artifact download ve örnek document job canary'sini çalıştırın.
 
+Manager'ın migration öncesi kopyası aynı kurulumdaki şema değişikliğini güvenceye alır.
+`backups/<profil>/<kimlik>/manifest.json` v2 biçiminde `purpose=pre_migration`,
+SQLite kopyasının boyutu ve SHA-256 özeti ile özel dosyaların göreli yolları, boyutları
+ve SHA-256 özetleri bulunur. Prova, boyut alanları bulunmayan v1 manifestlerde
+dosya özetlerini ve SQLite bütünlüğünü doğrular. Felaket kurtarma için yukarıdaki
+harici kopyayı ve kurulum envanterini ayrıca saklayın.
+
+Migration kopyasını ayrı bir hedefte sınamak için kaynak sürümün Python ortamında çalıştırın.
+
+```powershell
+python launcher.py rehearse-restore --profile prod --snapshot-id <yedek-klasorunun-32-haneli-kimligi>
+python launcher.py rehearse-restore --profile prod --last-success
+```
+
+Prova, doğrulanan kopyayı kullanıcıya özel geçici bir klasörde açar. Bekleyen
+ileri migration'ları uygular, Django şemasını denetler, sentetik bir hesapla CSRF
+korumalı oturum açar ve iki sentetik Word belgesini karşılaştırır. Yalnız bu
+işin çıktısını sahibi indirebilir. İkinci hesapla indirme reddi ayrıca doğrulanır. Yedekte çıktısı bulunan
+tamamlanmış bir iş varsa, geri yüklenen bu örnek de sahibiyle doğrulanır.
+Çocuk süreç ağ erişimi ve posta kapalı olarak çalışır. Tamamlandığında geçici
+kopya kapanır ve son başarılı provanın zamanı ile süresi saklanır.
+
 Canlı SQLite dosyasını Explorer ile kopyalamak desteklenmez. Online yedekleme
 gerekiyorsa Python `sqlite3.Connection.backup` API'sini kullanan, ardından artifact
 state'ini quiesce eden repository-owned araç ayrıca eklenmelidir.
@@ -215,3 +237,7 @@ geçiş ayrı bir repository-wide migration olarak ele alınacaktır:
 
 Bu container belgeleri veya `.env.example` bugünkü `launcher.py prod` komutuna input
 olarak verilmez.
+
+### Migration kopyası ve işletim yedeği
+
+Manager migration öncesi SQLite ve özel medya dosyalarını birlikte doğrular. Sürüm 2 manifestte amaç `pre_migration`, dosya boyutları ve SHA-256 değerleri bulunur. Manager önceki sürümsüz manifestleri de doğrular. Bu kopya aynı kurulumun migration öncesindeki veri durumunu temsil eder. Felaket kurtarma için işletim yedeğine ayrıca ortam ayarları, TLS, şablonlar, model setleri ve çalıştırılan sürümün dağıtım kaydı dahildir. Bu varlıklar için erişim denetimini ve ayrı geri yükleme hedefini koruyun.

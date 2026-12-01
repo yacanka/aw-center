@@ -52,18 +52,12 @@ class JobSerializer(serializers.ModelSerializer):
             JobStatus.RECONCILIATION_REQUIRED,
         }:
             return ""
-        return recovery_hint(job.error_code)
+        return recovery_hint("RECONCILIATION_REQUIRED" if job.status == JobStatus.RECONCILIATION_REQUIRED else job.error_code)
 
     def get_jira_draft(self, job):
         """Return a content-free reference to an existing analysis review draft."""
 
-        draft = getattr(job, "jira_issue_draft", None)
-        if draft is None:
-            return None
-        return {
-            "id": str(draft.id), "status": draft.status,
-            "version": draft.version, "jira_issue_key": draft.jira_issue_key,
-        }
+        return self.context.get("job_links", {}).get(job.pk)
 
 
 class JobDetailSerializer(JobSerializer):

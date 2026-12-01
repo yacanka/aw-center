@@ -9,7 +9,7 @@
         left: `${particle.left}%`,
         width: `${particle.size}px`,
         height: `${particle.size}px`,
-        boxShadow: `0 0 ${particle.blur}px ${theme == 'dark' ? '#ffffff' : '#000000'}, 0 0 ${particle.blur * 1.5}px ${theme == 'dark' ? '#ffffff' : '#000000'}`,
+        boxShadow: `0 0 ${particle.blur}px currentColor, 0 0 ${particle.blur * 1.5}px currentColor`,
         animationDuration: `${particle.duration}s`,
         animationDelay: `${particle.delay}s`
       }"
@@ -19,9 +19,9 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
-import { useSessionStore } from '@/features/session/stores/session'
+import { useThemeVars } from 'naive-ui'
 
-const theme = useSessionStore().getPreferences.theme
+const theme = useThemeVars()
 
 const particleCount = 50
 
@@ -63,7 +63,8 @@ onMounted(() => {
 
 .particle {
   position: absolute;
-  background: #606060;
+  color: v-bind('theme.textColor3');
+  background: currentColor;
   border-radius: 50%;
   opacity: 0.8;
   animation: rise linear infinite;
@@ -89,11 +90,12 @@ onMounted(() => {
   }
 }
 
-.content {
-  color: white;
-  font-size: 2.5rem;
-  text-align: center;
-  z-index: 10;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+@media (prefers-reduced-motion: reduce) {
+  .particle-background {
+    display: none;
+  }
+  .particle {
+    animation: none;
+  }
 }
 </style>

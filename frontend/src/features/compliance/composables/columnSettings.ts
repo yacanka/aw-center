@@ -136,6 +136,9 @@ function filterProperties(
   return {
     filter: booleanFilter ? getBooleanFilterFunc(key) : getArrayFilterFunc(key),
     filterMultiple: !booleanFilter,
+    filterOptionValues: Array.isArray(dependencies.filterValue.value[key])
+      ? dependencies.filterValue.value[key]
+      : undefined,
     filterOptions: resolveOptions(metadata, dependencies)
   }
 }

@@ -34,8 +34,14 @@ export interface UserAdministrationController extends UserAdministrationState {
   deleteUser(id: number): Promise<void>
   fetchPermissions(query?: PaginationQuery): Promise<void>
   fetchGroups(query?: PaginationQuery): Promise<void>
-  saveGroup(id: number | undefined, name: string, permissionIds: number[]): Promise<void>
-  deleteGroup(id: number): Promise<void>
+  loadGroup(id: number): Promise<IGroup>
+  saveGroup(
+    id: number | undefined,
+    name: string,
+    permissionIds: number[],
+    version?: string
+  ): Promise<void>
+  deleteGroup(id: number, version?: string): Promise<void>
 }
 
 const controllerKey: InjectionKey<UserAdministrationController> = Symbol(
@@ -74,11 +80,17 @@ export function createUserAdministrationController(): UserAdministrationControll
   controller.deleteUser = (id) => deleteUser(state, id)
   controller.fetchPermissions = (query = {}) => fetchPermissions(state, query)
   controller.fetchGroups = (query = {}) => fetchGroups(state, query)
-  controller.saveGroup = async (id, name, permissionIds) => {
+  controller.loadGroup = async (id) =>
+    (await apiClient.get<IGroup>(`${usersPath}/groups/${id}/`)).data
+  controller.saveGroup = async (id, name, permissionIds, version) => {
     await handleRequest<IGroup>(
       id === undefined
         ? apiClient.post(`${usersPath}/groups/`, { name, permission_ids: permissionIds })
-        : apiClient.patch(`${usersPath}/groups/${id}/`, { name, permission_ids: permissionIds }),
+        : apiClient.patch(`${usersPath}/groups/${id}/`, {
+            name,
+            permission_ids: permissionIds,
+            version
+          }),
       (group) => {
         state.groups = [...state.groups.filter((item) => item.id !== group.id), group].sort(
           (a, b) => String(a.name).localeCompare(String(b.name))
@@ -89,9 +101,9 @@ export function createUserAdministrationController(): UserAdministrationControll
       notifyError
     )
   }
-  controller.deleteGroup = async (id) => {
+  controller.deleteGroup = async (id, version) => {
     await handleRequest(
-      apiClient.delete(`${usersPath}/groups/${id}/`),
+      apiClient.delete(`${usersPath}/groups/${id}/`, { data: { version } }),
       () => {
         state.groups = state.groups.filter((group) => group.id !== id)
         state.groupsPagination.count = state.groups.length

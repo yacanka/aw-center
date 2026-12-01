@@ -12,28 +12,37 @@ const props = defineProps<{
 }>()
 const activity = ref<ICompDocActivity[]>([])
 const loading = ref(false)
+const nextCursor = ref<string | null>(null)
+const hasMore = ref(true)
 let loadSequence = 0
 
 watch(
-  () => [props.show, props.document.id, props.document.version],
+  () => [props.show, props.project, props.document.id, props.document.version],
   ([show]) => {
     loadSequence += 1
     loading.value = false
     activity.value = []
+    nextCursor.value = null
+    hasMore.value = true
     if (show) void loadActivity()
   },
   { immediate: true }
 )
 
 async function loadActivity() {
-  if (!props.document.id) return
+  if (!props.document.id || !hasMore.value || loading.value) return
+  const cursor = nextCursor.value
   const sequence = ++loadSequence
   const documentId = props.document.id
   const project = props.project
   loading.value = true
   try {
-    const loaded = await fetchCompdocActivity(project, documentId)
-    if (sequence === loadSequence) activity.value = loaded
+    const loaded = await fetchCompdocActivity(project, documentId, cursor)
+    if (sequence === loadSequence) {
+      activity.value.push(...loaded.results)
+      nextCursor.value = loaded.nextCursor
+      hasMore.value = Boolean(loaded.nextCursor)
+    }
   } catch (error) {
     if (sequence === loadSequence) window.$message.error(formatApiError(error))
   } finally {
@@ -66,6 +75,9 @@ function activityContent(item: ICompDocActivity): string {
         />
       </n-timeline>
       <n-empty v-else-if="!loading" description="No recorded activity." size="small" />
+      <n-button v-if="hasMore && !loading" size="small" @click="loadActivity">{{
+        activity.length ? 'Load older activity' : 'Retry'
+      }}</n-button>
     </n-spin>
   </section>
 </template>

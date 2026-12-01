@@ -19,11 +19,16 @@
     </template>
 
     <div class="risk-summary">
-      <div v-for="item in summaryItems" :key="item.level" class="summary-item">
+      <router-link
+        v-for="item in summaryItems"
+        :key="item.level"
+        class="summary-item"
+        :to="levelRoute(item.level)"
+      >
         <span class="summary-dot" :style="{ background: item.color }" />
         <span>{{ item.label }}</span>
         <strong>{{ item.count }}</strong>
-      </div>
+      </router-link>
       <div class="summary-item summary-item--average">
         <span>Average score</span>
         <strong>{{ risk.average_score }}</strong>
@@ -93,7 +98,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, type RouteLocationRaw } from 'vue-router'
 import { useThemeVars } from 'naive-ui'
 import { accessibleTagColors } from '@/features/compliance/api/compdocStatusColors'
 import type {
@@ -103,7 +108,11 @@ import type {
 } from '@/features/compliance/models/compdocDashboard'
 import { STATUS_PRESENTATION } from '@/features/compliance/api/compdocChartData'
 
-const props = defineProps<{ project: string; risk: DashboardRiskSummary }>()
+const props = defineProps<{
+  project: string
+  risk: DashboardRiskSummary
+  levelRoute: (level: DashboardRiskLevel) => RouteLocationRaw
+}>()
 const router = useRouter()
 const themeVars = useThemeVars()
 const selectedLevel = ref('all')

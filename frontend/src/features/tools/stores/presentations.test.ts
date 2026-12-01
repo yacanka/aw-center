@@ -57,15 +57,7 @@ describe('route-local presentation controller', () => {
             status: 'ready',
             created_at: '2026-08-12T00:00:00Z',
             conversion_job_id: 'conversion-job',
-            slides: [
-              {
-                id: 7,
-                index: 1,
-                image_url: '/api/tools/presentations/slides/7/image/',
-                thumb_url: '/api/tools/presentations/slides/7/thumb/',
-                updated_at: '2026-08-12T00:00:00Z'
-              }
-            ]
+            slide_count: 7
           }
         ]
       }
@@ -75,9 +67,13 @@ describe('route-local presentation controller', () => {
     const presentations = await controller.fetchPresentations()
 
     expect(http.get).toHaveBeenCalledWith('tools/presentations/presentations/', {
-      params: { page_size: 100 }
+      params: { page: 1, page_size: 25 }
     })
     expect(presentations[0].id).toBe('42')
-    expect(presentations[0].slides[0].id).toBe('7')
+    expect(presentations[0].slide_count).toBe(7)
+    await controller.fetchPresentations(5)
+    expect(http.get).toHaveBeenLastCalledWith('tools/presentations/presentations/', {
+      params: { page: 5, page_size: 25 }
+    })
   })
 })

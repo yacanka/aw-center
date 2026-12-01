@@ -24,6 +24,7 @@ import {
   NTag,
   NText
 } from 'naive-ui'
+import '@/app/styles/main.css'
 import ViewerApp from './ViewerApp.vue'
 import ViewerWorkspace from './ViewerWorkspace.vue'
 

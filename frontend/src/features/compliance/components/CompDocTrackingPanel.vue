@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
-import { formatApiError } from '@/shared/api/apiError'
+import { onBeforeUnmount, ref, watch } from 'vue'
+import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
 import {
   type CompDocTracking,
@@ -26,17 +26,27 @@ const actionLoading = ref(false)
 const error = ref('')
 const dirty = ref(false)
 let loadSequence = 0
+onBeforeUnmount(() => {
+  loadSequence++
+})
 watch(
-  () => [props.show, props.document.id, props.project],
-  ([show]) => {
-    loadSequence += 1
-    loading.value = false
-    actionLoading.value = false
+  [() => props.project, () => props.document.id],
+  () => {
+    ++loadSequence
     tracking.value = null
     dirty.value = false
-    if (show) void load()
+    loading.value = false
+    actionLoading.value = false
+    error.value = ''
+    if (props.show) void load()
   },
   { immediate: true }
+)
+watch(
+  () => props.show,
+  (visible) => {
+    if (visible && !tracking.value && !loading.value) void load()
+  }
 )
 async function load() {
   if (!props.document.id) return
@@ -62,17 +72,28 @@ function applyPreferences(value: CompDocTrackingPreferenceValues) {
   dirty.value = true
 }
 async function save() {
-  if (!tracking.value || !props.document.id) return
+  if (!tracking.value || !props.document.id || !props.canEdit || actionLoading.value) return
   const sequence = loadSequence
   const documentId = props.document.id
   const project = props.project
   await runAction(async () => {
+    const draft = tracking.value!
     const updated = await saveCompDocTracking(project, documentId, {
-      responsible_mode: tracking.value!.responsible_mode,
-      responsible_person_ids: tracking.value!.responsible_person_ids,
-      notification_enabled: tracking.value!.notification_enabled,
-      notification_events: tracking.value!.notification_events,
-      version: tracking.value!.version
+      responsible_mode: draft.responsible_mode,
+      responsible_person_ids: draft.responsible_person_ids,
+      notification_enabled: draft.notification_enabled,
+      notification_events: draft.notification_events,
+      version: draft.version
+    }).catch(async (cause) => {
+      if (getApiErrorCode(cause) === 'VERSION_CONFLICT' && sequence === loadSequence) {
+        const current = await fetchCompDocTracking(project, documentId)
+        if (sequence === loadSequence && tracking.value) {
+          tracking.value.version = current.version
+          tracking.value.responsible_options = current.responsible_options
+          throw new Error('Tracking changed. Review your retained selections and save again.')
+        }
+      }
+      throw cause
     })
     if (sequence !== loadSequence) return
     tracking.value = updated
@@ -104,6 +125,31 @@ async function runAction(action: () => Promise<void>) {
     if (sequence === loadSequence) actionLoading.value = false
   }
 }
+
+async function confirmLeave(): Promise<boolean> {
+  if (!dirty.value) return true
+  if (actionLoading.value) return false
+  return new Promise((resolve) => {
+    window.$dialog.warning({
+      title: 'Save tracking changes?',
+      content: 'The notification and responsible person selections have changed.',
+      positiveText: 'Save and leave',
+      negativeText: 'Discard and leave',
+      onPositiveClick: async () => {
+        await save()
+        resolve(!dirty.value)
+      },
+      onNegativeClick: () => {
+        dirty.value = false
+        resolve(true)
+      },
+      onClose: () => resolve(false),
+      onMaskClick: () => resolve(false),
+      onEsc: () => resolve(false)
+    })
+  })
+}
+defineExpose({ confirmLeave })
 </script>
 <template>
   <section class="workspace-section">
@@ -128,10 +174,10 @@ async function runAction(action: () => Promise<void>) {
         </n-card>
         <CompDocTrackingPreferences
           :tracking="tracking"
-          :disabled="!canEdit"
+          :disabled="!canEdit || actionLoading"
           :project="project"
           @change="applyPreferences"
-          @policy-saved="load"
+          @policy-saved="!dirty && load()"
         />
         <n-alert v-if="dirty" type="info" :bordered="false">
           Save these preferences before checking or sending an alert.

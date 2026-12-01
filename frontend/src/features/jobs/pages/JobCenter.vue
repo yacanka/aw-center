@@ -15,6 +15,52 @@
       </n-flex>
     </n-card>
 
+    <n-card title="Filter jobs">
+      <n-flex>
+        <n-select
+          v-model:value="filterStatus"
+          clearable
+          placeholder="All statuses"
+          aria-label="Status"
+          :options="statusOptions"
+          style="width: 220px"
+        />
+        <n-input
+          v-model:value="filterKind"
+          clearable
+          placeholder="Job kind"
+          aria-label="Job kind"
+          style="width: 200px"
+        />
+        <n-input
+          v-model:value="filterReference"
+          clearable
+          placeholder="Request or job ID"
+          aria-label="Request or job ID"
+          style="width: 220px"
+        />
+        <n-date-picker
+          v-model:formatted-value="dateFrom"
+          type="date"
+          clearable
+          value-format="yyyy-MM-dd"
+          format="dd.MM.yyyy"
+          placeholder="Created from"
+          aria-label="Created from"
+        />
+        <n-date-picker
+          v-model:formatted-value="dateTo"
+          type="date"
+          clearable
+          value-format="yyyy-MM-dd"
+          format="dd.MM.yyyy"
+          placeholder="Created through"
+          aria-label="Created through"
+        />
+        <n-button @click="applyFilters">Apply filters</n-button>
+      </n-flex>
+    </n-card>
+
     <n-alert v-if="errorMessage" type="error" closable @close="errorMessage = ''">
       {{ errorMessage }}
     </n-alert>
@@ -26,7 +72,17 @@
       {{ systemStatus.active_workers }} worker{{ systemStatus.active_workers === 1 ? '' : 's' }}
       available.
     </n-alert>
-    <n-empty v-if="!loading && jobs.length === 0" description="No jobs have been queued yet." />
+    <n-card v-if="systemStatus?.queues" title="Queue activity">
+      <n-p v-for="(queue, name) in systemStatus.queues" :key="name">
+        {{ name }} · Oldest queued:
+        {{ queue.oldest_queued_at ? formatTurkishDateTime(queue.oldest_queued_at, true) : 'None' }}
+        · Last completion:
+        {{
+          queue.last_completed_at ? formatTurkishDateTime(queue.last_completed_at, true) : 'None'
+        }}
+      </n-p>
+    </n-card>
+    <n-empty v-if="!loading && jobs.length === 0" description="No matching jobs." />
 
     <n-list v-else bordered>
       <JobListItem
@@ -51,12 +107,14 @@
       :job="selectedJob"
       :loading="detailsLoading"
       @open-job="showJobDetails"
+      @download="download"
     />
   </n-space>
 </template>
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { formatTurkishDateTime } from '@/shared/utils/time'
 import { useRoute } from 'vue-router'
 import JobListItem from '@/features/jobs/components/JobListItem.vue'
 import JobDetailDrawer from '@/features/jobs/components/JobDetailDrawer.vue'
@@ -67,12 +125,55 @@ import {
   fetchJob,
   fetchJobSystemStatus,
   fetchJobs,
+  isActiveJobStatus,
+  type JobFilters,
   type Job,
   type JobSystemStatus
 } from '@/features/jobs/api/jobs'
 
 const jobs = ref<Job[]>([])
 const route = useRoute()
+const filterStatus = ref<string | null>(
+  typeof route.query.status === 'string' ? route.query.status : null
+)
+const filterKind = ref('')
+const filterReference = ref('')
+const dateFrom = ref<string | null>(null)
+const dateTo = ref<string | null>(null)
+const filters = ref<JobFilters>(filterStatus.value ? { status: filterStatus.value } : {})
+const statusOptions = [
+  'awaiting_confirmation',
+  'queued',
+  'running',
+  'cancel_requested',
+  'cancelled',
+  'succeeded',
+  'failed',
+  'reconciliation_required',
+  'failed,reconciliation_required',
+  'running,cancel_requested'
+].map((value) => ({ value, label: value.replaceAll('_', ' ').replaceAll(',', ' / ') }))
+
+function applyFilters() {
+  filters.value = {
+    status: filterStatus.value || undefined,
+    kind: filterKind.value.trim() || undefined,
+    reference: filterReference.value.trim() || undefined,
+    date_from: dateFrom.value || undefined,
+    date_to: dateTo.value || undefined
+  }
+  currentPage.value = 1
+  void loadJobs()
+}
+
+watch(
+  () => route.query.status,
+  (status) => {
+    filterStatus.value = typeof status === 'string' ? status : null
+    applyFilters()
+  }
+)
+
 const loading = ref(false)
 const autoRefresh = ref(true)
 const errorMessage = ref('')
@@ -97,6 +198,23 @@ onBeforeUnmount(() => {
   stopRefreshTimer()
 })
 watch(autoRefresh, scheduleRefresh)
+watch(
+  detailsVisible,
+  (open) => {
+    if (!open) {
+      ++detailRequest
+      selectedJob.value = null
+      detailsLoading.value = false
+    }
+  },
+  { flush: 'sync' }
+)
+watch(
+  () => route.query.job,
+  (job) => {
+    if (typeof job === 'string') void showJobDetails(job)
+  }
+)
 
 async function initializeJobs(): Promise<void> {
   await loadJobs()
@@ -113,7 +231,7 @@ async function loadJobs(): Promise<void> {
   stopRefreshTimer()
   try {
     const [jobPage, currentSystemStatus] = await Promise.all([
-      fetchJobs(currentPage.value, pageSize),
+      fetchJobs(currentPage.value, pageSize, filters.value),
       fetchJobSystemStatus()
     ])
     if (!isCurrent()) return
@@ -121,6 +239,14 @@ async function loadJobs(): Promise<void> {
     totalJobs.value = jobPage.count
     systemStatus.value = currentSystemStatus
     errorMessage.value = ''
+    if (
+      detailsVisible.value &&
+      selectedJob.value &&
+      (isActiveJobStatus(selectedJob.value.status) ||
+        selectedJob.value.status === 'awaiting_confirmation')
+    ) {
+      await showJobDetails(selectedJob.value.id, true)
+    }
   } catch (error) {
     if (isCurrent()) errorMessage.value = formatApiError(error)
   } finally {
@@ -148,13 +274,15 @@ async function showDetails(job: Job): Promise<void> {
   await showJobDetails(job.id)
 }
 
-async function showJobDetails(jobId: string): Promise<void> {
+async function showJobDetails(jobId: string, refreshing = false): Promise<void> {
   if (disposed) return
   const request = ++detailRequest
   const isCurrent = () => !disposed && request === detailRequest
   detailsVisible.value = true
-  detailsLoading.value = true
-  selectedJob.value = null
+  if (!refreshing) {
+    detailsLoading.value = true
+    selectedJob.value = null
+  }
   try {
     const job = await fetchJob(jobId)
     if (isCurrent()) selectedJob.value = job

@@ -39,6 +39,30 @@ class JobApiTests(JobTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["count"], 0)
 
+    def test_status_ordering_and_filters_apply_before_pagination(self):
+        from django.utils import timezone
+        completed = Job.objects.create(owner=self.user, kind="word.analyze", status="succeeded",
+                                       request_id="test-reference", completed_at=timezone.now())
+        Job.objects.bulk_create([Job(owner=self.user, kind="word.analyze") for _ in range(21)])
+        Job.objects.create(owner=self.other_user, kind="word.analyze", status="succeeded",
+                           request_id="test-reference", completed_at=timezone.now())
+        day = timezone.localdate().isoformat()
+        params = dict(status="succeeded", kind="word.analyze", ordering="-completed_at",
+                      date_from=day, date_to=day, reference="test-reference", page_size=4)
+        result = self.client.get("/api/jobs/", params)
+        self.assertEqual([item["id"] for item in result.data["results"]], [str(completed.pk)])
+        self.assertEqual(self.client.get("/api/jobs/", {"reference": completed.pk}).data["count"], 1)
+
+    def test_queue_activity_omits_other_owners_identifiers(self):
+        Job.objects.create(owner=self.other_user, kind="media.convert", title="Private", request_id="secret-ref")
+        self.assertNotIn("queues", self.client.get("/api/jobs/system/").data)
+        self.user.is_staff = True
+        self.user.save(update_fields=["is_staff"])
+        result = self.client.get("/api/jobs/system/").data
+        self.assertTrue(result["queues"]["local"]["oldest_queued_at"])
+        self.assertNotIn("Private", str(result))
+        self.assertNotIn("secret-ref", str(result))
+
     def test_idempotency_key_rejects_different_input(self):
         """One idempotency key cannot silently alias a different operation."""
 

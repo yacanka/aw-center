@@ -1,5 +1,9 @@
 import math
 
+ANALYSIS_VERSION = 1
+STRONG_THRESHOLD = 0.78
+PARTIAL_THRESHOLD = 0.58
+
 
 def bounded_score(value):
     """Normalize model output into a finite zero-to-one score."""
@@ -20,8 +24,8 @@ def bounded_index(value):
 def score_status(score):
     """Map explainable retrieval scores to stable UI status bands."""
 
-    if score >= 0.78:
+    if score >= STRONG_THRESHOLD:
         return "success"
-    if score >= 0.58:
+    if score >= PARTIAL_THRESHOLD:
         return "warning"
     return "error"

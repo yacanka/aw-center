@@ -254,6 +254,34 @@ describe('cover page numbering in the document editor', () => {
     expect(state.originalCompdoc.value.cover_page_issue).toBe('B')
   })
 
+  it('shows the three field versions and keeps a concurrent untouched date when retrying', async () => {
+    const state = await editor('update', 'MANUAL-1')
+    const opened = { ...state.originalCompdoc.value }
+    state.compdoc.value.document_name = 'Draft title'
+    mocks.controller.updateCompdoc.mockRejectedValueOnce(new RequestError('Stale', 409))
+    mocks.controller.fetchCompdoc.mockResolvedValue({
+      ...opened,
+      document_name: 'Current title',
+      target_date: '2027-04-08',
+      version: 7
+    })
+    await state.save()
+    await vi
+      .mocked(window.$dialog.warning)
+      .mock.calls[0][0].onPositiveClick?.(new MouseEvent('click'))
+    expect(state.conflict.value).toMatchObject({
+      opened: {
+        document_name: opened.document_name,
+        target_date: opened.target_date,
+        version: opened.version
+      },
+      attempted: { document_name: 'Draft title', target_date: opened.target_date }
+    })
+    expect(state.originalCompdoc.value.document_name).toBe('Current title')
+    expect(state.compdoc.value.target_date).toBe('2027-04-08')
+    expect(mocks.controller.updateCompdoc).toHaveBeenCalledTimes(1)
+  })
+
   it.each(['different document', 'same document', 'unmount'])(
     'ignores a conflict reload after opening a new editor session: %s',
     async (scenario) => {

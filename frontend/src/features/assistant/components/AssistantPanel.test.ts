@@ -174,6 +174,39 @@ describe('assistant panel interactions', () => {
     }
   )
 
+  it('filters the authorized offline guide without sending any requests', async () => {
+    vi.mocked(api.fetchAssistantCatalog).mockResolvedValue({
+      status: 'unconfigured',
+      applications: [card]
+    })
+    await panel()
+    const input = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Search available guides"]'
+    )!
+    input.value = 'unavailable'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    expect(document.body.textContent).toContain('No matching applications.')
+    expect(document.querySelector('[aria-label="Open Compare"]')).toBeNull()
+    input.value = 'documents'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    expect(button('Open Compare')).toBeTruthy()
+    expect(api.sendAssistantMessage).not.toHaveBeenCalled()
+  })
+
+  it('preserves the reading position until the new reply is requested', async () => {
+    const { store } = await panel()
+    const log = document.querySelector<HTMLElement>('[role="log"]')!
+    Object.defineProperties(log, { scrollHeight: { value: 600 }, clientHeight: { value: 100 } })
+    log.scrollTop = 45
+    log.dispatchEvent(new Event('scroll'))
+    await store.send('Help', '/home')
+    await flushPromises()
+    expect(log.scrollTop).toBe(45)
+    button('New reply').click()
+    expect(log.scrollTop).toBe(600)
+  })
   it('shows shared errors and 429 guidance and retries without another user turn', async () => {
     vi.mocked(api.sendAssistantMessage).mockRejectedValueOnce({
       response: {

@@ -2,7 +2,7 @@
 import { onMounted, h } from 'vue'
 import { usePresentationController } from '@/features/tools/composables/presentationController'
 import { NDataTable, NButton, useMessage, NSpace, type DataTableColumns } from 'naive-ui'
-import type { Presentation } from '@/features/tools/models/presentation'
+import type { PresentationSummary } from '@/features/tools/models/presentation'
 import type { Job } from '@/features/jobs/api/jobs'
 
 const emits = defineEmits<{
@@ -15,9 +15,9 @@ const msg = useMessage()
 const controller = usePresentationController()
 const reconvertAttempts = new Map<string, string>()
 
-async function fetchList() {
+async function fetchList(page?: number) {
   try {
-    await controller.fetchPresentations()
+    await controller.fetchPresentations(page)
   } catch {
     // The domain store already presents the API error.
   }
@@ -46,9 +46,9 @@ async function reconvert(id: string) {
   }
 }
 
-onMounted(fetchList)
+onMounted(() => fetchList())
 
-const columns: DataTableColumns<Presentation> = [
+const columns: DataTableColumns<PresentationSummary> = [
   { title: 'Title', key: 'title', minWidth: 220 },
   { title: 'Status', key: 'status', width: 120 },
   {
@@ -56,7 +56,7 @@ const columns: DataTableColumns<Presentation> = [
     key: 'slides',
     width: 90,
     render(row) {
-      return row.slides?.length ?? 0
+      return row.slide_count
     }
   },
   {
@@ -109,5 +109,16 @@ const columns: DataTableColumns<Presentation> = [
 </script>
 
 <template>
-  <n-data-table :columns="columns" :data="controller.presentations.value" :scroll-x="730" />
+  <n-data-table
+    remote
+    :pagination="{
+      page: controller.page.value,
+      pageSize: controller.pageSize,
+      itemCount: controller.count.value
+    }"
+    @update:page="fetchList"
+    :columns="columns"
+    :data="controller.presentations.value"
+    :scroll-x="730"
+  />
 </template>

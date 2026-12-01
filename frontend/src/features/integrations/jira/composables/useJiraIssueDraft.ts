@@ -1,6 +1,6 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import type { JiraFieldValue } from '@/features/integrations/jira/models/jira'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
 import type { Job } from '@/features/jobs/api/jobs'
 import {
   approveJiraIssueDraft,
@@ -15,6 +15,12 @@ import {
 import { useJiraStore } from '@/features/integrations/jira/stores/jira'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import { hasProjectJiraRole } from '@/features/projects/models/projectRegistry'
+
+function lostDraftAccess(error: unknown) {
+  return ['DCC_PROJECT_ROLE_REQUIRED', 'FORBIDDEN', 'NOT_FOUND', 'NOT_AUTHENTICATED'].includes(
+    getApiErrorCode(error) || ''
+  )
+}
 
 /** Coordinate the owner-visible JIRA draft review lifecycle for one selected job. */
 export function useJiraIssueDraft(selectedJob: () => Job) {
@@ -201,7 +207,8 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
         if (!isCurrent()) return { job, draft: current }
         try {
           return { job, draft: await fetchJiraIssueDraft(current.id) }
-        } catch {
+        } catch (error) {
+          if (lostDraftAccess(error)) throw error
           return {
             job,
             draft: {
@@ -238,7 +245,8 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
       window.$message.success(successMessage)
     } catch (error) {
       if (!isCurrent()) return
-      await recoverDraft(isCurrent)
+      if (lostDraftAccess(error)) resetPanel()
+      else await recoverDraft(isCurrent)
       if (isCurrent()) window.$message.error(formatApiError(error))
     } finally {
       if (isCurrent()) busy.value = false
@@ -271,8 +279,8 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
       // Keep the editing CAS version until the user compares and resolves the conflict.
       draft.value = recovered
       selectedProjectSlugs.value = [...recovered.project_slugs]
-    } catch {
-      // Keep the last known version and form during an outage; retries still use server CAS.
+    } catch (error) {
+      if (isCurrent() && lostDraftAccess(error)) resetPanel()
     }
   }
 
@@ -347,7 +355,7 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
     selectedProjectSlugs,
     refreshPublication: async () => {
       const current = draft.value
-      if (current?.status === 'publishing')
+      if (current && ['publishing', 'reconciliation_required'].includes(current.status))
         await run(() => fetchJiraIssueDraft(current.id), setDraft, 'Publication status refreshed.')
     },
     prepareDraft,

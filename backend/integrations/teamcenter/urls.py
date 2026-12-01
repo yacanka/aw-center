@@ -1,9 +1,10 @@
 from django.urls import path
 
 from . import views
-from .job_views import create_property_update_job
+from .job_views import create_property_update_job, review_property_update
 
 urlpatterns = [
+    path("property-update-jobs/<uuid:job_id>/proposal/", review_property_update, name="teamcenter_update_proposal"),
     path("status/", views.status_view, name="teamcenter_status"),
     path("probe/", views.probe, name="teamcenter_probe"),
     path("saved-queries/", views.saved_queries, name="teamcenter_saved_queries"),

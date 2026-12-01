@@ -18,7 +18,7 @@ const HELP_BY_TAB: Record<string, TabHelp> = {
     title: 'Overview',
     purpose: 'Review the document summary and use its common actions.',
     sections: [
-      section('Quick actions', 'Open, edit, export, or copy the document source path.'),
+      section('Quick actions', 'Open, edit, export, or copy the AW Center link to this document.'),
       section('Document identity', 'Review Panel, ATA, references, responsible, and signatures.'),
       section('Requirements', 'See the requirements linked to this document.'),
       section('Notes', 'Read supporting context stored with the document.')

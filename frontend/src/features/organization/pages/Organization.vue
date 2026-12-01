@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue'
 
+import type { PersonAssignment } from '@/features/organization/api/organizationPeople'
 import People from '@/features/organization/pages/People.vue'
 import Responsibles from '@/features/organization/pages/Responsibles.vue'
 import Panels from '@/features/organization/pages/Panels.vue'
@@ -12,6 +13,7 @@ import { useMediaQuery } from '@/shared/composables/mediaQuery'
 
 const projectCatalog = useProjectCatalogStore()
 provideOrganizationController()
+const selectedAssignment = ref<PersonAssignment | null>(null)
 const activeTab = ref('people')
 const initializing = ref(true)
 const compactTabs = useMediaQuery('(max-width: 900px)')
@@ -35,6 +37,7 @@ onMounted(async () => {
 })
 
 const handleTabChange = (tab: string) => {
+  selectedAssignment.value = null
   localStorage.setItem('orgActiveTab', tab)
   activeTab.value = tab
 }
@@ -51,10 +54,17 @@ const handleTabChange = (tab: string) => {
   <div v-else-if="canAccessOrganization">
     <n-tabs :placement="tabPlacement" v-model:value="activeTab" @update:value="handleTabChange">
       <n-tab-pane name="people" tab="People">
-        <People />
+        <People
+          @open-assignment="
+            (item: PersonAssignment) => {
+              selectedAssignment = item
+              activeTab = 'responsibles'
+            }
+          "
+        />
       </n-tab-pane>
       <n-tab-pane name="responsibles" tab="Responsibles">
-        <Responsibles />
+        <Responsibles :key="selectedAssignment?.id" :initial-assignment="selectedAssignment" />
       </n-tab-pane>
       <n-tab-pane name="panels" tab="Panels">
         <Panels />

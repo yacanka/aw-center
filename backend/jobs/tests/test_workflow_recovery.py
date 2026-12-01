@@ -42,6 +42,16 @@ class WorkflowRecoveryTests(JobTestCase):
             created_at=timezone.now() - timedelta(minutes=1)
         )
 
+        # One hundred newer, genuinely active steps must not displace this repair.
+        from jobs.models import Job
+        running = WorkflowRun.objects.bulk_create([
+            WorkflowRun(owner=self.user, recipe=RECIPE, title="Active", total_steps=1)
+            for _ in range(100)
+        ])
+        Job.objects.bulk_create([
+            Job(owner=self.user, kind="word.translate", workflow_run=run, workflow_step=1)
+            for run in running
+        ])
         reconcile_active_workflows()
 
         workflow.refresh_from_db()

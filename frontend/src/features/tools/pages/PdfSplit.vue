@@ -3,28 +3,18 @@
     <n-card title="PDF Splitter">
       <n-grid responsive="self" item-responsive cols="12" x-gap="12" y-gap="18">
         <n-grid-item span="12">
-          <n-progress
-            v-if="loadingBar.show"
-            type="line"
-            :status="loadingBar.status"
-            :percentage="loadingBar.percentage"
-            indicator-placement="outside"
-            :height="30"
-            :processing="loadingBar.status == 'default' ? true : false"
+          <n-upload
+            :max="1"
+            accept=".pdf"
+            @change="handleFileChange"
+            :disabled="submitting"
+            :default-upload="false"
           >
-          </n-progress>
-        </n-grid-item>
-        <n-grid-item span="12">
-          <n-ellipsis v-if="loadingBar.status == 'default' ? true : false" style="margin-top: 4px">
-            {{ loadingBar.content }}</n-ellipsis
-          >
-        </n-grid-item>
-        <n-grid-item span="12">
-          <n-upload :max="1" accept=".pdf" @change="handleFileChange" @remove="handleFileRemove">
             <n-upload-dragger>
               <n-text style="font-size: 16px"> Click or drag a file to this area to upload </n-text>
               <n-p depth="3" style="margin: 8px 0 0 0">
-                Upload the PDF file for splitting into groups.
+                Pages are balanced across parts. A maximum of 4 pages per part splits a 10-page
+                document into 4, 3 and 3 pages.
               </n-p>
             </n-upload-dragger>
           </n-upload>
@@ -32,7 +22,8 @@
         <n-gi span="0:12 640:5">
           <n-input-number
             v-model:value="splitter.parts"
-            min="1"
+            :min="1"
+            :precision="0"
             placeholder="Parts"
             :disabled="splitter.pages_per_parts ? true : false"
             style="width: 100%"
@@ -41,8 +32,9 @@
         <n-gi span="0:12 640:5">
           <n-input-number
             v-model:value="splitter.pages_per_parts"
-            min="1"
-            placeholder="Pages per parts"
+            :min="1"
+            :precision="0"
+            placeholder="Maximum pages per part"
             :disabled="splitter.parts ? true : false"
             style="width: 100%"
           />
@@ -52,8 +44,9 @@
             block
             type="info"
             ghost
+            :loading="submitting"
             :disabled="
-              loadingBar.status == 'default' ||
+              submitting ||
               (splitter.parts == null && splitter.pages_per_parts == null) ||
               fileList.length == 0
             "
@@ -80,12 +73,7 @@ const splitter = ref<PdfSplitParameters>({
   pages_per_parts: null
 })
 
-const loadingBar = ref({
-  show: false,
-  status: '',
-  percentage: 0,
-  content: ''
-})
+const submitting = ref(false)
 
 const fileList = ref<UploadFileInfo[]>([])
 
@@ -93,15 +81,14 @@ function handleFileChange(options: { fileList: UploadFileInfo[] }) {
   fileList.value = options.fileList
 }
 
-function handleFileRemove() {}
-
 async function splitPdf() {
   const selectedFile = selectedUploadFile(fileList.value)
-  if (!selectedFile) return
+  if (!selectedFile || submitting.value) return
+  submitting.value = true
   window.$loadingBar.start()
   try {
     const { name } = getFileNameAndExt(fileList.value[0].name)
-    saveBlobAsFile(await splitPdfArchive(selectedFile, splitter.value), name || 'Split')
+    saveBlobAsFile(await splitPdfArchive(selectedFile, splitter.value), `${name || 'Split'}.zip`)
     window.$notification.success({
       title: 'Success',
       description: 'Split completed',
@@ -114,6 +101,8 @@ async function splitPdf() {
       description: `Error while uploading file: ${formatApiError(error)}`
     })
     window.$loadingBar.error()
+  } finally {
+    submitting.value = false
   }
 }
 </script>

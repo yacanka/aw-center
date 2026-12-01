@@ -1,0 +1,161 @@
+// @vitest-environment jsdom
+import { mount, flushPromises } from '@vue/test-utils'
+import { nextTick } from 'vue'
+import { describe, beforeEach, expect, it, vi } from 'vitest'
+import { NButton, NInputNumber, NSelect, NUpload, NDataTable } from 'naive-ui'
+import { naiveUi } from '@/app/plugins/naiveUi'
+import { splitPdfArchive } from '../api/pdfTools'
+import { previewMediaConversion, type MediaPreviewResult } from '../api/mediaTools'
+import { saveBlobAsFile } from '@/shared/services/download'
+import { parseOutlookMessage } from '../api/outlookMessages'
+import { downloadOutlookAttachmentBlob } from '../api/outlookAttachmentFiles'
+import MediaConverter from './MediaConverter.vue'
+import PdfSplit from './PdfSplit.vue'
+import Outlook from './Outlook.vue'
+
+vi.mock('../api/pdfTools', () => ({ splitPdfArchive: vi.fn() }))
+vi.mock('../api/mediaTools', () => ({ previewMediaConversion: vi.fn() }))
+vi.mock('../api/outlookMessages', () => ({ parseOutlookMessage: vi.fn() }))
+vi.mock('../api/outlookAttachmentFiles', () => ({ downloadOutlookAttachmentBlob: vi.fn() }))
+vi.mock('@/shared/services/download', () => ({ saveBlobAsFile: vi.fn() }))
+vi.mock('@/features/jobs/composables/usePageJob', () => ({ usePageJob: () => ({}) }))
+vi.mock('@/shared/composables/mediaQuery', () => ({ useMediaQuery: () => false }))
+vi.mock('vue-router', async (original) => ({
+  ...(await original<object>()),
+  useRouter: () => ({})
+}))
+
+const layout = { template: '<div><slot/></div>' }
+const global = {
+  plugins: [naiveUi],
+  components: { NUpload, NInputNumber, NSelect },
+  stubs: {
+    NGrid: layout,
+    NGi: layout,
+    NGridItem: layout,
+    NFormItemGi: layout,
+    NUploadDragger: layout,
+    NFormItem: layout,
+    NP: layout,
+    NDescriptions: layout,
+    NDescriptionsItem: layout,
+    PageJobStatus: true,
+    MediaUploadDropzone: true
+  }
+}
+beforeEach(() => {
+  vi.resetAllMocks()
+  Object.assign(window, {
+    $loadingBar: { start: vi.fn(), finish: vi.fn(), error: vi.fn() },
+    $message: { error: vi.fn(), warning: vi.fn() },
+    $notification: { error: vi.fn(), success: vi.fn() }
+  })
+})
+
+describe('document and media tools', () => {
+  it('locks the PDF request, retries the same file after failure and downloads a ZIP', async () => {
+    const wrapper = mount(PdfSplit, {
+      global: { ...global, stubs: { ...global.stubs, Grid: layout, GridItem: layout } }
+    })
+    const file = new File(['test'], 'ten.pages.pdf', { type: 'application/pdf' })
+    wrapper.getComponent(NUpload).vm.$emit('change', { fileList: [{ name: file.name, file }] })
+    wrapper.findAllComponents(NInputNumber)[1].vm.$emit('update:value', 4)
+    let reject!: (error: Error) => void
+    vi.mocked(splitPdfArchive).mockImplementationOnce(
+      () =>
+        new Promise((_, fail) => {
+          reject = fail
+        })
+    )
+    await nextTick()
+    const action = wrapper.findAllComponents(NButton).find((button) => button.text() === 'Split')!
+    action.vm.$emit('click')
+    action.vm.$emit('click')
+    await nextTick()
+    expect(action.props('disabled')).toBe(true)
+    expect(splitPdfArchive).toHaveBeenCalledTimes(1)
+    reject(new Error('retry'))
+    await flushPromises()
+    expect(action.props('disabled')).toBe(false)
+    const archive = new Blob(['archive'])
+    vi.mocked(splitPdfArchive).mockResolvedValueOnce(archive)
+    action.vm.$emit('click')
+    await flushPromises()
+    expect(splitPdfArchive).toHaveBeenLastCalledWith(file, { parts: null, pages_per_parts: 4 })
+    expect(saveBlobAsFile).toHaveBeenCalledWith(archive, 'ten.pages.zip')
+    wrapper.unmount()
+  })
+
+  it('drops a late estimate after a bitrate change and clears a displayed estimate after a file change', async () => {
+    const wrapper = mount(MediaConverter, { global })
+    const picker = wrapper.getComponent({ name: 'MediaUploadDropzone' })
+    picker.vm.$emit('selected', new File(['a'], 'a.mp4'))
+    await nextTick()
+    let finish!: (estimate: MediaPreviewResult) => void
+    vi.mocked(previewMediaConversion).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        })
+    )
+    const preview = wrapper
+      .findAllComponents(NButton)
+      .find((button) => button.text() === 'Preview output size')!
+    preview.vm.$emit('click')
+    wrapper.findAllComponents(NSelect)[1].vm.$emit('update:value', 3000)
+    await nextTick()
+    const estimate = { estimated_bytes: 123, duration_seconds: 3, method: 'test estimate' }
+    finish(estimate)
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('test estimate')
+    vi.mocked(previewMediaConversion).mockResolvedValueOnce(estimate)
+    preview.vm.$emit('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('test estimate')
+    picker.vm.$emit('selected', new File(['b'], 'b.mp4'))
+    await nextTick()
+    expect(wrapper.text()).not.toContain('test estimate')
+    wrapper.unmount()
+  })
+
+  it('marks consumed and expired attachments separately and restores actions after reparsing', async () => {
+    const wrapper = mount(Outlook, {
+      global: { ...global, components: { ...global.components, NDataTable } }
+    })
+    const keys = ['a', 'b']
+    vi.mocked(parseOutlookMessage).mockResolvedValue({
+      mail: { subject: 'Fixture', sender: '', to: '', cc: '', date: '', body_plain: '' },
+      attachments: keys.map((key) => ({
+        name: key,
+        size: 12,
+        mime: 'text/plain',
+        download_capability: key
+      }))
+    })
+    const upload = wrapper.getComponent(NUpload)
+    async function parse() {
+      upload.vm.$emit('update:fileList', [{ file: new File(['msg'], 'one.msg') }])
+      await nextTick()
+      await (upload.props('customRequest') as () => Promise<void>)()
+      await flushPromises()
+    }
+    await parse()
+    const buttons = wrapper
+      .findAllComponents(NButton)
+      .filter((button) => button.text() === 'Download')
+    expect(buttons).toHaveLength(2)
+    vi.mocked(downloadOutlookAttachmentBlob)
+      .mockResolvedValueOnce(new Blob())
+      .mockRejectedValueOnce({ response: { status: 404 } })
+    buttons[0].vm.$emit('click')
+    buttons[1].vm.$emit('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Downloaded.')
+    expect(wrapper.text()).toContain('Expired or already used.')
+    await parse()
+    expect(
+      wrapper.findAllComponents(NButton).filter((button) => button.text() === 'Download')
+    ).toHaveLength(2)
+    wrapper.unmount()
+  })
+})

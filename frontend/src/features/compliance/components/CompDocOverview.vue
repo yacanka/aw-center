@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRouter } from 'vue-router'
 import { ArrowDownload24Regular, Edit24Regular, Eye24Regular } from '@vicons/fluent'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
 import { joinCompdocValues } from '@/features/compliance/api/compdocWorkspace'
@@ -13,6 +14,21 @@ const emit = defineEmits<{
   edit: []
   export: []
 }>()
+
+const router = useRouter()
+async function copyLink() {
+  const href = router.resolve({
+    name: 'compdocs',
+    params: { project: store.getProjectName },
+    query: { document: props.document.id }
+  }).href
+  try {
+    await navigator.clipboard.writeText(new URL(href, window.location.href).href)
+    window.$message.success('Document link copied.')
+  } catch {
+    window.$message.error('The document link could not be copied.')
+  }
+}
 
 function panelLabel(): string {
   const panel = store.getPanels.find((item) => item.id === props.document.panel)
@@ -39,6 +55,7 @@ function panelAta(): string {
         <template #icon><Edit24Regular /></template>
         Edit
       </n-button>
+      <n-button @click="copyLink">Copy document link</n-button>
       <n-button @click="emit('export')">
         <template #icon><ArrowDownload24Regular /></template>
         Export register

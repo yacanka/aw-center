@@ -3,8 +3,7 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.conf import settings
-from django.db import transaction
-from django.db.models import Max, OuterRef, Q, Subquery
+from django.db.models import OuterRef, Q, Subquery
 from django.db.models.fields.json import KeyTextTransform
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
@@ -29,6 +28,8 @@ from users.dashboard_role import is_dashboard_user
 from .status_catalog import create_status, delete_status, status_options, status_payload
 from .compdoc_import import REQUIRED_IMPORT_FIELDS
 from .dashboard import UNISSUED_BUCKETS, build_dashboard, filter_dashboard_slice
+from .dashboard_analytics import QUALITY_KEYS
+from .risk import LEVEL_KEYS
 from .executable_download import download_executable
 from .dashboard_access import DASHBOARD_DOORS_MODULE_KEY
 from .doors_imports import (
@@ -72,11 +73,10 @@ from .serializers import (
     ImportAuditSerializer,
     ReviewTaskSerializer,
     TrackingProfileSerializer,
-    WorkflowEventSerializer,
     tracking_responsible_options,
 )
 from .services import (
-    VersionConflict,
+    replace_notification_policy,
     decide_review,
     request_review,
     refresh_docproof_tracking,
@@ -145,6 +145,12 @@ class ProjectComplianceMixin:
             ProjectRoleAssignment.Domain.COMPLIANCE,
             self.minimum_role,
         )
+
+    def review_context(self):
+        return {**self.serializer_context(), "is_review_manager": has_project_role(
+            self.request.user, self.project, ProjectRoleAssignment.Domain.COMPLIANCE,
+            ProjectRoleAssignment.Role.MANAGER,
+        )}
 
     def serializer_context(self):
         return {"request": self.request, "project": self.project}
@@ -268,15 +274,26 @@ class CoverPageAllocationCollectionView(ProjectComplianceMixin, APIView):
     minimum_role = ProjectRoleAssignment.Role.EDITOR
 
     def get(self, request, project_slug):
-        document_id = serializers.UUIDField().run_validation(
-            request.query_params.get("document_id")
+        unfinished = _visible_allocations(self.project, request.user).exclude(
+            status=CoverPageNumberAllocation.Status.COMPLETED,
         )
-        allocation = _visible_allocations(self.project, request.user).filter(
-            document_id=document_id,
-        ).exclude(status=CoverPageNumberAllocation.Status.COMPLETED).first()
-        return Response({
-            "allocation": allocation_payload(allocation, request) if allocation else None,
-        })
+        if "document_id" in request.query_params:
+            document_id = serializers.UUIDField().run_validation(request.query_params["document_id"])
+            allocation = unfinished.filter(document_id=document_id).first()
+            return Response({"allocation": allocation_payload(allocation, request) if allocation else None})
+        if "status" in request.query_params:
+            selected = serializers.ChoiceField(choices=CoverPageNumberAllocation.Status.values).run_validation(
+                request.query_params["status"]
+            )
+            unfinished = unfinished.filter(status=selected)
+        paginator = StandardResultsSetPagination()
+        page = paginator.paginate_queryset(unfinished.order_by("-updated_at", "id"), request)
+        return paginator.get_paginated_response([{
+            "id": str(item.pk), "version": item.version, "status": item.status,
+            "document_name": item.document_snapshot.get("document_name", ""),
+            "number": item.remote_number, "updated_at": item.updated_at,
+            "job_status": item.current_job.status if item.current_job_id else None,
+        } for item in page])
 
     def post(self, request, project_slug):
         serializer = CoverPageAllocationRequestSerializer(
@@ -621,57 +638,9 @@ class RestoreView(ArchiveView):
 class ActivityView(ProjectComplianceMixin, APIView):
     def get(self, request, project_slug, document_id):
         document = self.document(document_id)
-        events = WorkflowEventSerializer(document.workflow_events.all()[:100], many=True).data
-        reviews = ReviewTaskSerializer(document.review_tasks.all()[:100], many=True).data
-        decisions = ReviewTaskSerializer(
-            document.review_tasks.filter(decided_at__isnull=False).order_by("-decided_at")[:100],
-            many=True,
-        ).data
-        history = document.history.select_related("history_user").order_by(
-            "-history_date", "-history_id"
-        )[:100]
-        items = sorted(
-            [
-                {"type": "workflow", "at": item["created_at"], "data": item}
-                for item in events
-            ]
-            + _review_activity_items(reviews, decisions)
-            + [
-                {
-                    "type": "history",
-                    "at": serializers.DateTimeField().to_representation(row.history_date),
-                    "data": {
-                        "version": row.version,
-                        "history_type": row.get_history_type_display(),
-                        "history_user": str(row.history_user or ""),
-                        "history_change_reason": row.history_change_reason or "",
-                    },
-                }
-                for row in history
-            ],
-            key=lambda item: item["at"],
-            reverse=True,
-        )
-        paginator = StandardResultsSetPagination()
-        page = paginator.paginate_queryset(items, request)
-        return paginator.get_paginated_response(page)
+        from .activity import paginated_activity
 
-
-def _review_activity_items(reviews, decisions):
-    """Expose immutable request evidence separately from a later decision."""
-
-    items = []
-    for review in reviews:
-        requested = {
-            **review,
-            "status": ReviewTask.Status.PENDING,
-            "decision_note": "",
-            "decided_by_username": "",
-            "decided_at": None,
-        }
-        items.append({"type": "review", "at": review["created_at"], "data": requested})
-    items.extend({"type": "review", "at": review["decided_at"], "data": review} for review in decisions)
-    return items
+        return paginated_activity(document, request)
 
 
 class ReviewRequestInputSerializer(serializers.Serializer):
@@ -696,7 +665,7 @@ class ReviewCollectionView(ProjectComplianceMixin, APIView):
             ReviewTaskSerializer(
                 page,
                 many=True,
-                context=self.serializer_context(),
+                context=self.review_context(),
             ).data
         )
 
@@ -721,7 +690,7 @@ class ReviewCollectionView(ProjectComplianceMixin, APIView):
             user=request.user,
         )
         return Response(
-            ReviewTaskSerializer(task, context=self.serializer_context()).data,
+            ReviewTaskSerializer(task, context=self.review_context()).data,
             status=status.HTTP_201_CREATED,
         )
 
@@ -751,7 +720,7 @@ class ReviewDecisionView(ProjectComplianceMixin, APIView):
             note=serializer.validated_data["decision_note"],
             user=request.user,
         )
-        return Response(ReviewTaskSerializer(task, context=self.serializer_context()).data)
+        return Response(ReviewTaskSerializer(task, context=self.review_context()).data)
 
 
 class TrackingView(ProjectComplianceMixin, APIView):
@@ -855,27 +824,9 @@ class NotificationPolicyView(ProjectComplianceMixin, APIView):
         )
         serializer = NotificationPolicyInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        with transaction.atomic():
-            locked_project = get_object_or_404(
-                Project.objects.select_for_update(),
-                pk=self.project.pk,
-                enabled=True,
-            )
-            policies = NotificationPolicy.objects.filter(project=locked_project)
-            active_policy = policies.filter(is_active=True).first()
-            current_version = active_policy.version if active_policy else 0
-            if serializer.validated_data["version"] != current_version:
-                raise VersionConflict("Notification policy changed after you opened it.")
-            next_version = (policies.aggregate(value=Max("version"))["value"] or 0) + 1
-            policies.filter(is_active=True).update(is_active=False)
-            policy = NotificationPolicy.objects.create(
-                project=locked_project,
-                version=next_version,
-                event_rules=serializer.validated_data["event_rules"],
-                change_note=serializer.validated_data["change_note"],
-                updated_by=request.user,
-                updated_by_username=request.user.get_username(),
-            )
+        policy = replace_notification_policy(
+            project=self.project, actor=request.user, **serializer.validated_data,
+        )
         return Response(_notification_policy_payload(policy, can_manage=True))
 
 
@@ -1210,7 +1161,13 @@ def _apply_dashboard_slice(queryset, query_params):
     """
     delivery = query_params.get("dashboard_delivery")
     cat = query_params.get("dashboard_cat")
-    if delivery is None and cat is None:
+    risk = query_params.get("dashboard_risk")
+    quality = query_params.get("dashboard_quality")
+    if risk is not None:
+        serializers.ChoiceField(choices=LEVEL_KEYS).run_validation(risk)
+    if quality is not None:
+        serializers.ChoiceField(choices=QUALITY_KEYS).run_validation(quality)
+    if delivery is None and cat is None and risk is None and quality is None:
         return queryset
     if delivery is not None:
         issued_status = delivery.removeprefix("issued:")
@@ -1230,7 +1187,7 @@ def _apply_dashboard_slice(queryset, query_params):
     if panel_id is not None and panel_id != "unassigned":
         panel_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1).run_validation(panel_id)
     return filter_dashboard_slice(
-        queryset, delivery=delivery, cat=cat, panel=panel, panel_id=panel_id,
+        queryset, delivery=delivery, cat=cat, panel=panel, panel_id=panel_id, risk=risk, quality=quality,
     )
 
 

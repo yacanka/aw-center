@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from scripts.launcher_test_support import directory_link
 from scripts.launcher.model import LauncherError, Project
 from scripts.launcher.installation_sources import SourceSettings
 
@@ -126,7 +127,7 @@ class BundleSafetyTests(unittest.TestCase):
         self.assertTrue((output / 'backend/manage.py').is_file())
 
     def test_source_copy_rejects_directory_symlink_before_copy(self):
-        (self.project.backend / 'linked').symlink_to(self.root, target_is_directory=True)
+        directory_link(self.project.backend / 'linked', self.root)
         output = self.root / 'output'
         with self.assertRaises(LauncherError):
             self.bundle.copy_install_source(self.project, output)
@@ -135,7 +136,7 @@ class BundleSafetyTests(unittest.TestCase):
     def test_inventory_rejects_directory_symlink(self):
         tree = self.root / 'tree'
         tree.mkdir()
-        (tree / 'link').symlink_to(self.project.root, target_is_directory=True)
+        directory_link(tree / 'link', self.project.root)
         with self.assertRaises(LauncherError):
             self.bundle.install_inventory(tree)
 
@@ -193,7 +194,7 @@ class BundleSafetyTests(unittest.TestCase):
         validate = getattr(self.bundle, 'validate_bundle_output', None)
         self.assertTrue(callable(validate), 'Bundle output preflight must enforce unlinked paths')
         link = self.root / 'linked'
-        link.symlink_to(self.project.root, target_is_directory=True)
+        directory_link(link, self.project.root)
         with self.assertRaises(LauncherError):
             validate(self.project, link / 'bundle')
         self.assertFalse((self.project.root / 'bundle').exists())

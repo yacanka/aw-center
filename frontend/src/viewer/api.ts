@@ -17,6 +17,8 @@ export interface ViewerDocument {
   ata: string
   cat: string | null
   trimmed_cat: string
+  risk_level: string
+  quality_issues: string[]
   delivery_bucket: string
   moc: string | null
   document_issue: string | null

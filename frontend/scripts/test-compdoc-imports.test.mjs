@@ -92,7 +92,8 @@ test('opens row workspaces without restoring an actions column', () => {
   assert.match(tableSource, /:row-props="rowProps"/)
   assert.match(workspaceController, /onDblclick: \(\) => openWorkspace\(document\)/)
   assert.doesNotMatch(workspaceController, /onClick: \(\) => openWorkspace\(document\)/)
-  assert.match(tableSource, /Double-click a document row/)
+  assert.match(tableSource, /Select a document name/)
+  assert.match(overridesSource, /RouterLink/)
   assert.match(workspaceController, /event\.key === 'Enter'/)
   assert.match(tableSource, /<CompDocWorkspace/)
   assert.match(workspaceSource, /Quick actions/)
@@ -604,7 +605,7 @@ test('adapts canonical workflow and review activity envelopes', async () => {
   let activity
   const captured = await captureRequest(
     async () => {
-      activity = await fetchCompdocActivity('ozgur', 'document-id')
+      activity = (await fetchCompdocActivity('ozgur', 'document-id')).results
     },
     {
       results: [

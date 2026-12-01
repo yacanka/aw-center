@@ -1,18 +1,19 @@
 """Transaction-bound commands for compliance-document mutations."""
 
 from django.db import IntegrityError, transaction
+from django.db.models import Max
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 
 from orgs.access_policy import has_project_role
-from orgs.models import Person, ProjectRoleAssignment
+from orgs.models import Person, Project, ProjectRoleAssignment
 from integrations.docproof import normalize_document_number, search_document_issue
 
 from .status_catalog import lock_status_project
 from .review_invalidation import supersede_pending_reviews
-from .models import DocumentStatus
+from .models import DocumentStatus, NotificationPolicy
 from .models import ComplianceDocument, ReviewTask, TrackingProfile, WorkflowEvent
 
 
@@ -433,3 +434,19 @@ def decide_review(*, project, document_id, review_id, decision, note, user):
         ]
     )
     return task
+
+
+def replace_notification_policy(*, project, actor, version, event_rules, change_note):
+    """Replace the active policy under the project write fence, preserving its history."""
+    with lock_status_project(project):
+        locked = get_object_or_404(Project.objects.select_for_update(), pk=project.pk, enabled=True)
+        policies = NotificationPolicy.objects.filter(project=locked)
+        active = policies.filter(is_active=True).first()
+        if version != (active.version if active else 0):
+            raise VersionConflict("Notification policy changed after you opened it.")
+        next_version = (policies.aggregate(value=Max("version"))["value"] or 0) + 1
+        policies.filter(is_active=True).update(is_active=False)
+        return policies.create(
+            project=locked, version=next_version, event_rules=event_rules,
+            change_note=change_note, updated_by=actor, updated_by_username=actor.get_username(),
+        )
