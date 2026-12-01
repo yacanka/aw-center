@@ -79,7 +79,7 @@ Noto Sans fonts use the accompanying SIL Open Font License. No frontend package
 or browser network font is added. The installed ReportLab wheel is approximately
 1.9 MiB; the two bundled font files total approximately 1.1 MiB.
 
-`requirements.txt` is generated with `uv pip compile --python-version 3.11
+`requirements.txt` is generated with `uv pip compile --python-version 3.11.5
 --universal requirements.in -o requirements.txt`. The universal resolution preserves
 the existing Windows/Linux dependency markers and pins. ReportLab is pinned by the
 lock; no unrelated dependency version changed during integration.
