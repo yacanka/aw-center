@@ -146,6 +146,40 @@ class PackageTests(unittest.TestCase):
         self.assertIn('AWCENTER_RUN_MANAGER_WINDOWS_SMOKE', workflow)
         self.assertIn('scripts.test_manager_package', workflow)
 
+    def test_first_window_smoke_retries_a_transient_directory_lock(self):
+        smoke = NativeWindowsPackageTests('test_first_real_window_opens_without_installed_tools_or_network')
+        executable = self.root / 'AWCenterManager.exe'
+        launch_directories = []
+        cleanup_attempts = []
+        remove_tree = shutil.rmtree
+
+        def run(command, *, cwd, **_):
+            launch_directories.append(cwd)
+            Path(command[-1]).write_text('{"ready": true}', encoding='utf-8')
+            return SimpleNamespace(returncode=0)
+
+        def remove_locked_once(name, **options):
+            cleanup_attempts.append(Path(name).resolve())
+            if len(cleanup_attempts) == 1:
+                error = PermissionError('The window test directory is still in use')
+                error.winerror = 32
+                raise error
+            return remove_tree(name, **options)
+
+        with patch.dict(os.environ, {'AWCENTER_MANAGER_EXE': str(executable)}), \
+             patch.object(smoke, 'environment', return_value={}), \
+             patch.object(subprocess, 'run', side_effect=run), \
+             patch.object(tempfile, 'tempdir', str(self.root)), \
+             patch.object(shutil, 'rmtree', side_effect=remove_locked_once), \
+             patch.object(time, 'sleep') as sleep:
+            smoke.test_first_real_window_opens_without_installed_tools_or_network()
+            self.assertTrue(smoke.doCleanups())
+
+        self.assertEqual(len(cleanup_attempts), 2)
+        self.assertEqual(launch_directories, [cleanup_attempts[1].parent])
+        self.assertFalse(cleanup_attempts[1].exists())
+        sleep.assert_called_once()
+
 
 @unittest.skipUnless(os.name == 'nt' and os.environ.get('AWCENTER_RUN_MANAGER_WINDOWS_SMOKE') == '1',
                      'Native packaged Windows acceptance requires AWCENTER_RUN_MANAGER_WINDOWS_SMOKE=1')
@@ -225,18 +259,31 @@ class NativeWindowsPackageTests(unittest.TestCase):
                 self.assertIsNone(child.poll(), 'Packaged worker exited without a structured result')
         self.fail('Packaged worker acceptance timed out')
 
+    @staticmethod
+    def cleanup_window_test_directory(directory):
+        for _ in range(20):
+            try:
+                shutil.rmtree(directory)
+                return
+            except PermissionError as error:
+                if getattr(error, 'winerror', None) != 32:
+                    raise
+                time.sleep(0.25)
+        shutil.rmtree(directory)
+
     def test_first_real_window_opens_without_installed_tools_or_network(self):
         executable = Path(os.environ['AWCENTER_MANAGER_EXE']).resolve()
-        with tempfile.TemporaryDirectory(prefix='awcenter-manager-window-') as temporary:
-            directory = Path(temporary).resolve()
-            result_path = directory / 'window.json'
-            environment = self.environment(directory, network=False)
-            process = subprocess.run([str(executable), '--smoke-test', str(result_path)], cwd=directory,
-                                     env=environment, capture_output=True, timeout=60, check=False)
-            self.assertEqual(process.returncode, 0)
-            result = json.loads(result_path.read_text(encoding='utf-8'))
-            self.assertIs(result['ready'], True)
-            self.assertFalse((directory / 'local').exists(), 'Opening a window must not provision a runtime')
+        directory = Path(tempfile.mkdtemp(prefix='awcenter-manager-window-')).resolve()
+        self.addCleanup(self.cleanup_window_test_directory, directory)
+        result_path = directory / 'window.json'
+        environment = self.environment(directory, network=False)
+        # A child with this directory as its cwd can hold it open on Windows.
+        process = subprocess.run([str(executable), '--smoke-test', str(result_path)], cwd=directory.parent,
+                                 env=environment, capture_output=True, timeout=60, check=False)
+        self.assertEqual(process.returncode, 0)
+        result = json.loads(result_path.read_text(encoding='utf-8'))
+        self.assertIs(result['ready'], True)
+        self.assertFalse((directory / 'local').exists(), 'Opening a window must not provision a runtime')
 
     def test_packaged_worker_checks_all_source_modes_without_installing_tools(self):
         executable = Path(os.environ['AWCENTER_MANAGER_EXE']).resolve()
@@ -376,7 +423,8 @@ class NativeWindowsPackageTests(unittest.TestCase):
                 received.append(self.next_event(child, events, deadline))
             self.assertTrue(received[-1]['ok'], received)
             status = next(event for event in received if event['type'] == 'profile')
-            self.assertEqual(status['status'], 'stopped')
+            # Managed inspection records the profile without revalidating startup.
+            self.assertEqual(status['status'], 'unverified')
             self.assertIn('sistem kurulumu', status['tools'])
             child.wait(timeout=30)
             self.assertEqual(list((home / 'runtimes').glob('python-*')), [])
