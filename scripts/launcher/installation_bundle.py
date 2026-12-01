@@ -462,10 +462,10 @@ def _npm_argv() -> list[str]:
 
 
 def _patch_requirements(project: Project, python: str, destination: Path, overrides: dict) -> Path:
-    """Acquire the lock's union for 3.11 patches, using the target pip's parser.
+    """Acquire the lock's union for supported 3.11 patches using the target pip.
 
-    The original lock remains the installation authority. A newer producer must
-    also carry pins such as async-timeout required only by an older 3.11 target.
+    The original lock remains the installation authority. Include pins required
+    only by a different supported 3.11 patch than the producer uses.
     Evaluate boundaries mentioned by markers instead of guessing a last patch.
     Platform markers still use the native producer, which must be Windows x64.
     """
@@ -478,12 +478,14 @@ text = Path(sys.argv[1]).read_text(encoding="utf-8")
 base = default_environment()
 if base["python_version"] != "3.11":
     raise ValueError("CPython 3.11 is required")
-patches = {0, int(base["python_full_version"].split(".")[2])}
+minimum_patch = 5  # The backend lock requires CPython 3.11.5 or later.
+patches = {minimum_patch, int(base["python_full_version"].split(".")[2])}
 for match in re.finditer(r"(?<![0-9])3\.11\.([0-9]+)(?![0-9])", text):
     patch = int(match.group(1))
-    patches.update((max(0, patch - 1), patch, patch + 1))
+    patches.update((patch - 1, patch, patch + 1))
 environments = [dict(base, python_full_version=f"3.11.{patch}",
-                     implementation_version=f"3.11.{patch}") for patch in patches]
+                     implementation_version=f"3.11.{patch}")
+                for patch in patches if patch >= minimum_patch]
 for line in text.splitlines():
     line = line.strip()
     if not line or line.startswith("#"):
