@@ -86,7 +86,9 @@ consumers explicitly join the private metadata when resolving a JIRA project or
 choosing a document template. Private fields are not added to browser catalog
 responses. The separate authenticated project overview exposes field states for accessible
 projects. Only system superusers outside the dashboard-only group can inspect valid
-field values and disabled projects. File paths and raw invalid input are excluded.
+field values and disabled projects. A file-level failure also shows those
+administrators a diagnostic code, for example `file_not_found` when the server
+cannot find the configured file. File paths and raw invalid input are excluded.
 Technical navigation grouping and stable route keys remain unchanged;
 this is not a project-renaming or historical-data-anonymization operation.
 

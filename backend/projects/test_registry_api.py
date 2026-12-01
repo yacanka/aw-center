@@ -223,24 +223,36 @@ class ProjectRegistryApiTests(TestCase):
         self.user.is_superuser = True
         self.client.force_authenticate(self.user)
 
-        def component_detail():
+        def project_detail():
             response = self.client.get("/api/projects/overview/")
             self.assertEqual(response.status_code, 200)
             self.assertIn("no-store", response["Cache-Control"])
-            project = next(item for item in response.data if item["slug"] == "ozgur")
-            return project["configuration"]["jira_component"]
+            return next(item for item in response.data if item["slug"] == "ozgur")
 
         with private_workflow_configuration() as configuration:
             path = Path(configuration["PROJECT_CONFIGURATION_FILE"])
             original = json.loads(path.read_text(encoding="utf-8"))
-            path.write_text("{", encoding="utf-8")
-            self.assertEqual(component_detail(), {"status": "unavailable"})
+            for content, reason in (
+                ("{", "invalid_json"),
+                ('\ufeff{"schema_version": 1}', "invalid_encoding"),
+                ('{"schema_version": 1, "schema_version": 1}', "duplicate_json_keys"),
+                ('{"schema_version": 2}', "invalid_schema_version"),
+                ('{"schema_version": 1}', "invalid_project_schema"),
+            ):
+                with self.subTest(reason=reason):
+                    path.write_text(content, encoding="utf-8")
+                    project = project_detail()
+                    self.assertEqual(project["configuration"]["jira_component"], {"status": "unavailable"})
+                    self.assertEqual(project["configuration_error"], reason)
 
             original["projects"]["ozgur"]["jira_component"] = "Updated Component"
             path.write_text(json.dumps(original), encoding="utf-8")
+            project = project_detail()
             self.assertEqual(
-                component_detail(), {"status": "configured", "value": "Updated Component"}
+                project["configuration"]["jira_component"],
+                {"status": "configured", "value": "Updated Component"},
             )
+            self.assertNotIn("configuration_error", project)
 
     @override_settings(PROJECT_CONFIGURATION_FILE="")
     def test_unavailable_configuration_preserves_project_overview(self):
@@ -249,3 +261,25 @@ class ProjectRegistryApiTests(TestCase):
         response = self.client.get("/api/projects/overview/")
         items = {item["slug"]: item for item in response.data}
         self.assertEqual(items["ozgur"]["configuration"]["jira_component"], {"status": "unavailable"})
+        self.assertEqual(items["ozgur"]["configuration_error"], "not_configured")
+        self.assertNotIn("configuration_error", items["aksungur"])
+
+    def test_configuration_diagnostics_are_sanitized_and_superuser_only(self):
+        self.user.is_staff = True
+        self.user.save(update_fields=["is_staff"])
+        self.client.force_authenticate(self.user)
+        ProjectRoleAssignment.objects.create(project=self.ozgur, user=self.user, domain="jira", role="viewer")
+        url = "/api/projects/overview/"
+        with private_workflow_configuration() as configuration:
+            path = Path(configuration["PROJECT_CONFIGURATION_FILE"])
+            missing_file = path.with_name("private-missing-fixture.json")
+            with override_settings(PROJECT_CONFIGURATION_FILE=str(missing_file)):
+                response = self.client.get(url)
+                self.assertEqual(response.data[0]["configuration"]["jira_component"], {"status": "unavailable"})
+                self.assertNotIn("configuration_error", response.data[0])
+
+                self.user.is_superuser = True
+                response = self.client.get(url)
+                project = next(item for item in response.data if item["slug"] == "ozgur")
+                self.assertEqual(project["configuration_error"], "file_not_found")
+                self.assertNotIn(str(missing_file), response.content.decode())

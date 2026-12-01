@@ -12,6 +12,7 @@ import {
   NTag
 } from 'naive-ui'
 import {
+  configurationErrorMessages,
   fetchProjectOverview,
   fieldLabels,
   statusLabels,
@@ -25,6 +26,9 @@ const error = ref('')
 const services = { jira: 'JIRA', compliance: 'Uygunluk dokümanları', organization: 'Organizasyon' }
 const configurationUnavailable = computed(() =>
   projects.value.some((project) => project.configuration.jira_component?.status === 'unavailable')
+)
+const configurationError = computed(
+  () => projects.value.find((project) => project.configuration_error)?.configuration_error
 )
 
 async function load() {
@@ -67,6 +71,10 @@ onMounted(load)
         title="Proje yapılandırma dosyası okunamadı."
         role="status"
       >
+        <p v-if="configurationError" class="configuration-diagnostic">
+          {{ configurationErrorMessages[configurationError] }}
+          <code>{{ configurationError }}</code>
+        </p>
         Sunucunun kullandığı .env dosyasında <code>PROJECT_CONFIGURATION_FILE</code> ayarını ve JSON
         dosyasını kontrol edin. Dosya yolu değiştiyse sunucuyu yeniden başlatın.
       </n-alert>
@@ -111,6 +119,9 @@ onMounted(load)
 </template>
 
 <style scoped>
+.configuration-diagnostic {
+  margin: 0 0 0.5rem;
+}
 dl {
   display: grid;
   grid-template-columns: minmax(8rem, 13rem) minmax(0, 1fr);

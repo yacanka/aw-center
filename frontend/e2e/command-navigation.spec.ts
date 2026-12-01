@@ -446,6 +446,7 @@ for (const theme of ['light', 'dark'] as const) {
               enabled: true,
               capabilities: ['jira'],
               roles: { jira: 'publisher', organization: null, compliance: null },
+              configuration_error: refreshing ? undefined : 'file_not_found',
               configuration: refreshing
                 ? availableConfiguration
                 : Object.fromEntries(
@@ -461,6 +462,8 @@ for (const theme of ['light', 'dark'] as const) {
       await page.goto('/app/projects')
       const fileWarning = page.getByText('Proje yapılandırma dosyası okunamadı.', { exact: true })
       await expect(fileWarning).toBeVisible()
+      await expect(page.getByText('file_not_found', { exact: true })).toBeVisible()
+      await expect(page.getByText(/Belirtilen JSON dosyası sunucuda bulunamadı/)).toBeVisible()
       await page.getByText('Örnek proje', { exact: true }).click()
       const component = page.getByText('JIRA component', { exact: true })
       const refresh = page.getByRole('button', { name: 'Yenile', exact: true })
@@ -474,6 +477,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByText('Example Component', { exact: true })).toBeVisible()
       await expect(page.getByText('Geçersiz', { exact: true })).toBeVisible()
       await expect(fileWarning).toBeHidden()
+      await expect(page.getByText('file_not_found', { exact: true })).toBeHidden()
       await expect(refresh).toBeEnabled()
       expect(requests).toBe(2)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(

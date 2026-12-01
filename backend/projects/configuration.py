@@ -13,6 +13,10 @@ class ProjectConfigurationError(APIException):
     default_code = "PROJECT_CONFIGURATION_UNAVAILABLE"
     default_detail = "Private project configuration is unavailable or invalid."
 
+    def __init__(self, detail=None, code=None, *, reason=None):
+        self.reason = reason
+        super().__init__(detail, code)
+
 
 def normalize_component(value):
     return value.strip().casefold().replace("\u0307", "")
@@ -40,8 +44,10 @@ def _read_configuration():
         if any(not _valid_text(text) for text in covers.values()):
             raise ValueError
         return value
-    except (PrivateConfigurationError, ValueError, TypeError, AttributeError):
-        raise ProjectConfigurationError() from None
+    except PrivateConfigurationError as error:
+        raise ProjectConfigurationError(reason=error.reason) from None
+    except ValueError:
+        raise ProjectConfigurationError(reason="invalid_project_schema") from None
 
 
 def _project_fields(record):
@@ -76,11 +82,12 @@ PROJECT_FIELDS = ("jira_component", "aliases", "dcc_label", "dcc_template_name",
 
 
 def inspect_project_fields(slugs, *, include_values):
-    """Inspect one private snapshot and disclose only validated, allowlisted values."""
+    """Return the field states from one private snapshot and a safe failure code."""
     try:
         records = _read_configuration()["projects"]
-    except ProjectConfigurationError:
-        return {slug: {key: {"status": "unavailable"} for key in PROJECT_FIELDS} for slug in slugs}
+    except ProjectConfigurationError as error:
+        unavailable = {slug: {key: {"status": "unavailable"} for key in PROJECT_FIELDS} for slug in slugs}
+        return unavailable, error.reason
 
     valid = {slug: _project_fields(records.get(slug)) for slug in slugs}
     owners = Counter()
@@ -98,7 +105,7 @@ def inspect_project_fields(slugs, *, include_values):
             if include_values and value is not None:
                 details[key]["value"] = value
         result[slug] = details
-    return result
+    return result, None
 
 
 def _field_status(key, value, raw, owners):
