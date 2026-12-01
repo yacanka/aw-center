@@ -11,6 +11,15 @@ const project: ProjectRegistryItem = {
 }
 
 describe('project-aware main navigation', () => {
+  it('groups Projeler under Developer for authenticated users', () => {
+    const options = createMainMenuOptions([], { id: 2, is_active: true })
+
+    expect(options.find((option) => option.key === '/developer')?.children).toMatchObject([
+      { key: '/projects', label: 'Projeler' }
+    ])
+    expect(options.some((option) => option.key === '/projects')).toBe(false)
+  })
+
   it('offers Mermaid to authenticated users immediately after Translator without project roles', () => {
     const options = createMainMenuOptions([], { id: 2, is_active: true })
     const translator = options.findIndex((option) => option.key === '/translator')

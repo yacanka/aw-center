@@ -51,7 +51,6 @@ export function createMainMenuOptions(
 function primaryOptions(): ProjectMenuOption[] {
   return [
     menuItem('AW Center', '/home', 'aw center', Home24Regular),
-    menuItem('Projeler', '/projects', 'projects', Book24Regular),
     menuItem('Integration Hub', '/integrations', 'integrations', LinkSquare24Regular),
     menuItem('Job Center', '/jobs', 'jobs', ArrowRepeatAll24Regular),
     menuItem('Management Reports', '/management-reports', 'managementReports', Document24Regular)
@@ -121,6 +120,7 @@ function doorsGroup(): ProjectMenuOption {
 
 function developerGroup(): ProjectMenuOption {
   return groupItem('Developer', '/developer', 'developer', Code24Regular, [
+    menuItem('Projeler', '/projects', 'projects', Book24Regular),
     menuItem('DOORS', '/developer/doors', 'developerDoors', Door20Regular),
     menuItem('Test Data', '/developer/test-data', 'developerTestData', Code24Regular)
   ])
