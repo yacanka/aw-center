@@ -42,8 +42,8 @@ reportlab
 python-dateutil
 python-docx
 
-# Security floors for existing transitive parsers, without unnecessary major upgrades.
-soupsieve>=2.9,<3
+# Soup Sieve 4 contains the security fixes and requires CPython 3.11.5 or newer.
+soupsieve>=4,<5
 
 # Approved NLP set for CPython 3.11 and the corporate package repository.
 sentence-transformers==5.6.0
