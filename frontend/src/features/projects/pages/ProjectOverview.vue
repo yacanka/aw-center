@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import {
   NAlert,
   NButton,
@@ -20,16 +20,21 @@ import {
 import { formatApiError } from '@/shared/api/apiError'
 
 const projects = ref<ProjectOverview[]>([])
-const loading = ref(true)
+const loading = ref(false)
 const error = ref('')
 const services = { jira: 'JIRA', compliance: 'Uygunluk dokümanları', organization: 'Organizasyon' }
+const configurationUnavailable = computed(() =>
+  projects.value.some((project) => project.configuration.jira_component?.status === 'unavailable')
+)
 
 async function load() {
+  if (loading.value) return
   loading.value = true
   error.value = ''
   try {
     projects.value = await fetchProjectOverview()
   } catch (cause) {
+    projects.value = []
     error.value = formatApiError(cause)
   } finally {
     loading.value = false
@@ -41,48 +46,67 @@ onMounted(load)
 
 <template>
   <n-card title="Projeler">
-    <n-spin v-if="loading" aria-label="Projeler yükleniyor" />
-    <n-alert v-else-if="error" type="error">
-      {{ error }}
-      <n-button size="small" @click="load">Tekrar dene</n-button>
-    </n-alert>
+    <template #header-extra>
+      <n-button
+        aria-label="Yenile"
+        :aria-busy="loading"
+        :loading="loading"
+        :disabled="loading"
+        @click="load"
+      >
+        Yenile
+      </n-button>
+    </template>
+    <n-spin v-if="loading && !projects.length" aria-label="Projeler yükleniyor" />
+    <n-alert v-else-if="error" type="error" role="alert">{{ error }}</n-alert>
     <n-empty v-else-if="!projects.length" description="Erişebildiğiniz proje bulunmuyor." />
-    <n-collapse v-else>
-      <n-collapse-item v-for="project in projects" :key="project.slug" :name="project.slug">
-        <template #header>
-          <n-space align="center" size="small">
-            <strong>{{ project.name }}</strong>
-            <code>{{ project.slug }}</code>
-            <n-tag v-if="!project.enabled" size="small" type="warning">Devre dışı</n-tag>
-            <n-tag v-for="service in project.capabilities" :key="service" size="small">{{
-              services[service]
-            }}</n-tag>
-          </n-space>
-        </template>
-        <dl>
-          <template v-for="service in project.capabilities" :key="service">
-            <dt>{{ services[service] }} rolünüz</dt>
-            <dd>{{ project.roles[service] || 'Atanmamış' }}</dd>
+    <n-space v-else vertical :size="16" :aria-busy="loading">
+      <n-alert
+        v-if="configurationUnavailable"
+        type="warning"
+        title="Proje yapılandırma dosyası okunamadı."
+        role="status"
+      >
+        Sunucunun kullandığı .env dosyasında <code>PROJECT_CONFIGURATION_FILE</code> ayarını ve JSON
+        dosyasını kontrol edin. Dosya yolu değiştiyse sunucuyu yeniden başlatın.
+      </n-alert>
+      <n-collapse>
+        <n-collapse-item v-for="project in projects" :key="project.slug" :name="project.slug">
+          <template #header>
+            <n-space align="center" size="small">
+              <strong>{{ project.name }}</strong>
+              <code>{{ project.slug }}</code>
+              <n-tag v-if="!project.enabled" size="small" type="warning">Devre dışı</n-tag>
+              <n-tag v-for="service in project.capabilities" :key="service" size="small">{{
+                services[service]
+              }}</n-tag>
+            </n-space>
           </template>
-          <template v-if="project.capabilities.includes('jira')">
-            <template v-for="(label, key) in fieldLabels" :key="key">
-              <dt>{{ label }}</dt>
-              <dd v-if="project.configuration[key]">
-                {{ statusLabels[project.configuration[key]!.status] }}
-                <code v-if="project.configuration[key]!.value !== undefined">{{
-                  [project.configuration[key]!.value].flat().join(', ')
-                }}</code>
-              </dd>
-              <dd v-else>Tanımlanmamış</dd>
+          <dl>
+            <template v-for="service in project.capabilities" :key="service">
+              <dt>{{ services[service] }} rolünüz</dt>
+              <dd>{{ project.roles[service] || 'Atanmamış' }}</dd>
             </template>
-          </template>
-          <template v-else>
-            <dt>JIRA ve DCC yapılandırması</dt>
-            <dd>Uygulanmıyor</dd>
-          </template>
-        </dl>
-      </n-collapse-item>
-    </n-collapse>
+            <template v-if="project.capabilities.includes('jira')">
+              <template v-for="(label, key) in fieldLabels" :key="key">
+                <dt>{{ label }}</dt>
+                <dd v-if="project.configuration[key]">
+                  {{ statusLabels[project.configuration[key]!.status] }}
+                  <code v-if="project.configuration[key]!.value !== undefined">{{
+                    [project.configuration[key]!.value].flat().join(', ')
+                  }}</code>
+                </dd>
+                <dd v-else>Tanımlanmamış</dd>
+              </template>
+            </template>
+            <template v-else>
+              <dt>JIRA ve DCC yapılandırması</dt>
+              <dd>Uygulanmıyor</dd>
+            </template>
+          </dl>
+        </n-collapse-item>
+      </n-collapse>
+    </n-space>
   </n-card>
 </template>
 

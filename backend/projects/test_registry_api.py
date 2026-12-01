@@ -1,9 +1,13 @@
 """User-visible project catalog contract tests."""
 
+import json
+from pathlib import Path
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
+from awcenter.workflow_test_utils import private_workflow_configuration
 from orgs.models import Project, ProjectRoleAssignment
 
 
@@ -194,10 +198,6 @@ class ProjectRegistryApiTests(TestCase):
         self.assertIn("no-store", response["Cache-Control"])
 
     def test_overview_admin_sees_disabled_project_and_valid_values_only(self):
-        import json
-        from pathlib import Path
-        from awcenter.workflow_test_utils import private_workflow_configuration
-
         self.user.is_superuser = True
         self.client.force_authenticate(self.user)
         self.ozgur.enabled = False
@@ -218,6 +218,29 @@ class ProjectRegistryApiTests(TestCase):
         self.assertEqual(details["mail_template_name"], {"status": "missing"})
         self.assertEqual(items["hys"]["configuration"]["jira_component"], {"status": "missing"})
         self.assertEqual(items["aksungur"]["configuration"], {})
+
+    def test_overview_rereads_project_configuration_at_the_same_path(self):
+        self.user.is_superuser = True
+        self.client.force_authenticate(self.user)
+
+        def component_detail():
+            response = self.client.get("/api/projects/overview/")
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("no-store", response["Cache-Control"])
+            project = next(item for item in response.data if item["slug"] == "ozgur")
+            return project["configuration"]["jira_component"]
+
+        with private_workflow_configuration() as configuration:
+            path = Path(configuration["PROJECT_CONFIGURATION_FILE"])
+            original = json.loads(path.read_text(encoding="utf-8"))
+            path.write_text("{", encoding="utf-8")
+            self.assertEqual(component_detail(), {"status": "unavailable"})
+
+            original["projects"]["ozgur"]["jira_component"] = "Updated Component"
+            path.write_text(json.dumps(original), encoding="utf-8")
+            self.assertEqual(
+                component_detail(), {"status": "configured", "value": "Updated Component"}
+            )
 
     @override_settings(PROJECT_CONFIGURATION_FILE="")
     def test_unavailable_configuration_preserves_project_overview(self):
