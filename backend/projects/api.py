@@ -85,13 +85,16 @@ def project_overview(request):
         if admin or any(item["roles"].values()):
             items.append({**item, "enabled": project.enabled})
     fields = {}
+    configuration_error = None
     if any("jira" in item["capabilities"] for item in items):
-        fields = inspect_project_fields(
+        fields, configuration_error = inspect_project_fields(
             [project.slug for project in get_project_definitions_by_capability("jira")],
             include_values=admin,
         )
     for item in items:
         item["configuration"] = fields.get(item["slug"], {})
+        if admin and configuration_error and "jira" in item["capabilities"]:
+            item["configuration_error"] = configuration_error
     response = Response(items)
     patch_cache_control(response, private=True, no_store=True)
     return response
