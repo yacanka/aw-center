@@ -1,2 +1,4 @@
 # Normalize text files to LF line endings in the repository.
 * text=auto eol=lf
+# cmd.exe requires CRLF for reliable GOTO and CALL label lookup.
+AWCenter.cmd text eol=crlf
