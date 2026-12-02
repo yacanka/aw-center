@@ -11,7 +11,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from projects.registry import get_project_definitions_by_capability
 
-from .dashboard_analytics import UNASSIGNED_PANEL_NAME, aggregate_dashboard, publication_status
+from .dashboard_analytics import UNASSIGNED_PANEL_NAME, aggregate_dashboard, document_quality, publication_status
+from .risk import score_document
 
 
 class DashboardReadError(ValueError):
@@ -108,6 +109,8 @@ def _analytics_records(db, project_id, layout):
     for _, group in groupby(rows, key=itemgetter("id")):
         first = next(group)
         document = _read_document(first)
+        document.pop("event_status", None)
+        document.pop("event_date", None)
         entries = [
             (row["event_status"], date.fromisoformat(row["event_date"]))
             for row in chain((first,), group) if row["event_date"] is not None
@@ -115,8 +118,9 @@ def _analytics_records(db, project_id, layout):
         yield document, entries
 
 
-def _public_document(row, today):
-    document = _read_document(row)
+def _public_document(document, entries, today):
+    document["risk_level"] = score_document(document, today)[1]
+    document["quality_issues"] = [key for key, n in document_quality(document, entries).items() if n]
     bucket = publication_status(document, today)
     document["delivery_bucket"] = f"issued:{bucket}" if document["release_date"] else bucket
     document["trimmed_cat"] = (document["cat"] or "").strip()
@@ -198,8 +202,7 @@ class DashboardReader:
         with self._snapshot() as (db, layout):
             project_id = _project_id(db, slug)
             today = datetime.now(_ISTANBUL).date()
-            rows = db.execute(
-                f"SELECT {_DOCUMENT_FIELDS.format(*layout)} {_DOCUMENT_TABLES} {_ACTIVE_DOCUMENTS.format(*layout)}",
-                (project_id,),
-            )
-            return [_public_document(row, today) for row in rows]
+            return [
+                _public_document(document, entries, today)
+                for document, entries in _analytics_records(db, project_id, layout)
+            ]

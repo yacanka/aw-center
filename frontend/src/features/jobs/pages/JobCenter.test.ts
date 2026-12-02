@@ -134,6 +134,28 @@ describe('Job Center polling lifecycle', () => {
     }
   )
 
+  it('polls open active details through completion and stops when closed', async () => {
+    vi.mocked(api.fetchJob)
+      .mockResolvedValueOnce(job('current'))
+      .mockResolvedValueOnce({
+        ...job('current'),
+        status: 'succeeded',
+        download_url: '/api/jobs/current/download/'
+      })
+    const wrapper = center()
+    await flushPromises()
+    const details = wrapper.findAll('button').find((button) => button.text() === 'Details')!
+    await details.trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(3000)
+    await flushPromises()
+    const drawer = wrapper.findComponent({ name: 'JobDetailDrawer' })
+    expect(drawer.props('job').download_url).toBeTruthy()
+    drawer.vm.$emit('update:show', false)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(api.fetchJob).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps the selected page when a previous page poll finishes later', async () => {
     const wrapper = center()
     await flushPromises()
@@ -150,7 +172,7 @@ describe('Job Center polling lifecycle', () => {
     previousPage.resolve(page('page-one'))
     await flushPromises()
     expect(wrapper.findComponent(JobListItem).props('job').id).toBe('page-two')
-    expect(api.fetchJobs).toHaveBeenLastCalledWith(2, 20)
+    expect(api.fetchJobs).toHaveBeenLastCalledWith(2, 20, {})
   })
 
   it('does not refresh or notify after a cancellation finishes on an unmounted page', async () => {

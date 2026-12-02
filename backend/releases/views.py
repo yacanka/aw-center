@@ -10,6 +10,22 @@ from .models import ReleaseNote, ReleaseNoteSeen
 from .serializers import BulkSeenSerializer, ReleaseNoteSerializer
 
 
+class ReleaseNoteHistoryView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from rest_framework.pagination import PageNumberPagination
+        notes = ReleaseNote.objects.filter(is_active=True).prefetch_related("items")
+        if version := request.query_params.get("version", "").strip():
+            notes = notes.filter(version__icontains=version[:32])
+        if kind := request.query_params.get("type"):
+            notes = notes.filter(items__item_type=kind).distinct()
+        pager = PageNumberPagination()
+        pager.page_size = 20
+        page = pager.paginate_queryset(notes.order_by("-published_at", "-pk"), request, view=self)
+        return pager.get_paginated_response(ReleaseNoteSerializer(page, many=True).data)
+
+
 class UnseenReleaseNotesView(APIView):
     permission_classes = [IsAuthenticated]
 

@@ -246,7 +246,17 @@ def _verify_backup(directory, manifest, check):
         # Recheck the cooperative stop signal to preserve OperationCancelled.
         check()
         raise LauncherError('Database backup integrity verification failed') from None
-    if _media_inventory(directory / 'private_media', check) != manifest['media']:
+    media = _media_inventory(directory / 'private_media', check)
+    version = manifest.get('format_version', 1)
+    if version not in (1, 2):
+        raise LauncherError('Unsupported backup format')
+    if version == 2:
+        sizes = {name: (directory / 'private_media' / name).stat().st_size
+                 for name, digest in media.items() if digest is not None}
+        if (manifest.get('purpose') != 'pre_migration' or database.stat().st_size != manifest.get('database_size')
+                or sizes != manifest.get('media_sizes')):
+            raise LauncherError('Backup scope or file sizes changed')
+    if media != manifest['media']:
         raise LauncherError('Private artifact backup verification failed')
 
 
@@ -403,7 +413,11 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
             _publish(target, directory / 'database.sqlite3')
             target = directory / 'database.sqlite3'
             _copy_media(media, directory / 'private_media', inventory, check)
-            manifest = {'binding': binding, 'database_identity': receipt['database_identity'],
+            manifest = {'format_version': 2, 'purpose': 'pre_migration',
+                        'database_size': target.stat().st_size,
+                        'media_sizes': {name: (directory / 'private_media' / name).stat().st_size
+                                        for name, digest in inventory.items() if digest is not None},
+                        'binding': binding, 'database_identity': receipt['database_identity'],
                         'plan': receipt['plan'], 'database_sha256': _hash(target, check), 'media': inventory}
             _verify_backup(directory, manifest, check)
             if (inventory != _media_inventory(media, check) or original_hash != _hash(database, check)

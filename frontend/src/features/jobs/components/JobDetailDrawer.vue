@@ -77,6 +77,17 @@
               </router-link>
             </n-space>
           </n-card>
+          <n-button v-if="job.download_url" type="primary" @click="$emit('download', job)">
+            Download {{ job.output_name }}
+          </n-button>
+          <router-link
+            v-if="
+              job.kind === 'teamcenter.set_properties' && job.status === 'reconciliation_required'
+            "
+            :to="{ name: 'teamcenterAgent', query: { review: job.id } }"
+          >
+            Verify current Teamcenter values
+          </router-link>
           <JiraIssueDraftPanel :job="job" />
           <n-timeline>
             <n-timeline-item
@@ -106,6 +117,7 @@ defineProps<{ show: boolean; loading: boolean; job: Job | null }>()
 defineEmits<{
   'update:show': [show: boolean]
   'open-job': [jobId: string]
+  download: [job: Job]
 }>()
 
 function eventType(status: JobStatus): 'default' | 'success' | 'error' | 'warning' | 'info' {

@@ -1,0 +1,153 @@
+{
+  "attention": {
+    "first_task": {
+      "label": "Open assigned review: Document 1",
+      "path": "/compdocs/ozgur?document=00000000-0000-0000-0000-000000000001&workspace=reviews"
+    },
+    "generated_at": "2026-11-24T09:00:00Z",
+    "summary": {
+      "total": 9,
+      "critical": 1,
+      "warning": 8
+    },
+    "items": [
+      {
+        "kind": "compliance_approval",
+        "severity": "warning",
+        "title": "Approval decision required",
+        "detail": "Assigned decision is due soon.",
+        "guidance": "Open the document, review its evidence, and record a decision.",
+        "action_label": "Open review",
+        "action_path": "/compdocs/ozgur?document=00000000-0000-0000-0000-000000000001&workspace=reviews",
+        "occurred_at": "2026-11-24T09:00:00Z",
+        "due_at": "2026-11-26T00:00:00+03:00",
+        "id": "compliance-review:00000000-0000-0000-0000-000000000003"
+      },
+      {
+        "kind": "compliance_notification",
+        "severity": "warning",
+        "title": "Notification delivery: Document 1",
+        "detail": "A compliance notification could not be delivered.",
+        "guidance": "Review recipients and mail availability before the next retry.",
+        "action_label": "Open tracking",
+        "action_path": "/compdocs/ozgur?document=00000000-0000-0000-0000-000000000001&workspace=tracking",
+        "occurred_at": "2026-11-24T09:00:00Z",
+        "due_at": null,
+        "id": "compliance-notification:00000000-0000-0000-0000-000000000005"
+      },
+      {
+        "kind": "compliance_owner",
+        "severity": "warning",
+        "title": "Document action: Document 1",
+        "detail": "Owner action is due within seven days.",
+        "guidance": "Review ownership, deadline, and the next lifecycle action.",
+        "action_label": "Open document",
+        "action_path": "/compdocs/ozgur?document=00000000-0000-0000-0000-000000000001&workspace=ownership",
+        "occurred_at": "2026-11-24T09:00:00Z",
+        "due_at": "2026-11-24T00:00:00+03:00",
+        "id": "compliance-owner:00000000-0000-0000-0000-000000000001"
+      },
+      {
+        "kind": "compliance_review",
+        "severity": "warning",
+        "title": "Review decision required",
+        "detail": "Assigned decision is due soon.",
+        "guidance": "Open the document, review its evidence, and record a decision.",
+        "action_label": "Open review",
+        "action_path": "/compdocs/ozgur?document=00000000-0000-0000-0000-000000000001&workspace=reviews",
+        "occurred_at": "2026-11-24T09:00:00Z",
+        "due_at": "2026-11-25T00:00:00+03:00",
+        "id": "compliance-review:00000000-0000-0000-0000-000000000002"
+      },
+      {
+        "kind": "compliance_revision",
+        "severity": "warning",
+        "title": "DocProof revision: Document 1",
+        "detail": "DocProof issue REV.2 differs from the tracked document issue.",
+        "guidance": "Review the published revision and update the compliance evidence.",
+        "action_label": "Open tracking",
+        "action_path": "/compdocs/ozgur?document=00000000-0000-0000-0000-000000000001&workspace=tracking",
+        "occurred_at": "2026-11-24T09:00:00Z",
+        "due_at": null,
+        "id": "compliance-revision:00000000-0000-0000-0000-000000000004:REV.2"
+      },
+      {
+        "kind": "import",
+        "severity": "warning",
+        "title": "CompDoc import: compdocs.xlsx",
+        "detail": "1 of 4 rows rejected.",
+        "guidance": "Review the recorded row errors, correct the source file, and import again.",
+        "action_label": "Review import",
+        "action_path": "/compdocs/ozgur?audit=00000000-0000-0000-0000-000000000009",
+        "occurred_at": "2026-11-24T09:00:00Z",
+        "id": "import:00000000-0000-0000-0000-000000000009"
+      },
+      {
+        "kind": "invitation",
+        "severity": "warning",
+        "title": "Invitation expires soon: recipient@example.com",
+        "detail": "The invitation will expire within six hours.",
+        "guidance": "Confirm delivery or create a replacement link before it expires.",
+        "action_label": "Manage invitations",
+        "action_path": "/users?invitations=active",
+        "occurred_at": "2026-11-24T09:00:00Z",
+        "due_at": "2026-11-24T11:00:00Z",
+        "id": "invitation:10"
+      },
+      {
+        "kind": "jira_draft",
+        "severity": "warning",
+        "title": "Review analysis",
+        "detail": "JIRA_DRAFT_PUBLISH_FAILED",
+        "guidance": "Publish the approved version or revise it before sending.",
+        "action_label": "Review JIRA draft",
+        "action_path": "/jobs?job=00000000-0000-0000-0000-000000000007",
+        "occurred_at": "2026-11-24T09:00:00Z",
+        "id": "jira-draft:00000000-0000-0000-0000-000000000008"
+      },
+      {
+        "kind": "job",
+        "severity": "critical",
+        "title": "Sample failed job",
+        "detail": "JOB_TIMEOUT",
+        "guidance": "Retry once with a smaller input or a longer worker timeout.",
+        "action_label": "Review job",
+        "action_path": "/jobs?job=00000000-0000-0000-0000-000000000006",
+        "occurred_at": "2026-11-24T09:00:00Z",
+        "id": "job:00000000-0000-0000-0000-000000000006"
+      }
+    ]
+  },
+  "integration_errors": [
+    {
+      "status": 503,
+      "error": {
+        "detail": "Teamcenter is not configured.",
+        "code": "TEAMCENTER_NOT_CONFIGURED",
+        "retryable": false,
+        "recovery_hint": "Ask an administrator to configure Teamcenter.",
+        "request_id": "synthetic-contract"
+      }
+    },
+    {
+      "status": 502,
+      "error": {
+        "detail": "Teamcenter authentication failed.",
+        "code": "TEAMCENTER_AUTH_FAILED",
+        "retryable": false,
+        "recovery_hint": "Ask an administrator to verify Teamcenter credentials.",
+        "request_id": "synthetic-contract"
+      }
+    },
+    {
+      "status": 502,
+      "error": {
+        "detail": "Teamcenter operation failed.",
+        "code": "TEAMCENTER_OPERATION_FAILED",
+        "retryable": true,
+        "recovery_hint": "Check Teamcenter availability, then retry once.",
+        "request_id": "synthetic-contract"
+      }
+    }
+  ]
+}

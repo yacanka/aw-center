@@ -1,4 +1,5 @@
 """Real disposable SQLite tests for Manager migration snapshots."""
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
@@ -6,6 +7,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 
+from scripts.launcher_test_support import directory_link
 from scripts.launcher.model import LauncherError
 from scripts.launcher.installation_permissions import secure_path
 from scripts.launcher.installation_probe import inspect_sqlite
@@ -25,7 +27,7 @@ class BackupTests(unittest.TestCase):
         self.home.mkdir()
         secure_path(self.home)
         self.db = self.home / 'db.sqlite3'
-        with sqlite3.connect(self.db) as connection:
+        with closing(sqlite3.connect(self.db)) as connection, connection:
             connection.execute('CREATE TABLE django_migrations (app TEXT, name TEXT)')
             connection.execute("INSERT INTO django_migrations VALUES ('sample', '0001_initial')")
         secure_path(self.db)
@@ -44,7 +46,7 @@ class BackupTests(unittest.TestCase):
     def run_migration(self, migrate=None, **kwargs):
         from scripts.launcher.installation_backup import run_backed_up_migrations
         def apply():
-            with sqlite3.connect(self.db) as connection:
+            with closing(sqlite3.connect(self.db)) as connection, connection:
                 connection.execute("INSERT INTO django_migrations VALUES ('sample', '0002_next')")
         return run_backed_up_migrations(self.project, self.profile,
             lambda: inspect_sqlite(self.db, self.required), migrate or apply,
@@ -54,10 +56,53 @@ class BackupTests(unittest.TestCase):
         receipt = self.run_migration()
         self.assertEqual(receipt['status'], 'verified')
         directory = Path(receipt['backup_directory'])
-        with sqlite3.connect(directory / 'database.sqlite3') as connection:
+        with closing(sqlite3.connect(directory / 'database.sqlite3')) as connection, connection:
             self.assertEqual(connection.execute('SELECT count(*) FROM django_migrations').fetchone()[0], 1)
         self.assertEqual((directory / 'private_media' / 'artifact').read_bytes(), b'private artifact')
         self.assertNotIn('secret-never-manifest', (directory / 'manifest.json').read_text())
+
+    def test_v2_checks_sizes_and_legacy_manifest_still_verifies(self):
+        from scripts.launcher.installation_backup import _verify_backup
+        directory = Path(self.run_migration()['backup_directory'])
+        manifest = json.loads((directory / 'manifest.json').read_text())
+        self.assertEqual(manifest['purpose'], 'pre_migration')
+        self.assertEqual(manifest['format_version'], 2)
+        self.assertEqual(manifest['media_sizes'], {'artifact': len(b'private artifact')})
+        legacy = {key: value for key, value in manifest.items()
+                  if key not in {'purpose', 'format_version', 'media_sizes', 'database_size'}}
+        _verify_backup(directory, legacy, lambda: None)
+        manifest['media_sizes']['artifact'] += 1
+        with self.assertRaises(LauncherError):
+            _verify_backup(directory, manifest, lambda: None)
+
+    def test_rehearsal_restores_real_django_schema_and_private_download_in_an_isolated_clone(self):
+        import subprocess
+        import sys
+        from scripts.launcher.restore_rehearsal import rehearse_snapshot, rehearsal_environment, latest_success
+
+        self.db.unlink()
+        env = rehearsal_environment(self.home)
+        env['DATABASE_URL'] = 'sqlite:///' + self.db.as_posix()
+        manage_py = Path(__file__).resolve().parents[1] / 'backend' / 'manage.py'
+        command = [sys.executable, str(manage_py), 'migrate', 'contenttypes']
+        subprocess.run([*command, '0001', '--noinput', '-v0'], env=env, check=True, capture_output=True)
+        secure_path(self.db)
+        self.required = {('contenttypes', '0001_initial'), ('contenttypes', '0002_remove_content_type_name')}
+        receipt = self.run_migration(lambda: subprocess.run(
+            [*command, '0002', '--noinput', '-v0'], env=env, check=True, capture_output=True))
+        source = Path(receipt['backup_directory'])
+        before = (source / 'database.sqlite3').read_bytes()
+        report = rehearse_snapshot(self.home, 'dev', source.name, Path(sys.executable))
+        self.assertEqual(report['checks'], ['schema', 'login', 'local_job', 'private_download'])
+        self.assertGreater(report['elapsed_ms'], 0)
+        self.assertEqual(report, latest_success(self.home, 'dev'))
+        self.assertEqual(before, (source / 'database.sqlite3').read_bytes())
+        self.assertEqual(list((self.home / 'restore-rehearsals/dev').glob('restore-probe-*')), [])
+        (source / 'private_media/artifact').write_bytes(b'tampered')
+        with self.assertRaises(LauncherError):
+            rehearse_snapshot(self.home, 'dev', source.name, Path(sys.executable))
+        self.assertEqual(report, latest_success(self.home, 'dev'))
+        self.assertEqual((self.media / 'artifact').read_bytes(), b'private artifact')
 
     def test_resolved_storage_can_be_used_without_a_profile_env_file(self):
         self.profile.pop('env_file')
@@ -68,13 +113,13 @@ class BackupTests(unittest.TestCase):
         self.assertNotIn('secret-never-manifest', (directory / 'manifest.json').read_text())
 
     def test_unknown_existing_database_rejected(self):
-        with sqlite3.connect(self.db) as connection:
+        with closing(sqlite3.connect(self.db)) as connection, connection:
             connection.execute("INSERT INTO django_migrations VALUES ('legacy', '0001_old')")
         with self.assertRaises(LauncherError):
             self.run_migration()
 
     def test_unrecognized_nonempty_database_rejected(self):
-        with sqlite3.connect(self.db) as connection:
+        with closing(sqlite3.connect(self.db)) as connection, connection:
             connection.execute('DROP TABLE django_migrations')
         with self.assertRaises(LauncherError):
             self.run_migration()
@@ -104,12 +149,12 @@ class BackupTests(unittest.TestCase):
         state = inspect_sqlite(self.db, self.required)
         self.assertTrue(state.get('auto_migrate_safe'))
         self.assertEqual(state['migration_plan']['pending'], [['sample', '0002_next']])
-        with sqlite3.connect(self.db) as connection:
+        with closing(sqlite3.connect(self.db)) as connection, connection:
             connection.execute("INSERT INTO django_migrations VALUES ('legacy', 'old')")
         self.assertFalse(inspect_sqlite(self.db, self.required)['auto_migrate_safe'])
 
     def test_concurrent_writer_blocks_snapshot(self):
-        with sqlite3.connect(self.db) as writer:
+        with closing(sqlite3.connect(self.db)) as writer, writer:
             writer.execute('BEGIN IMMEDIATE')
             with self.assertRaises(LauncherError):
                 self.run_migration()
@@ -128,7 +173,7 @@ class BackupTests(unittest.TestCase):
 
     def test_completed_interrupted_migration_finishes_postcheck_without_repeat(self):
         def applied_then_crashed():
-            with sqlite3.connect(self.db) as connection:
+            with closing(sqlite3.connect(self.db)) as connection, connection:
                 connection.execute("INSERT INTO django_migrations VALUES ('sample', '0002_next')")
             raise RuntimeError('process lost')
         with self.assertRaises(LauncherError):
@@ -140,7 +185,7 @@ class BackupTests(unittest.TestCase):
 
     def test_interrupted_snapshot_tamper_blocks_completion(self):
         def applied_then_crashed():
-            with sqlite3.connect(self.db) as connection:
+            with closing(sqlite3.connect(self.db)) as connection, connection:
                 connection.execute("INSERT INTO django_migrations VALUES ('sample', '0002_next')")
             raise RuntimeError('process lost')
         with self.assertRaises(LauncherError):
@@ -153,7 +198,7 @@ class BackupTests(unittest.TestCase):
     def test_empty_database_initialization_needs_no_snapshot(self):
         self.db.unlink()
         def initialize():
-            with sqlite3.connect(self.db) as connection:
+            with closing(sqlite3.connect(self.db)) as connection, connection:
                 connection.execute('CREATE TABLE django_migrations (app TEXT, name TEXT)')
                 connection.executemany('INSERT INTO django_migrations VALUES (?, ?)', sorted(self.required))
         receipt = self.run_migration(initialize)
@@ -163,7 +208,7 @@ class BackupTests(unittest.TestCase):
     def test_interrupted_initialization_never_automatically_repeats(self):
         self.db.unlink()
         def partial_initialize():
-            with sqlite3.connect(self.db) as connection:
+            with closing(sqlite3.connect(self.db)) as connection, connection:
                 connection.execute('CREATE TABLE django_migrations (app TEXT, name TEXT)')
                 connection.execute("INSERT INTO django_migrations VALUES ('sample', '0001_initial')")
             raise RuntimeError('stopped')
@@ -181,7 +226,7 @@ class BackupTests(unittest.TestCase):
     def test_completed_initialization_can_finish_postcheck_after_crash(self):
         self.db.unlink()
         def initialize_then_crash():
-            with sqlite3.connect(self.db) as connection:
+            with closing(sqlite3.connect(self.db)) as connection, connection:
                 connection.execute('CREATE TABLE django_migrations (app TEXT, name TEXT)')
                 connection.executemany('INSERT INTO django_migrations VALUES (?, ?)', sorted(self.required))
             raise RuntimeError('stopped')
@@ -190,14 +235,21 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(self.run_migration(lambda: self.fail('repeated'))['status'], 'verified')
 
     def test_symlinked_artifact_never_copied(self):
-        (self.media / 'link').symlink_to(self.env)
+        try:
+            (self.media / 'link').symlink_to(self.env)
+        except OSError as error:
+            if getattr(error, 'winerror', None) != 1314:
+                raise
+            # Unprivileged Windows accounts can create junctions, which exercise
+            # the same reparse-point rejection before directory traversal.
+            directory_link(self.media / 'link', self.source)
         with self.assertRaises(LauncherError):
             self.run_migration()
         self.assertEqual(inspect_sqlite(self.db, self.required)['schema'], 'pending')
 
     def test_changed_migration_source_prevents_interrupted_completion(self):
         def applied_then_crashed():
-            with sqlite3.connect(self.db) as connection:
+            with closing(sqlite3.connect(self.db)) as connection, connection:
                 connection.execute("INSERT INTO django_migrations VALUES ('sample', '0002_next')")
             raise RuntimeError('process lost')
         with self.assertRaises(LauncherError):
@@ -259,7 +311,7 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(self.run_migration()['status'], 'verified')
 
     def test_ready_database_with_unknown_migrations_is_rejected(self):
-        with sqlite3.connect(self.db) as connection:
+        with closing(sqlite3.connect(self.db)) as connection, connection:
             connection.executemany('INSERT INTO django_migrations VALUES (?, ?)',
                                    [('sample', '0002_next'), ('legacy', '0001_old')])
         state = inspect_sqlite(self.db, self.required)
@@ -342,14 +394,14 @@ class BackupTests(unittest.TestCase):
             directory = next((self.home / 'backups/dev').iterdir())
             self.assertIn(directory.parent, synchronized)
             self.assertIn(directory / 'private_media/nested', synchronized)
-            with sqlite3.connect(self.db) as connection:
+            with closing(sqlite3.connect(self.db)) as connection, connection:
                 connection.execute("INSERT INTO django_migrations VALUES ('sample', '0002_next')")
         with patch.object(installation_backup, '_sync_directory', side_effect=sync):
             self.run_migration(migrate)
 
     def test_migration_result_with_unknown_history_never_verified(self):
         def unexpected_history():
-            with sqlite3.connect(self.db) as connection:
+            with closing(sqlite3.connect(self.db)) as connection, connection:
                 connection.executemany('INSERT INTO django_migrations VALUES (?, ?)',
                                        [('sample', '0002_next'), ('legacy', 'old')])
         with self.assertRaises(LauncherError):

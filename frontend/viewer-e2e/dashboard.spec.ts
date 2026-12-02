@@ -36,6 +36,8 @@ for (const [width, theme] of [
     const summary = dashboardSummary()
     summary.panels[0].id = '21'
     summary.panels[1].id = '22'
+    summary.data_quality.issue_count = 1
+    summary.data_quality.blank_cover_page = 1
     const first: ViewerDocument = {
       id: summary.risk.priorities[0].document_id,
       document_name: 'Read-only document',
@@ -47,6 +49,8 @@ for (const [width, theme] of [
       cat: 'A',
       trimmed_cat: 'A',
       delivery_bucket: 'delayed',
+      risk_level: 'high',
+      quality_issues: [],
       moc: '0',
       document_issue: '2',
       cover_page_no: 'C1',
@@ -65,6 +69,9 @@ for (const [width, theme] of [
         panel_id: '22',
         ata: '28',
         delivery_bucket: 'expected',
+        risk_level: 'medium',
+        cover_page_no: '',
+        quality_issues: ['blank_cover_page'],
         trimmed_cat: 'B',
         document_no: 'DOC-02'
       }
@@ -122,6 +129,9 @@ for (const [width, theme] of [
     await family.press('Enter')
     const picker = page.getByRole('dialog', { name: 'Özgür' })
     await picker.getByRole('link', { name: 'OZGUR', exact: true }).click()
+    await expect(
+      page.getByRole('heading', { name: 'OZGUR · Certification Dashboard' })
+    ).toBeVisible()
     await expect(page.getByText('Active documents', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Refresh', exact: true }).click()
     await expect(page.getByText('Son okuma', { exact: false })).toContainText('12:10:00')
@@ -167,6 +177,14 @@ for (const [width, theme] of [
       .toEqual(['POST /viewer/refresh', 'GET /viewer/projects/ozgur/documents'])
     await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
     await page.getByRole('link', { name: 'A', exact: true }).click()
+    await expect(firstDocument).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Other ATA' })).toHaveCount(0)
+    await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
+    await page.getByRole('link', { name: '1 blank cover page' }).click()
+    await expect(page.getByRole('button', { name: 'Other ATA' })).toBeVisible()
+    await expect(firstDocument).toHaveCount(0)
+    await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
+    await page.locator('.risk-summary a').filter({ hasText: /^High/ }).click()
     await expect(firstDocument).toBeVisible()
     await expect(page.getByRole('button', { name: 'Other ATA' })).toHaveCount(0)
     await page.getByRole('link', { name: 'Dashboard', exact: true }).click()

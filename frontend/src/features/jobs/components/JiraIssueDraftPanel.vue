@@ -27,6 +27,13 @@
         <n-tag :type="statusType">{{ draft.status }}</n-tag>
         <n-text depth="3">Version {{ draft.version }}</n-text>
       </n-flex>
+      <n-text depth="3">Source job {{ job.id }} · Draft {{ draft.id }}</n-text>
+      <router-link
+        v-if="draft.publication_job"
+        :to="{ name: 'jobs', query: { job: draft.publication_job } }"
+      >
+        Open publication job
+      </router-link>
       <n-alert v-if="draft.status === 'approved'" type="warning" :bordered="false">
         This version is approved. Saving an edit will require approval again.
       </n-alert>
@@ -34,6 +41,9 @@
         {{ draft.last_error_message }}
         <template v-if="draft.last_error_code === 'JIRA_DRAFT_PREFLIGHT_BLOCKED'">
           Correct and save the required fields, then approve the new version.
+        </template>
+        <template v-else-if="requiresReconciliation">
+          Verify the previous publication using its JIRA marker before starting another write.
         </template>
         <template v-else>
           You can safely retry; AW Center checks the recovery marker before creating another issue.
@@ -57,7 +67,10 @@
         :key="draft.id"
         :draft-id="draft.id"
       />
-      <n-button v-if="draft.status === 'publishing'" :loading="busy" @click="refreshPublication"
+      <n-button
+        v-if="draft.status === 'publishing' || requiresReconciliation"
+        :loading="busy"
+        @click="refreshPublication"
         >Refresh publication status</n-button
       >
       <n-alert v-if="publicationJob && draft.status === 'publishing'" type="info" :bordered="false">

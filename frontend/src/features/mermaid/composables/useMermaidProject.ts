@@ -15,6 +15,7 @@ import {
 import { INITIAL } from '../models/templates'
 
 interface Draft {
+  revision?: string
   project: MermaidProject
   dirty: boolean
   live: boolean
@@ -36,6 +37,9 @@ export function useMermaidProject(userId: Ref<number | undefined>) {
     editorWidth = ref(40),
     storageError = ref('')
   const revision = ref(0)
+  const otherProject = ref<MermaidProject | null>(null)
+  let baseSnapshot: string | null = null
+  let pendingSave = false
   const histories = new Map<string, History>()
   let owner: number | undefined, saveTimer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
@@ -62,21 +66,50 @@ export function useMermaidProject(userId: Ref<number | undefined>) {
   }
   function flush() {
     clearTimeout(saveTimer)
-    if (!owner) return
+    if (!owner || !pendingSave) return
     try {
+      const persisted = localStorage.getItem(keyFor(owner))
+      if (persisted !== baseSnapshot) {
+        detectConflict(persisted)
+        return
+      }
       const snapshot: Draft = {
+        revision: crypto.randomUUID(),
         project: validateProject(project.value),
         dirty: dirty.value,
         live: live.value,
         editorWidth: editorWidth.value
       }
-      localStorage.setItem(keyFor(owner), JSON.stringify(snapshot))
+      const serialized = JSON.stringify(snapshot)
+      localStorage.setItem(keyFor(owner), serialized)
+      baseSnapshot = serialized
+      pendingSave = false
       storageError.value = ''
     } catch {
       storageError.value = 'Otomatik saklama yapılamadı. Projeyi kaydet ile dosya indirin.'
     }
   }
+  function detectConflict(raw: string | null) {
+    otherProject.value = raw ? validateProject((JSON.parse(raw) as Draft).project) : null
+    storageError.value =
+      'Başka bir sekmede taslak değişti. Bu sekmedeki projeyi dosyaya kaydedebilirsiniz.'
+  }
+  function onStorage(event: StorageEvent) {
+    if (!owner || (event.key !== keyFor(owner) && event.key !== null)) return
+    try {
+      const raw = localStorage.getItem(keyFor(owner))
+      if (raw !== baseSnapshot) detectConflict(raw)
+      else if (event.newValue && event.newValue !== raw) {
+        // Two writers can compare before either write is visible in the other tab.
+        // The storage event still contains the version displaced by our own write.
+        detectConflict(event.newValue)
+      }
+    } catch {
+      storageError.value = 'Diğer sekmenin taslağı okunamadı. Bu projeyi dosyaya kaydedin.'
+    }
+  }
   function scheduleSave() {
+    pendingSave = true
     clearTimeout(saveTimer)
     saveTimer = setTimeout(flush, 450)
   }
@@ -161,7 +194,10 @@ export function useMermaidProject(userId: Ref<number | undefined>) {
   }
   function restore(nextOwner: number | undefined) {
     if (owner) flush()
+    clearTimeout(saveTimer)
     owner = nextOwner
+    baseSnapshot = null
+    otherProject.value = null
     histories.clear()
     storageError.value = ''
     project.value = createProject('Yeni proje', [
@@ -173,6 +209,7 @@ export function useMermaidProject(userId: Ref<number | undefined>) {
     if (owner) {
       try {
         const raw = localStorage.getItem(keyFor(owner))
+        baseSnapshot = raw
         if (raw) {
           const draft = JSON.parse(raw) as Draft
           project.value = validateProject(draft.project)
@@ -186,15 +223,18 @@ export function useMermaidProject(userId: Ref<number | undefined>) {
           'Yerel taslak okunamadı. Proje dosyanızı açabilir veya yeni projeyle devam edebilirsiniz.'
       }
     }
+    pendingSave = false
     revision.value++
   }
   watch(userId, restore, { immediate: true, flush: 'sync' })
   watch([live, editorWidth], scheduleSave, { flush: 'sync' })
   const onPageHide = () => flush()
+  window.addEventListener('storage', onStorage)
   window.addEventListener('pagehide', onPageHide)
   onScopeDispose(() => {
     disposed = true
     flush()
+    window.removeEventListener('storage', onStorage)
     window.removeEventListener('pagehide', onPageHide)
   })
   return {
@@ -204,6 +244,7 @@ export function useMermaidProject(userId: Ref<number | undefined>) {
     live,
     editorWidth,
     storageError,
+    otherProject,
     revision,
     canUndo,
     canRedo,

@@ -14,9 +14,10 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .dashboard_role import DASHBOARD_USER_GROUP, is_dashboard_user
+from .dashboard_role import is_dashboard_user
 from .permissions import GroupPermission, UserPermission
 from .models import get_user_preferences
+from .role_changes import role_for_write, role_impact, role_version
 from .password_reset_notifications import pad_password_reset_response
 from .throttles import (
     PasswordResetAccountThrottle,
@@ -146,16 +147,16 @@ class GroupView(APIView):
     def _group_queryset(self):
         return Group.objects.prefetch_related("permissions__content_type")
 
-    def _group_for_write(self, pk):
-        group = get_object_or_404(self._group_queryset(), pk=pk)
-        if group.name == DASHBOARD_USER_GROUP:
-            raise PermissionDenied("The built-in Dashboard User role cannot be changed or deleted.")
-        return group
+    def _role_details(self, group, actor):
+        data = GroupSerializer(group).data
+        if actor.is_superuser:
+            data.update(version=role_version(group), **role_impact(group))
+        return data
 
     def get(self, request, pk=None):
         if pk:
             group = get_object_or_404(self._group_queryset(), pk=pk)
-            return Response(GroupSerializer(group).data)
+            return Response(self._role_details(group, request.user))
 
         groups = self._group_queryset().order_by("name")
         name = request.query_params.get("name")
@@ -167,17 +168,19 @@ class GroupView(APIView):
         serializer = GroupSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         group = serializer.save()
-        return Response(GroupSerializer(group).data, status=status.HTTP_201_CREATED)
+        return Response(self._role_details(group, request.user), status=status.HTTP_201_CREATED)
 
+    @transaction.atomic
     def patch(self, request, pk):
-        group = self._group_for_write(pk)
+        group = role_for_write(pk, request.data.get("version"))
         serializer = GroupSerializer(group, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         group = serializer.save()
-        return Response(GroupSerializer(group).data, status=status.HTTP_200_OK)
+        return Response(self._role_details(group, request.user), status=status.HTTP_200_OK)
 
+    @transaction.atomic
     def delete(self, request, pk):
-        group = self._group_for_write(pk)
+        group = role_for_write(pk, request.data.get("version"))
         group.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 

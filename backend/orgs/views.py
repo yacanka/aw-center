@@ -6,6 +6,7 @@ from django.forms import FileField, Form
 from django.shortcuts import get_object_or_404
 
 from rest_framework import serializers, status
+from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -15,7 +16,7 @@ from rest_framework.viewsets import ModelViewSet
 from awcenter.file_security import EXCEL_POLICY, OOXML_WORKBOOK_POLICY, validate_request_upload
 from utils.arrays import find_missing_elements
 
-from .access_policy import require_project_role
+from .access_policy import authorized_project_ids, require_project_role
 from .models import Panel, Person, Project, ProjectRoleAssignment, ResponsibleAssignment
 from .panel_imports import (
     PanelImportColumnsMissing,
@@ -28,7 +29,7 @@ from .people_search import MAX_QUERY_LENGTH, rank_people
 from .serializers import PanelSerializer, PersonSerializer, ResponsibleAssignmentSerializer
 
 
-SAFE_ACTIONS = {"list", "retrieve"}
+SAFE_ACTIONS = {"list", "retrieve", "assignments"}
 
 
 class PanelInUse(APIException):
@@ -175,6 +176,18 @@ class PersonViewSet(ProjectOrganizationMixin, ModelViewSet):
                 }
             )
 
+    @action(detail=True, methods=["get"])
+    def assignments(self, request, **kwargs):
+        person = self.get_object()
+        projects = authorized_project_ids(request.user, ProjectRoleAssignment.Domain.ORGANIZATION, ProjectRoleAssignment.Role.VIEWER)
+        queryset = person.responsible_assignments.filter(panel__project_id__in=projects).select_related("panel__project")
+        page = self.paginate_queryset(queryset)
+        return self.get_paginated_response([{
+            "id": assignment.pk, "project": assignment.panel.project.slug,
+            "project_name": assignment.panel.project.name, "panel": assignment.panel_id,
+            "panel_name": assignment.panel.name, "role": assignment.responsibility_role,
+        } for assignment in page])
+
     def perform_create(self, serializer):
         self._require_directory_manager()
         serializer.save()
@@ -249,6 +262,7 @@ class UploadPeople(APIView):
             for column in dataframe.columns
         ]
 
+        preview = request.data.get("preview") == "true"
         errors = []
         with transaction.atomic():
             for row_number, row in dataframe.iterrows():
@@ -259,10 +273,14 @@ class UploadPeople(APIView):
                     errors.append(
                         {"row": int(row_number) + 2, "errors": serializer.errors}
                     )
+            if preview:
+                transaction.set_rollback(True)
         return Response(
             {
-                "detail": "People directory import completed.",
-                "code": "PEOPLE_IMPORT_COMPLETED",
+                "accepted_count": len(dataframe) - len(errors),
+                "rejected_count": len(errors),
+                "detail": "People directory preview." if preview else "People directory import completed.",
+                "code": "PEOPLE_IMPORT_PREVIEW" if preview else "PEOPLE_IMPORT_COMPLETED",
                 "rejected": errors,
             },
             status=status.HTTP_200_OK,

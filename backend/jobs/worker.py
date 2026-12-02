@@ -55,11 +55,24 @@ def claim_next_job(worker_id, eligible_kinds=None):
 
     reconcile_active_workflows()
     recover_expired_jobs()
+    return _claim_queued_job(worker_id, eligible_kinds)
+
+
+def claim_specific_job(worker_id, job_id, kind):
+    """Claim only a designated new job; leave unrelated work and leases untouched."""
+    if not job_id:
+        raise ValueError("A specific job ID is required.")
+    return _claim_queued_job(worker_id, (kind,), job_id)
+
+
+def _claim_queued_job(worker_id, eligible_kinds, job_id=None):
     if eligible_kinds is not None and not eligible_kinds:
         touch_worker(worker_id)
         return None
     with transaction.atomic():
         jobs = Job.objects.select_for_update().filter(status=JobStatus.QUEUED)
+        if job_id is not None:
+            jobs = jobs.filter(pk=job_id)
         if eligible_kinds is not None:
             jobs = jobs.filter(kind__in=tuple(eligible_kinds))
         job = jobs.order_by("created_at").first()

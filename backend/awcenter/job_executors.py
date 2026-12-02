@@ -25,6 +25,12 @@ def resolve_job_executor(kind):
         ) from error
 
 
+def queue_job_kinds():
+    """Expose only queue membership for staff operational summaries."""
+
+    return {queue: executor_kinds(queue) for queue in (LOCAL_QUEUE, DOORS_QUEUE)}
+
+
 def local_job_kinds():
     """Return kinds the in-process worker is permitted to claim."""
 

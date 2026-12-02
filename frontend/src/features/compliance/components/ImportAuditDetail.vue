@@ -42,7 +42,10 @@
       <n-alert v-if="audit?.unmapped_columns.length" type="warning" class="detail-alert">
         Unmapped columns: {{ audit.unmapped_columns.join(', ') }}
       </n-alert>
-      <n-divider v-if="audit?.error_summary.length" title-placement="left">Rejected rows</n-divider>
+      <n-divider v-if="audit && audit.rejected_count > 0" title-placement="left"
+        >Rejected rows · showing {{ audit.error_summary.length }} of
+        {{ audit.rejected_count }}</n-divider
+      >
       <n-data-table
         v-if="audit?.error_summary.length"
         size="small"
@@ -56,7 +59,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import type { DataTableColumns } from 'naive-ui'
 import { formatApiError } from '@/shared/api/apiError'
 import { useMediaQuery } from '@/shared/composables/mediaQuery'
@@ -104,16 +107,41 @@ function renderErrorDetail(row: ImportAuditError): string {
     .join(' · ')
 }
 
+let requestSequence = 0
+function invalidate() {
+  requestSequence++
+  loading.value = false
+  audit.value = null
+}
+watch(
+  () => props.project,
+  () => {
+    invalidate()
+    show.value = false
+  },
+  { flush: 'sync' }
+)
+watch(
+  show,
+  (visible) => {
+    if (!visible) invalidate()
+  },
+  { flush: 'sync' }
+)
+onBeforeUnmount(invalidate)
+
 async function open(auditId: string): Promise<void> {
+  const sequence = ++requestSequence
   show.value = true
   loading.value = true
   audit.value = null
   try {
-    audit.value = await getImportAudit(props.project, auditId)
+    const result = await getImportAudit(props.project, auditId)
+    if (sequence === requestSequence) audit.value = result
   } catch (error) {
-    window.$message.error(formatApiError(error))
+    if (sequence === requestSequence) window.$message.error(formatApiError(error))
   } finally {
-    loading.value = false
+    if (sequence === requestSequence) loading.value = false
   }
 }
 

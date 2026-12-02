@@ -6,6 +6,7 @@ from pathlib import Path
 from django.core.files import File
 from django.core.files.base import ContentFile
 from django.db import transaction
+from django.db.models import Count
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import action
@@ -27,7 +28,7 @@ from jobs.services import create_job
 
 from .converters import normalized_slide_payloads
 from .models import Presentation, Slide
-from .serializers import PresentationSerializer, PresentationUploadSerializer, SlideSerializer
+from .serializers import PresentationSerializer, PresentationSummarySerializer, PresentationUploadSerializer, SlideSerializer
 
 ACTIVE_JOB_STATUSES = {
     JobStatus.AWAITING_CONFIRMATION,
@@ -42,13 +43,18 @@ class PresentationViewSet(ModelViewSet):
     permission_classes = [IsAuthenticated]
     http_method_names = ["get", "post", "delete", "head", "options"]
 
+    def get_serializer_class(self):
+        return PresentationSummarySerializer if self.action == "list" else PresentationSerializer
+
     def get_queryset(self):
-        return (
+        queryset = (
             Presentation.objects.filter(owner=self.request.user)
             .select_related("conversion_job")
-            .prefetch_related("slides")
-            .order_by("-created_at")
+            .order_by("-created_at", "-pk")
         )
+        if self.action == "list":
+            return queryset.annotate(slide_count=Count("slides"))
+        return queryset.prefetch_related("slides")
 
     def create(self, request, *args, **kwargs):
         return self.upload(request)

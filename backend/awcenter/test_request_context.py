@@ -99,6 +99,13 @@ class RequestCorrelationTests(SimpleTestCase):
         self.assertTrue(RequestIdLogFilter().filter(record))
         self.assertEqual(record.request_id, "-")
 
+    def test_worker_reference_is_preserved_only_when_log_safe(self):
+        for value, expected in (("job-ref-123", "job-ref-123"), ("bad\nref", "-"), (31, "-")):
+            record = logging.LogRecord("test", logging.INFO, "", 0, "ok", (), None)
+            record.request_id = value
+            RequestIdLogFilter().filter(record)
+            self.assertEqual(record.request_id, expected)
+
     def test_log_filter_recovers_identifier_from_completed_request(self):
         """Django response logs retain correlation after context cleanup."""
 

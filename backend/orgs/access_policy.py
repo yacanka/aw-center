@@ -40,13 +40,27 @@ def effective_role(user, project: Project, domain: str) -> str | None:
     return max(roles, key=lambda item: role_rank(domain, item), default=None)
 
 
+def catalog_roles(user, projects):
+    """Resolve direct and group grants for all catalog rows in one query."""
+
+    roles = {}
+    if user.is_superuser:
+        return {(p.pk, d): order[-1] for p in projects for d, order in ROLE_ORDER.items()}
+    grants = ProjectRoleAssignment.objects.filter(project__in=projects).filter(
+        Q(user=user) | Q(group__user=user)
+    ).values_list("project_id", "domain", "role")
+    for project_id, domain, role in grants:
+        key = (project_id, domain)
+        if role_rank(domain, role) > role_rank(domain, roles.get(key)):
+            roles[key] = role
+    return roles
+
+
 def has_project_role(user, project: Project, domain: str, minimum_role: str) -> bool:
     """Return whether a user meets the minimum role in one project/domain."""
 
-    return role_rank(domain, effective_role(user, project, domain)) >= role_rank(
-        domain,
-        minimum_role,
-    )
+    required = role_rank(domain, minimum_role)
+    return required >= 0 and role_rank(domain, effective_role(user, project, domain)) >= required
 
 
 def has_role_for_all_projects(
@@ -70,13 +84,13 @@ def authorized_project_ids(user, domain: str, minimum_role: str):
     enabled_projects = Project.objects.filter(enabled=True)
     if not user or not user.is_authenticated:
         return enabled_projects.none().values_list("pk", flat=True)
+    minimum_rank = role_rank(domain, minimum_role)
+    if minimum_rank < 0:
+        return enabled_projects.none().values_list("pk", flat=True)
     if user.is_superuser:
         return enabled_projects.values_list("pk", flat=True)
 
-    minimum_rank = role_rank(domain, minimum_role)
-    accepted_roles = ROLE_ORDER.get(domain, ())[minimum_rank:]
-    if minimum_rank < 0 or not accepted_roles:
-        return enabled_projects.none().values_list("pk", flat=True)
+    accepted_roles = ROLE_ORDER[domain][minimum_rank:]
     return (
         ProjectRoleAssignment.objects.filter(
             project__enabled=True,

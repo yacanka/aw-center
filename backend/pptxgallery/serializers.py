@@ -61,6 +61,16 @@ class PresentationSerializer(serializers.ModelSerializer):
         return SlideSerializer(presentation.slides.all(), many=True).data
 
 
+class PresentationSummarySerializer(PresentationSerializer):
+    slide_count = serializers.SerializerMethodField()
+
+    class Meta(PresentationSerializer.Meta):
+        fields = ["id", "title", "status", "created_at", "conversion_job_id", "slide_count"]
+
+    def get_slide_count(self, presentation):
+        return presentation.slide_count if self.get_status(presentation) == "ready" else 0
+
+
 class PresentationUploadSerializer(serializers.Serializer):
     title = serializers.CharField(max_length=255, required=False, allow_blank=True)
     file = serializers.FileField()

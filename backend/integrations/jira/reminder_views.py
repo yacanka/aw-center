@@ -7,6 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from awcenter.api_errors import error_response
+from integrations.jira.client import JiraSubtaskLimitExceeded
 from integrations.jira.sessions import JiraSessionError, has_legacy_jira_credential
 
 from .document_snapshot import DccSnapshotError
@@ -41,6 +42,10 @@ def create_dcc_reminder(request, record_id):
         return jira_session_error_response(error)
     except DccSnapshotError as error:
         return error_response(str(error), error.code, response_status=error.response_status)
+    except JiraSubtaskLimitExceeded:
+        return error_response(
+            "The parent has too many subtasks for one reminder.", "DCC_REMINDER_SUBTASK_LIMIT", response_status=400,
+        )
     except (JIRAError, ValueError):
         return error_response(
             "JIRA could not prepare the reminder.",

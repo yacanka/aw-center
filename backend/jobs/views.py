@@ -1,7 +1,10 @@
 from datetime import timedelta
 
 from django.conf import settings
-from django.db.models import Count
+from uuid import UUID
+
+from django.db.models import Count, Max, Min, Q
+from rest_framework import serializers
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import api_view, permission_classes
@@ -12,7 +15,9 @@ from django.utils import timezone
 
 from awcenter.api_errors import error_response
 from awcenter.private_files import PrivateFileIntegrityError, open_verified_private_file
-from .models import Job, WorkerHeartbeat
+from awcenter.job_links import job_links
+from awcenter.job_executors import queue_job_kinds
+from .models import Job, JobStatus, WorkerHeartbeat
 from .serializers import JobDetailSerializer, JobSerializer
 from .services import request_cancellation
 
@@ -20,7 +25,41 @@ from .services import request_cancellation
 def owned_jobs(request):
     """Return jobs visible to the authenticated caller."""
 
-    return Job.objects.filter(owner=request.user).select_related("owner", "jira_issue_draft")
+    return Job.objects.filter(owner=request.user)
+
+
+class JobFilters(serializers.Serializer):
+    status = serializers.CharField(max_length=200, required=False)
+    kind = serializers.CharField(max_length=64, required=False)
+    date_from = serializers.DateField(required=False)
+    date_to = serializers.DateField(required=False)
+    reference = serializers.CharField(max_length=64, required=False)
+    ordering = serializers.ChoiceField(choices=["-completed_at", "-created_at"], default="-created_at")
+
+    def validate_status(self, value):
+        statuses = value.split(",")
+        if not set(statuses).issubset(JobStatus.values):
+            raise serializers.ValidationError("Unknown job status.")
+        return statuses
+
+
+def filter_jobs(queryset, filters):
+    if "status" in filters:
+        queryset = queryset.filter(status__in=filters["status"])
+    if "kind" in filters:
+        queryset = queryset.filter(kind=filters["kind"])
+    for key, lookup in (("date_from", "created_at__date__gte"), ("date_to", "created_at__date__lte")):
+        if key in filters:
+            queryset = queryset.filter(**{lookup: filters[key]})
+    if "reference" in filters:
+        value = filters["reference"]
+        match = Q(request_id=value)
+        try:
+            match |= Q(id=UUID(value))
+        except ValueError:
+            pass
+        queryset = queryset.filter(match)
+    return queryset.order_by(filters["ordering"], "-id")
 
 
 @api_view(["GET"])
@@ -28,11 +67,13 @@ def owned_jobs(request):
 def job_list(request):
     """List caller-owned jobs using the configured pagination contract."""
 
-    queryset = owned_jobs(request)
+    filters = JobFilters(data=request.query_params)
+    filters.is_valid(raise_exception=True)
+    queryset = filter_jobs(owned_jobs(request), filters.validated_data)
     from awcenter.pagination import StandardResultsSetPagination
     paginator = StandardResultsSetPagination()
     page = paginator.paginate_queryset(queryset, request)
-    return paginator.get_paginated_response(JobSerializer(page, many=True).data)
+    return paginator.get_paginated_response(JobSerializer(page, many=True, context={"job_links": job_links(request.user, page)}).data)
 
 
 @api_view(["GET"])
@@ -41,7 +82,7 @@ def job_detail(request, job_id):
     """Return one owned job and its audit history."""
 
     job = get_object_or_404(owned_jobs(request), pk=job_id)
-    return Response(JobDetailSerializer(job).data)
+    return Response(JobDetailSerializer(job, context={"job_links": job_links(request.user, [job])}).data)
 
 
 @api_view(["POST"])
@@ -88,7 +129,15 @@ def job_system_status(request):
         heartbeat_at__gte=active_since
     ).exclude(worker_id__startswith="doors:").count()
     counts = owned_jobs(request).values("status").annotate(total=Count("id"))
+    queues = {}
+    if request.user.is_staff:
+        for queue, kinds in queue_job_kinds().items():
+            queues[queue] = Job.objects.filter(kind__in=kinds).aggregate(
+                oldest_queued_at=Min("created_at", filter=Q(status=JobStatus.QUEUED)),
+                last_completed_at=Max("completed_at"),
+            )
     return Response({
+        **({"queues": queues} if request.user.is_staff else {}),
         "available": active_workers > 0,
         "active_workers": active_workers,
         "counts": {item["status"]: item["total"] for item in counts},

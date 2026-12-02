@@ -58,6 +58,10 @@ def split_text_by_chracter(text, character):
     return text[:index].strip() if index != -1 else text
 
 
+class JiraSubtaskLimitExceeded(ValueError):
+    """The bounded subtask query would omit possible recipients."""
+
+
 class JiraConnector:
     """Adapt an ephemeral JIRA session cookie or personal access token."""
 
@@ -282,15 +286,20 @@ class JiraConnector:
 
     def get_open_subtask(self, max_items=200):
         self.check_issue_key()
-        issue = self.jira.issue(self.issue_key)
-        references = list(issue.fields.subtasks or ())
-        if len(references) > max_items:
-            raise ValueError("The JIRA task has too many subtasks to inspect safely.")
-        return [
-            subtask
-            for reference in references
-            if not is_completed_status((subtask := self.jira.issue(reference.key)).fields.status)
-        ]
+        query = f'parent = "{self.issue_key}" ORDER BY key ASC'
+        offset, opened = 0, []
+        while offset <= max_items:
+            page = self.jira.search_issues(
+                query, startAt=offset, maxResults=min(50, max_items + 1 - offset), fields="assignee,status",
+            )
+            offset += len(page)
+            total = getattr(page, "total", None)
+            if offset > max_items or isinstance(total, int) and total > max_items:
+                raise JiraSubtaskLimitExceeded()
+            opened.extend(task for task in page if not is_completed_status(task.fields.status))
+            if not page or isinstance(total, int) and offset >= total:
+                break
+        return opened
 
     def add_attachment(self, file, filename=None):
         self.check_issue_key()

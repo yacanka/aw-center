@@ -194,6 +194,8 @@ def _priorities(priorities):
                 f'Action due: {_calendar_date(item.get("next_action_due_date"))}', "muted",
             ),
             _paragraph(item["reason"], "muted"),
+            *([_paragraph("Decision reference: " + item["decision_reference"], "muted")]
+              if item.get("decision_reference") else []),
             Spacer(1, 6),
         ]
         result.append(KeepTogether(details))

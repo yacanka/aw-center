@@ -4,6 +4,11 @@ import json
 
 from django.conf import settings
 from django.core.files.base import ContentFile
+from django.shortcuts import get_object_or_404
+from rest_framework.response import Response
+
+from awcenter.private_files import PrivateFileIntegrityError, open_verified_private_file
+from jobs.models import Job
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAdminUser
 
@@ -51,3 +56,17 @@ def create_property_update_job(request):
         reconcile_on_lease_loss=True,
     )
     return job_creation_response(job, created)
+
+
+@api_view(["GET"])
+@permission_classes([IsAdminUser])
+def review_property_update(request, job_id):
+    """Recover the immutable, owner-only proposal for external reconciliation."""
+
+    job = get_object_or_404(Job, owner=request.user, pk=job_id, kind="teamcenter.set_properties")
+    try:
+        with open_verified_private_file(job.input_file, job.input_sha256) as source:
+            payload = json.load(source)
+    except (OSError, ValueError, PrivateFileIntegrityError):
+        return error_response("The retained proposal is unavailable.", "TEAMCENTER_PROPOSAL_UNAVAILABLE", response_status=409)
+    return Response(payload)

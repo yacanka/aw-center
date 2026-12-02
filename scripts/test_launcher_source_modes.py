@@ -162,11 +162,15 @@ class EngineHookTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             project = create_project(root)
+            home = root / 'home'
+            home.mkdir()
+            from scripts.launcher.installation_permissions import secure_path
+            secure_path(home)
             labels = []
-            profile = {'name': 'dev', 'env_file': str(root / 'private.env')}
+            profile = {'name': 'dev', 'installation_home': str(home), 'env_file': str(home / 'private.env')}
             args = SimpleNamespace(profile='dev', progress=labels.append)
             with mock.patch.object(installation, 'require_windows'), \
-                 mock.patch.object(installation, 'installation_home', return_value=root), \
+                 mock.patch.object(installation, 'installation_home', return_value=home), \
                  mock.patch.object(installation, 'source_settings', return_value=sources.SourceSettings()), \
                  mock.patch.object(installation, 'installation_lock', return_value=nullcontext()), \
                  mock.patch.object(installation, 'save_report'), \
@@ -193,8 +197,12 @@ class EngineHookTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             project = create_project(root)
+            home = root / 'home'
+            home.mkdir()
+            from scripts.launcher.installation_permissions import secure_path
+            secure_path(home)
             profile = {'name': 'dev', 'host': '127.0.0.1', 'backend_port': 8000,
-                       'frontend_port': 5173, 'env_file': str(root / 'private.env')}
+                       'frontend_port': 5173, 'installation_home': str(home), 'env_file': str(home / 'private.env')}
             events = []
             def run(*_, **options):
                 options['ready']([])

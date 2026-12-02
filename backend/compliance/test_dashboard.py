@@ -97,6 +97,26 @@ class DashboardTests(TestCase):
                     self.assertEqual({row["document_name"] for row in response.data["results"]}, expected)
                     self.assertEqual(response.data["count"], len(expected))
 
+    def test_all_risk_rows_and_repaired_quality_counts(self):
+        ProjectRoleAssignment.objects.create(project=self.project, user=self.user, domain="compliance", role="editor")
+        self.client.force_authenticate(self.user)
+        collection = self.url.removesuffix("dashboard/")
+        for index in range(27):
+            self.document(f"Overdue {index}", status="to_be_issued", target_date=date(2025, 1, 1))
+        medium = self.document("Approaching", status="to_be_issued", target_date=TODAY)
+        missing = self.document("Unassigned", panel=None)
+        with patch("compliance.dashboard.timezone.localdate", return_value=TODAY):
+            page = self.client.get(collection, {"dashboard_risk": "medium", "dashboard_panel_id": self.panel.pk})
+            self.assertEqual([row["id"] for row in page.data["results"]], [str(medium.pk)])
+            self.assertNotIn(str(medium.pk), [row["document_id"] for row in self.client.get(self.url).data["risk"]["priorities"]])
+            quality = {"dashboard_quality": "missing_panel"}
+            self.assertEqual(self.client.get(collection, quality).data["count"], 1)
+            self.assertEqual(self.client.get(self.url).data["data_quality"]["missing_panel"], 1)
+            edit = self.client.patch(f"{collection}{missing.pk}/", {"panel": self.panel.pk, "version": missing.version}, format="json")
+            self.assertEqual(edit.status_code, 200, edit.data)
+            self.assertEqual(self.client.get(collection, quality).data["count"], 0)
+            self.assertEqual(self.client.get(self.url).data["data_quality"]["missing_panel"], 0)
+
     def test_document_list_rejects_unknown_dashboard_delivery_bucket(self):
         ProjectRoleAssignment.objects.create(
             project=self.project, user=self.user, domain="compliance", role="viewer",

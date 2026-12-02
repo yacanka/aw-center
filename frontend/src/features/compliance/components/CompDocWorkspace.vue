@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useThemeVars } from 'naive-ui'
 import { ArrowReset24Regular, Delete24Regular } from '@vicons/fluent'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
@@ -55,6 +56,22 @@ const statusColor = computed(() =>
 )
 const activeTab = ref<WorkspaceTab>('overview')
 
+const trackingPanel = ref<InstanceType<typeof CompDocTrackingPanel>>()
+const confirmLeave = async () =>
+  !props.show || (await trackingPanel.value?.confirmLeave()) !== false
+onBeforeRouteLeave(confirmLeave)
+onBeforeRouteUpdate((to, from) => {
+  if (to.params.project !== from.params.project || to.query.document !== from.query.document)
+    return confirmLeave()
+})
+async function changeVisibility(visible: boolean) {
+  if (visible || (await confirmLeave())) emit('update:show', visible)
+}
+
+async function changeArchive() {
+  if (props.document && (await confirmLeave())) emit('delete', props.document)
+}
+
 watch(
   () => props.document?.id,
   () => (activeTab.value = props.initialTab || 'overview')
@@ -85,7 +102,7 @@ watch(
     width="min(720px, 96vw)"
     placement="right"
     :trap-focus="true"
-    @update:show="emit('update:show', $event)"
+    @update:show="changeVisibility"
   >
     <n-drawer-content v-if="document" closable :native-scrollbar="false">
       <template #header>
@@ -125,6 +142,7 @@ watch(
             <CompDocContextHelp tab="tracking" :active="show && activeTab === 'tracking'" />
           </div>
           <CompDocTrackingPanel
+            ref="trackingPanel"
             :show="show && activeTab === 'tracking'"
             :document="document"
             :project="project"
@@ -189,7 +207,7 @@ watch(
             v-if="canDelete"
             :type="document.is_archived ? 'success' : 'error'"
             ghost
-            @click="emit('delete', document)"
+            @click="changeArchive"
           >
             <template #icon>
               <ArrowReset24Regular v-if="document.is_archived" />

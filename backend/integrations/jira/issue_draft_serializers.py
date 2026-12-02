@@ -27,6 +27,7 @@ class JiraIssueDraftEventSerializer(serializers.ModelSerializer):
 
 
 class JiraIssueDraftSerializer(serializers.ModelSerializer):
+    publication_job = serializers.SerializerMethodField()
     events = serializers.SerializerMethodField()
     jira_issue_url = serializers.SerializerMethodField()
     project_slugs = serializers.SlugRelatedField(
@@ -64,6 +65,12 @@ class JiraIssueDraftSerializer(serializers.ModelSerializer):
             "allowed_actions",
         ]
         read_only_fields = fields
+
+    def get_publication_job(self, draft):
+        actor = getattr(self.context.get("request"), "user", None)
+        if draft.publication_job_id and actor and draft.publication_job.owner_id == actor.pk:
+            return str(draft.publication_job_id)
+        return None
 
     def get_events(self, draft):
         events = list(draft.events.order_by("-created_at", "-id")[:100])

@@ -32,7 +32,7 @@ export function useCompdocWorkspace(store: CompdocController) {
       'aria-label': `Double-click or press Enter to open document workspace for ${document.document_name}`,
       onDblclick: () => openWorkspace(document),
       onKeydown: (event: KeyboardEvent) => {
-        if (event.key === 'Enter' || event.key === ' ') {
+        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
           event.preventDefault()
           openWorkspace(document)
         }

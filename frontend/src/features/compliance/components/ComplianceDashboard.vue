@@ -59,7 +59,14 @@
         title="Data quality needs attention"
         class="dashboard-alert"
       >
-        {{ qualityMessage }}
+        <n-flex
+          ><router-link
+            v-for="row in qualityRows"
+            :key="row.key"
+            :to="sliceRoute({ dashboard_quality: row.key })"
+            >{{ row.count }} {{ row.label }}</router-link
+          ></n-flex
+        >
       </n-alert>
       <CompDocPanelDashboard
         v-model:mode="breakdownMode"
@@ -110,7 +117,11 @@
           :pending-days="focusedAnalytics.pending_days"
         />
       </div>
-      <CompDocRiskDashboard :project="activeProject" :risk="focusedAnalytics.risk" />
+      <CompDocRiskDashboard
+        :project="activeProject"
+        :risk="focusedAnalytics.risk"
+        :level-route="(level) => sliceRoute({ dashboard_risk: level })"
+      />
     </template>
   </n-spin>
 </template>
@@ -204,17 +215,19 @@ const mocRows = computed(() =>
 const formattedGeneratedAt = computed(() =>
   summary.value ? isoToTurkishDateTime(summary.value.generated_at) : ''
 )
-const qualityMessage = computed(() => {
+const qualityRows = computed(() => {
   const quality = focusedAnalytics.value?.data_quality
-  if (!quality) return ''
-  return [
-    quality.missing_panel && `${quality.missing_panel} missing panel`,
-    quality.unknown_status && `${quality.unknown_status} unknown status`,
-    quality.blank_cover_page && `${quality.blank_cover_page} blank cover page`,
-    quality.out_of_order_dates && `${quality.out_of_order_dates} out-of-order workflow dates`
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  if (!quality) return []
+  return (
+    [
+      ['missing_panel', 'missing panel'],
+      ['unknown_status', 'unknown status'],
+      ['blank_cover_page', 'blank cover page'],
+      ['out_of_order_dates', 'out-of-order workflow dates']
+    ] as const
+  )
+    .map(([key, label]) => ({ key, label, count: quality[key] }))
+    .filter((row) => row.count)
 })
 
 function deliverySliceRoute(value: string, group?: 'issued' | 'not_issued') {

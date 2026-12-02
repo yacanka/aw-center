@@ -219,14 +219,33 @@ class ProfileRuntimeTests(unittest.TestCase):
         with patch('scripts.manager.profile_resources.node_environment', return_value={'AWCENTER_MANAGED_NODE': 'node.exe'}), \
              patch.object(runner.process, 'server_console', return_value=nullcontext()), \
              patch.object(runner.process, 'start') as start, patch.object(runner, 'start_job_workers', return_value=[]), \
-             patch.object(runner, '_ready'), patch.object(runner.process, 'supervise'):
+             patch.object(runner, '_ready'), patch.object(runner.process, 'supervise') as supervise:
             runner._serve(self.project, values, runner.effective_connection(values), {}, self.notify)
+            health = supervise.call_args.kwargs['health']
+            self.notify.assert_called_once_with('ready', 'http://localhost:5173/app/')
+            def probe(url, certificate, *, diagnostic):
+                self.assertTrue(url.endswith('/health/ready/'))
+                diagnostic('HTTP 503: önbellek')
+                return False
+            with patch.object(runner.time, 'monotonic', side_effect=(1, 1, 2, 12, 12, 23, 23)), \
+                 patch.object(runner, 'probe_http', side_effect=probe) as http:
+                health()
+                health()
+                health()
+                http.side_effect = None
+                http.return_value = True
+                health()
+            self.assertEqual(http.call_count, 3)
+            phases = [call.args[1] for call in self.notify.call_args_list if call.args[0] == 'phase']
+            self.assertEqual(len(phases), 2)
+            self.assertIn('önbellek', phases[0])
+            self.assertIn('hazır.', phases[1])
         web, vite = start.call_args_list
         self.assertIn('--noreload', web.args[0])
         self.assertEqual(vite.args[0][0], 'node.exe')
         self.assertEqual(vite.args[0][1].name, 'vite.js')
         self.assertEqual(vite.kwargs['extra_env']['AWCENTER_VITE_RELOAD'], '0')
-        self.notify.assert_called_once_with('ready', 'http://localhost:5173/app/')
+        self.assertEqual(start.call_count, 2)
 
     def test_prod_readiness_accepts_startup_marker_before_notification_scan(self):
         markers = self.root / 'markers'

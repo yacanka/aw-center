@@ -51,8 +51,7 @@ def assess_document_risk(document, entries, status, today, policy=DEFAULT_RISK_P
     """Return a value-safe score with every contributing reason exposed."""
 
     stage_age = stage_age_days(entries, today)
-    signals = build_risk_signals(document, today)
-    score = min(policy.max_score, sum(signal["points"] for signal in signals))
+    score, level, signals = score_document(document, today, policy)
     return {
         "document_id": str(document["id"]),
         "document_name": str(document.get("document_name") or "Unnamed document"),
@@ -61,9 +60,15 @@ def assess_document_risk(document, entries, status, today, policy=DEFAULT_RISK_P
         "status": status,
         "stage_age_days": stage_age,
         "score": score,
-        "level": _risk_level(score, policy),
+        "level": level,
         "signals": sorted(signals, key=lambda signal: (-signal["points"], signal["code"])),
     }
+
+
+def score_document(document, today, policy=DEFAULT_RISK_POLICY):
+    signals = build_risk_signals(document, today)
+    score = min(policy.max_score, sum(signal["points"] for signal in signals))
+    return score, _risk_level(score, policy), signals
 
 
 def serialize_risk(state, total, policy=DEFAULT_RISK_POLICY):

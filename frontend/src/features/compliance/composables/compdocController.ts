@@ -205,7 +205,10 @@ async function fetchReferencePanels(state: CompdocState): Promise<void> {
 
 function hasDashboardSlice(state: CompdocState) {
   return (
-    state.lastQuery.dashboard_delivery !== undefined || state.lastQuery.dashboard_cat !== undefined
+    state.lastQuery.dashboard_delivery !== undefined ||
+    state.lastQuery.dashboard_cat !== undefined ||
+    state.lastQuery.dashboard_quality !== undefined ||
+    state.lastQuery.dashboard_risk !== undefined
   )
 }
 

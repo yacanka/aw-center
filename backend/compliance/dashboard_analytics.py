@@ -115,9 +115,7 @@ def _accumulate(state, document, entries, today):
     state["has_revised_target"] |= bool(document["revised_target_date"])
     if document["release_date"]:
         state["actual"][document["release_date"]] += 1
-    state["quality"]["missing_panel"] += not document["panel_id"]
-    state["quality"]["blank_cover_page"] += not document["cover_page_no"].strip()
-    state["quality"]["unknown_status"] += status == "unknown"
+    state["quality"].update(document_quality(document, entries))
     _accumulate_pending(state, entries, today)
     # Initial planned dates can precede any workflow event in imported records.
     if not entries and status == "delayed":
@@ -126,6 +124,17 @@ def _accumulate(state, document, entries, today):
         state["risk"], document,
         entries, status, today, DEFAULT_RISK_POLICY,
     )
+
+
+def document_quality(document, entries):
+    return {
+        "missing_panel": not document["panel_id"],
+        "blank_cover_page": not document["cover_page_no"].strip(),
+        "unknown_status": not document["status"] or document["status"] == "unknown",
+        "out_of_order_dates": sum(
+            current[1] < previous[1] for previous, current in zip(entries, entries[1:])
+        ),
+    }
 
 
 def publication_status(document, today):
@@ -154,7 +163,6 @@ def _accumulate_pending(state, entries, today):
     for index, (status, started_at) in enumerate(entries):
         next_date = entries[index + 1][1] if index + 1 < len(entries) else None
         if next_date and next_date < started_at:
-            state["quality"]["out_of_order_dates"] += 1
             continue
         elapsed = max(0, (min(next_date or today, today) - started_at).days)
         bucket = PENDING_BUCKETS.get(status)

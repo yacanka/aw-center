@@ -709,7 +709,13 @@ class PackagingTests(unittest.TestCase):
             outside = root.parent / f"{root.name}-sensitive.txt"
             outside.write_text("sensitive", encoding="utf-8")
             link = root / "leak.txt"
-            link.symlink_to(outside)
+            try:
+                link.symlink_to(outside)
+            except OSError as error:
+                outside.unlink(missing_ok=True)
+                if getattr(error, "winerror", None) == 1314:
+                    self.skipTest("File symlink privilege unavailable; exercised by the POSIX launcher gate.")
+                raise
             try:
                 with self.assertRaises(LauncherError):
                     write_zip(
@@ -752,6 +758,11 @@ class GitPackagingTests(unittest.TestCase):
     """Exercise Git's actual filename serialization through the resulting ZIP."""
 
     def setUp(self) -> None:
+        # A local fixture must not inherit runner-injected Git command-line config
+        # or hooks; Windows environment restoration can drop empty config values.
+        self.enterContext(mock.patch.dict(os.environ, {
+            "GIT_CONFIG_COUNT": "0", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+        }))
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.project = create_project(Path(temporary.name))

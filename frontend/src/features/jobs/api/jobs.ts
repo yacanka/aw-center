@@ -67,6 +67,7 @@ interface JobPage {
 }
 
 export interface JobSystemStatus {
+  queues?: Record<string, { oldest_queued_at: string | null; last_completed_at: string | null }>
   available: boolean
   active_workers: number
   counts: Partial<Record<JobStatus, number>>
@@ -89,8 +90,23 @@ export function isFailedJobStatus(status: JobStatus): boolean {
 }
 
 /** List the authenticated user's newest durable jobs. */
-export async function fetchJobs(page = 1, pageSize = 20): Promise<JobPage> {
-  const response = await axios.get<JobPage>('jobs/', { params: { page, page_size: pageSize } })
+export interface JobFilters {
+  status?: string
+  kind?: string
+  date_from?: string
+  date_to?: string
+  reference?: string
+  ordering?: '-completed_at' | '-created_at'
+}
+
+export async function fetchJobs(
+  page = 1,
+  pageSize = 20,
+  filters: JobFilters = {}
+): Promise<JobPage> {
+  const response = await axios.get<JobPage>('jobs/', {
+    params: { page, page_size: pageSize, ...filters }
+  })
   return response.data
 }
 
@@ -124,10 +140,7 @@ export async function createMediaJob(
   file: File,
   parameters: MediaConversionParameters
 ): Promise<Job> {
-  const response = await axios.post<Job>('tools/media/jobs/', createFormData(file, parameters), {
-    headers: { 'Idempotency-Key': crypto.randomUUID() }
-  })
-  return response.data
+  return enqueueFileJob('tools/media/jobs/', file, parameters)
 }
 
 /** Enqueue a durable local-model Word translation. */
@@ -145,14 +158,21 @@ export async function createCoverPageJob(file: File): Promise<Job> {
   return enqueueFileJob('tools/excel/jobs/cover-pages/', file)
 }
 
-async function enqueueFileJob(
-  path: string,
-  file: File,
-  parameters: Record<string, unknown> = {}
-): Promise<Job> {
+const fileAttempts = new WeakMap<File, Map<string, string>>()
+
+async function enqueueFileJob(path: string, file: File, parameters: object = {}): Promise<Job> {
+  const fingerprint = JSON.stringify([
+    path,
+    Object.entries(parameters).sort(([a], [b]) => a.localeCompare(b))
+  ])
+  const attempts = fileAttempts.get(file) ?? new Map<string, string>()
+  fileAttempts.set(file, attempts)
+  const key = attempts.get(fingerprint) ?? crypto.randomUUID()
+  attempts.set(fingerprint, key)
   const response = await axios.post<Job>(path, createFormData(file, parameters), {
-    headers: { 'Idempotency-Key': crypto.randomUUID() }
+    headers: { 'Idempotency-Key': key }
   })
+  if (attempts.get(fingerprint) === key) attempts.delete(fingerprint)
   return response.data
 }
 
