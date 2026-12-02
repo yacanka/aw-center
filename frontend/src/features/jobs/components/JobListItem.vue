@@ -34,6 +34,10 @@
         <n-space size="large">
           <n-text depth="3">Attempt {{ job.attempt }}/{{ job.max_attempts }}</n-text>
           <n-text depth="3">Queued {{ formatDate(job.created_at) }}</n-text>
+          <n-text v-if="job.status === 'queued'" depth="3">
+            Waiting
+            {{ Math.max(0, Math.floor((Date.now() - Date.parse(job.created_at)) / 60000)) }} min
+          </n-text>
           <n-text v-if="job.completed_at" depth="3">
             Completed {{ formatDate(job.completed_at) }}
           </n-text>

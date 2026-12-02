@@ -22,6 +22,32 @@
     </template>
     <n-form :ref="bindFormRef" :model="compdoc" :rules="rules">
       <n-flex vertical :size="12">
+        <n-alert v-if="conflict" type="warning" title="Review changes before updating">
+          <n-table size="small">
+            <thead>
+              <tr>
+                <th>Field</th>
+                <th>Opened (v{{ conflict.opened.version }})</th>
+                <th>Your draft</th>
+                <th>Current (v{{ originalCompdoc.version }})</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>Document name</th>
+                <td>{{ conflict.opened.document_name }}</td>
+                <td>{{ conflict.attempted.document_name }}</td>
+                <td>{{ originalCompdoc.document_name }}</td>
+              </tr>
+              <tr>
+                <th>Target date</th>
+                <td>{{ formatTurkishDate(conflict.opened.target_date) }}</td>
+                <td>{{ formatTurkishDate(conflict.attempted.target_date) }}</td>
+                <td>{{ formatTurkishDate(originalCompdoc.target_date) }}</td>
+              </tr>
+            </tbody>
+          </n-table>
+        </n-alert>
         <CompDocIdentityFields
           :compdoc="compdoc"
           :original="originalCompdoc"
@@ -113,6 +139,7 @@
 </template>
 
 <script setup lang="ts">
+import { formatTurkishDate } from '@/shared/utils/time'
 import { toRef } from 'vue'
 import type { FormInst } from 'naive-ui'
 import { Edit24Regular } from '@vicons/fluent'
@@ -129,6 +156,7 @@ import type { ICompDoc } from '@/features/compliance/models/compdocs'
 const props = withDefaults(defineProps<{ canEdit?: boolean }>(), { canEdit: false })
 const {
   compdoc,
+  conflict,
   formRef,
   formReadonly,
   handleVisibilityChange,

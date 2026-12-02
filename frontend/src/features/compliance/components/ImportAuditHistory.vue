@@ -34,12 +34,12 @@
       @update:page-size="updatePageSize"
     />
   </n-modal>
-  <ImportAuditDetail ref="detail" :project="project" />
+  <ImportAuditDetail v-if="allowed" ref="detail" :project="project" />
 </template>
 
 <script setup lang="ts">
 import { formatTurkishDateTime } from '@/shared/utils/time'
-import { computed, h, onMounted, ref } from 'vue'
+import { computed, h, onBeforeUnmount, watch, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { NButton, NTag, type DataTableColumns, type PaginationInfo } from 'naive-ui'
 import ImportAuditDetail from '@/features/compliance/components/ImportAuditDetail.vue'
@@ -110,7 +110,36 @@ const columns: DataTableColumns<ImportAudit> = [
   }
 ]
 
-onMounted(openLinkedAudit)
+let requestSequence = 0
+function invalidate() {
+  requestSequence++
+  audits.value = []
+  count.value = 0
+  loading.value = false
+}
+watch(
+  show,
+  (visible) => {
+    if (!visible) invalidate()
+  },
+  { flush: 'sync' }
+)
+watch(
+  () => [props.project, props.allowed],
+  () => {
+    invalidate()
+    show.value = false
+    search.value = ''
+    selectedStatus.value = null
+  },
+  { flush: 'sync' }
+)
+watch(
+  [() => props.project, () => props.allowed, () => route.query.audit, detail],
+  openLinkedAudit,
+  { flush: 'post' }
+)
+onBeforeUnmount(invalidate)
 
 function openLinkedAudit(): void {
   const auditId = route.query.audit
@@ -128,6 +157,7 @@ function fetchFirstPage(): void {
 }
 
 async function fetchAudits(): Promise<void> {
+  const sequence = ++requestSequence
   loading.value = true
   try {
     const result = await listImportAudits({
@@ -137,12 +167,13 @@ async function fetchAudits(): Promise<void> {
       search: search.value.trim() || undefined,
       status: selectedStatus.value || undefined
     })
+    if (requestSequence !== sequence) return
     audits.value = result.results
     count.value = result.count
   } catch (error) {
-    window.$message.error(formatApiError(error))
+    if (requestSequence === sequence) window.$message.error(formatApiError(error))
   } finally {
-    loading.value = false
+    if (requestSequence === sequence) loading.value = false
   }
 }
 

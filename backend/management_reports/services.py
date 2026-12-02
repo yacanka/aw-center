@@ -1,13 +1,18 @@
 """Server-calculated portfolio metrics and immutable report capture."""
 
 import hashlib
+from uuid import UUID, uuid5
+
+from django.db import IntegrityError, transaction
+from django.db.models import OuterRef, Subquery
+from rest_framework.exceptions import APIException
 from datetime import timedelta
 
 from django.utils import timezone
 
 from compliance.dashboard import build_dashboard
 from compliance.compdoc_operations_summary import build_operational_summary
-from compliance.models import ComplianceDocument
+from compliance.models import ComplianceDocument, WorkflowEvent
 from management_reports.models import ReportSnapshot
 
 SCHEMA_VERSION = 1
@@ -72,10 +77,33 @@ def build_report(definitions, title="Executive summary", management_note=""):
     }
 
 
-def capture_report(user, definitions, title, management_note):
+class CaptureConflict(APIException):
+    status_code = 409
+    default_code = "REPORT_CAPTURE_CONFLICT"
+    default_detail = "This operation key was already used for a different capture."
+
+
+def capture_report(user, definitions, title, management_note, operation_key=None):
     """Persist only server-calculated metrics and the validated author inputs."""
+    identity = {}
+    project_slugs = sorted(project.slug for project in definitions)
+    if operation_key:
+        namespace = UUID("61029a97-6630-4f9b-a59c-b6cba7e35f5a")
+        identity["pk"] = uuid5(namespace, f"{user.pk}:{operation_key}")
+
+    def existing_capture():
+        existing = ReportSnapshot.objects.filter(owner=user, **identity).first()
+        if existing and (existing.project_slugs != project_slugs or
+                         existing.payload["title"] != title or
+                         existing.payload["management_note"] != management_note):
+            raise CaptureConflict()
+        return existing
+
+    if identity and (existing := existing_capture()):
+        return existing
     report = build_report(definitions, title, management_note)
     snapshot = ReportSnapshot(
+        **identity,
         owner=user,
         captured_at=report["captured_at"],
         week_start=report["week_start"],
@@ -85,7 +113,13 @@ def capture_report(user, definitions, title, management_note):
         payload=report,
     )
     report["id"] = str(snapshot.pk)
-    snapshot.save(force_insert=True)
+    try:
+        with transaction.atomic():
+            snapshot.save(force_insert=True)
+    except IntegrityError:
+        if identity and (existing := existing_capture()):
+            return existing
+        raise
     return snapshot
 
 
@@ -109,7 +143,10 @@ def _project_report(definition, today):
         project=definition,
         pk__in=[item["document_id"] for item in priorities],
         is_archived=False,
-    ).select_related("owner", "owner_group")
+    ).select_related("owner", "owner_group").annotate(
+        decision_reference=Subquery(WorkflowEvent.objects.filter(document_id=OuterRef("pk"))
+                                    .order_by("-sequence").values("pk")[:1])
+    )
     context = {str(item.pk): item for item in documents}
     return metrics, [
         _priority(item, definition, context[item["document_id"]])
@@ -151,6 +188,7 @@ def _priority(item, definition, document):
         "project_name": definition.name,
         "reason": "; ".join(signal["detail"] for signal in item["signals"]),
         "owner": owner,
+        "decision_reference": str(document.decision_reference) if document.decision_reference else None,
         "next_action_due_date": (
             document.next_action_due_date.isoformat()
             if document.next_action_due_date else None

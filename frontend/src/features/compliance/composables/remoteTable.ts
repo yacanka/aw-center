@@ -110,6 +110,7 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
     Object.entries(updated).forEach(([key, value]) => {
       if (value !== null && value !== undefined) filters.value[key] = value
     })
+    settings.refresh()
     page.value = 1
     void fetchRows()
   }
@@ -156,6 +157,19 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
 
   return {
     columns,
+    snapshotView: () => ({
+      filters: JSON.parse(JSON.stringify(filters.value)),
+      ordering: ordering.value
+    }),
+    applyView: (view: { filters: Record<string, unknown>; ordering: string | null }) => {
+      filters.value = { ...view.filters }
+      ordering.value = view.ordering
+      page.value = 1
+      settings.refresh()
+      void fetchRows()
+    },
+    search: computed(() => String(filters.value.search || '')),
+    quickFilter: computed(() => (filters.value.archived === 'true' ? 'archived' : null)),
     pagination,
     pageSize,
     filterIconPopover,

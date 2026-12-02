@@ -77,6 +77,8 @@ class PresentationApiTests(JobTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["count"], 1)
+        self.assertEqual(response.data["results"][0]["slide_count"], 0)
+        self.assertNotIn("slides", response.data["results"][0])
         self.assertEqual(inaccessible.status_code, 404)
 
     def test_slide_download_verifies_owner_and_digest(self):

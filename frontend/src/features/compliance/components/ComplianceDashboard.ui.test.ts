@@ -320,7 +320,11 @@ describe('compliance dashboard scope', () => {
       })
     )
     const risk = mount(CompDocRiskDashboard, {
-      props: { project: 'ozgur', risk: summary.risk },
+      props: {
+        project: 'ozgur',
+        risk: summary.risk,
+        levelRoute: (level) => ({ query: { dashboard_risk: level } })
+      },
       global: { stubs }
     })
     wrappers.push(risk)

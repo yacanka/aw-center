@@ -66,13 +66,12 @@ class DoorsExecutionPipelineTests(JobTestCase):
         automation = Mock()
         automation.GetActiveObject.side_effect = [RuntimeError(), application] if start_client else None
         automation.GetActiveObject.return_value = application
-        config_platform = SimpleNamespace(platform="win32" if windows_filesystem else "linux")
         original_open = os.open
         executable = self.media_directory / "doors.exe"
         executable.touch()
 
         def open_file(path, flags, mode=0o777):
-            if windows_filesystem and Path(path).is_dir():
+            if Path(path).is_dir():
                 raise PermissionError("Windows cannot open directory handles through os.open")
             return original_open(path, flags, mode)
 
@@ -82,8 +81,8 @@ class DoorsExecutionPipelineTests(JobTestCase):
             patch("integrations.doors.transport.DoorsOleTransport.is_client_running", return_value=not start_client),
             patch("integrations.doors.transport.DoorsOleTransport.executable", executable),
             patch("integrations.doors.transport.subprocess.Popen") as start,
-            patch("jobs.artifacts.sys", config_platform),
-            patch("jobs.artifacts.os.open", side_effect=open_file),
+            patch("jobs.artifacts.sys", SimpleNamespace(platform="win32")) if windows_filesystem else nullcontext(),
+            patch("jobs.artifacts.os.open", side_effect=open_file) if windows_filesystem else nullcontext(),
         ):
             execute_claimed_job(claim_next_job("doors-worker:test", [job.kind]), resolve_worker_executor)
         job.refresh_from_db()

@@ -20,10 +20,24 @@
           <template v-else>
             <n-grid cols="1 420:3" responsive="self" :x-gap="8" :y-gap="8">
               <n-grid-item v-for="metric in metrics" :key="metric.status">
-                <div class="metric">
-                  <strong>{{ metric.value }}</strong>
-                  <n-text depth="3">{{ metric.label }}</n-text>
-                </div>
+                <n-button
+                  class="metric"
+                  block
+                  secondary
+                  @click="
+                    router.push({
+                      path: '/jobs',
+                      query: {
+                        status:
+                          metric.status === 'running' ? 'running,cancel_requested' : metric.status
+                      }
+                    })
+                  "
+                  ><span>
+                    <strong>{{ metric.value }}</strong>
+                    <n-text depth="3">{{ metric.label }}</n-text>
+                  </span></n-button
+                >
               </n-grid-item>
             </n-grid>
             <n-alert
@@ -100,7 +114,10 @@ onMounted(loadJobs)
 async function loadJobs(): Promise<void> {
   loading.value = true
   try {
-    const [jobPage, status] = await Promise.all([fetchJobs(1, 20), fetchJobSystemStatus()])
+    const [jobPage, status] = await Promise.all([
+      fetchJobs(1, 4, { status: 'succeeded', ordering: '-completed_at' }),
+      fetchJobSystemStatus()
+    ])
     jobs.value = jobPage.results
     systemStatus.value = status
     errorMessage.value = ''
@@ -147,7 +164,7 @@ function completedLabel(job: Job): string {
 
 .metric {
   align-items: center;
-  background: rgba(24, 160, 88, 0.08);
+
   border-radius: 8px;
   display: grid;
   min-height: 74px;
@@ -155,6 +172,10 @@ function completedLabel(job: Job): string {
   text-align: center;
 }
 
+.metric span,
+.metric strong {
+  display: block;
+}
 .metric strong {
   font-size: 24px;
 }

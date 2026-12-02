@@ -27,6 +27,9 @@ export interface IGroup {
   id?: number
   name?: string
   is_builtin?: boolean
+  version?: string
+  member_count?: number
+  other_role_members?: Record<string, number>
   permissions?: IPermission[]
   [key: string]: unknown
 }

@@ -1,0 +1,52 @@
+// @vitest-environment jsdom
+import { flushPromises, mount } from '@vue/test-utils'
+import { expect, it, vi } from 'vitest'
+import ImportAuditDetail from './ImportAuditDetail.vue'
+const api = vi.hoisted(() => ({ get: vi.fn() }))
+vi.mock('@/shared/api/http', () => ({ apiClient: api }))
+vi.mock('@/shared/composables/mediaQuery', () => ({ useMediaQuery: () => false }))
+const Slot = { template: '<div><slot /></div>' }
+it('retains the newest audit and labels the stored error count after a late response', async () => {
+  let finish!: (result: unknown) => void
+  api.get.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      })
+  )
+  const data = {
+    source_filename: 'B.xlsx',
+    status: 'partial',
+    error_summary: Array.from({ length: 100 }, () => ({ code: 'ROW' })),
+    mapped_columns: [],
+    missing_columns: [],
+    unmapped_columns: [],
+    rejected_count: 138,
+    duration_ms: 0
+  }
+  api.get.mockResolvedValueOnce({ data })
+  const detail = mount(ImportAuditDetail, {
+    props: { project: 'ozgur' },
+    global: {
+      stubs: {
+        NModal: Slot,
+        NSpin: Slot,
+        NDescriptions: Slot,
+        NDescriptionsItem: Slot,
+        NDivider: Slot,
+        NDataTable: Slot,
+        NAlert: Slot,
+        NText: Slot
+      }
+    }
+  })
+  const old = detail.vm.open('A')
+  await detail.vm.open('B')
+  finish({ data: { ...data, source_filename: 'A.xlsx' } })
+  await old
+  await flushPromises()
+  expect(detail.text()).toContain('B.xlsx')
+  expect(detail.text()).not.toContain('A.xlsx')
+  expect(detail.text()).toContain('100 of 138')
+  detail.unmount()
+})

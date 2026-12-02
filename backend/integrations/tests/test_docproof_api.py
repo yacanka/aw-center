@@ -91,14 +91,16 @@ class DocProofSearchTests(SimpleTestCase):
             response = views.search_response("UNKNOWN")
 
         self.assertEqual(response.status_code, 400)
-        self.assertIn("UNKNOWN", response.data["message"])
+        self.assertEqual(response.data["code"], "DOCPROOF_NOT_FOUND")
+        self.assertIn("UNKNOWN", response.data["detail"])
 
     def test_search_response_keeps_unpublished_document_message(self):
         with patch("integrations.docproof_views.search_document_issue", return_value=(None, "unpublished")):
             response = views.search_response("DRAFT")
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.data["message"], "Can not find published document in EDMS: DRAFT")
+        self.assertEqual(response.data["code"], "DOCPROOF_UNPUBLISHED")
+        self.assertEqual(response.data["detail"], "Can not find published document in EDMS: DRAFT")
 
     def build_client(self, payloads):
         client = Mock()

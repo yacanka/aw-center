@@ -3,6 +3,7 @@
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from .models import ActionCenterDecision
@@ -10,19 +11,12 @@ from .models import ActionCenterDecision
 SNOOZE_DURATION = timedelta(days=1)
 
 
-def filter_user_decisions(user, items):
-    """Hide items dismissed or currently snoozed by one user."""
+def hidden_item_keys(user):
+    """Read current decisions once before bounding each attention source."""
 
-    if not items:
-        return items
-    item_keys = [item["id"] for item in items]
-    decisions = ActionCenterDecision.objects.filter(user=user, item_key__in=item_keys)
-    hidden_keys = {
-        decision.item_key
-        for decision in decisions
-        if decision_hides_item(decision)
-    }
-    return [item for item in items if item["id"] not in hidden_keys]
+    return set(ActionCenterDecision.objects.filter(user=user).filter(
+        Q(acknowledged_at__isnull=False) | Q(snoozed_until__gt=timezone.now())
+    ).values_list("item_key", flat=True))
 
 
 @transaction.atomic
@@ -45,11 +39,3 @@ def decision_values(action, now):
     if action == "dismiss":
         return {"acknowledged_at": now, "snoozed_until": None}
     return {"acknowledged_at": None, "snoozed_until": now + SNOOZE_DURATION}
-
-
-def decision_hides_item(decision):
-    """Return whether a decision currently suppresses its attention item."""
-
-    if decision.acknowledged_at:
-        return True
-    return bool(decision.snoozed_until and decision.snoozed_until > timezone.now())

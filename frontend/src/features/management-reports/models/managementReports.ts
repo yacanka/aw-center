@@ -53,6 +53,7 @@ export interface ManagementReport extends Omit<ReportListItem, 'id'> {
 }
 
 export interface ReportComparison {
+  project_deltas?: ProjectReportMetrics[]
   available: boolean
   baseline: ReportListItem | null
   elapsed_days: number | null
@@ -60,6 +61,7 @@ export interface ReportComparison {
 }
 
 export interface ReportEnvelope {
+  capture_schedule?: { latest: string | null; next_week: string }
   report: ManagementReport
   comparison: ReportComparison
 }

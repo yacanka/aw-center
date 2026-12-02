@@ -22,6 +22,18 @@ class RequiredAcknowledgementTests(TestCase):
         self.client = APIClient()
         self.client.force_login(self.user)
 
+    def test_readable_history_filters_without_marking_or_acknowledging(self):
+        from .models import ReleaseNoteItem
+        note = ReleaseNote.objects.create(version="3.2", title="Pilot", requires_ack=True)
+        inactive = ReleaseNote.objects.create(version="3.1", title="Hidden", is_active=False)
+        for record in (note, inactive):
+            ReleaseNoteItem.objects.create(release_note=record, item_type="fix", body_md="Synthetic")
+        route = "/api/releases/release-notes/history"
+        rows = self.client.get(route, {"version": "3.", "type": "fix"}).data["results"]
+        self.assertEqual([item["id"] for item in rows], [note.pk])
+        self.assertEqual(self.client.get(route, {"type": "feature"}).data["count"], 0)
+        self.assertFalse(ReleaseNoteSeen.objects.filter(user=self.user).exists())
+
     def test_seen_required_note_remains_pending_until_acknowledged(self):
         note = ReleaseNote.objects.create(version="1.0", title="Required", requires_ack=True)
         for url, payload in (

@@ -34,7 +34,14 @@ def compare_report(user, report, baseline_id=None):
             "elapsed_days": None, "deltas": None,
         }
     authorized_projects(user, baseline.project_slugs)
+    previous = {row["slug"]: row for row in baseline.payload.get("projects", [])}
+    project_deltas = [
+        {"slug": row["slug"], "display_name": row["display_name"],
+         **{key: round(row[key] - previous[row["slug"]][key], 1) for key in METRIC_KEYS}}
+        for row in report["projects"] if row["slug"] in previous
+    ]
     return {
+        "project_deltas": project_deltas,
         "available": True,
         "baseline": report_list_item(baseline),
         "elapsed_days": round(

@@ -77,6 +77,24 @@ const columns: DataTableColumns<ProjectReportMetrics> = [
           <n-text>{{ label }}</n-text>
         </div>
       </div>
+      <n-table v-if="envelope.comparison.project_deltas?.length" size="small">
+        <thead>
+          <tr>
+            <th>Project</th>
+            <th>Approved</th>
+            <th>High risk</th>
+            <th>Overdue</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in envelope.comparison.project_deltas" :key="row.slug">
+            <th>{{ row.display_name }}</th>
+            <td>{{ formatReportDelta(row.approved_count) }}</td>
+            <td>{{ formatReportDelta(row.high_risk_count) }}</td>
+            <td>{{ formatReportDelta(row.action_overdue_count) }}</td>
+          </tr>
+        </tbody>
+      </n-table>
     </template>
     <n-empty
       v-else
@@ -127,6 +145,14 @@ const columns: DataTableColumns<ProjectReportMetrics> = [
             >
           </n-space>
           <n-p>{{ priority.reason }}</n-p>
+          <router-link
+            :to="{
+              name: 'compdocs',
+              params: { project: priority.project_slug },
+              query: { document: priority.document_id }
+            }"
+            >Open current document</router-link
+          >
         </n-thing>
       </n-list-item>
     </n-list>

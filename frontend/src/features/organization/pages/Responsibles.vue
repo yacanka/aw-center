@@ -53,6 +53,7 @@
 import { computed, h, onMounted, ref } from 'vue'
 import { NButton, NSpace, type DataTableColumns } from 'naive-ui'
 import { Add24Regular, Delete24Regular, Edit24Regular } from '@vicons/fluent'
+import type { PersonAssignment } from '@/features/organization/api/organizationPeople'
 import ResponsiblePopup from '@/features/organization/components/ResponsiblePopup.vue'
 import type { IResponsible } from '@/features/organization/models/orgs'
 import { useOrganizationController } from '@/features/organization/composables/organizationController'
@@ -61,6 +62,7 @@ type ResponsiblePopupApi = {
   openModal: (responsible: IResponsible, mode: 'new' | 'update') => void
 }
 
+const props = defineProps<{ initialAssignment?: PersonAssignment | null }>()
 const ACTIVE_PROJECT_KEY = 'responsiblesActiveProject'
 const ACTIVE_PANEL_KEY = 'responsiblesActivePanel'
 const store = useOrganizationController()
@@ -165,8 +167,10 @@ async function selectPanel(panelId: string | null): Promise<void> {
 onMounted(async () => {
   await store.fetchProjects()
   const projects = store.getEnabledProjects
-  const savedProject = localStorage.getItem(ACTIVE_PROJECT_KEY)
-  const savedPanel = localStorage.getItem(ACTIVE_PANEL_KEY)
+  const savedProject = props.initialAssignment?.project || localStorage.getItem(ACTIVE_PROJECT_KEY)
+  const savedPanel = props.initialAssignment
+    ? String(props.initialAssignment.panel)
+    : localStorage.getItem(ACTIVE_PANEL_KEY)
   const projectSlug = projects.some((project) => project.slug === savedProject)
     ? savedProject
     : projects[0]?.slug

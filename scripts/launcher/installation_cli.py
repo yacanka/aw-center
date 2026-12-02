@@ -12,12 +12,17 @@ def add_installation_commands(commands) -> None:
     for name, help_text in (
         ("wizard", "Windows kurulum ve çalıştırma menüsü."),
         ("provision", "Ortamı kur veya eksik kurulum adımlarını tamamla."),
+        ("rehearse-restore", "Migration yedeğini izole bir kopyada sınayın veya son başarılı provayı gösterin."),
         ("doctor", "Ortamı değiştirmeden kurulum durumunu denetle."),
         ("start", "Kayıtlı dev/prod profilini foreground çalıştır."),
         ("prepare-install-bundle", "Tam Windows offline kurulum paketi hazırla."),
     ):
         command = commands.add_parser(name, help=help_text)
         command.add_argument("--profile", choices=("dev", "prod"), default="dev")
+        if name == "rehearse-restore":
+            source = command.add_mutually_exclusive_group(required=True)
+            source.add_argument("--snapshot-id", help="Profil yedeğinin 32 haneli klasör kimliği.")
+            source.add_argument("--last-success", action="store_true", help="Son başarılı prova zamanını ve süresini göster.")
         if name in {"wizard", "provision", "prepare-install-bundle"}:
             _sources(command)
             command.add_argument("--assets", type=Path, help="Onaylı asset-manifest.json içeren dizin.")
@@ -49,6 +54,19 @@ def _sources(command: argparse.ArgumentParser) -> None:
 def dispatch_installation(project: Project, args: argparse.Namespace) -> int:
     from .installation import doctor, provision, start_profile
 
+    if args.command == "rehearse-restore":
+        import sys
+        from .installation_profiles import installation_home
+        from .restore_rehearsal import latest_success, rehearse_snapshot, format_success
+
+        home = installation_home()
+        if args.last_success:
+            report = latest_success(home, args.profile)
+        else:
+            python = project.python if project.python.is_file() else Path(sys.executable)
+            report = rehearse_snapshot(home, args.profile, args.snapshot_id, python)
+        print(format_success(report))
+        return 0
     if args.command == "wizard":
         return wizard(project, args)
     if args.command == "doctor":

@@ -5,95 +5,58 @@ from datetime import datetime, time, timedelta
 from django.db.models import F
 from django.utils import timezone
 
-from orgs.access_policy import has_project_role
+from orgs.access_policy import authorized_project_ids
 from orgs.models import ProjectRoleAssignment
 
 from .models import ComplianceDocument, NotificationLog, ReviewTask, TrackingProfile
 
 
-def compliance_attention_items(user, item_factory, limit):
-    return [
-        *owner_items(user, item_factory, limit),
-        *review_items(user, item_factory, limit),
-        *tracking_items(user, item_factory, limit),
-    ]
-
-
-def owner_items(user, item_factory, limit):
+def compliance_attention_items(user, item_factory, visible):
+    project_ids = authorized_project_ids(
+        user, ProjectRoleAssignment.Domain.COMPLIANCE, ProjectRoleAssignment.Role.VIEWER
+    )
     boundary = timezone.localdate() + timedelta(days=7)
     documents = ComplianceDocument.objects.filter(
-        owner=user,
-        project__enabled=True,
-        is_archived=False,
-        next_action_due_date__isnull=False,
+        owner=user, project_id__in=project_ids, is_archived=False,
         next_action_due_date__lte=boundary,
-    ).select_related("project").order_by("next_action_due_date")[:limit]
-    return [
-        _owner_item(item_factory, document)
-        for document in documents
-        if has_project_role(
-            user,
-            document.project,
-            ProjectRoleAssignment.Domain.COMPLIANCE,
-            ProjectRoleAssignment.Role.VIEWER,
-        )
-    ]
-
-
-def review_items(user, item_factory, limit):
-    boundary = timezone.localdate() + timedelta(days=7)
+    ).select_related("project").order_by("next_action_due_date", "pk")
     tasks = ReviewTask.objects.filter(
-        assignee=user,
-        status=ReviewTask.Status.PENDING,
-        due_date__isnull=False,
-        due_date__lte=boundary,
-        document__project__enabled=True,
-        document__is_archived=False,
+        assignee=user, status=ReviewTask.Status.PENDING, due_date__lte=boundary,
+        document__project_id__in=project_ids, document__is_archived=False,
         source_version=F("document__version"),
-    ).select_related("document__project").order_by("due_date")[:limit]
+    ).select_related("document__project").order_by("due_date", "pk")
+    revisions = TrackingProfile.objects.filter(
+        document__owner=user, document__project_id__in=project_ids,
+        document__is_archived=False, docproof_status="revision_available",
+    ).select_related("document__project").order_by("docproof_checked_at", "pk")
+    failures = NotificationLog.objects.filter(
+        profile__document__owner=user, profile__document__project_id__in=project_ids,
+        profile__document__is_archived=False, status=NotificationLog.Status.FAILED,
+    ).select_related("profile__document__project").order_by("next_attempt_at", "pk")
     return [
-        _review_item(item_factory, task)
-        for task in tasks
-        if has_project_role(
-            user,
-            task.document.project,
-            ProjectRoleAssignment.Domain.COMPLIANCE,
-            ProjectRoleAssignment.Role.VIEWER,
-        )
+        *visible(documents, lambda doc: _owner_item(item_factory, doc)),
+        *visible(tasks, lambda task: _review_item(item_factory, task)),
+        *visible(revisions, lambda profile: _revision_item(item_factory, profile)),
+        *visible(failures, lambda log: _notification_failure_item(item_factory, log)),
     ]
 
 
-def tracking_items(user, item_factory, limit):
-    revisions = TrackingProfile.objects.filter(
-        document__owner=user,
-        document__project__enabled=True,
-        document__is_archived=False,
-        docproof_status="revision_available",
-    ).select_related("document__project").order_by("docproof_checked_at")[:limit]
-    failures = NotificationLog.objects.filter(
-        profile__document__owner=user,
-        profile__document__project__enabled=True,
-        profile__document__is_archived=False,
-        status=NotificationLog.Status.FAILED,
-    ).select_related("profile__document__project").order_by("next_attempt_at")[:limit]
-    items = []
-    for profile in revisions:
-        if has_project_role(
-            user,
-            profile.document.project,
-            ProjectRoleAssignment.Domain.COMPLIANCE,
-            ProjectRoleAssignment.Role.VIEWER,
-        ):
-            items.append(_revision_item(item_factory, profile))
-    for log in failures:
-        if has_project_role(
-            user,
-            log.profile.document.project,
-            ProjectRoleAssignment.Domain.COMPLIANCE,
-            ProjectRoleAssignment.Role.VIEWER,
-        ):
-            items.append(_notification_failure_item(item_factory, log))
-    return items
+def first_assignment(user):
+    project_ids = authorized_project_ids(user, ProjectRoleAssignment.Domain.COMPLIANCE,
+                                         ProjectRoleAssignment.Role.VIEWER)
+    task = ReviewTask.objects.filter(
+        assignee=user, status=ReviewTask.Status.PENDING, document__project_id__in=project_ids,
+        document__is_archived=False, source_version=F("document__version"),
+    ).select_related("document__project").order_by(F("due_date").asc(nulls_last=True), "pk").first()
+    if task:
+        return {"label": f"Open assigned {task.kind}: {task.document.document_name}",
+                "path": f"/compdocs/{task.document.project.slug}?document={task.document_id}&workspace=reviews"}
+    doc = ComplianceDocument.objects.filter(owner=user, project_id__in=project_ids, is_archived=False
+        ).select_related("project").order_by(F("next_action_due_date").asc(nulls_last=True), "pk").first()
+    if doc:
+        return {"label": f"Open your document: {doc.document_name}",
+                "path": f"/compdocs/{doc.project.slug}?document={doc.pk}&workspace=ownership"}
+    return None
 
 
 def _owner_item(item_factory, document):

@@ -50,7 +50,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import SubtaskList from '@/features/integrations/jira/components/SubtaskList.vue'
 import { useJiraStore } from '@/features/integrations/jira/stores/jira'
 import { useSubtaskProgress } from '@/features/integrations/jira/composables/useSubtaskProgress'
@@ -72,15 +72,42 @@ const isFieldLoadDisabled = computed(
   () => isUrlEmpty.value || fieldLoading.value || !jiraStore.isJiraConnected
 )
 
+const loadedTarget = ref('')
+let fieldRequest = 0
+watch(
+  () => generator.value.url,
+  () => {
+    fieldRequest++
+    loadedTarget.value = ''
+    subtaskFields.value = []
+    fieldLoading.value = false
+  },
+  { flush: 'sync' }
+)
+onBeforeUnmount(() => {
+  fieldRequest++
+})
+
 function checkGenerateStatus(): boolean {
-  return busy.value || isUrlEmpty.value || !jiraStore.isJiraConnected
+  return (
+    busy.value ||
+    loadedTarget.value !== generator.value.url ||
+    fieldLoading.value ||
+    isUrlEmpty.value ||
+    !jiraStore.isJiraConnected
+  )
 }
 
 async function loadSubtaskFields(): Promise<void> {
   if (isFieldLoadDisabled.value) return
+  const request = ++fieldRequest
+  const target = generator.value.url
+  loadedTarget.value = ''
   fieldLoading.value = true
   try {
-    const result = await fetchSubtaskFields(generator.value.url)
+    const result = await fetchSubtaskFields(target)
+    if (request !== fieldRequest) return
+    loadedTarget.value = target
     subtaskFields.value = result.fields
     window.$notification.success({
       title: 'Fields Loaded',
@@ -88,6 +115,7 @@ async function loadSubtaskFields(): Promise<void> {
       duration: 3000
     })
   } catch (error) {
+    if (request !== fieldRequest) return
     subtaskFields.value = []
     window.$notification.error({
       title: 'Field Load Error',
@@ -95,7 +123,7 @@ async function loadSubtaskFields(): Promise<void> {
       duration: 5000
     })
   } finally {
-    fieldLoading.value = false
+    if (request === fieldRequest) fieldLoading.value = false
   }
 }
 

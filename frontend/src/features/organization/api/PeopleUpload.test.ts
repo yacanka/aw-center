@@ -26,6 +26,7 @@ describe('people workbook import', () => {
       const priorAdapter = apiClient.defaults.adapter
       apiClient.defaults.adapter = async (config) => {
         if (config.method === 'post') {
+          const isPreview = (config.data as FormData).get('preview') === 'true'
           return {
             config,
             status: 200,
@@ -33,7 +34,9 @@ describe('people workbook import', () => {
             headers: {},
             data: {
               detail: 'People directory import completed.',
-              code: 'PEOPLE_IMPORT_COMPLETED',
+              code: isPreview ? 'PEOPLE_IMPORT_PREVIEW' : 'PEOPLE_IMPORT_COMPLETED',
+              accepted_count: 1,
+              rejected_count: 1,
               rejected: [{ row: 3, errors: { email: ['Invalid email address.'] } }]
             }
           }
@@ -66,6 +69,8 @@ describe('people workbook import', () => {
             stubs: {
               Modal: { template: '<div><slot /></div>' },
               Upload: { name: 'Upload', props: ['customRequest'], template: '<div />' },
+              NButton: { template: '<button><slot /></button>' },
+              NAlert: { template: '<div><slot /></div>' },
               NText: true,
               NP: true,
               NUploadDragger: true
@@ -74,9 +79,15 @@ describe('people workbook import', () => {
         }
       )
       try {
-        const request = wrapper.findComponent({ name: 'Upload' }).props('customRequest')({
+        await wrapper.findComponent({ name: 'Upload' }).props('customRequest')({
           file: { file: new File(['workbook'], 'people.xlsx') }
         })
+        await flushPromises()
+        expect(finishRefresh).toBeUndefined()
+        expect(notification).not.toHaveBeenCalled()
+        expect(wrapper.text()).toContain('1 accepted')
+        finish.mockClear()
+        await wrapper.get('button').trigger('click')
         await flushPromises()
         expect(finish).not.toHaveBeenCalled()
         expect(finishRefresh).toBeTypeOf('function')
@@ -84,7 +95,7 @@ describe('people workbook import', () => {
         expect(popupStore().text_content).toContain('3')
         expect(popupStore().text_content).toContain('Invalid email address.')
         finishRefresh()
-        await request
+        await flushPromises()
         if (refreshOutcome === 'success') {
           expect(controller.people.map((person) => person.name)).toEqual(['Imported'])
           expect(finish).toHaveBeenCalledOnce()

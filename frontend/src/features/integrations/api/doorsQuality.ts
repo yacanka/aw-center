@@ -29,6 +29,7 @@ export interface DoorsQualityResult {
   module_path: string
   outcome: 'passed' | 'review_required' | 'incomplete'
   complete: boolean
+  finding_coverage_complete?: boolean
   attributes: { ata: QualityAttribute; panel: QualityAttribute }
   warnings: string[]
   summary: {
@@ -132,4 +133,43 @@ function validResult(value: unknown): value is DoorsQualityResult {
     value.findings.every(validFinding) &&
     (value.outcome !== 'passed' || (value.complete && summary.finding_count === 0))
   )
+}
+
+function coverageComplete(report: DoorsQualityResult) {
+  return (
+    (report.finding_coverage_complete ?? report.complete) === true &&
+    report.summary.omitted_findings === 0 &&
+    report.findings.every((finding) => finding.evidence_count === finding.evidence.length)
+  )
+}
+
+export function compareQualityReports(previous: DoorsQualityResult, current: DoorsQualityResult) {
+  if (
+    previous.module_path !== current.module_path ||
+    previous.schema_version !== current.schema_version ||
+    ['ata', 'panel'].some((key) => {
+      const role = key as keyof DoorsQualityResult['attributes']
+      return (
+        !current.attributes[role].name ||
+        current.attributes[role].name !== previous.attributes[role].name
+      )
+    })
+  ) {
+    throw new Error('Raporlar aynı modül ve attribute seçimine ait olmalıdır.')
+  }
+  function keys(report: DoorsQualityResult) {
+    return new Set(
+      report.findings.flatMap((finding) =>
+        finding.evidence.map((item) => `${item.absolute_number} · ${finding.code}`)
+      )
+    )
+  }
+  const before = keys(previous),
+    after = keys(current)
+  return {
+    added: [...after].filter((key) => !before.has(key)),
+    missing: [...before].filter((key) => !after.has(key)),
+    previousComplete: coverageComplete(previous),
+    currentComplete: coverageComplete(current)
+  }
 }

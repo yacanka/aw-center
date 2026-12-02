@@ -1,30 +1,51 @@
 <template>
   <n-button
+    v-if="!documentsOnly || searchProject"
     class="command-trigger"
     size="small"
     secondary
     type="primary"
-    aria-label="Quick command"
+    :aria-label="t(documentsOnly ? 'Search documents' : 'Quick command')"
     aria-haspopup="dialog"
     :aria-expanded="visible"
     @click="openPalette"
   >
-    Quick command
+    {{ t(documentsOnly ? 'Search documents' : 'Quick command') }}
   </n-button>
-  <n-modal v-model:show="visible" preset="card" title="Quick command" class="command-modal">
+  <n-modal
+    v-model:show="visible"
+    preset="card"
+    :title="t(documentsOnly ? 'Search documents' : 'Quick command')"
+    class="command-modal"
+  >
+    <n-checkbox v-if="searchProject && !documentsOnly" v-model:checked="searchDocuments"
+      >Search documents in {{ searchProject }}</n-checkbox
+    >
     <n-input
       ref="inputReference"
       v-model:value="query"
       clearable
       autofocus
-      :input-props="{ 'aria-label': 'Search application commands' }"
-      placeholder="Search a tool, process, or integration…"
+      :input-props="{
+        role: 'combobox',
+        'aria-autocomplete': 'list',
+        'aria-expanded': visible,
+        'aria-controls': 'command-results',
+        'aria-activedescendant': matches.length ? 'command-option-' + activeIndex : undefined,
+        'aria-label': 'Search application commands'
+      }"
+      :placeholder="
+        searchDocuments ? t('Search documents') : 'Search a tool, process, or integration…'
+      "
       @keydown="handleSearchKeydown"
     />
-    <div v-if="matches.length" class="command-results" role="listbox">
+    <div v-if="matches.length" id="command-results" class="command-results" role="listbox">
       <button
         v-for="(command, index) in matches"
         :key="command.path"
+        :id="'command-option-' + index"
+        role="option"
+        tabindex="-1"
         type="button"
         class="command-row"
         :class="{ active: index === activeIndex }"
@@ -50,10 +71,14 @@
 </template>
 
 <script setup lang="ts">
+import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useThemeVars, type InputInst } from 'naive-ui'
 import { useRoute, useRouter } from 'vue-router'
 import { quickCommandStorageKey, readJson, writeJson } from '@/shared/services/storage'
+import { formatApiError } from '@/shared/api/apiError'
+import { searchProjectDocuments } from '@/features/compliance/api/documentSearch'
+import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import { useSessionStore } from '@/features/session/stores/session'
 import {
   buildNavigationCommands,
@@ -64,7 +89,8 @@ import {
   type NavigationCommand
 } from '@/app/services/commandSearch'
 
-const props = defineProps<{ options: CommandSource[] }>()
+const t = useInterfaceText()
+const props = defineProps<{ options: CommandSource[]; documentsOnly?: boolean }>()
 const themeVars = useThemeVars()
 const router = useRouter()
 const route = useRoute()
@@ -77,9 +103,58 @@ const recentStorageKey = quickCommandStorageKey(userStore.getUser.id)
 const recentPaths = ref(readJson<string[]>(recentStorageKey, []))
 const shortcutLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
 
-const commands = computed(() => buildNavigationCommands(props.options))
+const commands = computed(() => (props.documentsOnly ? [] : buildNavigationCommands(props.options)))
 const orderedCommands = computed(() => prioritizeRecentCommands(commands.value, recentPaths.value))
-const matches = computed(() => searchNavigationCommands(orderedCommands.value, query.value))
+const projectCatalog = useProjectCatalogStore()
+const searchDocuments = ref(Boolean(props.documentsOnly))
+const documentMatches = ref<NavigationCommand[]>([])
+const searchProject = computed(() => {
+  const project = route.params.project
+  return typeof project === 'string' &&
+    projectCatalog.hasManagementRole(project, 'compliance', 'viewer')
+    ? project
+    : ''
+})
+const matches = computed(() =>
+  searchDocuments.value && searchProject.value
+    ? documentMatches.value
+    : searchNavigationCommands(orderedCommands.value, query.value)
+)
+
+watch(
+  [visible, searchProject, searchDocuments, query],
+  ([open, project, enabled, value], _, cleanup) => {
+    documentMatches.value = []
+    activeIndex.value = 0
+    if (props.documentsOnly && !project) visible.value = false
+    if (!open || !enabled || !project || !value.trim()) return
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      try {
+        const rows = await searchProjectDocuments(project, value.trim(), controller.signal)
+        if (!controller.signal.aborted)
+          documentMatches.value = rows
+            .filter((row) => row.id)
+            .map((row) => ({
+              path: router.resolve({
+                name: 'compdocs',
+                params: { project },
+                query: { document: row.id }
+              }).fullPath,
+              label: row.document_name,
+              category: [row.document_no, row.cover_page_no].filter(Boolean).join(' · '),
+              searchText: ''
+            }))
+      } catch (error) {
+        if (!controller.signal.aborted) window.$message.error(formatApiError(error))
+      }
+    }, 250)
+    cleanup(() => {
+      clearTimeout(timer)
+      controller.abort()
+    })
+  }
+)
 
 watch(query, () => (activeIndex.value = 0))
 watch(visible, (isVisible) => isVisible && void focusSearch())
@@ -100,6 +175,7 @@ async function focusSearch(): Promise<void> {
 }
 
 function handleGlobalShortcut(event: KeyboardEvent): void {
+  if (props.documentsOnly && !searchProject.value) return
   if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return
   event.preventDefault()
   visible.value ? (visible.value = false) : openPalette()
@@ -121,6 +197,11 @@ function moveSelection(step: number): void {
   if (!matches.value.length) return
   const length = matches.value.length
   activeIndex.value = (activeIndex.value + step + length) % length
+  void nextTick(() =>
+    document
+      .getElementById('command-option-' + activeIndex.value)
+      ?.scrollIntoView({ block: 'nearest' })
+  )
 }
 
 function executeSelected(): void {
@@ -129,8 +210,10 @@ function executeSelected(): void {
 }
 
 function executeCommand(command: NavigationCommand): void {
-  recentPaths.value = mergeRecentCommand(recentPaths.value, command.path)
-  writeJson(recentStorageKey, recentPaths.value)
+  if (!searchDocuments.value) {
+    recentPaths.value = mergeRecentCommand(recentPaths.value, command.path)
+    writeJson(recentStorageKey, recentPaths.value)
+  }
   visible.value = false
   void router.push(command.path)
 }

@@ -16,6 +16,20 @@ describe('release note acknowledgement batches', () => {
     vi.resetAllMocks()
   })
 
+  it('retries a transient read and still requires explicit acknowledgement', async () => {
+    vi.mocked(apiClient.get)
+      .mockRejectedValueOnce(new Error('Offline'))
+      .mockResolvedValueOnce({
+        data: { latest: { ...latest, requires_ack: true }, mark_seen_ids: [latest.id] }
+      })
+    const store = useReleaseNotesStore()
+    await store.checkUnseen()
+    expect(apiClient.get).toHaveBeenCalledTimes(2)
+    await store.closeIfAllowed()
+    expect(store.show).toBe(true)
+    expect(apiClient.post).toHaveBeenCalledTimes(1)
+  })
+
   it('marks every unseen note through bounded requests and checks once per session', async () => {
     const ids = Array.from({ length: 2501 }, (_, index) => index + 1)
     const seen = new Set<number>()

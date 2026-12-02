@@ -354,7 +354,7 @@ class ReminderRecipientRegressionTests(SimpleTestCase):
             "SUB-4": NS(fields=NS(status=NS(name="Open", statusCategory=NS(key="new")), assignee=NS(emailAddress="invalid-address"))),
         }
         with patch("integrations.jira.client.JIRA") as jira:
-            jira.return_value.issue.side_effect = issues.__getitem__
+            jira.return_value.search_issues.side_effect = [[issues[f"SUB-{n}"] for n in range(1, 5)], []]
             connector = JiraConnector("https://jira.example.invalid", "synthetic-session")
             connector.set_issue("ROOT-1")
             self.assertEqual(reminder_recipients(connector.get_open_subtask()), ["first@example.invalid"])

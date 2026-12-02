@@ -20,3 +20,14 @@ def create_project(root: Path) -> Project:
     requirements.write_text("Django==5.2\n", encoding="utf-8")
     return Project(root, manage_py, package_json, requirements)
 
+
+
+def directory_link(link: Path, target: Path) -> None:
+    """Exercise linked directories on Windows accounts without symlink privileges."""
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError as error:
+        if getattr(error, "winerror", None) != 1314:
+            raise
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))

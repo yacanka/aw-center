@@ -15,6 +15,9 @@
       <n-button quaternary size="small" :loading="loading" @click="loadItems">Refresh</n-button>
     </template>
 
+    <n-button v-if="firstTask" block secondary @click="router.push(firstTask.path)">{{
+      firstTask.label
+    }}</n-button>
     <n-alert v-if="errorMessage" type="error" :bordered="false">
       {{ errorMessage }}
     </n-alert>
@@ -27,7 +30,7 @@
         <n-thing :title="item.title" :description="item.detail">
           <template #header-extra>
             <n-tag size="small" :type="item.severity === 'critical' ? 'error' : 'warning'">
-              {{ kindLabel(item.kind) }}
+              {{ attentionLabels[item.kind] }}
             </n-tag>
           </template>
           <n-space vertical size="small">
@@ -61,20 +64,24 @@
 </template>
 
 <script setup lang="ts">
+import { useSessionStore } from '@/features/session/stores/session'
+import { quickCommandStorageKey, readJson } from '@/shared/services/storage'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { formatApiError } from '@/shared/api/apiError'
 import {
+  attentionLabels,
   fetchActionCenter,
   updateAttentionDecision,
   type AttentionDecisionAction,
   type AttentionItem,
-  type AttentionKind,
   type AttentionSummary
 } from '@/features/attention/api/actionCenter'
 
 const router = useRouter()
+const session = useSessionStore()
+const firstTask = ref<{ label: string; path: string } | null>(null)
 const items = ref<AttentionItem[]>([])
 const summary = ref<AttentionSummary>({ total: 0, critical: 0, warning: 0 })
 const loading = ref(false)
@@ -86,11 +93,16 @@ onMounted(loadItems)
 async function loadItems(): Promise<void> {
   loading.value = true
   try {
-    const response = await fetchActionCenter()
+    const firstVisit = !readJson<string[]>(quickCommandStorageKey(session.getUser.id), []).length
+    const response = await fetchActionCenter(firstVisit)
+    firstTask.value = response.first_task || null
     items.value = response.items
     summary.value = response.summary
     errorMessage.value = ''
   } catch (error) {
+    firstTask.value = null
+    items.value = []
+    summary.value = { total: 0, critical: 0, warning: 0 }
     errorMessage.value = formatApiError(error)
   } finally {
     loading.value = false
@@ -129,15 +141,6 @@ function removeItem(item: AttentionItem): void {
   items.value = items.value.filter((candidate) => candidate.id !== item.id)
   summary.value.total = Math.max(summary.value.total - 1, 0)
   summary.value[item.severity] = Math.max(summary.value[item.severity] - 1, 0)
-}
-
-function kindLabel(kind: AttentionKind): string {
-  return {
-    job: 'Job',
-    import: 'Import',
-    invitation: 'Invitation',
-    jira_draft: 'JIRA draft'
-  }[kind]
 }
 
 function formatDate(value: string): string {

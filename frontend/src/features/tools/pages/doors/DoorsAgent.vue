@@ -88,6 +88,28 @@
             {{ result.summary.unassigned_objects }} objede iki alan da boş;
             {{ result.summary.unresolved_objects }} objede değerler eksik veya belirsiz.
           </n-alert>
+          <n-form-item label="Önceki kalite kontrolü iş kimliği">
+            <n-input v-model:value="baselineId" placeholder="Job Center iş kimliği" />
+          </n-form-item>
+          <n-button :disabled="!baselineId.trim()" :loading="comparing" @click="comparePrevious"
+            >Bulguları karşılaştır</n-button
+          >
+          <n-alert v-if="comparisonError" type="error">{{ comparisonError }}</n-alert>
+          <n-space v-if="comparison" vertical>
+            <n-text
+              >{{ comparison.previousComplete ? 'Yeni' : 'Önceki raporda görülmeyen' }} ({{
+                comparison.added.length
+              }}): {{ comparison.added.join(', ') || '—' }}</n-text
+            >
+            <n-text
+              >{{
+                comparison.currentComplete
+                  ? 'Kapanmış'
+                  : 'Bu raporda görülmeyen (kapanışı doğrulanmadı)'
+              }}
+              ({{ comparison.missing.length }}): {{ comparison.missing.join(', ') || '—' }}</n-text
+            >
+          </n-space>
           <n-button :aria-expanded="showDetails" @click="showDetails = !showDetails">
             {{ showDetails ? 'Detayları gizle' : 'Detaylar' }}
           </n-button>
@@ -144,11 +166,12 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatApiError } from '@/shared/api/apiError'
 import { fetchDoorsStatus, type DoorsStatus } from '@/features/integrations/api/doorsAutomation'
 import {
+  compareQualityReports,
   enqueueDoorsQualityCheck,
   fetchDoorsQualityResult,
   type DoorsQualityResult
 } from '@/features/integrations/api/doorsQuality'
-import type { Job } from '@/features/jobs/api/jobs'
+import { fetchJob, type Job } from '@/features/jobs/api/jobs'
 import PageJobStatus from '@/features/jobs/components/PageJobStatus.vue'
 import { usePageJob } from '@/features/jobs/composables/usePageJob'
 
@@ -170,6 +193,49 @@ const statusLoading = ref(false)
 const queueing = ref(false)
 const lastError = ref('')
 const result = ref<DoorsQualityResult | null>(null)
+const baselineId = ref('')
+const comparing = ref(false)
+const comparison = ref<ReturnType<typeof compareQualityReports> | null>(null)
+const comparisonError = ref('')
+let comparisonRevision = 0
+watch(
+  [result, baselineId],
+  () => {
+    comparisonRevision++
+    comparison.value = null
+    comparisonError.value = ''
+    comparing.value = false
+  },
+  { flush: 'sync' }
+)
+
+async function comparePrevious() {
+  if (!job.value || !result.value || !baselineId.value.trim()) return
+  const current = job.value
+  const report = result.value
+  const revision = ++comparisonRevision
+  comparing.value = true
+  comparisonError.value = ''
+  comparison.value = null
+  try {
+    const previous = await fetchJob(baselineId.value.trim())
+    if (
+      previous.id === current.id ||
+      !previous.completed_at ||
+      !current.completed_at ||
+      Date.parse(previous.completed_at) >= Date.parse(current.completed_at)
+    ) {
+      throw new Error('Daha önce tamamlanmış bir kalite kontrolü seçin.')
+    }
+    const olderReport = await fetchDoorsQualityResult(previous)
+    if (!disposed && revision === comparisonRevision)
+      comparison.value = compareQualityReports(olderReport, report)
+  } catch (error) {
+    if (!disposed && revision === comparisonRevision) comparisonError.value = formatApiError(error)
+  } finally {
+    if (!disposed && revision === comparisonRevision) comparing.value = false
+  }
+}
 const resultLoading = ref(false)
 const resultError = ref('')
 const showDetails = ref(false)

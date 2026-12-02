@@ -98,6 +98,20 @@ class CoverPageNumberingTests(TestCase):
         self.assertEqual(CoverPageNumberAllocation.objects.count(), 1)
         self.assertEqual(Job.objects.count(), 1)
 
+    def test_unattached_allocation_is_listed_by_status_and_current_owner(self):
+        pending = self.client.post(self.url, self.payload(), format="json")
+        self.assertEqual(pending.status_code, 202)
+        page = self.client.get(self.url, {"status": "requested"})
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page.data["results"][0]["id"], pending.data["id"])
+        self.assertEqual(page.data["results"][0]["document_name"], "Generated document")
+        self.assertEqual(self.client.get(self.url, {"status": "use_pending"}).data["count"], 0)
+        self.assertEqual(self.client.get(self.url, {"status": "bogus"}).status_code, 400)
+        other = get_user_model().objects.create_user("another-editor")
+        ProjectRoleAssignment.objects.create(project=self.project, user=other, domain="compliance", role="editor")
+        self.client.force_authenticate(other)
+        self.assertEqual(self.client.get(self.url).data["count"], 0)
+
     def test_same_operation_with_different_document_is_rejected(self):
         operation_id = uuid4()
         self.client.post(self.url, self.payload(operation_id), format="json")

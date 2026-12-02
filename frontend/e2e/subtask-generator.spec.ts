@@ -270,6 +270,7 @@ test('custom field values survive bulk editing, Save, reload and Generate', asyn
   await expect(page.getByPlaceholder('Acceptance criteria').nth(1)).toHaveValue('Approved criteria')
   await expect(page.getByPlaceholder('Estimate').nth(1)).toHaveValue('0')
   await page.getByPlaceholder('Enter Url').fill('CHN-42')
+  await page.getByRole('button', { name: 'Load Fields', exact: true }).click()
   await page.getByRole('button', { name: 'Generate', exact: true }).click()
   await expect
     .poll(() => state.created)
@@ -452,6 +453,7 @@ test('original named lists retain rename, bulk values, dynamic columns, Save and
   await expect(page.getByPlaceholder('Summary').nth(1)).toHaveValue('Release')
   await page.getByText('Renamed checklist', { exact: true }).click()
   await page.getByPlaceholder('Enter Url').fill('CHN-42')
+  await page.getByRole('button', { name: 'Load Fields', exact: true }).click()
   await page.getByRole('button', { name: 'Generate', exact: true }).click()
   await expect
     .poll(() => state.created)

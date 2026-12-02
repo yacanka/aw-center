@@ -251,6 +251,31 @@ class TeamcenterJobTests(JobTestCase):
         self.assertEqual(job.result_summary["updated_objects"], 1)
         execute_client.assert_called_once()
 
+    def test_reconciliation_proposal_requires_both_current_staff_and_job_ownership(self):
+        created = self.client.post(reverse("teamcenter_property_update_job"), self.update_payload(),
+                                   format="json", HTTP_IDEMPOTENCY_KEY="teamcenter-proposal")
+        url = reverse("teamcenter_update_proposal", args=[created.data["id"]])
+        self.assertEqual(self.client.get(url).data, self.update_payload())
+        self.client.force_authenticate(self.other_user)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.other_user.is_staff = True
+        self.other_user.save(update_fields=["is_staff"])
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+    @patch("integrations.teamcenter.job_executor.execute_with_client")
+    def test_revocation_between_enqueue_and_claim_prevents_external_write(self, execute_client):
+        response = self.client.post(
+            reverse("teamcenter_property_update_job"), self.update_payload(), format="json",
+            HTTP_IDEMPOTENCY_KEY="teamcenter-revoked",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.user.is_staff = False
+        self.user.save(update_fields=["is_staff"])
+        execute_claimed_job(claim_next_job("teamcenter-worker"), resolve_job_executor)
+        job = Job.objects.get()
+        self.assertEqual((job.status, job.error_code), (JobStatus.FAILED, "TEAMCENTER_WRITE_FORBIDDEN"))
+        execute_client.assert_not_called()
+
     @patch(
         "integrations.teamcenter.job_executor.execute_with_client",
         side_effect=TeamcenterConnectionError("connection lost"),

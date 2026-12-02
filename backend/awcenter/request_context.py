@@ -53,5 +53,7 @@ class RequestIdLogFilter:
         """Enrich the record and always allow it to be emitted."""
 
         request = getattr(record, "request", None)
-        record.request_id = getattr(request, "request_id", get_request_id())
+        context_id = getattr(request, "request_id", None) or get_request_id()
+        candidate = getattr(record, "request_id", None) if context_id == "-" else context_id
+        record.request_id = candidate if isinstance(candidate, str) and _REQUEST_ID_PATTERN.fullmatch(candidate) else "-"
         return True

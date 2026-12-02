@@ -94,6 +94,7 @@ class OfflineParityTests(TestCase):
         rows = {item["id"]: item for item in docs}
         self.assertEqual(rows[str(self.doc.pk)], {
             "id": str(self.doc.pk), "document_name": "Reference", "document_no": "D-1", "document_issue": "3",
+            "risk_level": "low", "quality_issues": [],
             "status": "review", "panel": "Systems", "panel_id": str(self.doc.panel_id), "ata": "27",
             "cover_page_no": "CP-TEST", "cover_page_issue": "2", "cat": "  A\u00a0", "trimmed_cat": "A",
             "moc": "2", "delivery_bucket": "issued:review", "target_date": "2026-05-03",

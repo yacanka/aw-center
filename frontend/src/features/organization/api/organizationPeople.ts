@@ -19,7 +19,9 @@ export type PeopleImportError = {
 
 export type PeopleImportResult = {
   detail: string
-  code: 'PEOPLE_IMPORT_COMPLETED'
+  code: 'PEOPLE_IMPORT_COMPLETED' | 'PEOPLE_IMPORT_PREVIEW'
+  accepted_count: number
+  rejected_count: number
   rejected: PeopleImportError[]
 }
 
@@ -115,8 +117,11 @@ export async function uploadPeople(
   const result = await runOrganizationRequest<PeopleImportResult>(
     state,
     axios.post(organizationPath(state.project, 'people', 'import'), file),
-    (data) => notifySuccess(data.detail)
+    (data) => {
+      if (data.code === 'PEOPLE_IMPORT_COMPLETED') notifySuccess(data.detail)
+    }
   )
+  if (result.code === 'PEOPLE_IMPORT_PREVIEW') return result
   // Directory imports can change any cached page, including a request already in flight.
   state.peopleFetched = false
   state.peopleRequest = null
@@ -195,4 +200,26 @@ function peoplePath(state: OrganizationState, personId?: number): string {
 
 function personPayload(person: IPerson) {
   return { person_id: person.person_id, name: person.name, email: person.email }
+}
+
+export interface PersonAssignment {
+  id: number
+  project: string
+  project_name: string
+  panel: number
+  panel_name: string
+  role: string
+}
+
+export async function fetchPersonAssignments(project: string, person: number, page: number) {
+  return (
+    await axios.get<{ count: number; results: PersonAssignment[] }>(
+      organizationPath(project, 'people', person, 'assignments'),
+      { params: { page, page_size: 20 } }
+    )
+  ).data
+}
+
+export async function removePersonAssignment(assignment: PersonAssignment) {
+  await axios.delete(organizationPath(assignment.project, 'responsible-assignments', assignment.id))
 }

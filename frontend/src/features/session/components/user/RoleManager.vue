@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { NButton, NModal, NInput, NCheckbox, NAlert, NEmpty, useThemeVars } from 'naive-ui'
 import { useUserAdministrationController } from '@/features/session/composables/userAdministrationController'
 import type { IGroup } from '@/features/session/models/auth'
+import { formatApiError } from '@/shared/api/apiError'
 import { roleDescription } from '@/features/session/services/userAccess'
 import RoleBadge from './RoleBadge.vue'
 import PermissionLabel from './PermissionLabel.vue'
@@ -23,7 +24,36 @@ const permissions = computed(() =>
       .includes(search.value.toLowerCase())
   )
 )
-function edit(group?: IGroup) {
+const snapshot = ref<IGroup | null>(null)
+const pending = ref(false)
+const added = computed(() =>
+  store.getPermissions.filter(
+    (p) =>
+      selected.value.includes(Number(p.id)) &&
+      !snapshot.value?.permissions?.some((old) => old.id === p.id)
+  )
+)
+const removed = computed(() =>
+  (snapshot.value?.permissions || []).filter((p) => !selected.value.includes(Number(p.id)))
+)
+
+async function load(group: IGroup) {
+  if (pending.value) return
+  pending.value = true
+  try {
+    return await store.loadGroup(Number(group.id))
+  } catch (error) {
+    window.$message.error(formatApiError(error))
+  } finally {
+    pending.value = false
+  }
+}
+async function edit(group?: IGroup) {
+  if (group) {
+    group = await load(group)
+    if (!group) return
+  }
+  snapshot.value = group || null
   id.value = group?.id
   name.value = group?.name || ''
   selected.value = (group?.permissions || []).map((permission) => Number(permission.id))
@@ -39,7 +69,7 @@ async function save() {
   if (!name.value.trim() || !ready.value || saving.value) return
   saving.value = true
   try {
-    await store.saveGroup(id.value, name.value.trim(), selected.value)
+    await store.saveGroup(id.value, name.value.trim(), selected.value, snapshot.value?.version)
     show.value = false
     emit('changed')
   } catch {
@@ -48,16 +78,17 @@ async function save() {
     saving.value = false
   }
 }
-function remove(group: IGroup) {
+async function remove(item: IGroup) {
+  const group = await load(item)
+  if (!group) return
   window.$dialog.warning({
     title: `Delete ${group.name}?`,
-    content:
-      'Every member will lose permissions inherited from this role. Direct assignments and other roles remain.',
+    content: `${group.member_count} members. Permissions removed from this role: ${(group.permissions || []).map((p) => `${p.name} (${group.other_role_members?.[String(p.id)] || 0} members also inherit it through another role)`).join(', ') || 'None'}. Direct permissions are preserved.`,
     positiveText: 'Delete role',
     negativeText: 'Cancel',
     onPositiveClick: async () => {
       try {
-        await store.deleteGroup(Number(group.id))
+        await store.deleteGroup(Number(group.id), group.version)
         emit('changed')
       } catch {
         return false
@@ -107,8 +138,14 @@ async function reload() {
     >
       <div class="role-form">
         <n-alert v-if="id" type="warning" :bordered="false"
-          >Saving changes updates access for every member of this role.</n-alert
-        >
+          >{{ snapshot?.member_count }} members · Added:
+          {{ added.map((p) => p.name).join(', ') || 'None' }}
+          <div>Removed: {{ removed.map((p) => p.name).join(', ') || 'None' }}</div>
+          <div v-for="p in removed" :key="p.id">
+            {{ p.name }}: {{ snapshot?.other_role_members?.[String(p.id)] || 0 }} members also
+            inherit this permission through another role.
+          </div>
+        </n-alert>
         <label
           >Role name<n-input
             v-model:value="name"

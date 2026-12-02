@@ -6,7 +6,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from orgs.access_policy import accessible_projects, authorized_project_ids, effective_role
+from orgs.access_policy import accessible_projects, authorized_project_ids, catalog_roles
 from orgs.models import Project, ProjectRoleAssignment
 from users.dashboard_role import is_dashboard_user
 
@@ -22,14 +22,14 @@ def _capability_filter(raw_value: str | None) -> str:
     return value
 
 
-def serialize_project(project, user, capabilities) -> dict:
+def serialize_project(project, roles, capabilities) -> dict:
     return {
         "slug": project.slug,
         "name": project.name,
         "capabilities": list(capabilities),
         "roles": {
             domain: (
-                effective_role(user, project, domain)
+                roles.get((project.pk, domain))
                 if domain in capabilities
                 else None
             )
@@ -60,12 +60,13 @@ def project_catalog(request):
             request.user, capability, ProjectRoleAssignment.Role.VIEWER,
         ))
     payload = []
+    roles = catalog_roles(request.user, list(projects))
     for project in projects:
         definition = PROJECT_DEFINITIONS[project.slug]
         if capability and capability not in definition.capabilities:
             continue
         capabilities = (capability,) if dashboard_only else definition.capabilities
-        payload.append(serialize_project(project, request.user, capabilities))
+        payload.append(serialize_project(project, roles, capabilities))
     return Response(payload)
 
 
@@ -79,9 +80,10 @@ def project_overview(request):
     projects = Project.objects.all() if admin else accessible_projects(request.user)
     projects = projects.filter(slug__in=PROJECT_DEFINITIONS).order_by("name", "slug")
     items = []
+    roles = catalog_roles(request.user, list(projects))
     for project in projects:
         capabilities = PROJECT_DEFINITIONS[project.slug].capabilities
-        item = serialize_project(project, request.user, capabilities)
+        item = serialize_project(project, roles, capabilities)
         if admin or any(item["roles"].values()):
             items.append({**item, "enabled": project.enabled})
     fields = {}

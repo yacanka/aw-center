@@ -251,3 +251,21 @@ Required job başarısızken release deploy edilmez. Audit bulgusu gizlenmez; de
 ## Sonuç raporlama
 
 Teslim özetinde komut, test sayısı/sonuç, skip ve çalıştırılamayan kontrol açıkça yazılır. Bir kontrol environment nedeniyle çalışmadıysa yapılan alternatif doğrulama ve kalan risk belirtilir.
+
+### Kabul senaryolarının kapsamı
+
+| Senaryo | Tarayıcı | Oturum ve API | Worker | Windows masaüstü | Vendor |
+| --- | --- | --- | --- | --- | --- |
+| Standart Playwright SPA | Chromium | Senaryonun sağladığı taklit yanıtlar | Taklit | Hayır | Taklit |
+| `python scripts/accept_compare.py` | Chromium | Gerçek Django oturumu ve CSRF, geçici SQLite | Gerçek inspection ve comparison | Hayır | Yok |
+| Django API regresyonları | DRF test istemcisi | Django, test veritabanı; kimlik doğrulama yöntemi teste bağlı | Yalnız worker testlerinde | Hayır | Adaptör fikstürü |
+| Manager native kabul | Senaryoya bağlı | İzole kurulum | Native süreç | Windows | Harici kurum bağlantısı yok |
+| Viewer Playwright | Chromium | Salt okunur viewer köprüsü veya senaryo fikstürü | Hayır | Paket açılışı ayrıca sınanır | Yok |
+
+Linux CI aynı SPA derlemesini Chromium, Django static ve teslim doğrulamasında kullanır. Windows build kontrolü Windows üzerinde ayrı çalışır. Başarısız sentetik Chromium testlerinin izleri üç gün saklanır. Windows Manager işinde launcher modülleri dosya adıyla keşfedilir; indirme gerektiren native testler ayrıca opt-in ortam değişkenleriyle çalışır.
+
+### Tek worker ve SQLite ölçümü
+
+`python scripts/measure_portfolio.py` geçici bir SQLite veritabanında proje başına 200 sentetik belge ve belge başına bir yaşam döngüsü olayı oluşturur. Her portföy büyüklüğü için beş kez aynı raporu çalıştırır. 02.12.2026 tarihli Windows ölçümünde 1, 2 ve 3 proje sırasıyla 7, 14 ve 21 SQL sorgusu kullandı. Medyan süreler 64, 192 ve 260 ms, JSON boyutları 3.290, 3.713 ve 4.084 bayttı. Aynı makinede testler de çalışıyordu. 100 ms tutulan SQLite yazma kilidi için ikinci yazıcının gözlediği bekleme 154 ms oldu. Sekiz sentetik kuyruk kaydında 25 ms işlem süresi varsayımıyla beklemeler 195–1.508 ms aralığındaydı.
+
+İşletim pilotunda aynı veri hacminde rapor p95 süresini, başlangıca kadar kuyruk bekleme süresini ve SQLite kilit zaman aşımı sayısını ayrı kaydedin. Başlangıç değerlendirme önerisi olarak üç iş günü boyunca rapor p95 süresi 2 saniyeyi, dört haftalık olağan yükte kuyruk p95 süresi 60 saniyeyi aşarsa ilgili sorguyu veya worker kapasitesini inceleyin. Tekrarlanan kilit zaman aşımlarında önce işlem sürelerini ölçün. PostgreSQL ve ayrı worker kararı için işletim ekibinin kabul ettiği hedefleri gerçek yükte sınayın.

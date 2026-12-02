@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { ThemeName } from '@/app/services/theme'
+import CertificationProjectHeading from '@/features/compliance/components/CertificationProjectHeading.vue'
 import ComplianceDashboard from '@/features/compliance/components/ComplianceDashboard.vue'
 import CertificationProjectPicker from '@/features/compliance/components/CertificationProjectPicker.vue'
 import { certificationCards } from '@/features/compliance/models/certificationProjects'
@@ -74,39 +75,16 @@ onBeforeUnmount(() => bootstrap.abort())
 
 <template>
   <main class="viewer" :style="{ colorScheme: themeName }">
-    <header>
-      <n-flex v-if="!selectingProject" align="center" justify="space-between">
-        <h1>
-          Certification Dashboard <template v-if="project">· {{ project.name }}</template>
-        </h1>
-        <n-flex align="center">
-          <router-link
-            custom
-            :to="{ name: 'projects', query: viewingDocuments ? { view: 'documents' } : {} }"
-            v-slot="{ href, navigate }"
-          >
-            <n-button tag="a" secondary :href="href" @click="navigate">Proje seçimi</n-button>
-          </router-link>
-          <router-link
-            v-if="project"
-            custom
-            :to="{
-              name: viewingDocuments ? 'dashboard' : 'compdocs',
-              params: { project: project.slug }
-            }"
-            v-slot="{ href, navigate }"
-          >
-            <n-button tag="a" secondary :href="href" @click="navigate">{{
-              viewingDocuments ? 'Dashboard' : 'Proje dokümanları'
-            }}</n-button>
-          </router-link>
-        </n-flex>
-      </n-flex>
-      <n-text v-if="source" depth="3">
-        {{ source.source_kind === 'backup' ? 'Yedekten okundu' : 'Yerel SQLite' }} · Son okuma
-        {{ formatTurkishDateTime(source.read_at, true) }}
-      </n-text>
-    </header>
+    <CertificationProjectHeading
+      v-if="!selectingProject"
+      :project-name="project?.name"
+      :documents="viewingDocuments"
+      :picker="{ name: 'projects', query: viewingDocuments ? { view: 'documents' } : {} }"
+      :alternate="{
+        name: viewingDocuments ? 'dashboard' : 'compdocs',
+        params: { project: route.params.project }
+      }"
+    />
     <n-alert v-if="source?.warning" type="warning">{{ source.warning }}</n-alert>
     <CertificationProjectPicker
       v-if="selectingProject"
@@ -138,6 +116,12 @@ onBeforeUnmount(() => bootstrap.abort())
       {{ sourceError }}
       <n-button @click="initialize(true)">Yenile</n-button>
     </n-alert>
+    <footer v-if="source">
+      <n-text depth="3">
+        {{ source.source_kind === 'backup' ? 'Yedekten okundu' : 'Yerel SQLite' }} · Son okuma
+        {{ formatTurkishDateTime(source.read_at, true) }}
+      </n-text>
+    </footer>
   </main>
 </template>
 
@@ -145,15 +129,13 @@ onBeforeUnmount(() => bootstrap.abort())
 .viewer {
   box-sizing: border-box;
   margin: 0 auto;
-  max-width: 1600px;
-  padding: clamp(12px, 3vw, 40px);
+  max-width: var(--app-content-max-width);
+  padding: var(--app-gutter);
 }
-header,
 .viewer > .n-alert {
   margin-bottom: 16px;
 }
-h1 {
-  margin: 0 0 4px;
-  font-size: clamp(1.35rem, 3vw, 2rem);
+footer {
+  margin-top: 16px;
 }
 </style>

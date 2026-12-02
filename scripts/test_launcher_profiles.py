@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from scripts.launcher_test_support import directory_link
 from scripts.launcher.model import LauncherError, Project
 from scripts.launcher import installation_profiles as profiles
 from scripts.launcher.installation_permissions import require_private, secure_path
@@ -83,7 +84,7 @@ class ProfileTests(unittest.TestCase):
         real = self.root / 'real'
         real.mkdir()
         link = self.root / 'link'
-        link.symlink_to(real, target_is_directory=True)
+        directory_link(link, real)
         with self.assertRaises(LauncherError):
             profiles.provision_profile(self.project, 'dev', link / 'AWCenter')
         self.assertEqual(list(real.iterdir()), [])
