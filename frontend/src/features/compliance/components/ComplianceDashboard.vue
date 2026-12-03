@@ -68,15 +68,6 @@
           ></n-flex
         >
       </n-alert>
-      <CompDocPanelDashboard
-        v-model:mode="breakdownMode"
-        :statuses="summary.statuses"
-        class="panel-breakdown"
-        :loading="loading"
-        :panels="displayedPanels"
-        :selected-panel="selectedPanel?.id"
-        @select="togglePanel"
-      />
       <div class="dashboard-grid">
         <div class="dashboard-column">
           <CompDocStatusDashboard
@@ -117,6 +108,15 @@
           :pending-days="focusedAnalytics.pending_days"
         />
       </div>
+      <CompDocPanelDashboard
+        v-model:mode="breakdownMode"
+        :statuses="summary.statuses"
+        class="panel-breakdown"
+        :loading="loading"
+        :panels="displayedPanels"
+        :selected-panel="selectedPanel?.id"
+        @select="togglePanel"
+      />
       <CompDocRiskDashboard
         :project="activeProject"
         :risk="focusedAnalytics.risk"

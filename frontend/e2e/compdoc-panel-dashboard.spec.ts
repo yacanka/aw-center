@@ -96,7 +96,7 @@ for (const theme of ['light', 'dark'] as const) {
 
       await page.goto('/app/compdocs/home')
       await page.getByRole('button', { name: 'Özgür', exact: true }).click()
-      const card = page.locator('.panel-breakdown')
+      const card = page.locator('.dashboard-grid + .panel-breakdown')
       const rows = card.locator('tbody tr')
       await expect(rows).toHaveCount(2)
       const reviewHeader = card.getByText('Airworthiness Review', { exact: true })

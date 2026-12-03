@@ -141,6 +141,7 @@ for (const [width, theme] of [
       page.getByRole('heading', { name: 'OZGUR · Certification Dashboard' })
     ).toBeVisible()
     await expect(page.getByText('Active documents', { exact: true })).toBeVisible()
+    await expect(page.locator('.dashboard-grid + .panel-breakdown')).toBeVisible()
     await page.getByRole('button', { name: 'Refresh', exact: true }).click()
     await expect(page.getByText('Son okuma', { exact: false })).toContainText('12:10:00')
     expect(queries.slice(-2)).toEqual([
