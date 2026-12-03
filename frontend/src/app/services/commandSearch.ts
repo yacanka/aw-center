@@ -25,7 +25,7 @@ const COMMAND_ALIASES: Record<string, string> = {
   '/jobs':
     'islem kuyruk gorev gecmis retry tekrar iptal artifact workflow otomasyon akis recipe pipeline',
   '/outlook': 'mail eposta msg ecr task gorev',
-  '/jira': 'ecr change degisiklik dcc watcher session issue task',
+  '/jira': 'ecr change degisiklik dcc watcher session issue task documents template belge sablon',
   '/doors/poclinker': 'gereksinim requirement link baglanti poc',
   '/doors/agent': 'gereksinim requirement nesne object',
   '/doors/scripter': 'dxl script kod generator',

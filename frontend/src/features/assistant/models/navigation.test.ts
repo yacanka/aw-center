@@ -32,7 +32,6 @@ describe('assistant canonical navigation', () => {
           }
         ],
         { id: 1, is_superuser: true },
-        true,
         true
       )
     )

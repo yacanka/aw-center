@@ -24,6 +24,7 @@ const fields = [
 const jira = '**/api/integrations/jira/'
 const templatesPath = jira + 'document-templates/'
 const resolvePath = jira + 'document-generation/resolve/'
+const documentsUrl = '/app/jira?jira_tab=documents'
 
 async function shell(page: Page, theme: string, publisher = false) {
   await page.emulateMedia({ colorScheme: theme === 'dark' ? 'dark' : 'light' })
@@ -82,20 +83,67 @@ async function lookup(page: Page, key: string) {
   await page.getByRole('button', { name: 'Look up issue' }).click()
 }
 
-test('opens Documents from JIRA and shows an empty template library without project roles', async ({
+test('opens Documents from Workspace and shows the template library without a project role or JIRA connection', async ({
   page
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await shell(page, 'light')
+  await page.route(jira + 'session/', (route) =>
+    route.fulfill({ json: { state: 'disconnected', user: null, expires_at: null } })
+  )
   await page.route(templatesPath, (route) => route.fulfill({ json: { templates: [] } }))
   await page.goto('/app/home')
   await page.getByRole('menuitem', { name: 'JIRA', exact: true }).click()
-  await expect(page.getByRole('menuitem', { name: 'Workspace', exact: true })).toHaveCount(0)
-  await page.getByRole('menuitem', { name: 'Documents', exact: true }).click()
-  await expect(page).toHaveURL(/\/app\/jira\/documents$/)
+  await expect(page.getByRole('menuitem', { name: 'Documents', exact: true })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: 'Workspace', exact: true }).click()
+  await expect(page).toHaveURL(/\/app\/jira$/)
+  await expect(page.getByText('Documents', { exact: true })).toBeVisible()
+  await expect(page.getByText('Watcher', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('DCC Creator', { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeVisible()
   await page.getByText('Template library', { exact: true }).click()
   await expect(page.getByText('No published templates.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'New template' })).toHaveCount(0)
+})
+
+test('switches between role-gated tools and Documents using one JIRA connection', async ({
+  page
+}) => {
+  await shell(page, 'light')
+  await page.route('**/api/projects/', (route) =>
+    route.fulfill({
+      json: [
+        {
+          slug: 'hys',
+          name: 'HYS',
+          capabilities: ['jira'],
+          roles: { jira: 'operator', compliance: null, organization: null }
+        }
+      ]
+    })
+  )
+  let restores = 0
+  await page.route(jira + 'session/', (route) => {
+    if (route.request().method() === 'PUT') restores++
+    return route.fulfill({
+      json: { state: 'connected', user: { username: 'document-user', display_name: '' } }
+    })
+  })
+  await page.goto('/app/jira')
+  await expect(page.getByText('DCC Creator', { exact: true })).toBeVisible()
+  await expect(page.locator('.n-tabs-tab--active').first()).toHaveText('Watcher')
+  await page.getByText('Documents', { exact: true }).click()
+  await expect(page).toHaveURL(/jira\?jira_tab=documents$/)
+  await expect(page.getByPlaceholder('Issue key or JIRA browse URL')).toBeVisible()
+  await page.getByText('Template library', { exact: true }).click()
+  await expect(page.getByText(template.name, { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Disconnect from JIRA' })).toHaveCount(1)
+  expect(restores).toBe(1)
+
+  await page.getByText('Meeting Minutes', { exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Read meeting minutes (.docx)' })).toBeVisible()
+  await page.goto('/app/jira?document_job=queued-job')
+  await expect(page.getByPlaceholder('Issue key or JIRA browse URL')).toBeVisible()
 })
 
 for (const theme of ['light', 'dark']) {
@@ -130,7 +178,7 @@ for (const theme of ['light', 'dark']) {
       await page.route('**/api/jobs/queued-job/download/', (route) =>
         route.fulfill({ contentType: 'application/octet-stream', body: 'fixture' })
       )
-      await page.goto('/app/jira/documents')
+      await page.goto(documentsUrl)
       await page.getByText('Template library', { exact: true }).click()
       await expect(page.getByText(template.name, { exact: true })).toBeVisible()
       await expect(page.getByRole('button', { name: 'New template' })).toHaveCount(0)
@@ -174,7 +222,7 @@ test('unavailable and unsupported mapped fields stop generation', async ({ page 
       }
     })
   )
-  await page.goto('/app/jira/documents')
+  await page.goto(documentsUrl)
   await lookup(page, 'ABC-4')
   await expect(page.getByText('Mapped field unavailable on this issue.')).toBeVisible()
   await expect(page.getByText('Unsupported JIRA field value.')).toBeVisible()
@@ -213,7 +261,7 @@ test('publisher replaces the source, retains matching fields and sees upload err
       json: { ...template, version: 4, placeholders: retained, mapping: { Title: 'summary' } }
     })
   })
-  await page.goto('/app/jira/documents')
+  await page.goto(documentsUrl)
   await page.getByText('Template library', { exact: true }).click()
   await page.getByRole('button', { name: 'Edit template' }).click()
   const uploadInput = page.locator('input[type=file]')
@@ -264,7 +312,7 @@ test('publisher creates a searchable mapping and archives the template', async (
     expect(route.request().postDataJSON()).toEqual({ version: 1, archived: true })
     return route.fulfill({ json: { ...published, archived: true, version: 2 } })
   })
-  await page.goto('/app/jira/documents')
+  await page.goto(documentsUrl)
   await page.getByText('Template library', { exact: true }).click()
   await page.getByRole('button', { name: 'New template' }).click()
   await page.getByRole('textbox', { name: 'Template name' }).fill('Review memo')
