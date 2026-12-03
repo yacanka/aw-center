@@ -227,20 +227,20 @@
   },
   {
     "id": "doors-script",
-    "title": "DOORS Script Generator",
+    "title": "DXL Generator",
     "path": "/doors/scripter",
     "purpose": "Generate DXL text from Excel column mappings.",
     "inputs": [
-      "XLSX/XLSM file, DOORS mappings and search column"
+      "Excel workbook, DOORS attribute mappings and at least one Unique Attribute"
     ],
     "outputs": [
       "Generated script text"
     ],
     "steps": [
-      "Upload workbook; map columns and select search item; generate and copy script."
+      "Upload a workbook, map its columns, select one or more Unique Attributes, then generate and copy the DXL."
     ],
     "limitations": [
-      "Does not execute generated scripts. DXL Library delivery is disabled."
+      "Run the generated DXL in DOORS."
     ],
     "keywords": [
       "doors",
