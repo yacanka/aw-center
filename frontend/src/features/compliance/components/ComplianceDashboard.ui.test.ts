@@ -227,7 +227,7 @@ describe('compliance dashboard scope', () => {
     expect(moc.findAll('.moc-row').map((row) => row.text())).toEqual(['Unspecified1100%'])
   })
 
-  it('shows CAT counts and percentages below status and keeps risks outside the charts', async () => {
+  it('shows CAT counts below status and puts the panel breakdown before risks', async () => {
     const summary = dashboardSummary()
     Reflect.set(summary, 'cat_counts', { A: 2, B: 1 })
     Reflect.set(summary.panels[0].analytics, 'cat_counts', { A: 1 })
@@ -237,10 +237,7 @@ describe('compliance dashboard scope', () => {
     expect(cards).toHaveLength(2)
     expect(cards[1].text()).toContain('Document CAT')
     expect(cards[1].findAll('.status-row').map((row) => row.text())).toEqual(['A267%', 'B133%'])
-    expect(wrapper.find('.dashboard-grid .risk-card').exists()).toBe(false)
-    expect(
-      wrapper.find('.dashboard-grid').element.nextElementSibling?.classList.contains('risk-card')
-    ).toBe(true)
+    expect(wrapper.find('.dashboard-grid + .panel-breakdown + .risk-card').exists()).toBe(true)
     await wrapper.findAll('tr')[0].trigger('dblclick')
     expect(
       wrapper.findAllComponents({ name: 'DoughnutChart' })[1].props('data').datasets[0].data
