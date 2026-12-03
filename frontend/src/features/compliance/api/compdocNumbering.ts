@@ -15,6 +15,7 @@ export interface CoverPageAllocation {
   status: 'requested' | 'allocated' | 'use_pending' | 'completed' | 'reconciliation_required'
   number: string
   format_code: string
+  ata_chapter?: string
   context_data?: Record<string, string | number | boolean>
   error_code: string
   error_detail: string
@@ -41,12 +42,14 @@ export async function createCoverPageAllocation(
   document: CompDocCreatePayload,
   documentId?: string,
   formatCode?: string,
-  contextData: Record<string, string> = {}
+  contextData: Record<string, string> = {},
+  ataChapter?: string
 ): Promise<CoverPageAllocation> {
   const response = await apiClient.post<CoverPageAllocation>(allocationPath(project), {
     client_operation_id: clientOperationId,
     document,
     context_data: contextData,
+    ...(ataChapter ? { ata_chapter: ataChapter } : {}),
     ...(formatCode ? { format_code: formatCode } : {}),
     ...(documentId ? { document_id: documentId } : {})
   })

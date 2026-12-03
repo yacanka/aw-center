@@ -208,7 +208,7 @@ class ComplianceDoorsImportTests(TestCase):
         self.assertEqual(preview.data["rejected_count"], 1)
         self.assertIn("effective_date", preview.data["invalid_documents"][0]["fields"])
 
-    def test_doors_import_creates_and_renames_project_panels(self):
+    def test_doors_import_accepts_a_conflicting_chapter_without_renaming_its_catalog_panel(self):
         existing = Panel.objects.create(project=self.project, ata="27-00", name="Old")
         job = self.export_job([
             {"Title": "First", "Cover": "CP-P", "Panel": "New", "ATA": "29"},
@@ -216,7 +216,13 @@ class ComplianceDoorsImportTests(TestCase):
         ])
         values = {"job_id": job.pk, "mapping": {"Title": "document_name", "Cover": "cover_page_no", "Panel": "panel", "ATA": "ata"}}
         preview = self.client.post(self.preview_url(), values, format="json")
+        self.assertEqual(preview.status_code, 200, preview.data)
         self.assertEqual(preview.data["created_count"], 2)
+        self.assertEqual(preview.data["rejected_count"], 0)
+        self.assertEqual(preview.data["warning_count"], 1)
+        self.assertEqual(preview.data["warnings"], [
+            {"row": 2, "code": "IMPORT_ATA_UNASSIGNED", "fields": {"ata": ["27-00"]}},
+        ])
         self.assertEqual(len(preview.data["panel_changes"]), 2)
         self.assertFalse(Panel.objects.filter(project=self.project, ata="29-00").exists())
         response = self.client.post(self.confirm_url(), {
@@ -224,8 +230,13 @@ class ComplianceDoorsImportTests(TestCase):
         }, format="json")
         self.assertEqual(response.status_code, 201)
         existing.refresh_from_db()
-        self.assertEqual(existing.name, "Renamed")
-        self.assertEqual(ComplianceDocument.objects.get(document_name="Second").panel, existing)
+        self.assertEqual(existing.name, "Old")
+        self.assertEqual(list(existing.ata_chapters.values_list("ata", flat=True)), ["27-00"])
+        second = ComplianceDocument.objects.get(document_name="Second")
+        self.assertEqual(second.panel.name, "Renamed")
+        self.assertIsNone(second.ata_links.get(ata="27-00").panel_chapter_id)
+        self.assertEqual(response.data["warnings"], preview.data["warnings"])
+        self.assertEqual(ImportAudit.objects.get().warning_summary, preview.data["warnings"])
         self.assertEqual(ComplianceDocument.objects.get(document_name="First").panel.ata, "29-00")
 
     def test_confirmation_is_bound_to_reviewed_mapping(self):
@@ -283,7 +294,7 @@ class ComplianceDoorsImportTests(TestCase):
         })
         self.assertEqual(
             [field["key"] for field in response.data["target_fields"] if field["required"]],
-            ["cover_page_no", "document_name"],
+            ["document_name"],
         )
 
     def test_exact_attribute_mapping_reports_the_empty_object_only(self):

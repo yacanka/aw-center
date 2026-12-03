@@ -9,6 +9,7 @@ import uuid
 from django.core import mail
 from django.db import connection, connections, transaction
 from django.db.migrations.executor import MigrationExecutor
+from django.db.migrations.recorder import MigrationRecorder
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 
@@ -133,7 +134,7 @@ class NotificationIdentityMigrationTests(TransactionTestCase):
         executor.migrate(new_target)
         # This data-only migration has no reverse transform: on this empty test
         # database, reset only its migration record to exercise the real upgrade.
-        MigrationExecutor(connection).migrate(old_target, fake=True)
+        MigrationRecorder(connection).record_unapplied(*new_target[0])
         old_apps = executor.loader.project_state(old_target).apps
         projects = old_apps.get_model("orgs", "Project")
         project, _ = projects.objects.get_or_create(slug="ozgur", defaults={"name": "Ozgur"})

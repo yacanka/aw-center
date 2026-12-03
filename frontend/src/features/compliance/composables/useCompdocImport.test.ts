@@ -66,6 +66,24 @@ beforeEach(() => {
 afterEach(() => scope.stop())
 
 describe('Excel linking preview workflow', () => {
+  it('confirms a name-only import with accepted row warnings and retains the warning details', async () => {
+    const warnings = [{ row: 2, code: 'IMPORT_ATA_UNASSIGNED', fields: { ata: ['27-00'] } }]
+    mocks.preview.mockResolvedValue({ ...result, warnings, warning_count: 1 })
+    mocks.confirm.mockResolvedValue({
+      detail: 'Imported',
+      warnings,
+      warning_count: 1,
+      invalid_documents: []
+    })
+    const flow = setup()
+    await flow.handleUploadReq(upload())
+    expect(flow.canConfirm.value).toBe(true)
+    await flow.confirmImport()
+    expect(mocks.confirm).toHaveBeenCalledWith(path, file, 'reviewed', undefined)
+    expect(window.$notification.success).toHaveBeenCalledWith(
+      expect.objectContaining({ content: expect.any(Function) })
+    )
+  })
   it('starts automatically, requires validation after edits, then confirms exact links', async () => {
     const flow = setup()
     await flow.handleUploadReq(upload())

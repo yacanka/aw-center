@@ -12,6 +12,8 @@ from simple_history.models import HistoricalRecords
 
 from orgs.models import Panel, Project
 
+from .identity import document_identity, identity_value
+
 class DocumentStatus(models.Model):
     """Assignable vocabulary shared by users of one compliance project."""
 
@@ -36,13 +38,15 @@ class CoverPage(models.Model):
         on_delete=models.CASCADE,
         related_name="cover_pages",
     )
-    number = models.CharField(max_length=32)
+    number = models.CharField(max_length=32, blank=True, default="")
+    number_key = models.CharField(max_length=96, blank=True, default="", editable=False)
     issue = models.CharField(max_length=255, null=True, blank=True)
     version = models.PositiveBigIntegerField(default=1)
-    history = HistoricalRecords()
+    history = HistoricalRecords(excluded_fields=["number_key"])
 
     class Meta:
         ordering = ["project__name", "number"]
+        indexes = [models.Index(fields=["project", "number_key"], name="compliance_cover_number_key")]
         constraints = [
             models.UniqueConstraint(
                 fields=["project", "number"],
@@ -51,10 +55,13 @@ class CoverPage(models.Model):
             )
         ]
 
-    def clean(self):
-        super().clean()
-        if not self.number or not self.number.strip():
-            raise ValidationError({"number": "Cover page number is required."})
+    def save(self, *args, **kwargs):
+        fields = kwargs.get("update_fields")
+        if fields is None or "number" in fields:
+            self.number_key = identity_value(self.number)
+            if fields is not None:
+                kwargs["update_fields"] = set(fields) | {"number_key"}
+        return super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.project.slug}: {self.number}"
@@ -135,6 +142,14 @@ class CoverPageNumberAllocation(models.Model):
         indexes = [models.Index(fields=["project", "status", "updated_at"])]
 
 
+class ComplianceDocumentQuerySet(models.QuerySet):
+    def bulk_create(self, objs, *args, **kwargs):
+        documents = list(objs)
+        for document in documents:
+            document._set_identity_keys()
+        return super().bulk_create(documents, *args, **kwargs)
+
+
 class ComplianceDocument(models.Model):
     """Project-scoped compliance register document with optimistic versioning."""
 
@@ -159,6 +174,9 @@ class ComplianceDocument(models.Model):
     document_name = models.CharField(max_length=256)
     signature_panel = models.JSONField(default=list, blank=True)
     document_no = models.CharField(max_length=64, null=True, blank=True)
+    document_name_key = models.CharField(max_length=768, blank=True, default="", editable=False)
+    cover_page_no_key = models.CharField(max_length=96, blank=True, default="", editable=False)
+    document_no_key = models.CharField(max_length=192, blank=True, default="", editable=False)
     document_issue = models.CharField(max_length=255, null=True, blank=True)
     responsible = models.CharField(max_length=64, null=True, blank=True)
     cat = models.CharField(max_length=12, null=True, blank=True)
@@ -203,14 +221,16 @@ class ComplianceDocument(models.Model):
     version = models.PositiveBigIntegerField(default=1)
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
-    history = HistoricalRecords()
+    panel_snapshot = models.JSONField(default=dict, blank=True, editable=False)
+    history = HistoricalRecords(excluded_fields=["document_name_key", "cover_page_no_key", "document_no_key"])
+    objects = ComplianceDocumentQuerySet.as_manager()
 
     class Meta:
         ordering = ["-created_at", "document_name", "id"]
         constraints = [
             models.UniqueConstraint(
-                fields=["project", "cover_page", "document_name"],
-                name="compliance_unique_cover_page_document_name",
+                fields=["project", "document_name_key", "cover_page_no_key", "document_no_key"],
+                name="compliance_unique_document_identity",
             ),
         ]
         indexes = [
@@ -227,15 +247,56 @@ class ComplianceDocument(models.Model):
         super().clean()
         if not self.document_name or not self.document_name.strip():
             raise ValidationError({"document_name": "Document name is required."})
-        if self.cover_page_id and not self.cover_page.number.strip():
-            raise ValidationError({"cover_page": "Cover page number is required."})
         if self.cover_page_id and self.cover_page.project_id != self.project_id:
             raise ValidationError({"cover_page": "Cover page must belong to the project."})
         if self.panel_id and self.panel.project_id != self.project_id:
             raise ValidationError({"panel": "Panel must belong to the project."})
+        self._set_identity_keys()
+
+    def _set_identity_keys(self):
+        self.document_name_key, self.cover_page_no_key, self.document_no_key = document_identity(
+            self.document_name, self.cover_page.number if self.cover_page_id else None, self.document_no,
+        )
+
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get("update_fields")
+        if update_fields is None:
+            self._set_identity_keys()
+        else:
+            fields = set(update_fields)
+            if "document_name" in fields:
+                self.document_name_key = identity_value(self.document_name)
+                fields.add("document_name_key")
+            if "document_no" in fields:
+                self.document_no_key = identity_value(self.document_no)
+                fields.add("document_no_key")
+            if fields & {"cover_page", "cover_page_id"}:
+                self.cover_page_no_key = identity_value(self.cover_page.number if self.cover_page_id else None)
+                fields.add("cover_page_no_key")
+            kwargs["update_fields"] = fields
+        return super().save(*args, **kwargs)
 
     def __str__(self):
         return self.document_name
+
+
+class DocumentPanel(models.Model):
+    document = models.ForeignKey(ComplianceDocument, on_delete=models.CASCADE, related_name="panel_links")
+    panel = models.ForeignKey(Panel, on_delete=models.PROTECT, related_name="compliance_panel_links")
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["document", "panel"], name="compliance_unique_document_panel")]
+
+
+class DocumentAtaChapter(models.Model):
+    document = models.ForeignKey(ComplianceDocument, on_delete=models.CASCADE, related_name="ata_links")
+    ata = models.CharField(max_length=128)
+    panel_chapter = models.ForeignKey(
+        "orgs.PanelAtaChapter", null=True, blank=True, on_delete=models.PROTECT, related_name="compliance_ata_links",
+    )
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["document", "ata"], name="compliance_unique_document_ata")]
 
 
 class WorkflowEvent(models.Model):
@@ -485,6 +546,8 @@ class ImportAudit(models.Model):
     unchanged_count = models.PositiveIntegerField(default=0)
     rejected_count = models.PositiveIntegerField(default=0)
     error_summary = models.JSONField(default=list)
+    warning_count = models.PositiveIntegerField(default=0)
+    warning_summary = models.JSONField(default=list)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PROCESSING)
     started_at = models.DateTimeField(auto_now_add=True)
     completed_at = models.DateTimeField(null=True)

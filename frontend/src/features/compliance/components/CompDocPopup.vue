@@ -65,10 +65,25 @@
             placeholder="Select a Numarator format"
           />
         </n-form-item>
+        <n-form-item
+          v-if="numberSource === 'numarator' && chooseChapter"
+          label="ATA chapter for this number"
+          required
+        >
+          <n-select
+            v-model:value="selectedChapter"
+            :options="chapters.map((value) => ({ label: value, value }))"
+            :disabled="formReadonly"
+            aria-label="ATA chapter for this number"
+            placeholder="Select one ATA chapter"
+          />
+        </n-form-item>
         <NumberingContextFields
           v-if="numberSource === 'numarator' && numberingFormat"
           id-prefix="document-context"
-          :fields="numberingContext.fields.value"
+          :fields="
+            numberingContext.fields.value.filter((field) => !chooseChapter || field.key !== 'ata')
+          "
           :values="numberingContext.displayValues.value"
           :loading="numberingContext.loading.value"
           :error="numberingContext.error.value"
@@ -168,6 +183,9 @@ const {
   originalCompdoc,
   popupMode,
   numberingContext,
+  chapters,
+  chooseChapter,
+  selectedChapter,
   numberingAvailable,
   numberingFormats,
   numberingFormat,

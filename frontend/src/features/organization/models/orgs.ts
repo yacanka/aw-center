@@ -2,6 +2,12 @@ import type { ProjectRegistryItem } from '@/features/projects/models/projectRegi
 
 export type IProject = ProjectRegistryItem
 
+export interface PanelAtaChapter {
+  id?: number
+  ata: string
+  discipline: string
+}
+
 export interface IPanel {
   id?: number
   name: string
@@ -9,6 +15,7 @@ export interface IPanel {
   project?: string
   project_slug?: string
   ata: string
+  ata_chapters?: PanelAtaChapter[]
   discipline?: string
 }
 
@@ -17,6 +24,7 @@ export interface IResponsible {
   project?: string
   panel: number | null
   panel_ata?: string
+  ata_chapter?: number | null
   name: string
   email: string
   responsibility_role: string

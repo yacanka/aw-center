@@ -1,5 +1,6 @@
 import { apiClient as axios } from '@/shared/api/http'
 import { compdocCollectionPath } from '@/shared/api/apiPaths'
+import type { ImportWarning } from './compdocImports'
 
 export type ImportAuditStatus = 'processing' | 'success' | 'partial' | 'failed'
 
@@ -15,6 +16,7 @@ export interface ImportAudit {
   updated_count: number
   unchanged_count: number
   rejected_count: number
+  warning_count?: number
   started_at: string
   completed_at: string | null
   duration_ms: number | null
@@ -38,6 +40,7 @@ export interface ImportAuditDetail extends ImportAudit {
   unmapped_columns: string[]
   missing_columns: string[]
   error_summary: ImportAuditError[]
+  warning_summary?: ImportWarning[]
 }
 
 export interface ImportAuditPage {

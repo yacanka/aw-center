@@ -1,6 +1,7 @@
 """Organization model, authorization, and project-scoped API tests."""
 
 from io import BytesIO
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
@@ -10,7 +11,7 @@ from django.test import TestCase
 from openpyxl import Workbook
 from rest_framework.test import APIClient
 
-from compliance.models import ComplianceDocument, CoverPage
+from compliance.models import ComplianceDocument, CoverPage, CoverPageNumberAllocation, DocumentAtaChapter
 
 from .access_policy import effective_role, has_role_for_all_projects
 from .models import (
@@ -142,6 +143,39 @@ class OrganizationApiTests(TestCase):
     @property
     def root(self):
         return "/api/projects/ozgur/organization/"
+
+    def test_panel_chapters_preserve_scope_and_block_removal_in_use(self):
+        self.client.force_authenticate(self.manager)
+        collection = f"{self.root}panels/"
+        response = self.client.post(collection, {
+            "name": " Systems ", "ata_chapters": [{"ata": "21"}, {"ata": "24", "discipline": "Power"}],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertIn("ata_chapters", response.data)
+        first, second = response.data["ata_chapters"]
+        self.assertEqual([first["ata"], second["ata"]], ["21-00", "24-00"])
+        self.assertEqual(second["discipline"], "Power")
+        panel_id = response.data["id"]
+        for duplicate in ({"name": "systems", "ata": "25"}, {"name": "Other", "ata": "24"}):
+            self.assertEqual(self.client.post(collection, duplicate, format="json").status_code, 400)
+        assignments = f"{self.root}responsible-assignments/"
+        base = {"panel": panel_id, "person_id": self.person.person_id, "responsibility_role": "AS"}
+        for scope in (None, second["id"]):
+            assigned = self.client.post(assignments, {**base, "ata_chapter": scope}, format="json")
+            self.assertEqual(assigned.status_code, 201, assigned.data)
+        self.assertEqual(self.client.get(assignments, {"panel": "21-00"}).data["count"], 1)
+        self.assertEqual(self.client.get(assignments, {"panel": "24-00"}).data["count"], 2)
+        cross_panel = self.client.post(assignments, {**base, "panel": self.panel.pk, "ata_chapter": first["id"]}, format="json")
+        self.assertEqual(cross_panel.status_code, 400)
+        removed = self.client.patch(f"{collection}{panel_id}/", {"ata_chapters": [first]}, format="json")
+        self.assertEqual(removed.status_code, 409)
+        self.assertEqual(len(self.client.get(f"{collection}{panel_id}/").data["ata_chapters"]), 2)
+
+    def test_panel_catalog_rejects_multiline_labels_used_as_import_separators(self):
+        self.client.force_authenticate(self.manager)
+        for payload in ({"name": "Flight\nSystems"}, {"name": "New", "ata_chapters": [{"ata": "General\nOther"}]}):
+            response = self.client.post(f"{self.root}panels/", payload, format="json")
+            self.assertEqual(response.status_code, 400)
 
     def test_viewer_reads_project_assignments_but_cannot_mutate(self):
         ResponsibleAssignment.objects.create(
@@ -366,20 +400,9 @@ class PanelImportApiTests(TestCase):
         self.assertEqual(preview.data["updated_count"], 1)
         self.assertEqual(preview.data["unmapped_columns"], ["Responsible"])
         self.assertEqual(confirmed.status_code, 201)
-        self.assertEqual(
-            list(
-                Panel.objects.filter(project=self.project)
-                .order_by("ata")
-                .values_list("ata", "name")
-            ),
-            [
-                ("27-00", "Flight Controls"),
-                ("28-00", "Flight Controls"),
-                ("29-10", "Flight Controls"),
-            ],
-        )
-        self.existing.refresh_from_db()
-        self.assertEqual(self.existing.discipline, "Systems")
+        panel = Panel.objects.get(project=self.project, name="Flight Controls")
+        self.assertEqual(list(panel.ata_chapters.values_list("ata", flat=True)), ["27-00", "28-00", "29-10"])
+        self.assertEqual(panel.ata_chapters.get(ata="27-00").discipline, "Systems")
 
     def test_same_ata_assigned_to_different_panels_is_rejected(self):
         content = self.workbook(
@@ -393,6 +416,38 @@ class PanelImportApiTests(TestCase):
         self.assertEqual(preview.data["created_count"], 0)
         self.assertEqual(preview.data["rejected_count"], 2)
         self.assertFalse(Panel.objects.filter(project=self.project, ata="24-00").exists())
+
+    def test_catalog_move_preview_becomes_stale_if_a_document_selects_the_chapter(self):
+        content = self.workbook([("New panel", "27", "")], title_rows=0)
+        preview = self.preview(content)
+        self.assertEqual(preview.data["updated_count"], 1)
+        doc = ComplianceDocument.objects.create(
+            project=self.project, panel=self.existing, document_name="Review",
+            cover_page=CoverPage.objects.create(project=self.project, number="CP"),
+        )
+        chapter = self.existing.ata_chapters.get()
+        DocumentAtaChapter.objects.create(document=doc, ata=chapter.ata, panel_chapter=chapter)
+        self.assertEqual(self.confirm(content, preview.data["confirmation_token"]).status_code, 409)
+        revised = self.preview(content)
+        self.assertEqual((revised.data["updated_count"], revised.data["rejected_count"]), (0, 1))
+        self.assertEqual(self.existing.ata_chapters.get().pk, chapter.pk)
+
+    def test_pending_legacy_allocation_preserves_its_chapter_until_completion(self):
+        chapter = self.existing.ata_chapters.get()
+        chapter.legacy_panel_id = 91
+        chapter.save(update_fields=["legacy_panel_id"])
+        allocation = CoverPageNumberAllocation.objects.create(
+            project=self.project, actor=self.manager, client_operation_id=uuid4(), format_code="CP",
+            request_hash="a" * 64, document_snapshot={"panel": 91},
+        )
+        content = self.workbook([("Replacement", "27", "")])
+        self.assertEqual(self.preview(content).data["rejected_count"], 1)
+        panel_url = f"/api/projects/ozgur/organization/panels/{self.existing.pk}/"
+        self.assertEqual(self.client.patch(panel_url, {"ata_chapters": []}, format="json").status_code, 409)
+        self.assertEqual(self.client.delete(panel_url).status_code, 409)
+        allocation.status = CoverPageNumberAllocation.Status.COMPLETED
+        allocation.save(update_fields=["status"])
+        self.assertEqual(self.preview(content).data["updated_count"], 1)
 
     def test_missing_required_headers_is_rejected_without_writes(self):
         content = self.workbook(

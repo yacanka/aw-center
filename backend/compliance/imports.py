@@ -3,8 +3,8 @@
 import hashlib
 import json
 import re
-from collections import Counter
-from dataclasses import dataclass
+from collections import Counter, defaultdict
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 from uuid import UUID
@@ -26,12 +26,14 @@ from .compdoc_import import (
     build_mapping_preview,
     choose_header_row,
     get_missing_required_fields,
+    normalize_header,
 )
 from .compdoc_workflow import parse_workflow_date
 from .status_catalog import normalize_status, ensure_status, lock_status_project
-from .models import DocumentStatus
-from .import_panels import ImportPanels, PanelReference, PlannedPanelField, apply_panel_changes
-from .models import ComplianceDocument, CoverPage, ImportAudit, WorkflowEvent
+from .identity import compatible_identity, document_identity, identity_value
+from .import_panels import ImportPanels, SourcePanels, apply_panel_changes
+from .models import ComplianceDocument, CoverPage, DocumentStatus, ImportAudit, WorkflowEvent
+from .panel_assignments import document_panel_data, with_document_panels
 from .serializers import ComplianceDocumentSerializer
 from .services import (
     VersionConflict,
@@ -48,6 +50,7 @@ IMPORT_FIELDS = {
     "id",
     "document_name",
     "panel",
+    "panel_assignments",
     "ata",
     "signature_panel",
     "responsible",
@@ -94,7 +97,7 @@ class PlannedRow:
     workflow_events: tuple[PlannedWorkflowEvent, ...]
     target: ComplianceDocument | None
     action: str
-    panel_reference: PanelReference
+    panel_state: dict | None
     status_value: str
     status_label: str
 
@@ -108,6 +111,7 @@ class ImportPlan:
     panel_snapshot: tuple[dict, ...] = ()
     status_changes: tuple[dict, ...] = ()
     unknown_status_rows: tuple[int, ...] = ()
+    warnings: tuple[dict, ...] = ()
 
     @property
     def counts(self):
@@ -173,7 +177,7 @@ def read_workbook(uploaded_file, *, column_mapping=None):
                 candidate = choose_header_row(workbook, pd, IMPORT_FIELDS, sheet_name=sheet_name)
                 if candidate.match_score > header.match_score:
                     header = candidate
-                if not header.missing_fields:
+                if header.match_score[0] == 4:
                     break
             if header.missing_fields and header_limit_error is not None:
                 raise header_limit_error
@@ -193,6 +197,7 @@ def read_workbook(uploaded_file, *, column_mapping=None):
             ) from error
         preview_frame = pd.read_excel(
             workbook, sheet_name=header.sheet_name, header=header.header_row_index, nrows=row_limit + 1,
+            dtype=object, keep_default_na=False,
         )
     if len(preview_frame) > row_limit:
         raise ValidationError(
@@ -208,6 +213,7 @@ def read_workbook(uploaded_file, *, column_mapping=None):
             {columns[source]: target for source, target in column_mapping.items()},
             get_missing_required_fields(column_mapping.values(), IMPORT_FIELDS),
             header.sheet_name,
+            header.tracking_dashboard,
         )
     mapping = build_mapping_preview(preview_frame.columns, header)
     mapping["source_columns"] = [str(column) for column in preview_frame.columns]
@@ -222,14 +228,20 @@ def read_workbook(uploaded_file, *, column_mapping=None):
     )
     dataframe = dataframe.astype(object).where(pd.notnull(dataframe), None)
 
-    source_rows = tuple(
-        (
-            index + header.header_row_index + 2,
-            source,
-        )
-        for index, source in enumerate(dataframe.to_dict(orient="records"))
+    dates = {normalize_header(column): field for column, field in header.column_mapping.items()}
+    tracking_dates = header.tracking_dashboard and (
+        dates.get("eski hedef") == "target_date" and dates.get("hedef tarih") == "revised_target_date"
     )
-    return source_rows, mapping
+    source_rows = []
+    for index, source in enumerate(dataframe.to_dict(orient="records"), header.header_row_index + 2):
+        source = {field: None if value == "" else value for field, value in source.items()}
+        populated = {field for field, value in source.items() if _scalar(value) not in (None, "")}
+        if not populated or (tracking_dates and populated == {"target_date"} and source["target_date"] == "."):
+            continue
+        if tracking_dates and source["target_date"] in (None, ""):
+            source["target_date"], source["revised_target_date"] = source["revised_target_date"], None
+        source_rows.append((index, source))
+    return tuple(source_rows), mapping
 
 
 def prepare_plan(
@@ -252,312 +264,319 @@ def prepare_plan(
         request,
         mapping=mapping,
         lock_existing=lock_existing,
+        expand_excel=True,
     )
 
 
 def _load_import_targets(normalized, project, *, lock_existing):
     requested_ids = {row["id"] for _, row in normalized if row["id"]}
-    requested_keys = {key for _, row in normalized for key in _payload_keys(row)}
-    requested_covers = {key[1] for key in requested_keys}
-    candidate_ids = []
-    identity_ids = {}
-    # SQL LOWER is not Python's Unicode casefold. Stream only identity metadata
-    # to retain the matching contract without loading every document payload.
+    requested_names = {_payload_identity(row["payload"])[0] for _, row in normalized}
+    requested_covers = {_payload_identity(row["payload"])[1] for _, row in normalized}
+    # Keep the scan narrow and hydrate only candidates for the selected names / UUIDs.
     identity_query = ComplianceDocument.objects.filter(project=project)
     if lock_existing:
-        # Ordinary document editors use row locks, not the import project fence.
-        # Keep those locks while matching, or an unrelated row could change its
-        # identity between the metadata scan and candidate hydration.
         identity_query = identity_query.select_for_update(of=("self",))
-    identities = identity_query.values_list(
-        "pk", "document_name", "cover_page__number",
-    ).iterator(chunk_size=1000)
-    for document_id, name, number in identities:
-        key = ("document_name", _canonical_identity(number), _canonical_identity(name))
-        if str(document_id) in requested_ids or key in requested_keys:
-            candidate_ids.append(document_id)
-            identity_ids.setdefault((number, name), set()).add(document_id)
+    candidate_ids = []
+    identities = defaultdict(set)
+    for pk, *key in identity_query.values_list(
+        "pk", "document_name_key", "cover_page_no_key", "document_no_key",
+    ).iterator(chunk_size=1000):
+        if key[0] in requested_names or str(pk) in requested_ids:
+            candidate_ids.append(pk)
+            identities[tuple(key)].add(pk)
     latest_transition = WorkflowEvent.objects.filter(
         document_id=OuterRef("pk")
     ).order_by("-sequence").values("effective_date")[:1]
-    documents = (
+    documents = with_document_panels(
         ComplianceDocument.objects.filter(project=project, pk__in=candidate_ids)
         .select_related("cover_page", "panel")
         .annotate(latest_workflow_date=Subquery(latest_transition))
     )
     if lock_existing:
-        # ``panel`` is nullable, so PostgreSQL renders its select_related join as
-        # an outer join and rejects an unscoped FOR UPDATE.  Only document rows
-        # participate in the optimistic import contract; related objects remain
-        # eager-loaded without broadening the lock surface.
         documents = documents.select_for_update(of=("self",))
-    cover_query = CoverPage.objects.filter(project=project)
+    covers = CoverPage.objects.filter(project=project).exclude(number="")
     if lock_existing:
-        cover_query = cover_query.select_for_update()
+        covers = covers.select_for_update()
     cover_ids = [
-        cover_id for cover_id, number in cover_query
-        .values_list("pk", "number").iterator(chunk_size=1000)
-        if _canonical_identity(number) in requested_covers
+        pk for pk, number in covers.values_list("pk", "number").iterator(chunk_size=1000)
+        if identity_value(number) in requested_covers
     ]
-    cover_pages = CoverPage.objects.filter(project=project, pk__in=cover_ids)
-    if lock_existing:
-        cover_pages = cover_pages.select_for_update()
-    cover_pages_by_number = {
-        _canonical_identity(cover_page.number): cover_page
-        for cover_page in cover_pages
-        if cover_page.number
-    }
-    return list(documents), cover_pages_by_number, identity_ids
+    cover_pages = defaultdict(list)
+    for cover in covers.filter(pk__in=cover_ids).order_by("pk"):
+        cover_pages[identity_value(cover.number)].append(cover)
+    return list(documents), cover_pages, identities
+
+
+class ImportRowProblem(Exception):
+    def __init__(self, code, fields):
+        super().__init__(code)
+        self.code = code
+        self.fields = fields
+
+    def at(self, row):
+        return {"row": row, "code": self.code, "fields": self.fields}
+
+
+def _resolve_target(row, by_id, by_name):
+    if row["id"]:
+        match = by_id.get(row["id"])
+        if match is None:
+            raise ImportRowProblem("IMPORT_DOCUMENT_NOT_FOUND", {"id": "Document UUID does not exist in this project."})
+        return match
+    key = _payload_identity(row["payload"])
+    candidates = by_name[key[0]]
+    matches = [doc for identity, doc in candidates if identity == key]
+    if not matches:
+        matches = [doc for identity, doc in candidates if compatible_identity(key, identity)]
+    if len(matches) > 1:
+        raise ImportRowProblem("IMPORT_IDENTITY_CONFLICT", {
+            "document": "More than one existing document matches this identity; provide the document UUID.",
+        })
+    return matches[0] if matches else None
+
+
+def _resolve_cover(data, target, covers):
+    number = data["number"]
+    current = target.cover_page if target is not None else None
+    if current is not None and (not number or identity_value(current.number) == identity_value(number)):
+        data["number"] = current.number
+        data["version"] = current.version
+        return
+    candidates = covers[identity_value(number)]
+    exact = next((cover for cover in candidates if cover.number == number), None)
+    if exact is None and len(candidates) > 1:
+        raise ImportRowProblem("IMPORT_COVER_CONFLICT", {"cover_page_no": "Use the exact cover page number."})
+    cover = exact or (candidates[0] if candidates else None)
+    if cover is not None:
+        data["number"], data["version"] = cover.number, cover.version
+    elif current is not None and not current.number:
+        data["version"] = current.version
+
+
+def _prepare_candidates(normalized, project, request, errors, *, lock_existing):
+    documents, covers, identity_ids = _load_import_targets(normalized, project, lock_existing=lock_existing)
+    by_id = {str(document.pk): document for document in documents}
+    by_name = defaultdict(list)
+    for document in documents:
+        key = (document.document_name_key, document.cover_page_no_key, document.document_no_key)
+        by_name[key[0]].append((key, document))
+    ids = Counter(row["id"] for _, row in normalized if row["id"])
+    candidates = []
+    new_covers = {}
+    for row_number, row in normalized:
+        if row_number in errors:
+            continue
+        try:
+            if row["id"] and ids[row["id"]] > 1:
+                raise ImportRowProblem("IMPORT_DUPLICATE_DOCUMENT_ID", {"id": "Workbook contains this document UUID more than once."})
+            target = _resolve_target(row, by_id, by_name)
+            if target is not None and target.is_archived:
+                raise ImportRowProblem("IMPORT_TARGET_ARCHIVED", {"document": "Archived documents must be restored before import."})
+            cover = row["payload"]["cover_page"]
+            key = identity_value(cover["number"])
+            if key and not covers.get(key):
+                cover["number"] = new_covers.setdefault(key, cover["number"])
+            _resolve_cover(cover, target, covers)
+            if target is not None:
+                row["payload"].setdefault("document_no", target.document_no)
+            candidates.append((row_number, row, target))
+        except ImportRowProblem as error:
+            errors[row_number] = error.at(row_number)
+
+    identities = Counter(_payload_identity(row["payload"]) for n, row, _ in candidates if n not in errors)
+    targets = Counter(target.pk for n, _, target in candidates if target is not None and n not in errors)
+    cover_issues = defaultdict(set)
+    for number, row, _ in candidates:
+        cover = row["payload"]["cover_page"]
+        if number not in errors and cover["number"] and "issue" in cover:
+            cover_issues[identity_value(cover["number"])].add(cover["issue"])
+
+    planned = []
+    for number, row, target in candidates:
+        if number in errors:
+            continue
+        payload = row["payload"]
+        try:
+            if identities[_payload_identity(payload)] > 1 or (target is not None and targets[target.pk] > 1):
+                raise ImportRowProblem("IMPORT_DUPLICATE_IDENTITY", {"document": "Workbook rows target the same document or identity."})
+            if len(cover_issues[identity_value(payload["cover_page"]["number"])]) > 1:
+                raise ImportRowProblem("IMPORT_CONFLICTING_COVER_PAGE_ISSUE", {
+                    "cover_page_issue": "Rows sharing a cover-page number must use the same issue.",
+                })
+            serializer = ComplianceDocumentSerializer(
+                target, data=payload, partial=target is not None,
+                context={"request": request, "project": project, "import_identity_ids": identity_ids},
+            )
+            serializer.is_valid(raise_exception=True)
+            workflow_events = _pending_workflow_events(target, row)
+        except ImportRowProblem as error:
+            errors[number] = error.at(number)
+        except ValidationError as error:
+            errors[number] = _row_error(number, error)
+        else:
+            status_value = target.status if target is not None and not row["status_provided"] else row["status"]
+            status_label = status_value.replace("_", " ").title() if not row["status_provided"] and target else row["status_label"]
+            planned.append((
+                PlannedRow(
+                    number, payload, workflow_events, target,
+                    _resolve_action(target, serializer.validated_data, workflow_events),
+                    None, status_value, status_label,
+                ),
+                row["panels"],
+            ))
+    return [(row, selection) for row, selection in planned if row.row_number not in errors]
+
+
+def _plan_panel_states(panels, candidates, errors):
+    prior = {row.target.pk: document_panel_data(row.target) for row, _ in candidates if row.target is not None}
+    while candidates:
+        known, blocked, displays = panels.confirmed_pairs(selection for _, selection in candidates)
+        choices = []
+        inferred = defaultdict(set)
+        for row, selection in candidates:
+            old = prior[row.target.pk] if row.target is not None else document_panel_data(None)
+            state, unresolved = panels.resolve(selection, old, known, blocked, displays)
+            choices.append((old, state, unresolved))
+            if state is not None:
+                for item in state["panel_assignments"]:
+                    for code in item["ata_chapters"]:
+                        if code not in known:
+                            inferred[code].add(normalize_panel_name(item["name"]))
+        competing = {code for code, names in inferred.items() if len(names) > 1}
+        rows, warning_codes = [], defaultdict(set)
+        for (row, selection), (old, state, unresolved) in zip(candidates, choices):
+            if competing:
+                state, unresolved = panels.resolve(selection, old, known, blocked | competing, displays)
+            changed = state is not None and state != old
+            if changed and row.target is not None:
+                try:
+                    require_tracking_panel_compatibility(row.target, state["panel_assignments"])
+                except ValidationError as error:
+                    errors[row.row_number] = _row_error(row.row_number, error)
+                    continue
+            warning_codes[row.row_number].update(unresolved)
+            rows.append(replace(
+                row, panel_state=state,
+                action="update" if changed and row.action == "unchanged" else row.action,
+            ))
+        accepted = [(row, selection) for row, selection in candidates if row.row_number not in errors]
+        if len(candidates) == len(accepted):
+            warnings = tuple({
+                "row": number, "code": "IMPORT_ATA_UNASSIGNED",
+                "fields": {"ata": sorted(codes)},
+            } for number, codes in sorted(warning_codes.items()) if codes)
+            return tuple(rows), warnings
+        # Recompute without evidence from any source row rejected for tracking.
+        candidates = accepted
+    return (), ()
 
 
 def prepare_tabular_plan(
-    source_rows,
-    project,
-    request,
-    *,
-    mapping,
-    lock_existing=False,
+    source_rows, project, request, *, mapping, lock_existing=False, expand_excel=False,
 ) -> ImportPlan:
-    """Apply the canonical Excel validation and matching rules to mapped rows."""
-
+    """Validate, match and plan an immutable source before applying any writes."""
     panels = ImportPanels(project, lock_existing=lock_existing)
     normalized = []
-    errors = []
-    for row_number, source in source_rows:
+    errors = {}
+    expanded_count = 0
+    row_limit = max(int(settings.AWCENTER_MAX_COMPDOC_IMPORT_ROWS), 1)
+    for number, source in source_rows:
         try:
-            normalized.append((row_number, _normalize_row(source, panels)))
+            rows = _expand_excel_row(source) if expand_excel else (source,)
+            expanded_count += len(rows)
+            if expanded_count > row_limit:
+                raise ImportRowProblem("IMPORT_ROW_LIMIT", {"file": f"Workbook exceeds the {row_limit}-document import limit."})
+            normalized.extend((number, row) for row in [_normalize_row(item) for item in rows])
+        except ImportRowProblem as error:
+            raise ValidationError(error.fields, code=error.code) from error
         except ValidationError as error:
-            errors.append(_row_error(row_number, error))
+            errors[number] = _row_error(number, error)
 
-    existing_documents, cover_pages_by_number, identity_ids = _load_import_targets(
-        normalized, project, lock_existing=lock_existing,
-    )
-    by_id = {str(document.pk): document for document in existing_documents}
-    by_key = {}
-    ambiguous_keys = set()
-    for document in existing_documents:
-        for key in _document_keys(document):
-            if key in by_key and by_key[key].pk != document.pk:
-                ambiguous_keys.add(key)
-                continue
-            by_key[key] = document
-    identity_counts = Counter(
-        key
-        for _, normalized_row in normalized
-        for key in _payload_keys(normalized_row)
-    )
-    duplicates = {key for key, count in identity_counts.items() if count > 1}
-    document_id_counts = Counter(
-        normalized_row["id"] for _, normalized_row in normalized if normalized_row["id"]
-    )
-    duplicate_document_ids = {
-        document_id for document_id, count in document_id_counts.items() if count > 1
-    }
-    cover_issue_requests = {}
-    for _, normalized_row in normalized:
-        cover_data = normalized_row["payload"]["cover_page"]
-        cover_key = _canonical_identity(cover_data["number"])
-        if not cover_key or "issue" not in cover_data:
-            continue
-        cover_issue_requests.setdefault(cover_key, set()).add(
-            _normalized_cover_issue(cover_data.get("issue"))
-        )
-    conflicting_cover_issues = {
-        cover_key for cover_key, issues in cover_issue_requests.items() if len(issues) > 1
-    }
-    planned = []
-    for row_number, normalized_row in normalized:
-        payload = normalized_row["payload"]
-        target = None
-        document_id = normalized_row["id"]
-        if _canonical_identity(payload["cover_page"]["number"]) in conflicting_cover_issues:
-            errors.append(
-                {
-                    "row": row_number,
-                    "code": "IMPORT_CONFLICTING_COVER_PAGE_ISSUE",
-                    "fields": {
-                        "cover_page_issue": (
-                            "Rows sharing a cover-page number must use the same issue."
-                        )
-                    },
-                }
-            )
-            continue
-        if document_id:
-            if document_id in duplicate_document_ids:
-                errors.append(
-                    {
-                        "row": row_number,
-                        "code": "IMPORT_DUPLICATE_DOCUMENT_ID",
-                        "fields": {"id": "Workbook contains this document UUID more than once."},
-                    }
-                )
-                continue
-            target = by_id.get(document_id)
-            if target is None:
-                errors.append(
-                    {
-                        "row": row_number,
-                        "code": "IMPORT_DOCUMENT_NOT_FOUND",
-                        "fields": {"id": "Document UUID does not exist in this project."},
-                    }
-                )
-                continue
-        else:
-            keys = _payload_keys(normalized_row)
-            if any(key in duplicates for key in keys):
-                errors.append(
-                    {
-                        "row": row_number,
-                        "code": "IMPORT_DUPLICATE_IDENTITY",
-                        "fields": {"document": "Workbook contains this identity more than once."},
-                    }
-                )
-                continue
-            if any(key in ambiguous_keys for key in keys):
-                errors.append(
-                    {
-                        "row": row_number,
-                        "code": "IMPORT_IDENTITY_CONFLICT",
-                        "fields": {
-                            "document": (
-                                "More than one existing document matches this identity; "
-                                "export and provide the document UUID."
-                            )
-                        },
-                    }
-                )
-                continue
-            matches = {by_key[key] for key in keys if key in by_key}
-            target = next(iter(matches), None)
-        if target is not None and target.is_archived:
-            errors.append(
-                {
-                    "row": row_number,
-                    "code": "IMPORT_TARGET_ARCHIVED",
-                    "fields": {"document": "Archived documents must be restored before import."},
-                }
-            )
-            continue
-
-        cover_page = cover_pages_by_number.get(
-            _canonical_identity(payload["cover_page"]["number"])
-        )
-        if cover_page is not None:
-            payload["cover_page"]["version"] = cover_page.version
-
-        reference = normalized_row["panel_reference"]
-        if target is not None and target.panel is not None and normalized_row["clear_ata_only"]:
-            reference = panels.resolve({"panel": target.panel.name, "ata": ""})
-            payload["panel"] = reference.panel.pk
-        if (
-            target is not None and target.panel is not None
-            and normalized_row["preserve_panel_ata"]
-            and reference.panel is not None
-            and normalize_panel_name(reference.panel.name) == normalize_panel_name(target.panel.name)
-        ):
-            reference = PanelReference(target.panel)
-            payload["panel"] = target.panel_id
-        serializer_payload = dict(payload)
-        if "panel" in payload:
-            serializer_payload["panel"] = reference.panel
-        serializer = ComplianceDocumentSerializer(
-            target,
-            data=serializer_payload,
-            partial=target is not None,
-            context={"request": request, "project": project, "import_identity_ids": identity_ids},
-        )
-        serializer.fields["panel"] = PlannedPanelField(allow_null=True, required=False)
-        if not serializer.is_valid():
-            errors.append(
-                {
-                    "row": row_number,
-                    "code": "IMPORT_ROW_INVALID",
-                    "fields": serializer.errors,
-                }
-            )
-            continue
-        next_panel = serializer.validated_data.get("panel", target.panel if target else None)
-        new_panel = next_panel is not None and next_panel.pk is None
-        if target is not None and (new_panel or getattr(next_panel, "pk", None) != target.panel_id):
-            try:
-                # An unsaved panel has no responsible assignments yet.
-                require_tracking_panel_compatibility(target, None if new_panel else next_panel)
-            except ValidationError as error:
-                errors.append(_row_error(row_number, error))
-                continue
-        try:
-            workflow_events = _pending_workflow_events(target, normalized_row)
-        except ValidationError as error:
-            errors.append(_row_error(row_number, error))
-            continue
-        action = _resolve_action(target, serializer.validated_data, workflow_events)
-        if target is not None and new_panel:
-            action = "update"
-        status_value = (
-            target.status if target is not None and not normalized_row["status_provided"]
-            else normalized_row["status"]
-        )
-        status_label = (
-            status_value.replace("_", " ").title()
-            if target is not None and not normalized_row["status_provided"]
-            else normalized_row["status_label"]
-        )
-        planned.append(
-            PlannedRow(
-                row_number=row_number,
-                payload=payload,
-                workflow_events=workflow_events,
-                target=target,
-                action=action,
-                panel_reference=reference,
-                status_value=status_value,
-                status_label=status_label,
-            )
-        )
+    candidates = _prepare_candidates(normalized, project, request, errors, lock_existing=lock_existing)
+    planned, warnings = _plan_panel_states(panels, candidates, errors)
     existing_statuses = set(DocumentStatus.objects.filter(project=project).values_list("value", flat=True))
     requested_statuses = {}
     for row in planned:
         requested_statuses.setdefault(row.status_value, row.status_label)
         for event in row.workflow_events:
             requested_statuses.setdefault(event.status, event.status.replace("_", " ").title())
-    changes = tuple({"value": value, "label": label} for value, label in requested_statuses.items()
-                    if value not in existing_statuses)
+    changes = tuple(
+        {"value": value, "label": label}
+        for value, label in requested_statuses.items() if value not in existing_statuses
+    )
     return ImportPlan(
-        tuple(planned), tuple(errors), mapping,
-        panels.changes(planned), tuple(panels.snapshot), changes,
-        tuple(row.row_number for row in planned if row.status_value == "unknown"),
+        planned, tuple(errors[number] for number in sorted(errors)), mapping,
+        panels.changes(row.panel_state for row in planned), panels.snapshot, changes,
+        tuple(sorted({row.row_number for row in planned if row.status_value == "unknown"})), warnings,
     )
 
 
-def _normalize_row(source, panels):
+def _number_text(value):
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return value
+
+
+def _normalize_excel_number_label(value):
+    value = _number_text(value)
+    if not isinstance(value, str):
+        return value
+    value = value.strip()
+    if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", value):
+        return value
+    match = re.search(r"\d+", value)
+    return match[0] if match else value
+
+
+def _excel_lines(value):
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return [None]
+        return [part.strip() for part in re.split(r"\r\n?|\n", text)]
+    return [value]
+
+
+def _expand_excel_row(source):
+    names = _excel_lines(source.get("document_name"))
+    numbers = _excel_lines(source.get("document_no"))
+    issues = _excel_lines(source.get("document_issue"))
+    if len(names) not in (1, len(numbers)) or (
+        max(len(numbers), len(issues)) > 1 and (
+            len(numbers) != len(issues)
+            or any(value in (None, "") for value in numbers + issues)
+            or bool(source.get("id"))
+        )
+    ):
+        raise ValidationError({"document_no": "Use matching document number and issue lines, with one shared name or one name per document. UUIDs identify a single document."})
+    values = dict(source)
+    for field in ("cat", "cover_page_issue"):
+        if field in values:
+            values[field] = _normalize_excel_number_label(values[field])
+    return tuple({
+        **values,
+        "document_name": names[0] if len(names) == 1 else names[index],
+        "document_no": document_no,
+        "document_issue": _normalize_excel_number_label(issues[index]),
+    } for index, document_no in enumerate(numbers))
+
+
+def _normalize_row(source):
     values = {key: _scalar(value) for key, value in source.items()}
-    # Sparse numeric Excel columns can turn whole-number issues into floats.
-    for field in ("document_issue", "cover_page_issue"):
-        value = values.get(field)
-        if isinstance(value, float) and value.is_integer():
-            values[field] = str(int(value))
+    for field in ("document_no", "cover_page_no", "document_issue", "cover_page_issue"):
+        if field in values:
+            values[field] = _number_text(values[field])
     if values.get("moc") not in (None, ""):
         values["moc"] = _normalize_import_moc(values["moc"])
     name = str(values["document_name"]) if values.get("document_name") is not None else ""
     cover_number = str(values["cover_page_no"]) if values.get("cover_page_no") is not None else ""
     if not name:
         raise ValidationError({"document_name": "Document name is required."})
-    if not cover_number:
-        raise ValidationError({"cover_page_no": "Cover page number is required."})
-
-    reference = panels.resolve(values)
-    panel = reference.panel
-
     payload = {
-        field: _list_value(values.get(field)) if field in LIST_FIELDS else values.get(field)
-        for field in MODEL_FIELDS
-        if values.get(field) not in (None, "")
+        field: _list_value(values[field]) if field in LIST_FIELDS else values[field]
+        for field in MODEL_FIELDS if values.get(field) not in (None, "")
     }
     payload["document_name"] = name
-    # Omitted optional columns preserve existing values; explicit blank cells clear them.
-    if "panel" in values or "ata" in values:
-        payload["panel"] = panel.pk if panel else None
     payload["cover_page"] = {"number": cover_number}
     if "cover_page_issue" in values:
         payload["cover_page"]["issue"] = values["cover_page_issue"]
@@ -565,20 +584,15 @@ def _normalize_row(source, panels):
         if field in values:
             payload[field] = _parse_import_date(values[field], field)
     status, status_label = normalize_status(values.get("status"))
-    workflow_events = (
-        PlannedWorkflowEvent(status, _effective_date(values.get("effective_date"))),
-    )
     return {
-        "panel_reference": reference,
-        "preserve_panel_ata": "ata" not in values,
-        "clear_ata_only": "ata" in values and values["ata"] in (None, "") and "panel" not in values,
+        "panels": SourcePanels.parse(values),
         "id": _document_id(values.get("id")),
         "payload": payload,
         "status": status,
         "status_label": status_label,
         "status_provided": "status" in values,
         "explicit_effective_date": values.get("effective_date") not in (None, ""),
-        "workflow_events": workflow_events,
+        "workflow_events": (PlannedWorkflowEvent(status, _effective_date(values.get("effective_date"))),),
     }
 
 
@@ -635,25 +649,8 @@ def _list_value(value):
     return [part.strip() for part in re.split(r"[;,\n]", str(value)) if part.strip()]
 
 
-def _payload_keys(values):
-    payload = values["payload"]
-    cover = _canonical_identity(payload["cover_page"]["number"])
-    keys = {("document_name", cover, _canonical_identity(payload["document_name"]))}
-    return frozenset(keys)
-
-
-def _document_keys(document):
-    cover = _canonical_identity(document.cover_page.number)
-    keys = {("document_name", cover, _canonical_identity(document.document_name))}
-    return frozenset(keys)
-
-
-def _canonical_identity(value):
-    return str(value or "").strip().casefold()
-
-
-def _normalized_cover_issue(value):
-    return None if value is None else str(value).strip()
+def _payload_identity(payload):
+    return document_identity(payload["document_name"], payload["cover_page"]["number"], payload.get("document_no"))
 
 
 def _pending_workflow_events(target, normalized_row):
@@ -707,11 +704,11 @@ def plan_fingerprint(plan: ImportPlan) -> str:
             "action": row.action,
             "target": str(row.target.pk) if row.target else None,
             "version": row.target.version if row.target else None,
-            "identity": sorted(_payload_keys({"payload": row.payload})),
+            "identity": _payload_identity(row.payload),
             "payload": row.payload,
             "status_value": row.status_value,
             "status_label": row.status_label,
-            "panel_key": row.panel_reference.key,
+            "panel_state": row.panel_state,
             "workflow_events": row.workflow_events,
             "target_cover": (
                 {
@@ -726,7 +723,10 @@ def plan_fingerprint(plan: ImportPlan) -> str:
         for row in plan.rows
     ]
     encoded = json.dumps(
-        {"rows": state, "panels": plan.panel_snapshot, "panel_changes": plan.panel_changes},
+        {
+            "rows": state, "panels": plan.panel_snapshot, "panel_changes": plan.panel_changes,
+            "errors": plan.errors, "warnings": plan.warnings,
+        },
         sort_keys=True, separators=(",", ":"), default=str,
     ).encode()
     return hashlib.sha256(encoded).hexdigest()
@@ -850,11 +850,13 @@ def _finish_plan_audit(audit, plan):
     audit.mapped_columns = plan.mapping["mapped_columns"][:100]
     audit.unmapped_columns = plan.mapping["unmapped_columns"][:100]
     audit.missing_columns = plan.mapping["missing_columns"][:100]
-    audit.total_rows = len(plan.rows) + len(plan.errors)
+    audit.total_rows = len({row.row_number for row in plan.rows} | {error["row"] for error in plan.errors})
     counts = plan.counts
     for field, value in counts.items():
         setattr(audit, field, value)
     audit.error_summary = list(plan.errors)[:100]
+    audit.warning_count = len(plan.warnings)
+    audit.warning_summary = list(plan.warnings)[:100]
     audit.status = (
         ImportAudit.Status.PARTIAL
         if plan.errors and (counts["created_count"] or counts["updated_count"] or plan.panel_changes)
@@ -880,9 +882,12 @@ def _apply_plan(plan, project, request, audit):
         if row.action == "unchanged":
             continue
         payload = dict(row.payload)
-        panel = row.panel_reference.panel
-        if panel is not None and row.panel_reference.key in panels:
-            payload["panel"] = panels[row.panel_reference.key].pk
+        if row.panel_state is not None:
+            payload.update(row.panel_state)
+            payload["panel_assignments"] = [
+                {**item, "panel": panels[normalize_panel_name(item["name"])]}
+                for item in row.panel_state["panel_assignments"]
+            ]
         serializer = ComplianceDocumentSerializer(
             row.target,
             data=payload,

@@ -11,10 +11,21 @@ for (const theme of ['light', 'dark'] as const) {
       const queries: URLSearchParams[] = []
       const writes: Record<string, unknown>[] = []
       const panels = [
-        { id: 1, name: 'Systems', ata: '27-00', label: 'Systems · ATA 27-00' },
-        { id: 2, name: 'Systems', ata: '28-00', label: 'Systems · ATA 28-00' },
-        { id: 3, name: 'Structures', ata: '53-00', label: 'Structures · ATA 53-00' },
-        { id: 4, name: 'Systems', ata: '', label: 'Systems · ATA not specified' }
+        {
+          id: 1,
+          name: 'Systems',
+          label: 'Systems',
+          ata_chapters: [
+            { id: 11, ata: '27-00', discipline: '' },
+            { id: 12, ata: '28-00', discipline: '' }
+          ]
+        },
+        {
+          id: 3,
+          name: 'Structures',
+          label: 'Structures',
+          ata_chapters: [{ id: 31, ata: '53-00', discipline: '' }]
+        }
       ]
       await page.route('**/api/**', async (route) => {
         const url = new URL(route.request().url())
@@ -61,7 +72,18 @@ for (const theme of ['light', 'dark'] as const) {
             }))
           }
         else if (path.endsWith('/compliance-documents/options/'))
-          body = { count: panels.length, results: panels, next: null, previous: null }
+          body =
+            url.searchParams.get('kind') === 'ata'
+              ? {
+                  count: 4,
+                  results: ['27-00', '28-00', '53-00', '99-00'].map((value) => ({
+                    label: value,
+                    value
+                  })),
+                  next: null,
+                  previous: null
+                }
+              : { count: panels.length, results: panels, next: null, previous: null }
         else if (path.endsWith('/compliance-documents/statuses/')) body = []
         else if (path.endsWith('/compliance-documents/numbering-options/'))
           body = { provider: 'numarator', available: false, supports: [], formats: [] }
@@ -173,21 +195,29 @@ for (const theme of ['light', 'dark'] as const) {
         identity.locator('.n-form-item').filter({
           has: page.getByText(label, { exact: true })
         })
-      await field('Document Name').locator('input').fill('ATA-less document')
-      await field('Cover Page No').locator('input').fill('CP-EMPTY')
-      await field('Panel').locator('.n-base-selection').click()
+      await field('Document Name').locator('input').fill('Document with two panels')
+      await field('Panels').locator('.n-base-selection').click()
       await page
         .locator('.n-base-select-menu:visible')
         .getByText('Systems', { exact: true })
         .click()
-      const ata = field('ATA').locator('.n-base-selection')
+      await page
+        .locator('.n-base-select-menu:visible')
+        .getByText('Structures', { exact: true })
+        .click()
+      await page.keyboard.press('Tab')
+      const ata = field('ATA chapters · Systems').locator('.n-base-selection')
       await ata.click()
       await page.locator('.n-base-select-menu:visible').getByText('27-00', { exact: true }).click()
+      await page.keyboard.press('Tab')
       await ata.hover()
       await ata.locator('.n-base-clear').click()
-      await expect(field('Panel')).toContainText('Systems')
-      await expect(field('ATA')).toContainText('Select ATA')
-      await field('Panel').scrollIntoViewIfNeeded()
+      await expect(field('Panels')).toContainText('Systems')
+      await expect(field('ATA chapters · Systems')).toContainText('Select ATA chapters')
+      await field('ATA chapters · Structures').locator('.n-base-selection').click()
+      await page.locator('.n-base-select-menu:visible').getByText('53-00', { exact: true }).click()
+      await page.keyboard.press('Tab')
+      await field('Panels').scrollIntoViewIfNeeded()
       await page.screenshot({
         path: `test-results/compdoc-ata-empty-${theme}-${width}.png`,
         animations: 'disabled'
@@ -196,12 +226,15 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(dialog).not.toBeVisible()
       expect(writes).toHaveLength(1)
       expect(writes[0]).toMatchObject({
-        panel: 4,
-        ata: null,
-        document_name: 'ATA-less document',
+        panel_assignments: [
+          { panel: 1, name: 'Systems', ata_chapters: [] },
+          { panel: 3, name: 'Structures', ata_chapters: ['53-00'] }
+        ],
+        unassigned_ata_chapters: [],
+        document_name: 'Document with two panels',
         document_no: 'TD-123',
         document_issue: 'B',
-        cover_page: { number: 'CP-EMPTY' }
+        cover_page: { number: '' }
       })
       expect(writes[0]).not.toHaveProperty('path')
       expect(browserErrors).toEqual([])

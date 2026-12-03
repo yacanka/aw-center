@@ -1,6 +1,7 @@
 """Project-scoped organization endpoints."""
 
 from django.db import transaction
+from django.db.models import Q
 from django.db.models.deletion import ProtectedError
 from django.forms import FileField, Form
 from django.shortcuts import get_object_or_404
@@ -74,18 +75,18 @@ class PanelViewSet(ProjectOrganizationMixin, ModelViewSet):
     serializer_class = PanelSerializer
 
     def get_queryset(self):
-        return Panel.objects.filter(project=self.project).select_related("project")
+        return Panel.objects.filter(project=self.project).select_related("project").prefetch_related("ata_chapters")
 
     def perform_create(self, serializer):
         serializer.save(project=self.project)
 
     def perform_destroy(self, instance):
         try:
-            instance.delete()
+            with transaction.atomic():
+                instance.delete()
         except ProtectedError as error:
             raise PanelInUse(
-                "This panel is used by compliance documents. Reassign or remove those "
-                "document references before deleting the panel."
+                "This panel is used by compliance documents or a pending cover page number allocation."
             ) from error
 
 
@@ -145,10 +146,13 @@ class ResponsibleAssignmentViewSet(ProjectOrganizationMixin, ModelViewSet):
     def get_queryset(self):
         queryset = ResponsibleAssignment.objects.filter(
             panel__project=self.project
-        ).select_related("panel", "panel__project", "person")
+        ).select_related("panel", "panel__project", "person", "ata_chapter")
         panel = self.request.query_params.get("panel")
         if panel:
-            queryset = queryset.filter(panel__ata__iexact=panel)
+            queryset = queryset.filter(
+                Q(ata_chapter__ata__iexact=panel) |
+                Q(ata_chapter__isnull=True, panel__ata_chapters__ata__iexact=panel),
+            ).distinct()
         panel_id = self.request.query_params.get("panel_id")
         if panel_id:
             panel_id = serializers.IntegerField(min_value=1).run_validation(panel_id)
@@ -180,12 +184,13 @@ class PersonViewSet(ProjectOrganizationMixin, ModelViewSet):
     def assignments(self, request, **kwargs):
         person = self.get_object()
         projects = authorized_project_ids(request.user, ProjectRoleAssignment.Domain.ORGANIZATION, ProjectRoleAssignment.Role.VIEWER)
-        queryset = person.responsible_assignments.filter(panel__project_id__in=projects).select_related("panel__project")
+        queryset = person.responsible_assignments.filter(panel__project_id__in=projects).select_related("panel__project", "ata_chapter")
         page = self.paginate_queryset(queryset)
         return self.get_paginated_response([{
             "id": assignment.pk, "project": assignment.panel.project.slug,
             "project_name": assignment.panel.project.name, "panel": assignment.panel_id,
             "panel_name": assignment.panel.name, "role": assignment.responsibility_role,
+            "ata_chapter": assignment.ata_chapter_id, "panel_ata": assignment.ata_chapter.ata if assignment.ata_chapter_id else "",
         } for assignment in page])
 
     def perform_create(self, serializer):

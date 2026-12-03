@@ -106,6 +106,7 @@
 
 <script setup lang="ts">
 import ImportPreviewNotices from './ImportPreviewNotices.vue'
+import { notifyImportResult } from '../composables/importNotification'
 import { computed, h, ref, onBeforeUnmount } from 'vue'
 import { NSelect, type DataTableColumns } from 'naive-ui'
 import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
@@ -316,7 +317,7 @@ async function confirmImport() {
       activeMapping(),
       preview.value.confirmation_token
     )
-    window.$notification.success({ title: 'Success', description: result.detail, duration: 3000 })
+    notifyImportResult(result)
     await Promise.all([
       store.fetchCompdocs(),
       store.fetchReferencePanels(),

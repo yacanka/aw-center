@@ -19,6 +19,7 @@ from orgs.models import Panel
 
 from .reset_guard import reset_sensitive_write
 from .models import CoverPageNumberAllocation
+from .panel_assignments import document_panel_data, normalize_document_ata
 from .serializers import ComplianceDocumentSerializer
 from .services import VersionConflict
 
@@ -41,6 +42,7 @@ class CoverPageAllocationRequestSerializer(serializers.Serializer):
     document_id = serializers.UUIDField(required=False)
     format_code = serializers.CharField(max_length=100, required=False)
     context_data = serializers.JSONField(required=False)
+    ata_chapter = serializers.CharField(max_length=128, required=False)
 
     def validate_context_data(self, value):
         if not isinstance(value, dict) or any(
@@ -90,6 +92,7 @@ class CoverPageAllocationRequestSerializer(serializers.Serializer):
                 {"format_code": "Select an allowed cover page format for this project."}
             )
         attrs["format_code"] = format_code
+        attrs["request_document"] = self.initial_data["document"]
         document_id = attrs.get("document_id")
         if document_id is None:
             return attrs
@@ -134,10 +137,12 @@ def create_allocation(
     actor,
     client_operation_id,
     document,
+    request_document=None,
     document_id=None,
     existing_document=None,
     format_code=None,
     context_data=None,
+    ata_chapter=None,
     request_id="",
 ):
     """Persist one idempotent allocation intent and ensure it has a durable job."""
@@ -150,19 +155,17 @@ def create_allocation(
     # Legacy callers omitted context entirely; explicit input follows the format contract.
     context_data = {"project": project.slug} if context_data is None else dict(context_data)
     canonical_request = {
-        "document": document,
+        # The editable request stays the same even when a catalog entry is
+        # created or its first chapter changes. Freeze the resolved form below.
+        "document": document if request_document is None else request_document,
         "document_id": str(existing_document.pk) if existing_document else None,
         "format_code": format_code,
         "context_data": context_data,
     }
-    request_hash = hashlib.sha256(
-        json.dumps(
-            canonical_request,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-    ).hexdigest()
+    if ata_chapter is not None:
+        ata_chapter = normalize_document_ata(ata_chapter)
+        canonical_request["ata_chapter"] = ata_chapter
+    request_hash = _request_fingerprint(canonical_request)
     try:
         with transaction.atomic():
             snapshot = dict(document)
@@ -178,7 +181,7 @@ def create_allocation(
                 document_snapshot=snapshot,
                 format_code=format_code,
                 context_data=_document_numbering_context(
-                    context_data, snapshot, project, existing_document,
+                    context_data, snapshot, project, existing_document, ata_chapter=ata_chapter,
                 ),
                 credential_fingerprint=credential_fingerprint(),
                 document=existing_document,
@@ -190,24 +193,58 @@ def create_allocation(
             actor=actor,
             client_operation_id=client_operation_id,
         ).first()
-        if allocation is None or allocation.request_hash != request_hash:
+        if allocation is None:
             raise AllocationConflict()
+        if allocation.request_hash != request_hash:
+            can_replay_legacy = (
+                request_document is not None and "panel_assignments" not in request_document and ata_chapter is None
+            )
+            if not can_replay_legacy or allocation.request_hash != _legacy_document_fingerprint(
+                canonical_request, document, request_document,
+            ):
+                raise AllocationConflict()
     ensure_allocation_job(allocation, request_id=request_id)
     allocation.refresh_from_db()
     return allocation
 
 
-def _document_numbering_context(values, snapshot, project, existing_document):
+def _request_fingerprint(value):
+    return hashlib.sha256(json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")).hexdigest()
+
+
+def _legacy_document_fingerprint(request, snapshot, submitted):
+    """Accept already-frozen scalar-panel requests after upgrading the catalog."""
+    document = {
+        key: value for key, value in snapshot.items()
+        if key not in ("panel_assignments", "unassigned_ata_chapters")
+    }
+    if "panel" in submitted or submitted.get("panel_name"):
+        panel = submitted.get("panel") or None
+        document["panel"] = int(panel) if panel is not None else None
+        if panel is None and submitted.get("panel_name"):
+            document["panel_name"] = submitted["panel_name"].strip()
+    return _request_fingerprint({**request, "document": document})
+
+
+def _document_numbering_context(values, snapshot, project, existing_document, *, ata_chapter=None):
     """Resolve reserved format keys at enqueue time so retries keep their values."""
     context = dict(values)
     if "ata" in context:
-        panel_id = snapshot.get(
-            "panel", existing_document.panel_id if existing_document else None,
-        )
-        context["ata"] = Panel.objects.filter(
-            project=project, pk=panel_id,
-        ).values_list("ata", flat=True).first() or ""
-        context["ata"] = context["ata"].replace("-", "")
+        if "panel_assignments" in snapshot:
+            assignments = snapshot["panel_assignments"]
+        elif "panel" in snapshot:
+            legacy = Panel.objects.filter(project=project, pk=snapshot["panel"]).values_list("ata", flat=True).first()
+            assignments = [{"ata_chapters": [legacy] if legacy else []}]
+        else:
+            assignments = document_panel_data(existing_document)["panel_assignments"]
+        chapters = {code for assignment in assignments for code in assignment["ata_chapters"]}
+        if ata_chapter is not None and ata_chapter not in chapters:
+            raise serializers.ValidationError({"ata_chapter": "Select an ATA chapter assigned to this document."})
+        if len(chapters) > 1 and ata_chapter is None:
+            raise serializers.ValidationError({"ata_chapter": "Select an ATA chapter for this number."})
+        context["ata"] = (ata_chapter or next(iter(chapters), "")).replace("-", "")
     if "moc" in context:
         context["moc"] = snapshot.get(
             "moc", existing_document.moc if existing_document else None,

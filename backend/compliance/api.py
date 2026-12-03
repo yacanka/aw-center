@@ -1,9 +1,12 @@
 """Project-scoped HTTP API for canonical compliance documents."""
 
+import json
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.conf import settings
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import Case, Exists, F, Min, OuterRef, Q, Subquery, When
+from django.db.models.functions import Coalesce
 from django.db.models.fields.json import KeyTextTransform
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
@@ -21,7 +24,7 @@ from awcenter.pagination import StandardResultsSetPagination
 from awcenter.spreadsheet_security import spreadsheet_safe_rows
 from jobs.models import Job, JobStatus
 from orgs.access_policy import has_project_role, require_project_role
-from orgs.models import Project, ProjectRoleAssignment
+from orgs.models import PanelAtaChapter, Project, ProjectRoleAssignment
 from projects.registry import PROJECT_DEFINITIONS
 from users.dashboard_role import is_dashboard_user
 
@@ -53,6 +56,8 @@ from .imports import (
 from .models import (
     ComplianceDocument,
     CoverPageNumberAllocation,
+    DocumentAtaChapter,
+    DocumentPanel,
     ImportAudit,
     DoorsImportMapping,
     NotificationPolicy,
@@ -60,6 +65,7 @@ from .models import (
     TrackingProfile,
     WorkflowEvent,
 )
+from .panel_assignments import document_panel_data, with_document_panels
 from .numbering import (
     CoverPageAllocationRequestSerializer,
     allocation_payload,
@@ -186,9 +192,9 @@ class StatusDetailView(ProjectComplianceMixin, APIView):
 
 class DocumentCollectionView(ProjectComplianceMixin, APIView):
     def get(self, request, project_slug):
-        queryset = ComplianceDocument.objects.filter(project=self.project).select_related(
+        queryset = with_document_panels(ComplianceDocument.objects.filter(project=self.project).select_related(
             "project", "panel", "cover_page", "owner", "owner_group"
-        )
+        ))
         archived = request.query_params.get("archived")
         if archived not in (None, "", "false", "true", "all"):
             raise serializers.ValidationError(
@@ -431,12 +437,12 @@ class DocumentHistoryView(ProjectComplianceMixin, APIView):
 class DocumentFieldsView(ProjectComplianceMixin, APIView):
     def get(self, request, project_slug):
         options = status_options(self.project)
-        excluded = {"project", "history", "version"}
+        excluded = {"project", "history", "version", "document_name_key", "cover_page_no_key", "document_no_key", "panel_snapshot"}
         fields = [
             {
                 "key": field.name,
                 "label": str(field.verbose_name).replace("_", " ").title(),
-                "required": field.name in {"document_name", "cover_page"},
+                "required": field.name == "document_name",
                 "read_only": not field.editable,
                 **_field_capabilities(field.name, options),
             }
@@ -453,7 +459,7 @@ class ReferenceOptionCollectionView(ProjectComplianceMixin, APIView):
     """Expose project-scoped selectors without requiring organization access."""
 
     def get(self, request, project_slug):
-        kind = serializers.ChoiceField(choices=("panel", "user", "group")).run_validation(
+        kind = serializers.ChoiceField(choices=("panel", "ata", "user", "group")).run_validation(
             request.query_params.get("kind")
         )
         if kind in {"user", "group"}:
@@ -475,7 +481,11 @@ class ReferenceOptionCollectionView(ProjectComplianceMixin, APIView):
             ProjectRoleAssignment.Domain.COMPLIANCE
         ]
         if kind == "panel":
-            return self.project.panels.order_by("ata", "name", "id")
+            return self.project.panels.prefetch_related("ata_chapters").order_by("name", "id")
+        if kind == "ata":
+            return PanelAtaChapter.objects.filter(project=self.project).order_by().values_list("ata", flat=True).union(
+                DocumentAtaChapter.objects.filter(document__project=self.project).order_by().values_list("ata", flat=True),
+            ).order_by("ata")
         if kind == "group":
             return Group.objects.filter(
                 project_role_assignments__project=self.project,
@@ -510,7 +520,13 @@ class ReferenceOptionCollectionView(ProjectComplianceMixin, APIView):
                 "label": f"{subject.ata or 'ATA not specified'} · {subject.name}",
                 "name": subject.name,
                 "ata": subject.ata,
+                "ata_chapters": [
+                    {"id": chapter.pk, "ata": chapter.ata, "discipline": chapter.discipline}
+                    for chapter in subject.ata_chapters.all()
+                ],
             }
+        if kind == "ata":
+            return {"label": subject, "value": subject}
         if kind == "user":
             name = subject.get_full_name().strip()
             return {
@@ -845,6 +861,8 @@ class ImportPreviewView(ProjectComplianceMixin, APIView):
                 "status_changes": list(plan.status_changes),
                 "unknown_status_rows": list(plan.unknown_status_rows),
                 "invalid_documents": list(plan.errors),
+                "warnings": list(plan.warnings),
+                "warning_count": len(plan.warnings),
                 "confirmation_token": create_confirmation(
                     uploaded_file,
                     request.user,
@@ -884,6 +902,8 @@ class ImportConfirmView(ProjectComplianceMixin, APIView):
                 "status_changes": list(plan.status_changes),
                 "unknown_status_rows": list(plan.unknown_status_rows),
                 "invalid_documents": list(plan.errors),
+                "warnings": list(plan.warnings),
+                "warning_count": len(plan.warnings),
             },
             status=status.HTTP_201_CREATED,
         )
@@ -956,6 +976,8 @@ class DoorsImportPreviewView(ProjectComplianceMixin, APIView):
                 "job_id": job.pk,
                 "module_path": source["module_path"],
                 "invalid_documents": list(plan.errors),
+                "warnings": list(plan.warnings),
+                "warning_count": len(plan.warnings),
                 "confirmation_token": create_doors_confirmation(
                     job,
                     mapping,
@@ -1003,6 +1025,8 @@ class DoorsImportConfirmView(ProjectComplianceMixin, APIView):
                 "status_changes": list(plan.status_changes),
                 "unknown_status_rows": list(plan.unknown_status_rows),
                 "invalid_documents": list(plan.errors),
+                "warnings": list(plan.warnings),
+                "warning_count": len(plan.warnings),
             },
             status=status.HTTP_201_CREATED,
         )
@@ -1057,9 +1081,9 @@ class ExportView(ProjectComplianceMixin, APIView):
         latest_effective_date = WorkflowEvent.objects.filter(
             document_id=OuterRef("pk"),
         ).order_by("-sequence").values("effective_date")[:1]
-        documents = queryset.select_related("panel", "cover_page").annotate(
+        documents = with_document_panels(queryset.select_related("panel", "cover_page").annotate(
             current_effective_date=Subquery(latest_effective_date)
-        )
+        ))
         rows = spreadsheet_safe_rows([_export_document_row(document) for document in documents])
         response = HttpResponse(
             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -1079,11 +1103,22 @@ class ExportView(ProjectComplianceMixin, APIView):
 
 
 def _export_document_row(document):
+    state = document_panel_data(document)
+    assignments = state["panel_assignments"]
+    chapters = {code for item in assignments for code in item["ata_chapters"]}
+    chapters.update(state["unassigned_ata_chapters"])
+    exported_state = {
+        **state,
+        "panel_assignments": [
+            {"name": item["name"], "ata_chapters": item["ata_chapters"]} for item in assignments
+        ],
+    }
     return {
         "id": str(document.pk),
         "document_name": document.document_name,
-        "panel": document.panel.name if document.panel else "",
-        "ata": document.panel.ata if document.panel else "",
+        "panel": "\n".join(item["name"] for item in assignments),
+        "ata": "\n".join(sorted(chapters)),
+        "panel_assignments": json.dumps(exported_state, ensure_ascii=False, separators=(",", ":")),
         "signature_panel": "; ".join(document.signature_panel or ()),
         "cover_page_no": document.cover_page.number,
         "cover_page_issue": document.cover_page.issue,
@@ -1133,7 +1168,21 @@ def _apply_document_filters(queryset, query_params):
                 else serializers.CharField(max_length=255 if field == "panel_name" else 128)
             )
             validated = [validator.run_validation(value) for value in values[:100]]
-            queryset = queryset.filter(**{f"{FILTER_FIELD_LOOKUPS.get(field, field)}__in": validated})
+            if field == "ata":
+                links = DocumentAtaChapter.objects.filter(document_id=OuterRef("pk"))
+                queryset = queryset.filter(
+                    Q(Exists(links.filter(ata__in=validated)))
+                    | Q(panel_snapshot={}, panel__ata__in=validated),
+                )
+            elif field in {"panel", "panel_name"}:
+                links = DocumentPanel.objects.filter(document_id=OuterRef("pk"))
+                lookup = "panel_id__in" if field == "panel" else "panel__name__in"
+                queryset = queryset.filter(
+                    Q(Exists(links.filter(**{lookup: validated})))
+                    | Q(panel_snapshot={}, **{lookup: validated}),
+                )
+            else:
+                queryset = queryset.filter(**{f"{FILTER_FIELD_LOOKUPS.get(field, field)}__in": validated})
     archived_filter = query_params.get("is_archived")
     if archived_filter is not None:
         queryset = queryset.filter(is_archived=_parse_query_boolean(archived_filter, "is_archived"))
@@ -1199,6 +1248,12 @@ def _apply_document_ordering(queryset, raw_ordering):
     lookup = ORDERING_FIELDS.get(field)
     if lookup is None:
         raise serializers.ValidationError({"ordering": "Select a supported ordering field."})
+    if field in {"ata", "panel_name"}:
+        membership = "ata_links__ata" if field == "ata" else "panel_links__panel__name"
+        queryset = queryset.alias(membership_order=Coalesce(
+            Min(membership), Case(When(panel_snapshot={}, then=F(lookup))),
+        ))
+        lookup = "membership_order"
     prefix = "-" if descending else ""
     return queryset.order_by(f"{prefix}{lookup}", "id")
 

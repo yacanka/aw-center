@@ -11,7 +11,6 @@ from django.db.models import Q
 from django.template.loader import render_to_string
 from django.utils import timezone
 
-from orgs.models import Person
 from integrations.mail import MailUnavailable, send_html_email
 
 from .reset_guard import lock_reset_state
@@ -253,12 +252,9 @@ def deliver_notification(log_id, lease_token):
 
 
 def resolve_recipients(profile):
-    document = profile.document
-    if not document.panel_id:
-        return []
-    people = Person.objects.filter(
-        responsible_assignments__panel_id=document.panel_id,
-    ).exclude(email="")
+    from .panel_assignments import eligible_responsibles
+
+    people = eligible_responsibles(profile.document)
     if profile.responsible_mode == TrackingProfile.ResponsibleMode.CUSTOM:
         people = people.filter(pk__in=profile.responsible_people.values("pk"))
     return sorted(set(people.values_list("email", flat=True)))

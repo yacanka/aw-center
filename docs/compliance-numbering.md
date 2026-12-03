@@ -1,18 +1,15 @@
 # Bulk cover page numbering
 
-**Cover Page Number** and **Name** are required for manual document creation and
-Excel/DOORS imports. Their combination is unique within a project; neither field
-is individually unique. Other document metadata is optional. Technical document
-numbers may repeat and are not used to identify an existing row during import.
-Imports match by cover number and name, or by an explicitly supplied document UUID;
-both required values must still be supplied when using a UUID. Use the UUID when
-renaming a document or changing its cover number through import.
+**Name** is required for manual creation and Excel/DOORS imports. Within a project,
+the combination of name, cover number and technical document number is unique.
+Either number may be blank. Imports look for the complete identity first, then a
+single compatible record with a matching name and number, or name alone when one
+side has no numbers. Empty import cells preserve stored numbers. Use the document
+UUID to explicitly rename a document or replace one of its supplied numbers.
 
 Single-document Numarator creation assigns a number before persisting the document.
-Unnumbered records remain eligible for **Assign missing numbers**. They must
-receive a number before ordinary edits can be saved. The initial schema enforces
-cover-number/name identity and intentionally has no technical-number uniqueness
-constraint. The fresh baseline does not migrate allocations from older schemas.
+Unnumbered records have their own cover record and remain eligible for ordinary
+edits and **Assign missing numbers**.
 
 Editors can open **Assign missing numbers** beside **New** in the Compliance
 Documents table. The preview uses only the active, unnumbered documents on the currently displayed
@@ -20,12 +17,11 @@ table page, after search and filters. It never fetches other pages. Users can de
 Numarator formats before submitting. Each selected format exposes its dynamic
 context fields with required flags, default hints and maximum lengths. Supplied
 Manual values apply to all selected documents and are frozen with each allocation request.
-The exact, case-sensitive keywords `ata` and `moc` are filled automatically for each
-document: `ata` uses its panel's ATA chapter with all hyphens removed (for example
-`27-00` becomes `2700`, `05-10` becomes `0510`), preserving leading zeros and the
-stored chapter value. Format length limits apply to the hyphen-free value. `moc` uses its
-MOC value (including `0`). These fields are read-only in the numbering form and
-follow document edits before submission. Missing required values or values longer
+The exact, case-sensitive keywords `ata` and `moc` use the document's values.
+Choose an assigned ATA when a document has multiple chapters. A single chapter
+is selected automatically. The format receives the chapter without hyphens
+while preserving leading zeros (`05-10` becomes `0510`).
+`moc` uses the document's MOC value, including `0`. Missing required values or values longer
 than the format allows prevent submission; correct the document first. Other
 keyword names, including `ATA` and `ata_chapter`, remain manual.
 

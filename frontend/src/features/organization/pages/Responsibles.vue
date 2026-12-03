@@ -75,13 +75,18 @@ const canManage = computed(() =>
 const pagination = { pageSize: 8 }
 const panelOptions = computed(() =>
   store.getPanels.map((panel) => ({
-    label: `${panel.ata || 'ATA not specified'} – ${panel.name}`,
+    label: panel.name,
     value: String(panel.id)
   }))
 )
 
 const columns: DataTableColumns<IResponsible> = [
-  { title: 'ATA', key: 'panel_ata', width: 90 },
+  {
+    title: 'ATA scope',
+    key: 'panel_ata',
+    width: 120,
+    render: (row) => row.panel_ata || 'Panel-wide'
+  },
   { title: 'Panel', key: 'panel_name', minWidth: 150 },
   { title: 'Role', key: 'responsibility_role', width: 100 },
   { title: 'ID', key: 'person_id', width: 100 },

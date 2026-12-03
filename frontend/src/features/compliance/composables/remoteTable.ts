@@ -66,6 +66,10 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
     onClean
   })
 
+  watch([() => store.panels, () => store.getAtaOptions], () => {
+    if (settings.state.list.length) settings.refresh()
+  })
+
   function updateCustomFilter(key: string, value: unknown) {
     filters.value[key] = value
     page.value = 1

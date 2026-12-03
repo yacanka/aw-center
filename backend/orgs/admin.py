@@ -1,11 +1,16 @@
+from django import forms
 from django.contrib import admin
+from django.db import transaction
 
 from .models import (
     Panel,
+    PanelAtaChapter,
     Person,
     Project,
     ProjectRoleAssignment,
     ResponsibleAssignment,
+    normalize_panel_name,
+    pending_numbering_uses,
 )
 
 
@@ -53,6 +58,59 @@ class ProjectRoleAssignmentAdmin(GlobalProjectRoleAdminMixin, admin.ModelAdmin):
     autocomplete_fields = ("user", "group")
 
 
-admin.site.register(Panel)
+class PanelForm(forms.ModelForm):
+    def clean(self):
+        values = super().clean()
+        name = values.get("name")
+        project_id = self.instance.project_id or getattr(values.get("project"), "pk", None)
+        if name and project_id and Panel.objects.filter(
+            project_id=project_id, name_key=normalize_panel_name(name),
+        ).exclude(pk=self.instance.pk).exists():
+            self.add_error("name", "A panel with this name already exists in the project.")
+        return values
+
+
+class CatalogAdmin(admin.ModelAdmin):
+    def get_deleted_objects(self, objs, request):
+        deleted, counts, permissions, protected = super().get_deleted_objects(objs, request)
+        for obj in objs:
+            if isinstance(obj, Panel):
+                if pending_numbering_uses(obj.project, obj.pk, legacy_id=obj.pk):
+                    protected.append(f"Pending number allocation for {obj}")
+                    continue
+                chapters = obj.ata_chapters.all()
+            else:
+                chapters = [obj]
+            for chapter in chapters:
+                if pending_numbering_uses(chapter.project, chapter.panel_id, ata=chapter.ata, legacy_id=chapter.legacy_panel_id):
+                    protected.append(f"Pending number allocation for {chapter}")
+        return deleted, counts, permissions, protected
+
+
+@admin.register(Panel)
+class PanelAdmin(CatalogAdmin):
+    form = PanelForm
+    list_display = ("name", "project", "discipline")
+    list_filter = ("project",)
+    exclude = ("ata",)
+
+    def get_readonly_fields(self, request, obj=None):
+        return ("project",) if obj else ()
+
+
+@admin.register(PanelAtaChapter)
+class PanelAtaChapterAdmin(CatalogAdmin):
+    list_display = ("ata", "panel", "project", "discipline")
+    list_filter = ("project",)
+
+    def get_readonly_fields(self, request, obj=None):
+        return ("panel", "project", "ata") if obj else ()
+
+    @transaction.atomic
+    def delete_queryset(self, request, queryset):
+        for chapter in queryset:
+            chapter.delete()
+
+
 admin.site.register(Person)
 admin.site.register(ResponsibleAssignment)

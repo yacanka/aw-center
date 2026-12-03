@@ -2,7 +2,25 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { expect, it } from 'vitest'
 import ImportPreviewNotices from './ImportPreviewNotices.vue'
-import type { ImportPreview } from '../api/compdocImports'
+
+it('shows accepted row warnings separately from rejected rows', async () => {
+  const wrapper = mount(ImportPreviewNotices, {
+    props: {
+      preview: {
+        warnings: [{ row: 4, code: 'IMPORT_ATA_UNASSIGNED', fields: { ata: ['27-00'] } }],
+        warning_count: 1
+      }
+    }
+  })
+  expect(wrapper.get('summary').text()).toBe('Accepted row warnings (1)')
+  const details = wrapper.get('details')
+  details.element.open = true
+  await details.trigger('toggle')
+  expect(wrapper.get('details').text()).toContain('Row 4')
+  expect(wrapper.get('details').text()).toContain('27-00')
+  wrapper.unmount()
+})
+
 it('keeps long import notices closed until requested and lists each entry separately', async () => {
   const wrapper = mount(ImportPreviewNotices, {
     props: {
@@ -13,7 +31,7 @@ it('keeps long import notices closed until requested and lists each entry separa
           { value: 'new_2', label: 'New status 2' }
         ],
         panel_changes: [{ ata: '29-00', old_name: null, new_name: 'Hydraulics', action: 'create' }]
-      } as ImportPreview
+      }
     }
   })
   expect(wrapper.findAll('li')).toHaveLength(0)
@@ -48,7 +66,7 @@ it('lists different ATA-less panels with an explicit missing ATA label', async (
           { ata: '', old_name: null, new_name: 'Systems', action: 'create' },
           { ata: '', old_name: null, new_name: 'Structures', action: 'create' }
         ]
-      } as ImportPreview
+      }
     }
   })
   await wrapper.find('.n-collapse-item__header-main').trigger('click')

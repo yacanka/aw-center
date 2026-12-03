@@ -4,11 +4,20 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 import re
 
-REQUIRED_IMPORT_FIELDS = ("document_name", "cover_page_no")
+REQUIRED_IMPORT_FIELDS = ("document_name",)
 
 LIST_IMPORT_FIELDS = ("signature_panel", "requirements")
 HEADER_SCAN_ROWS = 5
 FUZZY_MATCH_THRESHOLD = 0.84
+
+TRACKING_HEADERS = {
+    "ad": "document_name", "no": "document_no", "issue": "document_issue", "statü": "status",
+    "hedef tarih": "revised_target_date", "eski hedef": "target_date", "teslim tarihi": "release_date",
+    "panel": "panel", "moc": "moc", "cat": "cat", "remarks aw": "notes",
+}
+TRACKING_SIGNATURE = {"ad", "no", "statü", "hedef tarih", "eski hedef", "teslim tarihi"}
+TRACKING_HELPERS = {"", "arama filtreleme", "manual filtreleme", "teslim", "durum", "gecikme", "statü2"}
+STRUCTURED_PANELS_HEADER = "panel ata assignments"
 
 FIELD_ALIASES = {
     "id": ("record id", "document id", "kayıt kimliği", "belge kimliği"),
@@ -90,12 +99,19 @@ class HeaderMappingResult:
     column_mapping: dict[str, str]
     missing_fields: list[str]
     sheet_name: str | int = 0
+    tracking_dashboard: bool = False
 
     @property
     def match_score(self) -> tuple[int, int]:
         """Prefer required matches; optional-only values must not displace headers."""
-        has_required_match = any(field in REQUIRED_IMPORT_FIELDS for field in self.column_mapping.values())
-        return -len(self.missing_fields), len(self.column_mapping) if has_required_match else 0
+        fields = set(self.column_mapping.values())
+        if "document_name" not in fields:
+            return 0, int("cover_page_no" in fields)
+        if "cover_page_no" in fields:
+            return 4, 0
+        if self.tracking_dashboard:
+            return 3, 0
+        return (2 if "document_no" in fields else 1), len(fields)
 
 
 def normalize_header(value) -> str:
@@ -149,6 +165,10 @@ def map_headers(columns, model_fields: set[str]) -> dict[str, str]:
     for column, normalized in candidates:
         if not normalized or normalized in REMOVED_FIELD_HEADERS:
             continue
+        if normalized == STRUCTURED_PANELS_HEADER and "panel_assignments" in model_fields:
+            mapping[column] = "panel_assignments"
+            used_fields.add("panel_assignments")
+            continue
         if normalized not in alias_lookup:
             fuzzy_candidates.append((column, normalized))
             continue
@@ -172,14 +192,31 @@ def choose_header_row(excel_file, pandas_module, model_fields: set[str], *, shee
         dataframe = try_read_excel_header(excel_file, pandas_module, header_index, sheet_name=sheet_name)
         if dataframe is None:
             continue
-        mapping = map_headers(dataframe.columns, model_fields)
+        columns = dataframe.columns
+        mapping = map_headers(columns, model_fields)
+        normalized = {column: normalize_header(column) for column in columns}
+        tracking_dashboard = TRACKING_SIGNATURE <= set(normalized.values())
+        if tracking_dashboard:
+            exact = {
+                column: TRACKING_HEADERS[value]
+                for column, value in normalized.items()
+                if value in TRACKING_HEADERS and TRACKING_HEADERS[value] in model_fields
+            }
+            reserved = set(exact.values())
+            mapping = {
+                column: exact[column] if column in exact else mapping[column]
+                for column, value in normalized.items()
+                if column in exact or (
+                    column in mapping and mapping[column] not in reserved and value not in TRACKING_HELPERS
+                )
+            }
         missing = get_missing_required_fields(mapping.values(), model_fields)
-        result = HeaderMappingResult(header_index, mapping, missing, sheet_name)
+        result = HeaderMappingResult(header_index, mapping, missing, sheet_name, tracking_dashboard)
         if best_result is None or result.match_score > best_result.match_score:
             best_result = result
         if hasattr(excel_file, "seek"):
             excel_file.seek(0)
-        if not missing:
+        if result.match_score[0] == 4:
             break
     return best_result or HeaderMappingResult(
         0, {}, get_missing_required_fields((), model_fields), sheet_name,

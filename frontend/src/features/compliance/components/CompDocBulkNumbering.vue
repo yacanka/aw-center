@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, h, toRef } from 'vue'
-import { NCheckbox, NText, type DataTableColumns } from 'naive-ui'
+import { NCheckbox, NSelect, NText, type DataTableColumns } from 'naive-ui'
+import { resolvedChapters } from '../models/documentPanels'
 import type { ICompDoc } from '../models/compdocs'
 import NumberingContextFields from './NumberingContextFields.vue'
 import { useBulkNumbering } from '../composables/bulkNumbering'
@@ -59,6 +60,29 @@ const columns = computed<DataTableColumns<NumberingRow>>(() => [
       })
   },
   { title: 'Document Name', key: 'document.document_name', minWidth: 220 },
+  ...(state.usesAta.value
+    ? [
+        {
+          title: 'ATA for number',
+          key: 'ata',
+          minWidth: 180,
+          render: (row: NumberingRow) => {
+            const chapters = resolvedChapters(row.document)
+            if (chapters.length < 2) return chapters[0] || '—'
+            return h(NSelect, {
+              value: row.selectedChapter,
+              options: chapters.map((value) => ({ label: value, value })),
+              disabled: started.value || !row.selected || !props.canEdit,
+              'aria-label': `ATA chapter for ${row.document.document_name}`,
+              placeholder: 'Select one ATA chapter',
+              'onUpdate:value': (value: string) => {
+                row.selectedChapter = value
+              }
+            })
+          }
+        }
+      ]
+    : []),
   {
     title: 'Document No',
     key: 'document.document_no',
@@ -132,7 +156,7 @@ defineExpose({ open: state.open })
         <NumberingContextFields
           v-if="available && format"
           id-prefix="bulk-context"
-          :fields="state.context.fields.value"
+          :fields="state.context.fields.value.filter((field) => field.key !== 'ata')"
           :values="state.context.displayValues.value"
           :loading="state.context.loading.value"
           :error="state.context.error.value"
@@ -154,7 +178,7 @@ defineExpose({ open: state.open })
           :row-key="(row: NumberingRow) => row.document.id!"
           :pagination="false"
           :max-height="340"
-          :scroll-x="648"
+          :scroll-x="state.usesAta.value ? 828 : 648"
           size="small"
           aria-label="Documents to number"
         />

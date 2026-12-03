@@ -42,6 +42,7 @@
       <n-alert v-if="audit?.unmapped_columns.length" type="warning" class="detail-alert">
         Unmapped columns: {{ audit.unmapped_columns.join(', ') }}
       </n-alert>
+      <ImportWarnings v-if="audit" :warnings="audit.warning_summary" :count="audit.warning_count" />
       <n-divider v-if="audit && audit.rejected_count > 0" title-placement="left"
         >Rejected rows · showing {{ audit.error_summary.length }} of
         {{ audit.rejected_count }}</n-divider
@@ -63,6 +64,7 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import type { DataTableColumns } from 'naive-ui'
 import { formatApiError } from '@/shared/api/apiError'
 import { useMediaQuery } from '@/shared/composables/mediaQuery'
+import ImportWarnings from './ImportWarnings.vue'
 import {
   getImportAudit,
   type ImportAuditDetail,

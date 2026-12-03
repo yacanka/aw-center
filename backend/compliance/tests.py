@@ -304,6 +304,7 @@ class ComplianceApiTests(TestCase):
         self.client.force_authenticate(self.viewer)
 
         panels = self.client.get(f"{self.collection_url}options/", {"kind": "panel"})
+        chapters = self.client.get(f"{self.collection_url}options/", {"kind": "ata"})
         forbidden_users = self.client.get(
             f"{self.collection_url}options/", {"kind": "user"}
         )
@@ -314,6 +315,11 @@ class ComplianceApiTests(TestCase):
         self.assertEqual(panels.status_code, 200)
         self.assertEqual(forbidden_users.status_code, 403)
         self.assertEqual(panels.data["results"][0]["ata"], self.panel.ata)
+        self.assertEqual(panels.data["results"][0]["ata_chapters"], [{
+            "id": self.panel.ata_chapters.get().pk, "ata": "27-00", "discipline": "Systems",
+        }])
+        self.assertEqual(chapters.status_code, 200, chapters.data)
+        self.assertEqual(chapters.data["results"], [{"label": "27-00", "value": "27-00"}])
         self.assertIn(self.assignee.pk, {item["id"] for item in users.data["results"]})
         self.assertEqual(
             groups.data["results"],
@@ -388,7 +394,7 @@ class ComplianceApiTests(TestCase):
         self.assertEqual(stale.status_code, 409)
         self.assertEqual(search_issue.call_count, 1)
 
-    def test_partial_cover_page_requires_identity_and_preserves_existing_cover(self):
+    def test_partial_cover_page_updates_issue_and_preserves_existing_identity(self):
         document = self.create_document()
         original_cover_id = document.cover_page_id
         self.client.force_authenticate(self.editor)
@@ -405,9 +411,11 @@ class ComplianceApiTests(TestCase):
             format="json",
         )
 
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 200, response.data)
         document.refresh_from_db()
         self.assertEqual(document.cover_page_id, original_cover_id)
+        self.assertEqual(document.cover_page.number, "CP-001")
+        self.assertEqual(document.cover_page.issue, "B")
 
     def test_partial_cover_page_without_issue_is_a_noop(self):
         document = self.create_document()

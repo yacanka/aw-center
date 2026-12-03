@@ -48,10 +48,7 @@
       {{ previewNotice }}
     </n-alert>
     <div v-if="mode === 'manual'" style="margin-top: 16px">
-      <n-p
-        >Link Excel columns to document fields. Unlinked columns will be ignored. Cover Page No and
-        Name are required.</n-p
-      >
+      <n-p>Link Excel columns to document fields. Only Document Name is required.</n-p>
       <n-form-item v-for="column in source?.source_columns || []" :key="column" :label="column">
         <n-select
           :value="mapping[column] || null"

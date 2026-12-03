@@ -10,6 +10,7 @@ import {
 import { useCompdocController } from '@/features/compliance/composables/compdocController'
 import { popupStore } from '@/app/stores/popupStore'
 import { isPlainObject } from '@/shared/utils/general'
+import { notifyImportResult } from './importNotification'
 
 const REFRESHABLE_CODES = new Set(['VERSION_CONFLICT', 'COMPDOC_IMPORT_PREVIEW_EXPIRED'])
 
@@ -120,7 +121,8 @@ export function useCompdocImport(uploadUrl: () => string) {
     )
     window.$loadingBar.finish()
     callbacks.value?.onFinish()
-    showUploadSuccess(result.detail, result.invalid_documents)
+    notifyImportResult(result)
+    if (result.invalid_documents?.length) showInvalidDocuments(result.invalid_documents)
     await Promise.all([
       store.fetchCompdocs(),
       store.fetchReferencePanels(),
@@ -176,11 +178,6 @@ export function useCompdocImport(uploadUrl: () => string) {
     confirmImport,
     cancelPreview
   }
-}
-
-function showUploadSuccess(message: string, invalidDocuments?: ImportInvalidDocument[]) {
-  window.$notification.success({ title: 'Success', description: message, duration: 3000 })
-  if (invalidDocuments?.length) showInvalidDocuments(invalidDocuments)
 }
 
 function showUploadError(error: unknown) {

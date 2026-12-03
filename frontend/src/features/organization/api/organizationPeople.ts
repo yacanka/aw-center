@@ -208,6 +208,7 @@ export interface PersonAssignment {
   project_name: string
   panel: number
   panel_name: string
+  panel_ata?: string
   role: string
 }
 

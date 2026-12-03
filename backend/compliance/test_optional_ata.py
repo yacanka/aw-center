@@ -8,7 +8,7 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase
 from rest_framework.exceptions import ValidationError
 
-from orgs.models import Panel, Person, Project, ProjectRoleAssignment, ResponsibleAssignment
+from orgs.models import Panel, PanelAtaChapter, Person, Project, ProjectRoleAssignment, ResponsibleAssignment
 from orgs.serializers import PanelSerializer
 
 from .models import ComplianceDocument, CoverPage
@@ -20,6 +20,10 @@ class OptionalAtaTests(TestCase):
     upload = staticmethod(import_helpers.ComplianceImportTests.upload)
     preview = import_helpers.ComplianceImportTests.preview
     confirm = import_helpers.ComplianceImportTests.confirm
+
+    def assert_selection(self, doc, panel, codes):
+        self.assertEqual(list(doc.panel_links.values_list("panel_id", flat=True)), [panel.pk])
+        self.assertEqual(list(doc.ata_links.order_by("ata").values_list("ata", flat=True)), codes)
 
     def workbook(self, rows):
         output = BytesIO()
@@ -54,25 +58,24 @@ class OptionalAtaTests(TestCase):
         self.assertEqual(self.preview(content).data["unchanged_count"], 3)
 
     def test_missing_ata_never_infers_populated_chapters(self):
-        Panel.objects.create(project=self.project, name=self.panel.name, ata="28-00")
+        PanelAtaChapter.objects.create(project=self.project, panel=self.panel, ata="28-00")
         self.import_rows([
             {"name": "Empty", "cover_page_no": "CP", "panel": self.panel.name, "ata": None},
             {"name": "First", "cover_page_no": "CP", "panel": self.panel.name, "ata": 27},
             {"name": "Second", "cover_page_no": "CP", "panel": self.panel.name, "ata": 28},
         ])
-        self.assertEqual(ComplianceDocument.objects.get(document_name="Empty").panel.ata, "")
-        self.assertEqual(ComplianceDocument.objects.get(document_name="First").panel.ata, "27-00")
-        self.assertEqual(ComplianceDocument.objects.get(document_name="Second").panel.ata, "28-00")
+        for title, codes in (("Empty", []), ("First", ["27-00"]), ("Second", ["28-00"])):
+            self.assert_selection(ComplianceDocument.objects.get(document_name=title), self.panel, codes)
 
     def test_missing_ata_does_not_infer_even_a_single_populated_panel(self):
         self.import_rows([{"name": "A", "cover_page_no": "CP", "panel": self.panel.name}])
-        self.assertEqual(ComplianceDocument.objects.get().panel.ata, "")
+        self.assert_selection(ComplianceDocument.objects.get(), self.panel, [])
 
     def test_numeric_panel_names_do_not_infer_ata_when_column_is_missing(self):
         self.import_rows([{"name": "A", "cover_page_no": "CP", "panel": "27"}])
         document = ComplianceDocument.objects.get()
         self.assertEqual(document.panel.name, "27")
-        self.assertEqual(document.panel.ata, "")
+        self.assert_selection(document, document.panel, [])
 
     def test_blank_ata_without_panel_column_preserves_existing_panel_name(self):
         cover = CoverPage.objects.create(project=self.project, number="CP")
@@ -83,20 +86,19 @@ class OptionalAtaTests(TestCase):
         document.refresh_from_db()
         self.assertIsNotNone(document.panel)
         self.assertEqual(document.panel.name, self.panel.name)
-        self.assertEqual(document.panel.ata, "")
+        self.assert_selection(document, self.panel, [])
 
     def test_omitted_ata_preserves_existing_reference_but_blank_cell_clears_only_ata(self):
-        cover = CoverPage.objects.create(project=self.project, number="CP")
-        document = ComplianceDocument.objects.create(
-            project=self.project, cover_page=cover, document_name="A", panel=self.panel,
-        )
+        self.import_rows([{"name": "A", "cover_page_no": "CP", "panel": self.panel.name, "ata": 27}])
+        document = ComplianceDocument.objects.get(document_name="A")
         self.import_rows([{"name": "A", "cover_page_no": "CP", "panel": self.panel.name}])
         document.refresh_from_db()
         self.assertEqual(document.panel_id, self.panel.pk)
+        self.assert_selection(document, self.panel, ["27-00"])
         self.import_rows([{"name": "A", "cover_page_no": "CP", "panel": self.panel.name, "ata": None}])
         document.refresh_from_db()
         self.assertEqual(document.panel.name, self.panel.name)
-        self.assertEqual(document.panel.ata, "")
+        self.assert_selection(document, self.panel, [])
         self.panel.refresh_from_db()
         self.assertEqual(self.panel.ata, "27-00")
 
@@ -110,8 +112,8 @@ class OptionalAtaTests(TestCase):
         self.import_rows([{"name": "A", "cover_page_no": "CP", "panel": self.panel.name, "ata": 27}])
         sibling.refresh_from_db()
         self.assertEqual(sibling.panel_id, empty_panel_id)
-        self.assertEqual(sibling.panel.ata, "")
-        self.assertEqual(ComplianceDocument.objects.get(document_name="A").panel_id, self.panel.pk)
+        self.assert_selection(sibling, self.panel, [])
+        self.assert_selection(ComplianceDocument.objects.get(document_name="A"), self.panel, ["27-00"])
 
     def test_invalid_rows_do_not_create_panels_and_document_failure_rolls_back(self):
         content = self.workbook([
@@ -152,7 +154,7 @@ class OptionalAtaTests(TestCase):
         self.assertFalse(duplicate.is_valid())
         self.assertIn("name", duplicate.errors)
 
-    def test_named_empty_panel_save_and_clear_preserve_siblings(self):
+    def test_named_empty_selection_save_and_clear_preserve_catalog_chapters(self):
         base = "/api/projects/ozgur/compliance-documents/"
         created = self.client.post(base, {
             "document_name": "A", "cover_page": {"number": "CP"},
@@ -173,7 +175,8 @@ class OptionalAtaTests(TestCase):
         self.assertEqual(cleared.status_code, 200, cleared.data)
         self.assertEqual(cleared.data["panel"], empty_panel_id)
         self.assertIsNone(cleared.data["ata"])
-        self.assertEqual(Panel.objects.get(pk=empty_panel_id).ata, "")
+        self.assertEqual(empty_panel_id, self.panel.pk)
+        self.assertEqual(list(self.panel.ata_chapters.values_list("ata", flat=True)), ["27-00"])
 
     def test_export_preserves_empty_panel_name_and_ata(self):
         self.import_rows([{"name": "A", "cover_page_no": "CP", "panel": "New"}])

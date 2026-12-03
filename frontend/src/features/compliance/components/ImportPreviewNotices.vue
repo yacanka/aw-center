@@ -1,11 +1,20 @@
 <script setup lang="ts">
 import { NAlert, NCollapse, NCollapseItem } from 'naive-ui'
 import type { ImportPreview } from '../api/compdocImports'
+import ImportWarnings from './ImportWarnings.vue'
 
-defineProps<{ preview: ImportPreview }>()
+defineProps<{
+  preview: Partial<
+    Pick<
+      ImportPreview,
+      'warnings' | 'warning_count' | 'unmapped_columns' | 'status_changes' | 'panel_changes'
+    >
+  >
+}>()
 </script>
 
 <template>
+  <ImportWarnings :warnings="preview.warnings" :count="preview.warning_count" />
   <n-collapse class="import-notices">
     <n-collapse-item
       v-if="preview.unmapped_columns?.length"
@@ -35,7 +44,6 @@ defineProps<{ preview: ImportPreview }>()
       title="Project panel changes"
     >
       <n-alert type="info" :bordered="false">
-        These changes also apply to other documents using the same ATA chapter.
         <ul>
           <li v-for="change in preview.panel_changes" :key="`${change.ata}:${change.new_name}`">
             {{ change.action === 'create' ? 'Create' : 'Update' }}

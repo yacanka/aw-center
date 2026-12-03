@@ -7,10 +7,15 @@ from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.exceptions import APIException
 
-from orgs.models import Panel, Person, normalize_panel_name
+from orgs.models import Panel, Person
 from integrations.docproof import normalize_document_number
 
 from .notifications import SUPPORTED_EVENTS
+from .identity import document_identity, identity_value
+from .panel_assignments import (
+    MAX_DOCUMENT_ATA_CHAPTERS, MAX_DOCUMENT_PANELS,
+    document_panel_data, eligible_responsibles, materialize_panel_data, store_panel_data, validate_panel_data,
+)
 from .review_invalidation import invalidate_shared_cover_reviews
 
 from .models import (
@@ -37,14 +42,7 @@ SINGLE_LINE_FIELDS = frozenset(
 
 
 def tracking_responsible_options(document):
-    if document is None or not document.panel_id:
-        return []
-    people = (
-        Person.objects.filter(responsible_assignments__panel_id=document.panel_id)
-        .exclude(email="")
-        .order_by("name", "person_id")
-        .distinct()
-    )
+    people = eligible_responsibles(document).order_by("name", "person_id")
     return [
         {
             "id": person.pk,
@@ -58,8 +56,9 @@ def tracking_responsible_options(document):
 class CoverPageSerializer(serializers.ModelSerializer):
     number = serializers.CharField(
         max_length=32,
-        allow_blank=False,
-        required=True,
+        allow_blank=True,
+        allow_null=True,
+        required=False,
         trim_whitespace=True,
     )
     issue = serializers.CharField(
@@ -98,6 +97,14 @@ class CoverPageVersionConflict(APIException):
     default_detail = "This cover page changed after you opened it."
 
 
+class DocumentPanelInput(serializers.Serializer):
+    panel = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    name = serializers.CharField(max_length=255, required=False)
+    ata_chapters = serializers.ListField(
+        child=serializers.CharField(max_length=128), max_length=MAX_DOCUMENT_ATA_CHAPTERS, default=list,
+    )
+
+
 class ComplianceDocumentSerializer(serializers.ModelSerializer):
     status_label = serializers.SerializerMethodField()
 
@@ -118,7 +125,12 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
     ata = serializers.CharField(
         source="selected_ata", required=False, allow_null=True, allow_blank=True, max_length=128,
     )
-    cover_page = CoverPageSerializer()
+    cover_page = CoverPageSerializer(required=False, allow_null=True)
+    panel_assignments = DocumentPanelInput(many=True, max_length=MAX_DOCUMENT_PANELS, required=False, write_only=True)
+    unassigned_ata_chapters = serializers.ListField(
+        child=serializers.CharField(max_length=128), max_length=MAX_DOCUMENT_ATA_CHAPTERS,
+        required=False, write_only=True,
+    )
     panel = serializers.PrimaryKeyRelatedField(
         queryset=Panel.objects.none(),
         allow_null=True,
@@ -139,6 +151,8 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
             "panel",
             "panel_name",
             "ata",
+            "panel_assignments",
+            "unassigned_ata_chapters",
             "cover_page",
             "document_name",
             "signature_panel",
@@ -189,8 +203,12 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        data["panel_name"] = instance.panel.name if instance.panel else None
-        data["ata"] = (instance.panel.ata or None) if instance.panel else None
+        state = document_panel_data(instance)
+        data.update(state)
+        panels = state["panel_assignments"]
+        data["panel_name"] = panels[0]["name"] if panels else None
+        chapters = panels[0]["ata_chapters"] if panels else []
+        data["ata"] = chapters[0] if chapters else None
         return data
 
     def validate_panel(self, panel):
@@ -204,44 +222,40 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Control characters are not allowed.")
         return name
 
-    def _resolve_selected_panel(self, attributes, project):
+    def _validate_panels(self, attributes, project):
         name = attributes.pop("selected_panel_name", None)
-        panel = attributes.get("panel", self.instance.panel if self.instance else None)
-        if name and panel is None:
-            panel = Panel.objects.filter(
-                project=project, ata="", name_key=normalize_panel_name(name),
-            ).first() or Panel(project=project, name=name, ata="")
-            attributes["panel"] = panel
-        # ATA asserts the selected catalog entry; it is never independent storage.
-        if "selected_ata" in attributes:
-            if (attributes.pop("selected_ata") or None) != ((panel.ata or None) if panel else None):
-                raise serializers.ValidationError({"ata": "Select an ATA assigned to the selected panel."})
-
-    def _materialize_panel(self, validated_data):
-        panel = validated_data.get("panel")
-        if panel is not None and panel.pk is None:
-            # Validation and numbering previews must never create catalog rows.
-            validated_data["panel"], _ = Panel.objects.get_or_create(
-                project=self.context["project"], ata="", name_key=normalize_panel_name(panel.name),
-                defaults={"name": panel.name},
+        legacy = "panel" in attributes or "selected_ata" in attributes or bool(name)
+        panel = attributes.pop("panel", self.instance.panel if legacy and self.instance is not None else None)
+        ata = attributes.pop("selected_ata", panel.ata if panel and legacy else None)
+        if "panel_assignments" in attributes or "unassigned_ata_chapters" in attributes:
+            prior = document_panel_data(self.instance)
+            state = validate_panel_data(
+                project, attributes.get("panel_assignments", prior["panel_assignments"]),
+                attributes.get("unassigned_ata_chapters", prior["unassigned_ata_chapters"]),
             )
+            attributes.update(state)
+        elif legacy:
+            if ata and panel is None:
+                raise serializers.ValidationError({"ata": "Select an ATA assigned to the selected panel."})
+            panels = [{
+                "panel": panel.pk if panel else None, "name": panel.name if panel else name,
+                "ata_chapters": [ata] if ata else [],
+            }] if panel or name else []
+            attributes.update(validate_panel_data(project, panels, []))
 
     def validate(self, attributes):
         project = self.context.get("project")
         if project is None:
             raise serializers.ValidationError("Project context is required.")
-        self._resolve_selected_panel(attributes, project)
-        cover_page = attributes.get("cover_page")
-        if cover_page is not None and "number" not in cover_page:
-            raise serializers.ValidationError(
-                {"cover_page": {"number": "This field is required."}}
+        self._validate_panels(attributes, project)
+        old_number = self.instance.cover_page.number if self.instance else ""
+        if "cover_page" in attributes:
+            cover_page = attributes["cover_page"]
+            attributes["cover_page"] = (
+                {**cover_page, "number": cover_page.get("number", old_number) or ""}
+                if cover_page is not None else {"number": ""}
             )
-        number = (
-            cover_page["number"] if cover_page is not None
-            else self.instance.cover_page.number if self.instance is not None else ""
-        )
-        if not number.strip():
-            raise serializers.ValidationError({"cover_page": {"number": "This field is required."}})
+        number = attributes.get("cover_page", {}).get("number", old_number)
         self._validate_identity(attributes, number, project)
         attributes.pop("change_reason", None)
         self._normalize_lists(attributes)
@@ -258,23 +272,19 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
         document_name = attributes.get(
             "document_name", self.instance.document_name if self.instance is not None else "",
         )
+        document_no = attributes.get("document_no", self.instance.document_no if self.instance else None)
+        identity = document_identity(document_name, number, document_no)
         identity_ids = self.context.get("import_identity_ids")
-        if identity_ids is not None:
-            matching_ids = identity_ids.get((number, document_name), set())
-            own_id = self.instance.pk if self.instance is not None else None
-            if matching_ids - {own_id}:
-                raise serializers.ValidationError({
-                    "document_name": "A document with this cover page number and name already exists in this project.",
-                })
-            return
-        duplicate = ComplianceDocument.objects.filter(
-            project=project, cover_page__number=number, document_name=document_name,
+        own_id = self.instance.pk if self.instance else None
+        duplicate = bool(identity_ids.get(identity, set()) - {own_id}) if identity_ids is not None else (
+            ComplianceDocument.objects.filter(
+                project=project, document_name_key=identity[0],
+                cover_page_no_key=identity[1], document_no_key=identity[2],
+            ).exclude(pk=own_id).exists()
         )
-        if self.instance is not None:
-            duplicate = duplicate.exclude(pk=self.instance.pk)
-        if duplicate.exists():
+        if duplicate:
             raise serializers.ValidationError({
-                "document_name": "A document with this cover page number and name already exists in this project.",
+                "document_name": "A document with this name, cover page number and document number already exists.",
             })
 
     @staticmethod
@@ -324,10 +334,22 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
         issue_provided = "issue" in data
         issue = data.get("issue")
         expected_version = data.get("version")
-        cover_page = CoverPage.objects.select_for_update().filter(
-            project=self.context["project"],
-            number=number,
-        ).first()
+        covers = CoverPage.objects.select_for_update().filter(project=self.context["project"])
+        current = covers.filter(pk=self.instance.cover_page_id).first() if self.instance else None
+        cover_page = covers.filter(number=number).first() if number else None
+        if number and cover_page is None:
+            matches = list(covers.filter(number_key=identity_value(number))[:2])
+            if len(matches) > 1:
+                raise serializers.ValidationError({"cover_page": {"number": "Use the exact cover page number."}})
+            if matches:
+                cover_page = matches[0]
+                number = cover_page.number
+        if current and not current.number and cover_page is None:
+            shared = current.compliance_documents.exclude(pk=self.instance.pk).exists()
+            if not shared or (not number and (not issue_provided or issue == current.issue)):
+                cover_page = current
+                if not shared and expected_version is None:
+                    expected_version = current.version
         if cover_page is None:
             return CoverPage.objects.create(
                 project=self.context["project"],
@@ -336,13 +358,15 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
             )
         if self.instance is None and expected_version is None and issue in (None, ""):
             return cover_page
-        if issue_provided and cover_page.issue != issue:
+        if cover_page.number != number or (issue_provided and cover_page.issue != issue):
             if expected_version != cover_page.version:
                 raise CoverPageVersionConflict()
-            cover_page.issue = issue
+            cover_page.number = number
+            if issue_provided:
+                cover_page.issue = issue
             cover_page.version += 1
             cover_page._history_user = self.context["request"].user
-            cover_page.save(update_fields=["issue", "version"])
+            cover_page.save(update_fields=["number", "issue", "version"])
             invalidate_shared_cover_reviews(
                 cover_page,
                 self.context["request"].user,
@@ -355,8 +379,10 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
         from .status_catalog import ensure_status, lock_status_project
         with lock_status_project(self.context["project"]):
             ensure_status(self.context["project"], "unknown", "Unknown")
-            self._materialize_panel(validated_data)
-            cover_page = self._resolve_cover_page(validated_data.pop("cover_page"))
+            cover_data = validated_data.pop("cover_page", {})
+            self._validate_identity(validated_data, cover_data.get("number", ""), self.context["project"])
+            state = self._take_panels(validated_data)
+            cover_page = self._resolve_cover_page(cover_data)
             document = ComplianceDocument(
                 **validated_data,
                 project=self.context["project"],
@@ -366,13 +392,17 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
             document.full_clean()
             document._history_user = self.context["request"].user
             document.save()
+            if state is not None:
+                store_panel_data(document, state)
             return document
 
     @transaction.atomic
     def update(self, instance, validated_data):
         previous_number, previous_issue = instance.document_no, instance.document_issue
-        self._materialize_panel(validated_data)
         cover_page_data = validated_data.pop("cover_page", None)
+        number = cover_page_data["number"] if cover_page_data is not None else instance.cover_page.number
+        self._validate_identity(validated_data, number, self.context["project"])
+        state = self._take_panels(validated_data, instance)
         if cover_page_data is not None:
             instance.cover_page = self._resolve_cover_page(cover_page_data)
         for field, value in validated_data.items():
@@ -381,8 +411,24 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
         instance._history_user = self.context["request"].user
         instance._change_reason = str(self.initial_data.get("change_reason", "")).strip()[:100]
         instance.save()
+        if state is not None:
+            store_panel_data(instance, state)
         self._reconcile_docproof_evidence(instance, previous_number, previous_issue)
         return instance
+
+    def _take_panels(self, validated_data, instance=None):
+        if "panel_assignments" not in validated_data:
+            return None
+        project = self.context["project"]
+        panels = validated_data.pop("panel_assignments")
+        unassigned = validated_data.pop("unassigned_ata_chapters")
+        state = validate_panel_data(project, panels, unassigned, lock=True)
+        if instance is not None and state == document_panel_data(instance):
+            return None
+        state = materialize_panel_data(project, state)
+        validated_data["panel_snapshot"] = state
+        validated_data["panel_id"] = state["panel_assignments"][0]["panel"] if state["panel_assignments"] else None
+        return state
 
     def _reconcile_docproof_evidence(self, document, previous_number, previous_issue):
         """Keep cached vendor evidence bound to the edited technical identity."""
@@ -552,11 +598,7 @@ class TrackingProfileSerializer(serializers.ModelSerializer):
         )
         if document is None:
             raise serializers.ValidationError("Document context is required.")
-        allowed_ids = set(
-            Person.objects.filter(
-                responsible_assignments__panel_id=document.panel_id,
-            ).exclude(email="").values_list("pk", flat=True)
-        ) if document.panel_id else set()
+        allowed_ids = set(eligible_responsibles(document).values_list("pk", flat=True))
         if mode == TrackingProfile.ResponsibleMode.CUSTOM and not person_ids.issubset(allowed_ids):
             raise serializers.ValidationError(
                 {"responsible_person_ids": "Select people assigned to the document panel."}
@@ -602,6 +644,8 @@ class ImportAuditSerializer(serializers.ModelSerializer):
             "unchanged_count",
             "rejected_count",
             "error_summary",
+            "warning_count",
+            "warning_summary",
             "status",
             "started_at",
             "completed_at",

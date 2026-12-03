@@ -28,6 +28,7 @@
         <n-form-item-gi span="0:12 640:5" path="panel" label="Panel">
           <n-select
             v-model:value="person.panel"
+            @update:value="person.ata_chapter = null"
             :options="panelOptions"
             placeholder="Select Panel"
           />
@@ -37,6 +38,15 @@
             v-model:value="person.responsibility_role"
             :options="titleOptions"
             placeholder="Select Title"
+          />
+        </n-form-item-gi>
+        <n-form-item-gi span="12" path="ata_chapter" label="ATA scope">
+          <n-select
+            v-model:value="person.ata_chapter"
+            :options="chapterOptions"
+            clearable
+            :disabled="!person.panel"
+            placeholder="Panel-wide"
           />
         </n-form-item-gi>
         <n-form-item-gi span="12" path="person_id" label="Person">
@@ -62,7 +72,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import {
   IPanel,
   IProject,
@@ -92,13 +102,21 @@ const personSearchText = ref('')
 const popupMode = ref()
 const projectOptions = ref<OrganizationOption[]>([])
 const panelOptions = ref<OrganizationOption[]>([])
+const chapterOptions = computed(
+  () =>
+    orgsStore.getPanels
+      .find((panel) => panel.id === person.value.panel)
+      ?.ata_chapters?.flatMap((chapter) =>
+        chapter.id === undefined ? [] : [{ label: chapter.ata, value: chapter.id }]
+      ) ?? []
+)
 
 const titleOptions = [
   { value: 'AS', label: 'AS' },
   { value: 'CVE', label: 'CVE' },
   { value: 'IPT', label: 'IPT' },
   { value: 'SSB', label: 'SSB' },
-  { value: 'AF', label: 'Air Force' },
+  { value: 'Air Force', label: 'Air Force' },
   { value: 'PSK', label: 'PSK' },
   { value: 'PCE', label: 'PCE' }
 ]
@@ -113,7 +131,7 @@ function openModal(value: IResponsible, mode: string) {
     return { label: project.name, value: project.slug }
   })
   panelOptions.value = orgsStore.getPanels.map((panel: IPanel) => {
-    return { label: `${panel.ata || 'ATA not specified'} (${panel.name})`, value: panel.id || 0 }
+    return { label: panel.name, value: panel.id || 0 }
   })
 }
 

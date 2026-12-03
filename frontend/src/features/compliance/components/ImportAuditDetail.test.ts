@@ -22,6 +22,8 @@ it('retains the newest audit and labels the stored error count after a late resp
     missing_columns: [],
     unmapped_columns: [],
     rejected_count: 138,
+    warning_count: 6,
+    warning_summary: [{ row: 1, code: 'IMPORT_ATA_UNASSIGNED', fields: { ata: ['27-00'] } }],
     duration_ms: 0
   }
   api.get.mockResolvedValueOnce({ data })
@@ -48,5 +50,7 @@ it('retains the newest audit and labels the stored error count after a late resp
   expect(detail.text()).toContain('B.xlsx')
   expect(detail.text()).not.toContain('A.xlsx')
   expect(detail.text()).toContain('100 of 138')
+  expect(detail.get('summary').text()).toContain('Accepted row warnings (6)')
+  expect(detail.get('details').text()).toContain('1 of 6')
   detail.unmount()
 })
