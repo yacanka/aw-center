@@ -2,13 +2,13 @@
 
 from re import escape
 
-from django.db.models import Prefetch, Q
+from django.db.models import Exists, F, OuterRef, Prefetch, Q
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from .dashboard_analytics import UNASSIGNED_PANEL_NAME, aggregate_dashboard, document_quality
+from .dashboard_analytics import UNASSIGNED_PANEL_NAME, aggregate_dashboard, document_quality, set_document_memberships
 from .risk import score_document
-from .models import ComplianceDocument, DocumentStatus, WorkflowEvent
+from .models import ComplianceDocument, DocumentAtaChapter, DocumentPanel, DocumentStatus, WorkflowEvent
 
 
 UNISSUED_BUCKETS = ("delayed", "expected", "missing_target")
@@ -30,9 +30,9 @@ def build_dashboard(project, *, today=None):
         documents.filter(is_archived=False)
         .select_related("panel", "cover_page")
         .only(
-            "id", "document_name", "status", "cat", "moc", "target_date", "revised_target_date", "release_date",
+            "id", "project_id", "document_name", "status", "cat", "moc", "target_date", "revised_target_date", "release_date",
             "next_action_due_date",
-            "panel__id", "panel__name", "panel__ata", "cover_page__number",
+            "panel__id", "panel__name", "panel__ata", "panel__project_id", "cover_page__number",
         )
         .prefetch_related(Prefetch(
             "workflow_events",
@@ -42,7 +42,7 @@ def build_dashboard(project, *, today=None):
             to_attr="dashboard_events",
         ))
     )
-    records = (_dashboard_record(document) for document in active.iterator(chunk_size=500))
+    records = (_dashboard_record(doc) for doc in _with_memberships(active).iterator(chunk_size=500))
     return aggregate_dashboard(
         project.slug, records,
         list(DocumentStatus.objects.filter(project=project).values("value", "label")),
@@ -50,35 +50,49 @@ def build_dashboard(project, *, today=None):
     )
 
 
+def _with_memberships(queryset):
+    return queryset.prefetch_related(
+        Prefetch("panel_links", queryset=DocumentPanel.objects.select_related("panel"), to_attr="dashboard_panels"),
+        Prefetch("ata_links", queryset=DocumentAtaChapter.objects.select_related("panel_chapter"), to_attr="dashboard_atas"),
+    )
+
+
 def _dashboard_record(document):
+    legacy_panel = document.panel
+    if legacy_panel and legacy_panel.project_id != document.project_id:
+        legacy_panel = None
     fields = {
         "id": document.pk,
         "document_name": document.document_name,
         "status": document.status,
         "cat": document.cat,
         "moc": document.moc,
-        "panel_id": document.panel_id,
-        "panel": document.panel.name if document.panel_id else None,
-        "ata": document.panel.ata if document.panel_id else None,
+        "panel_id": legacy_panel.pk if legacy_panel else None,
+        "panel": legacy_panel.name if legacy_panel else None,
+        "ata": legacy_panel.ata if legacy_panel else None,
         "cover_page_no": document.cover_page.number,
         "target_date": document.target_date,
         "revised_target_date": document.revised_target_date,
         "release_date": document.release_date,
         "next_action_due_date": document.next_action_due_date,
     }
+    set_document_memberships(
+        fields,
+        ((link.panel_id, link.panel.name) for link in document.dashboard_panels
+         if link.panel.project_id == document.project_id),
+        ((link.ata, link.panel_chapter.panel_id if link.panel_chapter_id
+          and link.panel_chapter.project_id == document.project_id else None)
+         for link in document.dashboard_atas),
+    )
     return fields, [(event.status, event.effective_date) for event in getattr(document, "dashboard_events", ())]
 
 
-def filter_dashboard_slice(queryset, *, delivery=None, cat=None, panel=None, panel_id=None, risk=None, quality=None):
+def filter_dashboard_slice(queryset, *, delivery=None, cat=None, panel=None, panel_id=None, ata=None,
+                           risk=None, quality=None):
     """Match an active dashboard slice within an already project-scoped queryset."""
     queryset = queryset.filter(is_archived=False)
-    if panel is not None:
-        scope = Q(panel__name=panel)
-        if panel == UNASSIGNED_PANEL_NAME:
-            scope |= Q(panel__isnull=True)
-        queryset = queryset.filter(scope)
-    if panel_id is not None:
-        queryset = queryset.filter(panel_id=None if panel_id == "unassigned" else panel_id)
+    if panel is not None or panel_id is not None:
+        queryset = _filter_panel_scope(queryset, panel, panel_id, ata)
     if cat is not None:
         pattern = f"^{CAT_PADDING}{escape(cat)}{CAT_PADDING}$" if cat else f"^{CAT_PADDING}$"
         category = Q(cat__regex=pattern)
@@ -87,7 +101,7 @@ def filter_dashboard_slice(queryset, *, delivery=None, cat=None, panel=None, pan
         queryset = queryset.filter(category)
     if risk or quality:
         today = timezone.localdate()
-        rows = queryset.select_related("panel", "cover_page")
+        rows = _with_memberships(queryset.select_related("panel", "cover_page"))
         if quality == "out_of_order_dates":
             rows = rows.prefetch_related(Prefetch(
                 "workflow_events", queryset=WorkflowEvent.objects.only(
@@ -104,6 +118,32 @@ def filter_dashboard_slice(queryset, *, delivery=None, cat=None, panel=None, pan
             ids.append(doc.pk)
         queryset = queryset.filter(pk__in=ids)
     return _filter_delivery_slice(queryset, delivery) if delivery else queryset
+
+
+def _filter_panel_scope(queryset, name, panel_id, ata):
+    members = DocumentPanel.objects.filter(document_id=OuterRef("pk"), panel__project_id=OuterRef("project_id"))
+    chapters = DocumentAtaChapter.objects.filter(document_id=OuterRef("pk"))
+    legacy_panel = ~Exists(members) & ~Exists(chapters) & Q(panel__project_id=F("project_id"))
+    unassigned = ~Exists(members) & ~legacy_panel
+    if panel_id == "unassigned":
+        return queryset.filter(unassigned)
+
+    matching = members
+    if name is not None:
+        matching = matching.filter(panel__name=name)
+        legacy_panel &= Q(panel__name=name)
+    if panel_id is not None:
+        matching = matching.filter(panel_id=panel_id)
+        legacy_panel &= Q(panel_id=panel_id)
+    scope = Q(Exists(matching))
+    if ata is not None:
+        scope &= Exists(chapters.filter(
+            ata=ata, panel_chapter__panel_id=panel_id, panel_chapter__project_id=OuterRef("project_id"),
+        ))
+        legacy_panel &= Q(panel__ata=ata)
+    if name == UNASSIGNED_PANEL_NAME and panel_id is None:
+        scope |= unassigned
+    return queryset.filter(scope | legacy_panel)
 
 
 def _filter_delivery_slice(queryset, delivery):

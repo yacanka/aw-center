@@ -11,6 +11,7 @@ export interface DashboardMetric {
 
 export interface DashboardPanel {
   id: string
+  panel_id?: string | null
   panel: string
   ata: string
   analytics: DashboardAnalytics

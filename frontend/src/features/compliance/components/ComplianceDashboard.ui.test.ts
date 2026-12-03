@@ -100,7 +100,7 @@ describe('compliance dashboard scope', () => {
 
   it('opens the selected chart slice with its project and breakdown scope', async () => {
     const summary = dashboardSummary()
-    summary.panels[0].id = '21'
+    summary.panels[0].panel_id = '21'
     summary.panels[0].analytics.publication.issued = {
       total: 1,
       status_counts: { constructor: 1 }
@@ -115,19 +115,23 @@ describe('compliance dashboard scope', () => {
     expect(mocks.push).toHaveBeenLastCalledWith({
       name: 'compdocs',
       params: { project: 'ozgur' },
-      query: { dashboard_delivery: 'issued:constructor', dashboard_panel_id: '21' }
+      query: {
+        dashboard_delivery: 'issued:constructor',
+        dashboard_panel_id: '21',
+        dashboard_ata: '27'
+      }
     })
     status.props('options').onClick({}, [{ datasetIndex: 0, index: 1 }])
     expect(mocks.push).toHaveBeenLastCalledWith({
       name: 'compdocs',
       params: { project: 'ozgur' },
-      query: { dashboard_delivery: 'delayed', dashboard_panel_id: '21' }
+      query: { dashboard_delivery: 'delayed', dashboard_panel_id: '21', dashboard_ata: '27' }
     })
     cat.props('options').onClick({}, [{ datasetIndex: 0, index: 0 }])
     expect(mocks.push).toHaveBeenLastCalledWith({
       name: 'compdocs',
       params: { project: 'ozgur' },
-      query: { dashboard_cat: 'A', dashboard_panel_id: '21' }
+      query: { dashboard_cat: 'A', dashboard_panel_id: '21', dashboard_ata: '27' }
     })
   })
 

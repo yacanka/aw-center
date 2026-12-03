@@ -57,6 +57,7 @@ const scoped = computed(() => {
     dashboard_cat,
     dashboard_panel,
     dashboard_panel_id,
+    dashboard_ata,
     dashboard_risk,
     dashboard_quality
   } = filters.value
@@ -67,8 +68,16 @@ const scoped = computed(() => {
       (!dashboard_risk || row.risk_level === dashboard_risk) &&
       (!dashboard_quality || row.quality_issues?.includes(dashboard_quality)) &&
       (dashboard_cat === undefined || row.trimmed_cat === dashboard_cat) &&
-      (dashboard_panel === undefined || row.panel === dashboard_panel) &&
-      (dashboard_panel_id === undefined || row.panel_id === dashboard_panel_id) &&
+      (dashboard_panel === undefined ||
+        row.panel_memberships.some((member) => member.panel === dashboard_panel) ||
+        (!row.panel_memberships.length && dashboard_panel === 'Unassigned')) &&
+      (dashboard_panel_id === undefined ||
+        (dashboard_panel_id === 'unassigned' && !row.panel_memberships.length) ||
+        row.panel_memberships.some(
+          (member) =>
+            member.id === dashboard_panel_id &&
+            (dashboard_ata === undefined || member.atas.includes(dashboard_ata))
+        )) &&
       (!term ||
         [row.document_name, row.document_no].some((value) =>
           value?.toLocaleLowerCase('tr').includes(term)
@@ -85,7 +94,11 @@ const scopeLabels = computed(() => {
     f.dashboard_cat !== undefined && `CAT · ${f.dashboard_cat || 'Unspecified'}`,
     f.dashboard_panel && `Panel · ${f.dashboard_panel}`,
     f.dashboard_panel_id &&
-      (documents.value.find((row) => row.panel_id === f.dashboard_panel_id)?.ata || 'Unassigned')
+      (documents.value
+        .flatMap((row) => row.panel_memberships)
+        .find((member) => member.id === f.dashboard_panel_id)?.panel ||
+        'Unassigned'),
+    f.dashboard_ata && `ATA · ${f.dashboard_ata}`
   ].filter(Boolean)
 })
 const selected = computed(() => documents.value.find((row) => row.id === route.query.document))
@@ -112,8 +125,6 @@ const fields: Array<[keyof ViewerDocument, string]> = [
   ['document_no', 'Doküman no'],
   ['document_issue', 'Doküman revizyonu'],
   ['status', 'Durum'],
-  ['panel', 'Panel'],
-  ['ata', 'ATA'],
   ['cat', 'CAT'],
   ['moc', 'MoC'],
   ['cover_page_no', 'Kapak numarası'],
@@ -186,6 +197,17 @@ function closeDocument() {
       "
     >
       <dl v-if="selected">
+        <dt>Panel · ATA</dt>
+        <dd>
+          <div v-for="member in selected.panel_memberships" :key="member.id">
+            {{ member.panel }} · {{ member.atas.join(', ') || '—' }}
+          </div>
+          <span v-if="!selected.panel_memberships.length">Unassigned</span>
+        </dd>
+        <template v-if="selected.unassigned_atas.length">
+          <dt>Paneli atanmamış ATA</dt>
+          <dd>{{ selected.unassigned_atas.join(', ') }}</dd>
+        </template>
         <template v-for="[key, label] in fields" :key="key">
           <dt>{{ label }}</dt>
           <dd>{{ displayField(selected, key) }}</dd>

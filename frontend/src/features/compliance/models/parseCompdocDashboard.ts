@@ -55,6 +55,7 @@ function isPanel(value: unknown): value is CompDocDashboardSummary['panels'][num
   return (
     isRecord(value) &&
     isText(value.id) &&
+    (value.panel_id == null || isText(value.panel_id)) &&
     isText(value.panel) &&
     typeof value.ata === 'string' &&
     isAnalytics(value.analytics)

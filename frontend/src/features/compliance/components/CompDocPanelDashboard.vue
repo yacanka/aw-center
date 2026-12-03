@@ -39,8 +39,8 @@
       :row-props="rowProps"
     />
     <n-text depth="3" class="panel-hint">
-      All project panels. Double-click a row or press Enter to focus all charts and risk priorities.
-      Repeat to show all panels.
+      A document counts once in the project and once in each matching row. Double-click a row or
+      press Enter to focus all charts and risk priorities. Repeat to show all panels.
     </n-text>
   </n-card>
 </template>

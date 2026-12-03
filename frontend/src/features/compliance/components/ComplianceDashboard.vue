@@ -241,7 +241,10 @@ function catSliceRoute(value: string) {
 function sliceRoute(query: Record<string, string>): RouteLocationRaw {
   const panel = selectedPanel.value
   if (panel) {
-    if (breakdownMode.value === 'panel') query.dashboard_panel = panel.panel
+    if (panel.panel_id) {
+      query.dashboard_panel_id = panel.panel_id
+      if (breakdownMode.value === 'ata' && panel.ata) query.dashboard_ata = panel.ata
+    } else if (breakdownMode.value === 'panel') query.dashboard_panel = panel.panel
     else query.dashboard_panel_id = panel.id
   }
   return { name: 'compdocs', params: { project: activeProject.value }, query }

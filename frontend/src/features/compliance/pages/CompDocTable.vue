@@ -49,7 +49,8 @@ const dashboardFilterLabel = computed(() => {
     dashboard_cat: cat,
     dashboard_delivery: delivery,
     dashboard_panel: panel,
-    dashboard_panel_id: panelId
+    dashboard_panel_id: panelId,
+    dashboard_ata: ata
   } = dashboardFilters.value
   if (cat === undefined && !delivery && !risk && !quality) return ''
   const labels = []
@@ -74,8 +75,9 @@ const dashboardFilterLabel = computed(() => {
   if (panelId === 'unassigned') labels.push('Unassigned')
   else if (panelId) {
     const reference = store.getPanels.find((item) => String(item.id) === panelId)
-    labels.push(reference?.label || `Panel #${panelId}`)
+    labels.push(reference?.name || `Panel #${panelId}`)
   }
+  if (ata) labels.push(`ATA ${ata}`)
   return labels.join(' · ')
 })
 const workspaceTab = computed(() => {

@@ -1235,8 +1235,13 @@ def _apply_dashboard_slice(queryset, query_params):
     panel_id = query_params.get("dashboard_panel_id")
     if panel_id is not None and panel_id != "unassigned":
         panel_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1).run_validation(panel_id)
+    ata = query_params.get("dashboard_ata")
+    if ata is not None:
+        if panel_id in (None, "unassigned"):
+            raise serializers.ValidationError({"dashboard_ata": "Select a panel for this ATA chapter."})
+        ata = serializers.CharField(max_length=128, trim_whitespace=False).run_validation(ata)
     return filter_dashboard_slice(
-        queryset, delivery=delivery, cat=cat, panel=panel, panel_id=panel_id, risk=risk, quality=quality,
+        queryset, delivery=delivery, cat=cat, panel=panel, panel_id=panel_id, ata=ata, risk=risk, quality=quality,
     )
 
 
