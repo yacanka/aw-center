@@ -5,6 +5,10 @@ import math
 import re
 
 
+def is_single_line(value: str) -> bool:
+    return len(value.splitlines()) <= 1 and not any(ord(char) < 32 or ord(char) == 127 for char in value)
+
+
 def normalize_ata_chapter(value) -> str:
     """Normalize numeric chapters to ``XX-XX`` and preserve digit-free text."""
 

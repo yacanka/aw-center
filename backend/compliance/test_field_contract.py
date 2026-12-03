@@ -103,11 +103,13 @@ class CanonicalDocumentApiTests(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         fields = {field["key"]: field for field in response.data["fields"]}
         self.assertEqual(response.data["schema_version"], 5)
+        self.assertEqual({key for key, field in fields.items() if field["required"]}, {"document_name"})
         self.assertTrue({
             "document_name", "document_no", "document_issue", "target_date", "revised_target_date", "release_date",
         } <= fields.keys())
         self.assertFalse({
-            "name", "number", "issue", "path",
+            "name", "number", "issue", "path", "document_name_key", "cover_page_no_key",
+            "document_no_key", "panel_snapshot",
             "tech_doc_no", "tech_doc_issue", "ubm_target_date", "ubm_revised_target_date",
             "ubm_delivery_date", "tech_doc_no_2", "tech_doc_issue_2",
             "delivered_tech_doc_issue", "delivered_tech_doc_issue_2",
@@ -133,6 +135,7 @@ class CanonicalDocumentApiTests(TestCase):
             workbook.close()
         self.assertTrue({
             "document_name", "document_no", "document_issue", "cover_page_no", "cover_page_issue",
+            "panel_assignments",
         } <= headers)
         self.assertFalse({"name", "number", "issue", "path"} & headers)
 

@@ -185,12 +185,17 @@ function replaceById<T extends { id?: number }>(items: T[], id: number, updated:
 }
 
 function panelPayload(panel: IPanel) {
-  return { name: panel.name, discipline: panel.discipline || '', ata: panel.ata }
+  return {
+    name: panel.name,
+    discipline: panel.discipline || '',
+    ...(panel.ata_chapters ? { ata_chapters: panel.ata_chapters } : { ata: panel.ata })
+  }
 }
 
 function responsiblePayload(responsible: IResponsible) {
   return {
     panel: responsible.panel,
+    ata_chapter: responsible.ata_chapter ?? null,
     person_id: responsible.person_id,
     responsibility_role: responsible.responsibility_role
   }

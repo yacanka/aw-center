@@ -93,7 +93,7 @@ describe('cover page numbering in the document editor', () => {
     return state
   }
 
-  it('rejects blank identity and accepts optional metadata or a generated cover', async () => {
+  it('requires a document name and accepts blank manual or generated covers', async () => {
     const state = await editor('new')
     const form = ref<FormInst | null>(null)
     wrappers.push(
@@ -117,7 +117,7 @@ describe('cover page numbering in the document editor', () => {
         })
       )
     )
-    await expect(form.value!.validate()).rejects.toBeDefined()
+    await expect(form.value!.validate()).resolves.toBeDefined()
     state.compdoc.value.cover_page_no = 'CP-1'
     state.compdoc.value.document_name = '   '
     await flushPromises()
@@ -125,7 +125,7 @@ describe('cover page numbering in the document editor', () => {
     state.compdoc.value.document_name = 'Document'
     state.compdoc.value.cover_page_no = '   '
     await flushPromises()
-    await expect(form.value!.validate()).rejects.toBeDefined()
+    await expect(form.value!.validate()).resolves.toBeDefined()
     state.compdoc.value.cover_page_no = 'CP-1'
     await flushPromises()
     await expect(form.value!.validate()).resolves.toBeDefined()
@@ -133,6 +133,28 @@ describe('cover page numbering in the document editor', () => {
     state.numberSource.value = 'numarator'
     await flushPromises()
     await expect(form.value!.validate()).resolves.toBeDefined()
+  })
+
+  it('requires a resolved chapter when the chosen format includes ATA', async () => {
+    mocks.format.mockResolvedValue({
+      fields: [{ key: 'ata', required: false, default: null, max_length: 8 }]
+    })
+    const state = await editor()
+    state.compdoc.value.panel_assignments = [
+      { panel: 1, name: 'Systems', ata_chapters: ['27-00', '28-00'] }
+    ]
+    state.compdoc.value.unassigned_ata_chapters = ['99-00']
+    state.numberSource.value = 'numarator'
+    state.numberingFormat.value = 'CP_ALT'
+    await flushPromises()
+    expect(state.chooseChapter.value).toBe(true)
+    state.selectedChapter.value = '99-00'
+    expect(state.numberingContext.valid.value).toBe(false)
+    await state.save()
+    expect(mocks.create).not.toHaveBeenCalled()
+    state.selectedChapter.value = '28-00'
+    await state.save()
+    expect(mocks.create.mock.calls[0].slice(5)).toEqual([{ ata: '2800' }, '28-00'])
   })
 
   it('requires a format selection when several formats are allowed', async () => {
@@ -202,7 +224,8 @@ describe('cover page numbering in the document editor', () => {
       }),
       'document-id',
       'CP_ALT',
-      {}
+      {},
+      undefined
     )
     expect(mocks.controller.updateCompdoc).not.toHaveBeenCalled()
     expect(mocks.controller.acceptUpdatedCompdoc).toHaveBeenCalledWith({ id: 'saved' })

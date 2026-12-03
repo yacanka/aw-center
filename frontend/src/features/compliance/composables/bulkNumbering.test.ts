@@ -84,7 +84,8 @@ describe('bulk cover page numbering', () => {
       expect.objectContaining({ version: 3, cover_page: expect.objectContaining({ version: 2 }) }),
       'first',
       'CP',
-      {}
+      {},
+      undefined
     )
     await state.submit()
     expect(mocks.create).toHaveBeenCalledTimes(1)
@@ -95,10 +96,16 @@ describe('bulk cover page numbering', () => {
     })
     const state = await setup()
     expect(state.canSubmit.value).toBe(false)
-    Object.assign(state.rows.value[0].document, { ata: '27-00', moc: '0' })
+    Object.assign(state.rows.value[0].document, {
+      panel_assignments: [{ panel: 1, name: 'Systems', ata_chapters: ['22-00', '27-00'] }],
+      moc: '0'
+    })
     Object.assign(state.rows.value[1].document, { ata: '28-00', moc: '3' })
+    expect(state.canSubmit.value).toBe(false)
+    state.rows.value[0].selectedChapter = '27-00'
     expect(state.canSubmit.value).toBe(true)
     await state.submit()
+    expect(mocks.create.mock.calls.map((call) => call[6])).toEqual(['27-00', undefined])
     expect(mocks.create.mock.calls.map((call) => call[5])).toEqual([
       { ata: '2700', moc: '0' },
       { ata: '2800', moc: '3' }

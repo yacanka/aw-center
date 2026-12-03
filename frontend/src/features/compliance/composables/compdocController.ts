@@ -18,6 +18,7 @@ import { formatApiError } from '@/shared/api/apiError'
 import {
   fetchCompdocOptions,
   isCompdocPanelReference,
+  type CompdocAtaOption,
   type CompdocPanelReference
 } from '@/features/compliance/api/compdocOptions'
 import { toTitleCase } from '@/shared/utils/text'
@@ -38,6 +39,7 @@ interface CompdocState {
   fieldsError: string | null
   pagination: PaginationMeta
   panels: CompdocPanelReference[]
+  atas: CompdocAtaOption[]
   lastQuery: PaginationQuery
 }
 
@@ -80,6 +82,7 @@ export function createCompdocController(): CompdocController {
     fieldsError: null,
     pagination: { count: 0, next: null, previous: null },
     panels: [],
+    atas: [],
     lastQuery: {}
   })
   const controller = state as CompdocController
@@ -92,13 +95,14 @@ export function createCompdocController(): CompdocController {
     getPanels: { get: () => [...state.panels] },
     getPanelOptions: { get: () => panelOptions(state.panels) },
     getSignaturePanelOptions: { get: () => signaturePanelOptions(state.panels) },
-    getAtaOptions: { get: () => ataOptions(state.panels) }
+    getAtaOptions: { get: () => state.atas }
   })
 
   controller.setProjectName = (name) => {
     if (state.projectName === name) return
     state.projectName = name
     state.panels = []
+    state.atas = []
     state.lastQuery = {}
   }
   controller.clearList = () => {
@@ -193,12 +197,17 @@ async function fetchCompdocs(state: CompdocState, query?: PaginationQuery): Prom
 async function fetchReferencePanels(state: CompdocState): Promise<void> {
   const requestedProject = state.projectName
   try {
-    const options = await fetchCompdocOptions(requestedProject, 'panel')
+    const [options, atas] = await Promise.all([
+      fetchCompdocOptions(requestedProject, 'panel'),
+      fetchCompdocOptions(requestedProject, 'ata')
+    ])
     if (state.projectName !== requestedProject) return
     state.panels = options.filter(isCompdocPanelReference)
+    state.atas = atas
   } catch (error) {
     if (state.projectName !== requestedProject) return
     state.panels = []
+    state.atas = []
     notifyError(formatApiError(error))
   }
 }
@@ -227,6 +236,13 @@ function refreshDashboardSlice(state: CompdocState) {
 
 function acceptChangedCompdoc(state: CompdocState, payload: unknown, created: boolean) {
   const document = normalizeCompdoc(payload)
+  if (
+    document.panel_assignments?.some(
+      (item) => !state.panels.some((panel) => panel.id === item.panel)
+    )
+  ) {
+    void fetchReferencePanels(state)
+  }
   if (refreshDashboardSlice(state)) return document
   if (created) state.compdocs.unshift(document)
   else {
@@ -314,7 +330,7 @@ function panelOptions(panels: CompdocPanelReference[]) {
   return [...panels]
     .sort((left, right) => left.name.localeCompare(right.name, 'tr', { sensitivity: 'base' }))
     .map((panel) => ({
-      label: `${toTitleCase(panel.name)} · ${panel.ata ? `ATA ${panel.ata}` : 'ATA not specified'}`,
+      label: toTitleCase(panel.name),
       value: panel.id
     }))
 }
@@ -323,10 +339,4 @@ function signaturePanelOptions(panels: CompdocPanelReference[]) {
   return [...new Set(panels.map((panel) => panel.name))]
     .sort((left, right) => left.localeCompare(right, 'tr', { sensitivity: 'base' }))
     .map((name) => ({ label: toTitleCase(name), value: name }))
-}
-
-function ataOptions(panels: CompdocPanelReference[]) {
-  return [...new Set(panels.map((panel) => panel.ata).filter(Boolean))]
-    .sort((left, right) => left.localeCompare(right, 'tr', { sensitivity: 'base' }))
-    .map((ata) => ({ label: ata, value: ata }))
 }

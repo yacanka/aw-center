@@ -18,7 +18,8 @@ import {
 } from '@/features/compliance/api/compdocNumbering'
 import { formatApiError } from '@/shared/api/apiError'
 import { isoToTurkishDateTime } from '@/shared/utils/time'
-import { useNumberingContext } from './numberingContext'
+import { numberingDocument, useNumberingContext } from './numberingContext'
+import { documentPanels, resolvedChapters } from '../models/documentPanels'
 import { useCompdocController } from '@/features/compliance/composables/compdocController'
 
 const ALLOCATION_REFRESH_MILLISECONDS = 1500
@@ -44,12 +45,20 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
   const numberingFormat = ref<string | null>(null)
   const numberSource = ref<'manual' | 'numarator'>('manual')
   const allocation = ref<CoverPageAllocation | null>(null)
+  const selectedChapter = ref<string | null>(null)
+  const chapters = computed(() => resolvedChapters(compdoc.value))
+  const numberingIdentity = computed(() => numberingDocument(compdoc.value, selectedChapter.value))
   const numberingContext = useNumberingContext(
     computed(() => compdocStore.getProjectName),
     numberingFormat,
     computed(() => showModal.value && numberSource.value === 'numarator'),
     computed(() => allocation.value?.context_data),
-    computed(() => [compdoc.value])
+    computed(() => [numberingIdentity.value])
+  )
+  const chooseChapter = computed(
+    () =>
+      chapters.value.length > 1 &&
+      numberingContext.fields.value.some((field) => field.key === 'ata')
   )
   const allocationOperationId = ref('')
   const allocationSubmitting = ref(false)
@@ -89,13 +98,6 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
     return allocation.value.job?.message || 'Cover page number allocation queued.'
   })
   const rules = computed<FormRules>(() => ({
-    ata: [
-      {
-        validator: () => !compdoc.value.ata || Boolean(compdoc.value.panel),
-        message: 'Select an ATA assigned to the selected panel.',
-        trigger: ['change', 'blur']
-      }
-    ],
     document_name: [
       {
         required: true,
@@ -103,18 +105,7 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
         message: 'Document name is required.',
         trigger: ['blur', 'input']
       }
-    ],
-    cover_page_no:
-      numberSource.value === 'numarator'
-        ? []
-        : [
-            {
-              required: true,
-              whitespace: true,
-              message: 'Cover page number is required.',
-              trigger: ['blur', 'input']
-            }
-          ]
+    ]
   }))
   const isDirty = computed(
     () => !readonly.value && JSON.stringify(compdoc.value) !== JSON.stringify(originalCompdoc.value)
@@ -126,6 +117,9 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
     conflict.value = null
     popupMode.value = mode
     const draft = JSON.parse(JSON.stringify(value)) as ICompDoc
+    draft.panel_assignments = documentPanels(draft)
+    draft.unassigned_ata_chapters ??= []
+    selectedChapter.value = null
     originalCompdoc.value = JSON.parse(JSON.stringify(draft)) as ICompDoc
     compdoc.value = { ...draft }
     allocation.value = null
@@ -214,6 +208,10 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
       numberingFormat.value = options.formats.length === 1 ? options.formats[0] : null
       if (pending) {
         allocation.value = pending
+        selectedChapter.value =
+          pending.ata_chapter ??
+          chapters.value.find((code) => code.replaceAll('-', '') === pending.context_data?.ata) ??
+          null
         numberSource.value = 'numarator'
         numberingFormat.value = pending.format_code
         handleAllocationState()
@@ -240,7 +238,8 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
           : buildCompdocUpdatePayload(compdoc.value),
         popupMode.value === 'new' ? undefined : compdoc.value.id,
         numberingFormat.value || undefined,
-        numberingContext.payload.value
+        numberingContext.payload.value,
+        chooseChapter.value ? (numberingIdentity.value.ata ?? undefined) : undefined
       )
       if (!isCurrentEditor(revision)) return
       allocation.value = created
@@ -413,6 +412,9 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
     openModal,
     originalCompdoc,
     numberingContext,
+    selectedChapter,
+    chooseChapter,
+    chapters,
     numberingAvailable,
     numberingFormats,
     numberingFormat,

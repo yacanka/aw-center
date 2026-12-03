@@ -3,16 +3,36 @@
 from django.conf import settings
 from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Q
+from django.db.models.deletion import ProtectedError
+from django.db.models.signals import pre_delete
+from django.dispatch import receiver
 
 
-from .ata import validate_ata_chapter
+from .ata import is_single_line, normalize_ata_chapter, validate_ata_chapter
 
 
 def normalize_panel_name(name: str) -> str:
     """Match panel names consistently across SQLite, PostgreSQL and imports."""
     return name.strip().casefold()
+
+
+def pending_numbering_uses(project, panel_id, *, ata=None, legacy_id=None):
+    """Numbering drafts execute later and hold their reviewed selection in JSON."""
+    drafts = project.cover_page_number_allocations.exclude(status="completed")
+    if legacy_id is not None and drafts.filter(document_snapshot__panel=legacy_id).exclude(
+        document_snapshot__has_key="panel_assignments",
+    ).exists():
+        return True
+    selections = drafts.filter(document_snapshot__has_key="panel_assignments").values_list(
+        "document_snapshot__panel_assignments", flat=True,
+    )
+    return any(
+        entry.get("panel") == panel_id and (ata is None or ata in entry.get("ata_chapters", []))
+        for entries in selections.iterator() if isinstance(entries, list)
+        for entry in entries if isinstance(entry, dict)
+    )
 
 
 class Project(models.Model):
@@ -43,7 +63,7 @@ class ResponsibilityRole(models.TextChoices):
 
 
 class Panel(models.Model):
-    """One project-scoped certification panel with an optional ATA chapter."""
+    """One named certification panel. The scalar ATA projects its first chapter."""
 
     name = models.CharField(max_length=255)
     discipline = models.CharField(max_length=255, blank=True)
@@ -56,29 +76,113 @@ class Panel(models.Model):
         ordering = ["project__name", "ata", "name", "id"]
         constraints = [
             models.UniqueConstraint(
-                fields=["project", "ata"],
-                name="orgs_unique_project_panel_ata",
-                condition=~Q(ata=""),
-            ),
-            models.UniqueConstraint(
                 fields=["project", "name_key"],
-                condition=Q(ata=""),
-                name="orgs_unique_project_empty_ata_name",
+                name="orgs_unique_project_panel_name",
             )
         ]
 
     def clean(self):
         super().clean()
         self.name_key = normalize_panel_name(self.name)
+        if not self.name_key or not is_single_line(self.name):
+            raise ValidationError({"name": "Use a nonempty single-line panel name."})
+        if self.pk and type(self).objects.filter(pk=self.pk).exclude(project_id=self.project_id).exists():
+            raise ValidationError({"project": "An existing panel cannot change projects."})
 
+    @transaction.atomic
     def save(self, *args, **kwargs):
-        self.name_key = normalize_panel_name(self.name)
+        legacy_ata = self._state.adding and self.ata
+        if not self._state.adding:
+            type(self).objects.select_for_update().only("pk").get(pk=self.pk)
+            self.ata = self.ata_chapters.values_list("ata", flat=True).first() or ""
+        if legacy_ata:
+            self.ata = normalize_ata_chapter(self.ata)
+        self.clean()
         if kwargs.get("update_fields") is not None and "name" in kwargs["update_fields"]:
             kwargs["update_fields"] = set(kwargs["update_fields"]) | {"name_key"}
-        return super().save(*args, **kwargs)
+        super().save(*args, **kwargs)
+        if legacy_ata:
+            PanelAtaChapter.objects.create(
+                panel=self, project_id=self.project_id, ata=self.ata, discipline=self.discipline,
+            )
 
     def __str__(self):
         return f"{self.project.slug}: {self.name}"
+
+
+class PanelAtaChapter(models.Model):
+    panel = models.ForeignKey(Panel, on_delete=models.CASCADE, related_name="ata_chapters")
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="panel_ata_chapters")
+    ata = models.CharField(max_length=128, validators=[validate_ata_chapter])
+    discipline = models.CharField(max_length=255, blank=True)
+    legacy_panel_id = models.PositiveBigIntegerField(unique=True, null=True, editable=False)
+
+    class Meta:
+        ordering = ["ata", "pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["project", "ata"], name="orgs_unique_project_chapter"),
+        ]
+
+    def clean(self):
+        super().clean()
+        if not is_single_line(self.ata):
+            raise ValidationError({"ata": "Use a single-line ATA chapter."})
+        if self.panel_id and self.panel.project_id != self.project_id:
+            raise ValidationError({"panel": "Panel must belong to the chapter's project."})
+
+    @staticmethod
+    def refresh_projection(panel_id):
+        first = PanelAtaChapter.objects.filter(panel_id=panel_id).values_list("ata", flat=True).first()
+        Panel.objects.filter(pk=panel_id).update(ata=first or "")
+
+    @transaction.atomic
+    def save(self, *args, **kwargs):
+        self.ata = normalize_ata_chapter(self.ata)
+        self.clean()
+        old_panel_id = None
+        if self.pk:
+            old_panel_id = type(self).objects.values_list("panel_id", flat=True).get(pk=self.pk)
+        panel_ids = {self.panel_id, old_panel_id} - {None}
+        list(Panel.objects.select_for_update().filter(pk__in=panel_ids).order_by("pk").values_list("pk", flat=True))
+        if self.pk:
+            previous = type(self).objects.select_for_update().get(pk=self.pk)
+            if previous.panel_id != old_panel_id:
+                raise ValidationError({"panel": "The chapter's panel has changed. Refresh and try again."})
+            if (previous.project_id, previous.panel_id, previous.ata) != (self.project_id, self.panel_id, self.ata):
+                if previous.project_id != self.project_id or previous.is_in_use():
+                    raise ValidationError({"ata": "Cannot move an ATA chapter in use or across projects."})
+        super().save(*args, **kwargs)
+        self.refresh_projection(self.panel_id)
+        if old_panel_id and old_panel_id != self.panel_id:
+            self.refresh_projection(old_panel_id)
+
+    def is_in_use(self):
+        return self.responsible_assignments.exists() or self.compliance_ata_links.exists() or pending_numbering_uses(
+            self.project, self.panel_id, ata=self.ata, legacy_id=self.legacy_panel_id,
+        )
+
+    @transaction.atomic
+    def delete(self, *args, **kwargs):
+        Panel.objects.select_for_update().get(pk=self.panel_id)
+        result = super().delete(*args, **kwargs)
+        self.refresh_projection(self.panel_id)
+        return result
+
+    def __str__(self):
+        return f"{self.panel} — {self.ata}"
+
+
+@receiver(pre_delete, sender=Panel)
+@receiver(pre_delete, sender=PanelAtaChapter)
+def protect_pending_numbering(sender, instance, **kwargs):
+    if sender is Panel:
+        used = pending_numbering_uses(instance.project, instance.pk, legacy_id=instance.pk)
+    else:
+        used = pending_numbering_uses(
+            instance.project, instance.panel_id, ata=instance.ata, legacy_id=instance.legacy_panel_id,
+        )
+    if used:
+        raise ProtectedError("A pending cover page number allocation uses this selection.", [instance])
 
 
 class Person(models.Model):
@@ -106,6 +210,10 @@ class ResponsibleAssignment(models.Model):
         on_delete=models.CASCADE,
         related_name="responsible_assignments",
     )
+    ata_chapter = models.ForeignKey(
+        PanelAtaChapter, on_delete=models.RESTRICT, null=True, blank=True,
+        related_name="responsible_assignments",
+    )
     person = models.ForeignKey(
         Person,
         on_delete=models.PROTECT,
@@ -121,13 +229,32 @@ class ResponsibleAssignment(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["panel", "person", "responsibility_role"],
-                name="orgs_unique_panel_person_responsibility",
-            )
+                condition=Q(ata_chapter__isnull=True),
+                name="orgs_unique_panelwide_assignment",
+            ),
+            models.UniqueConstraint(
+                fields=["ata_chapter", "person", "responsibility_role"],
+                condition=Q(ata_chapter__isnull=False),
+                name="orgs_unique_chapter_assignment",
+            ),
         ]
 
     @property
     def project(self):
         return self.panel.project
+
+    def clean(self):
+        super().clean()
+        if self.ata_chapter_id and self.ata_chapter.panel_id != self.panel_id:
+            raise ValidationError({"ata_chapter": "ATA chapter must belong to the selected panel."})
+
+    @transaction.atomic
+    def save(self, *args, **kwargs):
+        if self.ata_chapter_id:
+            Panel.objects.select_for_update().only("pk").get(pk=self.panel_id)
+            self.ata_chapter = PanelAtaChapter.objects.select_for_update().get(pk=self.ata_chapter_id)
+        self.clean()
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.person} — {self.get_responsibility_role_display()}"

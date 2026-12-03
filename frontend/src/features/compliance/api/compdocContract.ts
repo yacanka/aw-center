@@ -63,6 +63,14 @@ export function normalizeCompdoc(value: unknown): ICompDoc {
     project: stringValue(value.project_slug || value.project),
     panel: nullableNumber(value.panel),
     panel_name: stringValue(value.panel_name),
+    panel_assignments: Array.isArray(value.panel_assignments)
+      ? value.panel_assignments.filter(isRecord).map((assignment) => ({
+          panel: nullableNumber(assignment.panel),
+          name: stringValue(assignment.name),
+          ata_chapters: stringArray(assignment.ata_chapters)
+        }))
+      : undefined,
+    unassigned_ata_chapters: stringArray(value.unassigned_ata_chapters),
     document_name: stringValue(value.document_name),
     signature_panel: stringArray(value.signature_panel),
     ata: nullableString(value.ata),

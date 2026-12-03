@@ -2,8 +2,19 @@ import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { fetchNumberingFormat, type NumberingContextField } from '../api/compdocNumbering'
 import { formatApiError } from '@/shared/api/apiError'
 import type { ICompDoc } from '../models/compdocs'
+import { resolvedChapters } from '../models/documentPanels'
 
-type NumberingDocument = Pick<ICompDoc, 'ata' | 'moc'>
+type NumberingDocument = Pick<ICompDoc, 'ata' | 'moc'> & { needsAtaChoice?: boolean }
+
+export function numberingDocument(document: ICompDoc, selected: string | null): NumberingDocument {
+  const chapters = resolvedChapters(document)
+  const chosen = selected && chapters.includes(selected) ? selected : null
+  return {
+    ata: chapters.length === 1 ? chapters[0] : chosen,
+    moc: document.moc,
+    needsAtaChoice: chapters.length > 1 && !chosen
+  }
+}
 
 export function isDocumentKeyword(key: string): key is 'ata' | 'moc' {
   return key === 'ata' || key === 'moc'
@@ -54,6 +65,7 @@ export function useNumberingContext(
         if (documents && isDocumentKeyword(field.key)) {
           const key = field.key
           return documents.value.every((document) => {
+            if (key === 'ata' && document.needsAtaChoice) return false
             const value = documentKeywordValue(document, key)
             return (
               (!field.required || Boolean(value.trim())) && [...value].length <= field.max_length

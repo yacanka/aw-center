@@ -20,7 +20,15 @@ export interface ImportPanelChange {
   action: 'create' | 'update'
 }
 
+export interface ImportWarning {
+  row: number
+  code: string
+  fields: Record<string, unknown>
+}
+
 export interface ImportPreview {
+  warnings?: ImportWarning[]
+  warning_count?: number
   status_changes?: Array<{ value: string; label: string }>
   unknown_status_rows?: number[]
   source_columns?: string[]
@@ -40,6 +48,8 @@ export interface ImportPreview {
 }
 
 export interface ImportResult {
+  warnings?: ImportWarning[]
+  warning_count?: number
   detail: string
   code: string
   audit_id: string

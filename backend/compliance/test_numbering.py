@@ -16,7 +16,7 @@ from awcenter.job_executors import resolve_job_executor
 from integrations.numarator.client import GeneratedNumber
 from jobs.models import Job, JobStatus
 from jobs.worker import claim_next_job, execute_claimed_job
-from orgs.models import Panel, Project, ProjectRoleAssignment
+from orgs.models import Panel, PanelAtaChapter, Project, ProjectRoleAssignment
 
 from .models import ComplianceDocument, CoverPage, CoverPageNumberAllocation, ReviewTask, TrackingProfile
 
@@ -155,13 +155,19 @@ class CoverPageNumberingTests(TestCase):
         response = self.client.post(self.url, payload, format="json")
         self.assertEqual(response.status_code, 202, response.data)
         allocation = CoverPageNumberAllocation.objects.get(pk=response.data["id"])
-        self.assertEqual(allocation.document_snapshot["panel_name"], "New panel")
-        self.assertFalse(Panel.objects.filter(project=self.project, ata="").exists())
+        self.assertEqual(allocation.document_snapshot["panel_assignments"], [
+            {"panel": None, "name": "New panel", "ata_chapters": []},
+        ])
+        self.assertFalse(Panel.objects.filter(project=self.project, name="New panel").exists())
         execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
         allocation.refresh_from_db()
         self.assertEqual(allocation.status, CoverPageNumberAllocation.Status.COMPLETED)
         self.assertEqual(allocation.document.panel.name, "New panel")
         self.assertEqual(allocation.document.panel.ata, "")
+        replay = self.client.post(self.url, payload, format="json")
+        self.assertEqual(replay.status_code, 200, replay.data)
+        self.assertEqual(replay.data["id"], response.data["id"])
+        self.assertEqual(Job.objects.count(), 1)
 
     @patch("compliance.numbering_executor.NumaratorClient")
     def test_worker_creates_document_and_marks_number_used(self, client_class):
@@ -329,7 +335,7 @@ class CoverPageNumberingTests(TestCase):
         self.assertEqual(CoverPageNumberAllocation.objects.count(), 0)
         self.assertEqual(Job.objects.count(), 0)
 
-    def test_manual_document_requires_cover_page_number(self):
+    def test_manual_document_accepts_a_blank_number_without_enqueuing_an_allocation(self):
         response = self.client.post(
             "/api/projects/ozgur/compliance-documents/",
             {
@@ -340,8 +346,12 @@ class CoverPageNumberingTests(TestCase):
             format="json",
         )
 
-        self.assertEqual(response.status_code, 400)
-        self.assertFalse(ComplianceDocument.objects.exists())
+        self.assertEqual(response.status_code, 201, response.data)
+        document = ComplianceDocument.objects.get(pk=response.data["id"])
+        self.assertEqual(document.cover_page.number, "")
+        self.assertEqual(document.cover_page.issue, "A")
+        self.assertFalse(CoverPageNumberAllocation.objects.exists())
+        self.assertFalse(Job.objects.exists())
 
     @patch("compliance.numbering_executor.NumaratorClient")
     def test_use_notification_retry_does_not_create_another_document(self, client_class):
@@ -411,10 +421,10 @@ class CoverPageNumberingTests(TestCase):
         self.assertEqual(self.client.post(self.url, payload, format="json").status_code, 409)
         self.assertEqual(Job.objects.count(), 1)
 
-    def existing_payload(self):
+    def existing_payload(self, name="Unnumbered"):
         cover = CoverPage.objects.create(project=self.project, number="", issue="A")
         document = ComplianceDocument.objects.create(
-            project=self.project, panel=self.panel, cover_page=cover, document_name="Unnumbered",
+            project=self.project, panel=self.panel, cover_page=cover, document_name=name,
         )
         payload = self.payload(name="Edited before numbering")
         payload["document_id"] = str(document.pk)
@@ -491,12 +501,12 @@ class CoverPageNumberingTests(TestCase):
         client_class.return_value.mark_used.assert_not_called()
 
     def test_missing_cover_page_filter_is_scoped_paginated_and_excludes_archived(self):
-        first, _ = self.existing_payload()
-        second, _ = self.existing_payload()
-        archived, _ = self.existing_payload()
+        first, _ = self.existing_payload("First")
+        second, _ = self.existing_payload("Second")
+        archived, _ = self.existing_payload("Archived")
         archived.is_archived = True
         archived.save()
-        numbered, _ = self.existing_payload()
+        numbered, _ = self.existing_payload("Numbered")
         numbered.cover_page.number = "CP-EXISTING"
         numbered.cover_page.save()
         other_project = Project.objects.exclude(pk=self.project.pk).first()
@@ -617,14 +627,42 @@ class CoverPageNumberingTests(TestCase):
         self.assertEqual(first.data["context_data"], expected)
         self.panel.refresh_from_db()
         self.assertEqual(self.panel.ata, "27-00")
-        self.panel.ata = "28-00"
-        self.panel.save()
+        PanelAtaChapter.objects.create(project=self.project, panel=self.panel, ata="21-00")
+        self.panel.refresh_from_db()
+        self.assertEqual(self.panel.ata, "21-00")
         replay = self.client.post(self.url, payload, format="json")
+        self.assertEqual(replay.status_code, 202, replay.data)
         self.assertEqual(replay.data["context_data"], expected)
         execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
         self.assertEqual(client.generate_number.call_args.kwargs["context_data"], expected)
         allocation = CoverPageNumberAllocation.objects.get(pk=first.data["id"])
         self.assertEqual(allocation.status, CoverPageNumberAllocation.Status.COMPLETED)
+
+    def test_numbering_requires_one_assigned_chapter_for_a_multi_ata_document(self):
+        PanelAtaChapter.objects.create(project=self.project, panel=self.panel, ata="28-00")
+        payload = self.payload()
+        del payload["document"]["panel"]
+        payload["document"]["panel_assignments"] = [{
+            "panel": self.panel.pk, "name": self.panel.name, "ata_chapters": ["27-00", "28-00"],
+        }]
+        payload["document"]["unassigned_ata_chapters"] = ["99-00"]
+        payload["context_data"] = {"ata": "2700"}
+        for extra in ({}, {"ata_chapter": "99-00"}):
+            with self.subTest(extra=extra):
+                rejected = self.client.post(self.url, {**payload, **extra}, format="json")
+                self.assertEqual(rejected.status_code, 400, rejected.data)
+                self.assertIn("ata_chapter", rejected.data["errors"])
+        self.assertFalse(Job.objects.exists())
+
+        payload["ata_chapter"] = "28-00"
+        accepted = self.client.post(self.url, payload, format="json")
+        self.assertEqual(accepted.status_code, 202, accepted.data)
+        self.assertEqual(accepted.data["context_data"], {"ata": "2800"})
+        replay = self.client.post(self.url, payload, format="json")
+        self.assertEqual(replay.data["id"], accepted.data["id"])
+        conflict = self.client.post(self.url, {**payload, "ata_chapter": "27-00"}, format="json")
+        self.assertEqual(conflict.status_code, 409, conflict.data)
+        self.assertEqual(Job.objects.count(), 1)
 
     @patch("compliance.numbering_executor.NumaratorClient")
     def test_missing_document_keyword_cannot_be_replaced_by_manual_input(self, client_class):

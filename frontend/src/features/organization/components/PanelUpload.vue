@@ -30,8 +30,8 @@
     class="app-modal app-modal--large"
   >
     <n-alert type="info" :bordered="false">
-      Header row {{ preview?.header_row }} was detected. Existing project panels are matched by
-      unique ATA Chapter; their names will be updated and disciplines will be preserved.
+      Header row {{ preview?.header_row }} was detected. Rows with the same panel name share a
+      panel. Existing ATA chapters keep their disciplines.
     </n-alert>
     <n-alert v-if="previewNotice" type="warning" style="margin-top: 12px">
       {{ previewNotice }}

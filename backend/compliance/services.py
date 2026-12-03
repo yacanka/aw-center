@@ -8,11 +8,12 @@ from rest_framework import status
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 
 from orgs.access_policy import has_project_role
-from orgs.models import Person, Project, ProjectRoleAssignment
+from orgs.models import Project, ProjectRoleAssignment
 from integrations.docproof import normalize_document_number, search_document_issue
 
 from .status_catalog import lock_status_project
 from .review_invalidation import supersede_pending_reviews
+from .panel_assignments import document_panel_data, eligible_responsibles
 from .models import DocumentStatus, NotificationPolicy
 from .models import ComplianceDocument, ReviewTask, TrackingProfile, WorkflowEvent
 
@@ -48,9 +49,9 @@ def update_document(*, project, document_id, expected_version, serializer, user)
         document = _lock_document(project, document_id)
         _require_active(document)
         _require_version(document, expected_version)
-        panel = serializer.validated_data.get("panel", document.panel)
-        if (panel is not None and panel.pk is None) or getattr(panel, "pk", None) != document.panel_id:
-            require_tracking_panel_compatibility(document, panel)
+        values = serializer.validated_data
+        if "panel_assignments" in values and values["panel_assignments"] != document_panel_data(document)["panel_assignments"]:
+            require_tracking_panel_compatibility(document, values["panel_assignments"])
         if not _serializer_changes_document(document, serializer.validated_data):
             return document
         serializer.instance = document
@@ -59,21 +60,13 @@ def update_document(*, project, document_id, expected_version, serializer, user)
         return updated
 
 
-def require_tracking_panel_compatibility(document, panel):
+def require_tracking_panel_compatibility(document, assignments):
     """Keep existing tracking recipients valid when a document changes panel."""
 
     profile = TrackingProfile.objects.filter(document=document).first()
     if profile is None:
         return
-    allowed_ids = (
-        set(
-            Person.objects.filter(responsible_assignments__panel=panel)
-            .exclude(email="")
-            .values_list("pk", flat=True)
-        )
-        if panel is not None and panel.pk is not None
-        else set()
-    )
+    allowed_ids = set(eligible_responsibles(assignments=assignments).values_list("pk", flat=True))
     selected_ids = set(profile.responsible_people.values_list("pk", flat=True))
     if (
         profile.responsible_mode == TrackingProfile.ResponsibleMode.CUSTOM
@@ -94,7 +87,12 @@ def require_tracking_panel_compatibility(document, panel):
 
 
 def _serializer_changes_document(document, values):
+    panel_state = document_panel_data(document) if "panel_assignments" in values else {}
     for field, value in values.items():
+        if field in panel_state:
+            if panel_state[field] != value:
+                return True
+            continue
         if field == "cover_page":
             if (
                 document.cover_page.number != str(value.get("number", "")).strip()

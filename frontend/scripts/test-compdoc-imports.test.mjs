@@ -176,9 +176,9 @@ test('consolidates tab and section guidance into one contextual help control', a
 
 test('CompDoc Panel and ATA controls remain separate from organization administration', () => {
   assert.match(identityFieldsSource, /:options="panelOptions"/)
-  assert.match(identityFieldsSource, /:options="ataOptions"/)
-  assert.match(identityFieldsSource, /@update:value="selectPanel"/)
-  assert.match(identityFieldsSource, /@update:value="selectAta"/)
+  assert.match(identityFieldsSource, /:options="ataOptions\(assignment\)"/)
+  assert.match(identityFieldsSource, /@update:value="selectPanels"/)
+  assert.match(identityFieldsSource, /@update:value="selectChapters\(assignment, \$event\)"/)
   assert.doesNotMatch(identityFieldsSource, /useOrganizationController/)
 })
 
@@ -485,7 +485,8 @@ test('CompDoc table rejects stale project and list responses', async () => {
     store,
     /state\.projectName === requestedProject && state\.listRequestId === requestId/
   )
-  assert.match(store, /const options = await fetchCompdocOptions\(requestedProject, 'panel'\)/)
+  assert.match(store, /fetchCompdocOptions\(requestedProject, 'panel'\)/)
+  assert.match(store, /fetchCompdocOptions\(requestedProject, 'ata'\)/)
   assert.match(store, /if \(state\.projectName !== requestedProject\) return/)
   assert.doesNotMatch(tableSource, /provideOrganizationController/)
 })

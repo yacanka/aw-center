@@ -29,7 +29,7 @@
       :data="audits"
       :pagination="pagination"
       :row-key="(row: ImportAudit) => row.id"
-      :scroll-x="1120"
+      :scroll-x="1220"
       @update:page="updatePage"
       @update:page-size="updatePageSize"
     />
@@ -93,6 +93,7 @@ const columns: DataTableColumns<ImportAudit> = [
     render: (row) => h(NTag, { type: statusTypes[row.status] }, () => titleCase(row.status))
   },
   { title: 'Rows', key: 'total_rows', width: 70 },
+  { title: 'Warnings', key: 'warning_count', width: 100, render: (row) => row.warning_count || 0 },
   {
     title: 'Created / Updated / Unchanged / Rejected',
     key: 'result',

@@ -9,13 +9,19 @@ import {
 } from '../api/compdocNumbering'
 import { buildCompdocUpdatePayload } from '../api/compdocPayload'
 import type { ICompDoc } from '../models/compdocs'
-import { documentNumberingContext, useNumberingContext } from './numberingContext'
+import {
+  documentNumberingContext,
+  numberingDocument,
+  useNumberingContext
+} from './numberingContext'
+import { resolvedChapters } from '../models/documentPanels'
 import { formatApiError } from '@/shared/api/apiError'
 
 interface NumberingRow {
   document: ICompDoc
   operationId: string
   selected: boolean
+  selectedChapter: string | null
   allocation: CoverPageAllocation | null
   error: string
 }
@@ -46,8 +52,13 @@ export function useBulkNumbering(
     format,
     computed(() => visible.value && available.value),
     submittedContext,
-    computed(() => rows.value.filter((row) => row.selected).map((row) => row.document))
+    computed(() =>
+      rows.value
+        .filter((row) => row.selected)
+        .map((row) => numberingDocument(row.document, row.selectedChapter))
+    )
   )
+  const usesAta = computed(() => context.fields.value.some((field) => field.key === 'ata'))
   let pageIds = ''
   const currentPageIds = () =>
     visibleDocuments.value
@@ -110,6 +121,7 @@ export function useBulkNumbering(
         document,
         operationId: crypto.randomUUID(),
         selected: true,
+        selectedChapter: null,
         allocation: null,
         error: ''
       }))
@@ -161,7 +173,14 @@ export function useBulkNumbering(
           buildCompdocUpdatePayload(row.document),
           row.document.id,
           format.value,
-          documentNumberingContext(submittedContext.value || {}, row.document)
+          documentNumberingContext(
+            submittedContext.value || {},
+            numberingDocument(row.document, row.selectedChapter)
+          ),
+          Object.hasOwn(submittedContext.value || {}, 'ata') &&
+            resolvedChapters(row.document).length > 1
+            ? (row.selectedChapter ?? undefined)
+            : undefined
         )
       )
     } catch (cause) {
@@ -233,6 +252,7 @@ export function useBulkNumbering(
   })
   return {
     context,
+    usesAta,
     visible,
     loading,
     submitting,

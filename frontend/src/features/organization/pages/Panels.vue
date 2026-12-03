@@ -70,7 +70,13 @@ const canManage = computed(() =>
 const pagination = { pageSize: 8 }
 
 const columns: DataTableColumns<IPanel> = [
-  { title: 'ATA Chapter', key: 'ata', width: 130 },
+  {
+    title: 'ATA chapters',
+    key: 'ata_chapters',
+    minWidth: 130,
+    render: (panel) =>
+      panel.ata_chapters?.map((chapter) => chapter.ata).join(', ') || panel.ata || '—'
+  },
   { title: 'Name', key: 'name', minWidth: 180 },
   { title: 'Discipline', key: 'discipline', minWidth: 180 },
   {
@@ -107,7 +113,7 @@ function confirmDelete(panel: IPanel): void {
   if (panelId === undefined) return
   window.$dialog.error({
     title: 'Delete Panel',
-    content: `Delete ${panel.ata} – ${panel.name}? Its responsible assignments may also be removed.`,
+    content: `Delete ${panel.name}? Its responsible assignments may also be removed.`,
     positiveText: 'Delete',
     negativeText: 'Cancel',
     onPositiveClick: () => store.deletePanel(panelId)

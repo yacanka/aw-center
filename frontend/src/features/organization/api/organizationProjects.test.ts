@@ -1,13 +1,52 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const http = vi.hoisted(() => ({ get: vi.fn() }))
+const http = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }))
 vi.mock('@/shared/api/http', () => ({ apiClient: http }))
+vi.mock('@/shared/services/notify', () => ({ notifySuccess: vi.fn(), notifyError: vi.fn() }))
 
-import { fetchPanels, fetchResponsibles } from '@/features/organization/api/organizationProjects'
+import {
+  fetchPanels,
+  fetchResponsibles,
+  updatePanel,
+  updateResponsible
+} from '@/features/organization/api/organizationProjects'
 import { createOrganizationState } from '@/features/organization/composables/organizationState'
 
 describe('organization project API', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it('writes every chapter and the selected responsible scope', async () => {
+    const state = createOrganizationState()
+    state.project = 'demo'
+    const chapters = [
+      { id: 5, ata: '21-00', discipline: 'Cooling' },
+      { ata: '24-00', discipline: 'Power' }
+    ]
+    const panel = { id: 2, name: 'Systems', ata: '21-00', discipline: '', ata_chapters: chapters }
+    http.put.mockResolvedValue({ status: 200, data: panel })
+    await updatePanel(state, 2, panel)
+    expect(http.put.mock.calls[0][1]).toEqual({
+      name: 'Systems',
+      discipline: '',
+      ata_chapters: chapters
+    })
+    const assignment = {
+      panel: 2,
+      person_id: '100001',
+      responsibility_role: 'AS',
+      ata_chapter: 5,
+      name: '',
+      email: ''
+    }
+    http.put.mockResolvedValue({ status: 200, data: assignment })
+    await updateResponsible(state, 6, assignment)
+    expect(http.put.mock.calls[1][1]).toEqual({
+      panel: 2,
+      person_id: '100001',
+      responsibility_role: 'AS',
+      ata_chapter: 5
+    })
+  })
 
   it('filters responsible assignments by panel ID when chapters can be empty', async () => {
     http.get.mockResolvedValueOnce({

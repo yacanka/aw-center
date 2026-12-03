@@ -1,10 +1,12 @@
-import type { ICompDoc } from '@/features/compliance/models/compdocs'
+import type { ICompDoc, PanelAssignment } from '@/features/compliance/models/compdocs'
 
 export interface CompDocWritePayload {
   version?: number
-  panel: number | null
+  panel?: number | null
   panel_name?: string
-  ata: string | null
+  ata?: string | null
+  panel_assignments?: PanelAssignment[]
+  unassigned_ata_chapters?: string[]
   cover_page: { number: string; issue: string; version?: number }
   document_name: string
   signature_panel: string[]
@@ -43,9 +45,15 @@ export function buildCompdocUpdatePayload(document: ICompDoc): CompDocUpdatePayl
 function buildWritePayload(document: ICompDoc): CompDocWritePayload {
   return compact({
     version: document.version,
-    panel: document.panel,
-    panel_name: document.panel === null && document.panel_name ? document.panel_name : undefined,
-    ata: document.ata,
+    ...(document.panel_assignments !== undefined
+      ? { panel_assignments: document.panel_assignments }
+      : {
+          panel: document.panel,
+          panel_name:
+            document.panel === null && document.panel_name ? document.panel_name : undefined,
+          ata: document.ata
+        }),
+    unassigned_ata_chapters: document.unassigned_ata_chapters,
     cover_page: compact({
       number: document.cover_page_no,
       issue: document.cover_page_issue,

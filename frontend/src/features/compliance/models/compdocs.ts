@@ -1,3 +1,9 @@
+export interface PanelAssignment {
+  panel: number | null
+  name: string
+  ata_chapters: string[]
+}
+
 export interface ICompDoc {
   id?: string
   version?: number
@@ -5,6 +11,8 @@ export interface ICompDoc {
   project?: string
   panel: number | null
   panel_name: string
+  panel_assignments?: PanelAssignment[]
+  unassigned_ata_chapters?: string[]
   discipline?: string
   title?: string
   document_name: string

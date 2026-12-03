@@ -21,12 +21,14 @@ from jobs.artifacts import temporary_output
 from jobs.contracts import JobExecutionFailure, JobExecutionResult, JobExecutionUncertain
 from jobs.execution import current_execution_lease, lock_active_execution, update_progress
 from orgs.access_policy import has_project_role
-from orgs.models import ProjectRoleAssignment
+from orgs.models import Panel, PanelAtaChapter, ProjectRoleAssignment
 
 from .models import ComplianceDocument, CoverPage, CoverPageNumberAllocation, ReviewTask
+from .identity import identity_value
 from .serializers import ComplianceDocumentSerializer
 from .services import require_tracking_panel_compatibility
 from .numbering_formats import validate_format_context
+from .status_catalog import lock_status_project
 
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -219,14 +221,19 @@ def _bind_document(job, allocation_id):
         raise JobExecutionFailure(
             "The requester can no longer edit this project.", "PROJECT_ROLE_REQUIRED"
         )
-    if allocation.document_id:
-        return _bind_existing_document(allocation)
+    with lock_status_project(allocation.project):
+        if allocation.document_id:
+            return _bind_existing_document(allocation)
+        return _bind_new_document(allocation)
+
+
+def _bind_new_document(allocation):
     if CoverPage.objects.filter(
         project=allocation.project,
-        number=allocation.remote_number,
+        number_key=identity_value(allocation.remote_number),
     ).exists():
         raise NumaratorConflictError("The generated number already exists in this project.")
-    payload = dict(allocation.document_snapshot)
+    payload = _allocation_document_payload(allocation)
     payload["cover_page"] = {
         **payload.get("cover_page", {}),
         "number": allocation.remote_number,
@@ -251,6 +258,26 @@ def _bind_document(job, allocation_id):
     allocation.status = CoverPageNumberAllocation.Status.USE_PENDING
     allocation.save()
     return document
+
+
+def _allocation_document_payload(allocation):
+    payload = dict(allocation.document_snapshot)
+    if "panel_assignments" not in payload and payload.get("panel") is not None:
+        legacy_chapter = PanelAtaChapter.objects.filter(
+            project=allocation.project, legacy_panel_id=payload["panel"],
+        ).select_related("panel").first()
+        panel = legacy_chapter.panel if legacy_chapter is not None else Panel.objects.filter(
+            project=allocation.project, pk=payload["panel"],
+        ).first()
+        if panel is not None:
+            payload.pop("panel")
+            payload.pop("panel_name", None)
+            payload.pop("ata", None)
+            payload["panel_assignments"] = [{
+                "panel": panel.pk, "name": panel.name,
+                "ata_chapters": [legacy_chapter.ata] if legacy_chapter is not None else [],
+            }]
+    return payload
 
 
 def _bind_existing_document(allocation):
@@ -285,10 +312,10 @@ def _bind_existing_document(allocation):
     if cover_page.number:
         raise NumaratorConflictError("The cover page was numbered while allocation ran.")
     if CoverPage.objects.filter(
-        project=allocation.project, number=allocation.remote_number
+        project=allocation.project, number_key=identity_value(allocation.remote_number)
     ).exists():
         raise NumaratorConflictError("The generated number already exists in this project.")
-    payload = dict(snapshot)
+    payload = _allocation_document_payload(allocation)
     cover_data = payload["cover_page"]
     payload["cover_page"] = {**cover_data, "number": allocation.remote_number}
     serializer = ComplianceDocumentSerializer(
@@ -299,9 +326,8 @@ def _bind_existing_document(allocation):
     )
     try:
         serializer.is_valid(raise_exception=True)
-        require_tracking_panel_compatibility(
-            document, serializer.validated_data.get("panel", document.panel)
-        )
+        if "panel_assignments" in serializer.validated_data:
+            require_tracking_panel_compatibility(document, serializer.validated_data["panel_assignments"])
     except ValidationError as error:
         raise NumaratorConflictError("The document must be reviewed before assigning its number.") from error
     cover_page.number = allocation.remote_number

@@ -72,7 +72,7 @@
             <n-button text type="primary" @click="openProjectAssignment(item)"
               >{{ item.project_name }} · {{ item.panel_name }}</n-button
             >
-            <n-text>{{ item.role }}</n-text>
+            <n-text>{{ item.role }} · {{ item.panel_ata || 'Panel-wide' }}</n-text>
             <n-button
               v-if="store.canManageProject(item.project)"
               size="small"
@@ -185,7 +185,7 @@ function openProjectAssignment(item) {
 function confirmRemove(item) {
   window.$dialog.warning({
     title: 'Remove project assignment?',
-    content: `${selectedPerson.value.name} · ${item.project_name} · ${item.panel_name} · ${item.role}. The person stays in the shared directory.`,
+    content: `${selectedPerson.value.name} · ${item.project_name} · ${item.panel_name} · ${item.panel_ata || 'Panel-wide'} · ${item.role}. The person stays in the shared directory.`,
     positiveText: 'Remove assignment',
     negativeText: 'Cancel',
     onPositiveClick: async () => {

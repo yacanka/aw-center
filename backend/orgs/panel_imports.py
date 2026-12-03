@@ -9,12 +9,12 @@ import re
 
 from django.conf import settings
 from django.core import signing
+from django.core.exceptions import ValidationError as ModelValidationError
 from django.db import IntegrityError, transaction
 from rest_framework.exceptions import APIException
 
-from .ata import normalize_ata_chapter
-from .models import Panel
-from .serializers import PanelSerializer
+from .ata import is_single_line, normalize_ata_chapter
+from .models import Panel, PanelAtaChapter, normalize_panel_name
 
 
 CONFIRMATION_SALT = "awcenter.organization-panel-import.v1"
@@ -117,6 +117,7 @@ class PlannedPanel:
     name: str
     ata: str
     target: Panel | None
+    chapter: PanelAtaChapter | None
     action: str
 
 
@@ -236,19 +237,16 @@ def execute_panel_import(uploaded_file, project, expected_fingerprint) -> PanelI
             for row in plan.rows:
                 if row.action == "unchanged":
                     continue
-                serializer = PanelSerializer(
-                    row.target,
-                    data={"name": row.name, "ata": row.ata},
-                    partial=row.target is not None,
-                    context={"project": project},
+                panel, _ = Panel.objects.get_or_create(
+                    project=project, name_key=normalize_panel_name(row.name), defaults={"name": row.name},
                 )
-                serializer.is_valid(raise_exception=True)
-                if row.target is None:
-                    serializer.save(project=project)
-                else:
-                    serializer.save()
+                if row.chapter is None and row.ata:
+                    PanelAtaChapter.objects.create(project=project, panel=panel, ata=row.ata)
+                elif row.chapter is not None:
+                    row.chapter.panel = panel
+                    row.chapter.save(update_fields=["panel"])
             return plan
-    except IntegrityError as error:
+    except (IntegrityError, ModelValidationError) as error:
         raise PanelImportVersionConflict() from error
 
 
@@ -316,9 +314,12 @@ def _mapping_preview(columns, header: HeaderMapping) -> dict:
 
 def _build_plan(source_rows, project, mapping, *, lock_existing, entry_limit):
     panels = Panel.objects.filter(project=project)
+    chapters = PanelAtaChapter.objects.filter(project=project)
     if lock_existing:
         panels = panels.select_for_update()
-    existing = {panel.ata: panel for panel in panels}
+        chapters = chapters.select_for_update()
+    existing = {panel.name_key: panel for panel in panels}
+    catalog = {chapter.ata: chapter for chapter in chapters}
     candidates = []
     errors = []
     for row_number, source in source_rows:
@@ -326,12 +327,15 @@ def _build_plan(source_rows, project, mapping, *, lock_existing, entry_limit):
         ata_value = source.get("ata")
         if name_value in (None, "") and ata_value in (None, ""):
             continue
-        name = re.sub(r"\s+", " ", str(name_value or "")).strip()
+        name = str(name_value or "").strip()
         if not name:
             errors.append(_row_error(row_number, "panel", "Panel name is required."))
             continue
+        if len(name) > 255 or not is_single_line(name):
+            errors.append(_row_error(row_number, "panel", "Use a single-line panel name of at most 255 characters."))
+            continue
         try:
-            ata_values = _parse_ata_values(ata_value)
+            ata_values = ("",) if ata_value in (None, "") else _parse_ata_values(ata_value)
         except ValueError:
             errors.append(
                 _row_error(
@@ -351,11 +355,11 @@ def _build_plan(source_rows, project, mapping, *, lock_existing, entry_limit):
 
     grouped = defaultdict(list)
     for candidate in candidates:
-        grouped[candidate[2]].append(candidate)
+        grouped[(candidate[2], "" if candidate[2] else normalize_panel_name(candidate[1]))].append(candidate)
 
     rows = []
-    for ata, matches in grouped.items():
-        names = {_canonical_name(name) for _row, name, _ata in matches}
+    for (ata, _key), matches in grouped.items():
+        names = {normalize_panel_name(name) for _row, name, _ata in matches}
         if len(names) > 1:
             for row_number in sorted({row for row, _name, _ata in matches}):
                 errors.append(
@@ -367,24 +371,19 @@ def _build_plan(source_rows, project, mapping, *, lock_existing, entry_limit):
                 )
             continue
         row_number, name, _ata = matches[0]
-        target = existing.get(ata)
-        serializer = PanelSerializer(
-            target,
-            data={"name": name, "ata": ata},
-            partial=target is not None,
-            context={"project": project},
-        )
-        if not serializer.is_valid():
-            errors.append(
-                {
-                    "row": row_number,
-                    "code": "PANEL_IMPORT_ROW_INVALID",
-                    "fields": serializer.errors,
-                }
-            )
+        target = existing.get(normalize_panel_name(name))
+        chapter = catalog.get(ata)
+        if len(ata) > 128 or not is_single_line(ata):
+            errors.append(_row_error(row_number, "ata", "Use a single-line ATA chapter of at most 128 characters."))
             continue
-        action = "create" if target is None else "update" if target.name != name else "unchanged"
-        rows.append(PlannedPanel(row_number, name, ata, target, action))
+        if chapter and (not target or chapter.panel_id != target.pk) and chapter.is_in_use():
+            errors.append(_row_error(row_number, "ata", f"ATA {ata} is in use on another panel."))
+            continue
+        if chapter:
+            action = "unchanged" if target and chapter.panel_id == target.pk else "update"
+        else:
+            action = "unchanged" if not ata and target else "create"
+        rows.append(PlannedPanel(row_number, name, ata, target, chapter, action))
 
     rows.sort(key=lambda row: (row.row_number, row.ata))
     errors.sort(key=lambda error: (error["row"] is None, error["row"] or 0))
@@ -408,10 +407,6 @@ def _parse_ata_values(value) -> tuple[str, ...]:
     if not chapters:
         raise ValueError
     return tuple(chapters)
-
-
-def _canonical_name(value) -> str:
-    return re.sub(r"\s+", " ", str(value)).strip().casefold()
 
 
 def _row_error(row, field, detail) -> dict:
@@ -442,6 +437,7 @@ def _plan_fingerprint(plan) -> str:
                 "target": row.target.pk if row.target else None,
                 "target_name": row.target.name if row.target else None,
                 "target_discipline": row.target.discipline if row.target else None,
+                "chapter": (row.chapter.pk, row.chapter.panel_id, row.chapter.discipline) if row.chapter else None,
             }
             for row in plan.rows
         ],

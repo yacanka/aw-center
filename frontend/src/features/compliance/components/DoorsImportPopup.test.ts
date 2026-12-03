@@ -89,6 +89,8 @@ describe('DOORS import field linking', () => {
       updated_count: 0,
       unchanged_count: 0,
       rejected_count: 1,
+      warnings: [{ row: 1, code: 'IMPORT_ATA_UNASSIGNED', fields: { ata: ['28-00'] } }],
+      warning_count: 1,
       panel_changes: [
         { ata: '29-00', old_name: null, new_name: 'Hydraulics', action: 'create' },
         { ata: '27-00', old_name: 'Old name', new_name: 'Flight Controls', action: 'update' }
@@ -151,6 +153,7 @@ describe('DOORS import field linking', () => {
         ' Başlık ': 'document_name'
       })
       expect(wrapper.text()).toContain('REQ-42')
+      expect(wrapper.get('summary').text()).toContain('Accepted row warnings (1)')
       expect(wrapper.text()).not.toContain('Hydraulics')
       await wrapper.find('.n-collapse-item__header-main').trigger('click')
       await flushPromises()

@@ -5,6 +5,7 @@ import type { ICompDoc } from '@/features/compliance/models/compdocs'
 import { joinCompdocValues } from '@/features/compliance/api/compdocWorkspace'
 import { useCompdocController } from '@/features/compliance/composables/compdocController'
 import { useMediaQuery } from '@/shared/composables/mediaQuery'
+import { documentPanels } from '../models/documentPanels'
 
 const props = defineProps<{ document: ICompDoc; canEdit: boolean }>()
 const store = useCompdocController()
@@ -29,19 +30,6 @@ async function copyLink() {
     window.$message.error('The document link could not be copied.')
   }
 }
-
-function panelLabel(): string {
-  const panel = store.getPanels.find((item) => item.id === props.document.panel)
-  return props.document.panel_name || panel?.name || 'Not assigned'
-}
-
-function panelAta(): string {
-  return (
-    props.document.ata ||
-    store.getPanels.find((item) => item.id === props.document.panel)?.ata ||
-    'Not assigned'
-  )
-}
 </script>
 
 <template>
@@ -65,8 +53,18 @@ function panelAta(): string {
   <section class="workspace-section">
     <n-text strong>Document identity</n-text>
     <n-descriptions label-placement="top" :column="isNarrow ? 1 : 2" bordered size="small">
-      <n-descriptions-item label="Panel">{{ panelLabel() }}</n-descriptions-item>
-      <n-descriptions-item label="ATA">{{ panelAta() }}</n-descriptions-item>
+      <n-descriptions-item label="Panels and ATA chapters">
+        <div v-for="assignment in documentPanels(document)" :key="assignment.name">
+          {{ assignment.name }} · {{ assignment.ata_chapters.join(', ') || 'ATA not specified' }}
+        </div>
+        <span v-if="!documentPanels(document).length">Not assigned</span>
+      </n-descriptions-item>
+      <n-descriptions-item
+        v-if="document.unassigned_ata_chapters?.length"
+        label="Unassigned ATA chapters"
+      >
+        {{ document.unassigned_ata_chapters.join(', ') }}
+      </n-descriptions-item>
       <n-descriptions-item label="Cover page">
         {{ joinCompdocValues([document.cover_page_no, document.cover_page_issue]) }}
       </n-descriptions-item>

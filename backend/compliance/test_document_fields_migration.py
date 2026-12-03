@@ -72,7 +72,11 @@ class ComplianceDocumentFieldsMigrationTests(TransactionTestCase):
                 )}
             self.assertTrue({"name", "number", "issue", "path"}.isdisjoint(columns))
         with self.assertRaises(IntegrityError), transaction.atomic():
-            documents.objects.create(project_id=project.pk, cover_page_id=cover.pk, document_name="Canlı belge")
+            documents.objects.create(
+                project_id=project.pk, cover_page_id=cover.pk, document_name="Canlı belge", document_no="TD-9",
+                document_name_key=migrated.document_name_key, cover_page_no_key=migrated.cover_page_no_key,
+                document_no_key=migrated.document_no_key,
+            )
 
         migrated_mapping = new_apps.get_model("compliance", "DoorsImportMapping").objects.get(pk=mapping.pk)
         self.assertEqual(migrated_mapping.mapping, {

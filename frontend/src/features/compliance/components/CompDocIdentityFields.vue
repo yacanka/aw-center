@@ -17,26 +17,18 @@
           <n-radio-button value="numarator">Create with Numarator</n-radio-button>
         </n-radio-group>
       </n-form-item-gi>
-      <n-form-item-gi span="0:12 700:3" path="panel" label="Panel">
+      <n-form-item-gi span="0:12 700:5" path="panel_assignments" label="Panels">
         <n-select
-          :value="selectedPanelName"
-          placeholder="Select Panel"
+          :value="assignments.map((item) => item.name)"
+          placeholder="Select panels"
           :options="panelOptions"
           :disabled="readonly"
           clearable
-          :status="changed('panel')"
-          @update:value="selectPanel"
-        />
-      </n-form-item-gi>
-      <n-form-item-gi span="0:12 700:2" path="ata" label="ATA">
-        <n-select
-          :value="compdoc.ata"
-          placeholder="Select ATA"
-          :options="ataOptions"
-          :disabled="readonly || !selectedPanelName"
-          clearable
-          :status="changed('ata')"
-          @update:value="selectAta"
+          multiple
+          filterable
+          tag
+          :status="changed('panel_assignments')"
+          @update:value="selectPanels"
         />
       </n-form-item-gi>
       <n-form-item-gi span="0:12 700:7" path="document_name" label="Document Name">
@@ -47,6 +39,43 @@
           :status="changed('document_name')"
           @keydown.enter.prevent
         />
+      </n-form-item-gi>
+      <n-form-item-gi
+        v-for="assignment in assignments"
+        :key="assignment.name"
+        span="0:12 700:6"
+        :label="`ATA chapters · ${assignment.name}`"
+      >
+        <n-select
+          :value="assignment.ata_chapters"
+          :aria-label="`ATA chapters for ${assignment.name}`"
+          placeholder="Select ATA chapters"
+          :options="ataOptions(assignment)"
+          multiple
+          filterable
+          clearable
+          :disabled="readonly"
+          @update:value="selectChapters(assignment, $event)"
+        />
+      </n-form-item-gi>
+      <n-form-item-gi
+        v-if="original.unassigned_ata_chapters?.length || compdoc.unassigned_ata_chapters?.length"
+        span="12"
+        label="Unassigned ATA chapters"
+      >
+        <n-select
+          :value="compdoc.unassigned_ata_chapters || []"
+          aria-label="Unassigned ATA chapters"
+          :options="unassignedOptions"
+          multiple
+          filterable
+          clearable
+          :disabled="readonly"
+          @update:value="compdoc.unassigned_ata_chapters = $event"
+        />
+        <template v-if="!readonly" #feedback
+          >Select a chapter under its panel to assign it, or remove an incorrect code.</template
+        >
       </n-form-item-gi>
       <n-form-item-gi span="0:12 700:5" path="signature_panel" label="Signature Panel">
         <n-select
@@ -83,7 +112,9 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { ICompDoc } from '@/features/compliance/models/compdocs'
+import type { ICompDoc, PanelAssignment } from '@/features/compliance/models/compdocs'
+import { documentPanels } from '../models/documentPanels'
+import { panelChapters } from '../api/compdocOptions'
 import { useCompdocController } from '@/features/compliance/composables/compdocController'
 import { checkArrayEquals } from '@/shared/utils/array'
 
@@ -99,49 +130,62 @@ const emit = defineEmits<{
   'update:numberSource': [value: 'manual' | 'numarator']
 }>()
 const store = useCompdocController()
-const selectedPanelName = computed(
-  () =>
-    props.compdoc.panel_name ||
-    store.getPanels.find((panel) => panel.id === props.compdoc.panel)?.name ||
-    null
-)
+const assignments = computed(() => documentPanels(props.compdoc))
 const panelOptions = computed(() => {
-  const names = new Set(store.getPanels.map((panel) => panel.name))
-  if (selectedPanelName.value) names.add(selectedPanelName.value)
-  return [...names]
-    .sort((left, right) => left.localeCompare(right))
-    .map((name) => ({ label: name, value: name }))
+  return options([
+    ...store.getPanels.map((panel) => panel.name),
+    ...assignments.value.map((item) => item.name)
+  ])
 })
-const ataOptions = computed(() =>
-  store.getPanels
-    .filter((panel) => panel.name === selectedPanelName.value && panel.ata)
-    .sort((left, right) => left.ata.localeCompare(right.ata))
-    .map((panel) => ({ label: panel.ata, value: panel.ata }))
-)
+const unassignedOptions = computed(() => {
+  const assigned = new Set(assignments.value.flatMap((item) => item.ata_chapters))
+  return options(
+    [
+      ...(props.original.unassigned_ata_chapters || []),
+      ...(props.compdoc.unassigned_ata_chapters || [])
+    ].filter((ata) => !assigned.has(ata))
+  )
+})
+function options(values: string[]) {
+  return [...new Set(values)]
+    .sort((a, b) => a.localeCompare(b))
+    .map((value) => ({ label: value, value }))
+}
+function ataOptions(assignment: PanelAssignment) {
+  return options([
+    ...store.getPanels.filter((panel) => panel.name === assignment.name).flatMap(panelChapters),
+    ...assignment.ata_chapters
+  ])
+}
 const arrayChanged = computed(
   () => !checkArrayEquals(props.original.signature_panel, props.compdoc.signature_panel)
 )
 function changed(field: keyof ICompDoc): '' | 'warning' {
-  return props.original[field] === props.compdoc[field] ? '' : 'warning'
+  return JSON.stringify(props.original[field]) === JSON.stringify(props.compdoc[field])
+    ? ''
+    : 'warning'
 }
 
-function selectPanel(name: string | null): void {
-  props.compdoc.panel_name = name || ''
-  props.compdoc.panel =
-    store.getPanels.find((panel) => panel.name === name && !panel.ata)?.id ?? null
-  props.compdoc.ata = null
-}
-
-function selectAta(ata: string | null): void {
-  if (!ata) {
-    selectPanel(selectedPanelName.value)
-    return
-  }
-  const selected = store.getPanels.find(
-    (panel) => panel.name === selectedPanelName.value && panel.ata === ata
+function selectPanels(names: string[]): void {
+  props.compdoc.panel_assignments = [
+    ...new Set(names.map((name) => name.trim()).filter(Boolean))
+  ].map(
+    (name) =>
+      assignments.value.find((item) => item.name === name) ?? {
+        panel: store.getPanels.find((panel) => panel.name === name)?.id ?? null,
+        name,
+        ata_chapters: []
+      }
   )
-  props.compdoc.panel = selected?.id ?? null
-  props.compdoc.ata = selected?.ata ?? null
+}
+
+function selectChapters(assignment: PanelAssignment, chapters: string[]): void {
+  props.compdoc.panel_assignments = assignments.value.map((item) =>
+    item.name === assignment.name ? { ...item, ata_chapters: chapters } : item
+  )
+  props.compdoc.unassigned_ata_chapters = (props.compdoc.unassigned_ata_chapters || []).filter(
+    (ata) => !chapters.includes(ata)
+  )
 }
 
 function updateNumberSource(value: 'manual' | 'numarator'): void {

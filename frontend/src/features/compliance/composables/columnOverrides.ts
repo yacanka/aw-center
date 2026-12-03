@@ -3,6 +3,7 @@ import { RouterLink } from 'vue-router'
 import { h, ref } from 'vue'
 import { NTag, useThemeVars, type DataTableColumns } from 'naive-ui'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
+import { chapterLabel, documentPanels } from '../models/documentPanels'
 import { statusTagColors } from '@/features/compliance/api/compdocStatusColors'
 import { humanizeCompdocStatus } from '@/features/compliance/api/compdocWorkspace'
 import { useCompdocIssueColumns } from '@/features/compliance/composables/issueColumns'
@@ -44,8 +45,14 @@ export function useCompdocColumnOverrides(store: CompdocController) {
     {
       key: 'panel',
       render: (row) =>
-        row.panel_name || store.getPanels.find((panel) => panel.id === row.panel)?.name || '—'
+        documentPanels(row)
+          .map((assignment) => assignment.name)
+          .filter(Boolean)
+          .join(', ') ||
+        store.getPanels.find((panel) => panel.id === row.panel)?.name ||
+        '—'
     },
+    { key: 'ata', render: (row) => chapterLabel(row) || '—' },
     { key: 'status', render: (row) => renderStatus(row, themeVars.value.cardColor) }
   ])
   return { columns, issueValues: issueColumns.issueValues }
