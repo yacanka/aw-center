@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.shortcuts import redirect
 from django.http import JsonResponse
 from django.core.cache import cache
@@ -23,12 +24,16 @@ def health_live(request):
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def health_ready(request):
-    """Return readiness after checking database and cache dependencies."""
+    """Check the dependencies served by Django in the current topology."""
     checks = {
         "database": _database_is_ready(),
         "cache": _cache_is_ready(),
-        "frontend": frontend_files_are_ready(),
     }
+    vite_serves_frontend = (
+        settings.AWCENTER_DEPLOYMENT_MODE == "development" and settings.AWCENTER_VITE_DEV_SERVER
+    )
+    if not vite_serves_frontend:
+        checks["frontend"] = frontend_files_are_ready()
     response_status = 200 if all(checks.values()) else 503
     response_data = {
         "status": "ok" if response_status == 200 else "error",

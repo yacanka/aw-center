@@ -223,29 +223,59 @@ class ProfileRuntimeTests(unittest.TestCase):
             runner._serve(self.project, values, runner.effective_connection(values), {}, self.notify)
             health = supervise.call_args.kwargs['health']
             self.notify.assert_called_once_with('ready', 'http://localhost:5173/app/')
-            def probe(url, certificate, *, diagnostic):
-                self.assertTrue(url.endswith('/health/ready/'))
-                diagnostic('HTTP 503: önbellek')
-                return False
-            with patch.object(runner.time, 'monotonic', side_effect=(1, 1, 2, 12, 12, 23, 23)), \
+            backend_url = 'http://localhost:8200/health/ready/'
+            vite_url = 'http://localhost:5173/app/'
+            failures = {backend_url: 'HTTP 503: önbellek'}
+
+            def probe(url, certificate=None, *, diagnostic):
+                if url in failures:
+                    diagnostic(failures[url])
+                    return False
+                return True
+
+            clock = Mock(monotonic=Mock(return_value=1))
+            with patch.object(runner, 'time', clock), \
                  patch.object(runner, 'probe_http', side_effect=probe) as http:
                 health()
+                clock.monotonic.return_value = 2
                 health()
+                clock.monotonic.return_value = 12
                 health()
-                http.side_effect = None
-                http.return_value = True
+                failures = {vite_url: 'bağlantı reddedildi'}
+                clock.monotonic.return_value = 23
                 health()
-            self.assertEqual(http.call_count, 3)
+                failures = {}
+                clock.monotonic.return_value = 34
+                health()
+            self.assertEqual([item.args[0] for item in http.call_args_list], [backend_url, vite_url] * 4)
             phases = [call.args[1] for call in self.notify.call_args_list if call.args[0] == 'phase']
-            self.assertEqual(len(phases), 2)
+            self.assertEqual(len(phases), 3)
             self.assertIn('önbellek', phases[0])
-            self.assertIn('hazır.', phases[1])
+            self.assertIn('hizmet hazır değil', phases[1].lower())
+            self.assertIn('Vite', phases[1])
+            self.assertIn('hazır.', phases[2])
         web, vite = start.call_args_list
         self.assertIn('--noreload', web.args[0])
+        self.assertEqual(web.kwargs['extra_env']['AWCENTER_VITE_DEV_SERVER'], '1')
         self.assertEqual(vite.args[0][0], 'node.exe')
         self.assertEqual(vite.args[0][1].name, 'vite.js')
         self.assertEqual(vite.kwargs['extra_env']['AWCENTER_VITE_RELOAD'], '0')
         self.assertEqual(start.call_count, 2)
+
+    def test_prod_health_requires_django_readiness_without_a_vite_probe(self):
+        values = dict(self.values, profile='prod', host='127.0.0.1')
+        connection = runner.effective_connection(values)
+        with patch.object(runner.process, 'server_console', return_value=nullcontext()), \
+             patch.object(runner.runtime, 'start_production_backend') as start, \
+             patch.object(runner, 'start_job_workers', return_value=[]), \
+             patch.object(runner, '_ready'), patch.object(runner.process, 'supervise') as supervise, \
+             patch.object(runner, 'probe_http', return_value=True) as http:
+            runner._serve(self.project, values, connection, {'AWCENTER_VITE_DEV_SERVER': '1'}, self.notify)
+            supervise.call_args.kwargs['health']()
+
+        self.assertEqual(start.call_args.args[5]['AWCENTER_VITE_DEV_SERVER'], '0')
+        self.assertEqual(http.call_args.args, ('https://127.0.0.1:8200/health/ready/', connection['tls_cert_file']))
+        self.assertEqual(http.call_count, 1)
 
     def test_prod_readiness_accepts_startup_marker_before_notification_scan(self):
         markers = self.root / 'markers'

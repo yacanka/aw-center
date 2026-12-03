@@ -195,6 +195,36 @@ class HealthEndpointTests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
         self.assertFalse(response.json()["checks"]["frontend"])
 
+    @override_settings(AWCENTER_DEPLOYMENT_MODE="development", AWCENTER_VITE_DEV_SERVER=True)
+    @patch("awcenter.views.frontend_files_are_ready", return_value=False)
+    def test_vite_development_readiness_checks_only_django_dependencies(self, frontend_ready):
+        response = self.client.get("/health/ready/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.json(), {"status": "ok", "checks": {"database": True, "cache": True}})
+        frontend_ready.assert_not_called()
+
+    @override_settings(
+        AWCENTER_DEPLOYMENT_MODE="development",
+        AWCENTER_VITE_DEV_SERVER=True,
+        CACHES={"default": {"BACKEND": "django.core.cache.backends.dummy.DummyCache"}},
+    )
+    def test_vite_development_readiness_still_requires_cache(self):
+        response = self.client.get("/health/ready/")
+
+        self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertEqual(response.json()["checks"], {"database": True, "cache": False})
+
+    @override_settings(AWCENTER_VITE_DEV_SERVER=True)
+    @patch("awcenter.views.frontend_files_are_ready", return_value=False)
+    def test_production_readiness_always_requires_frontend_artifact(self, _frontend_ready):
+        for mode in ("windows-native", "container"):
+            with self.subTest(mode=mode), override_settings(AWCENTER_DEPLOYMENT_MODE=mode):
+                response = self.client.get("/health/ready/")
+
+                self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+                self.assertFalse(response.json()["checks"]["frontend"])
+
 
 class StructuredLoggingTests(TestCase):
     def test_formatter_emits_allowlisted_context_without_payload_or_username(self):
