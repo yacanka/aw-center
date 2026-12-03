@@ -4,6 +4,7 @@ import CertificationProjectHeading from '../components/CertificationProjectHeadi
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import ComplianceDashboard from '../components/ComplianceDashboard.vue'
 import { fetchCompdocDashboard } from '../api/compdocDashboard'
+import { downloadTcCertificate } from '../api/compdocFiles'
 import { resolvePreferredTheme } from '@/app/services/theme'
 import { useSessionStore } from '@/features/session/stores/session'
 
@@ -25,6 +26,8 @@ load()
 <template>
   <CertificationProjectHeading
     :project-name="selected?.name"
+    :certificate-project="selected?.has_tc_certificate ? selected.slug : undefined"
+    :load-certificate="downloadTcCertificate"
     :picker="{ name: 'compdocsHome' }"
     :alternate="{ name: 'compdocs', params: { project } }"
   />

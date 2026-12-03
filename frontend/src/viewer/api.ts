@@ -1,7 +1,8 @@
 import { parseCompdocDashboard } from '@/features/compliance/models/parseCompdocDashboard'
+import type { CertificationProject } from '@/features/compliance/models/certificationProjects'
 
 export interface ViewerSource {
-  projects: Array<{ slug: string; name: string }>
+  projects: CertificationProject[]
   source_kind: 'local' | 'backup'
   read_at: string
   warning: string
@@ -32,13 +33,18 @@ export interface ViewerDocument {
   next_action_due_date: string | null
 }
 
-async function read(path: string, method: 'GET' | 'POST', signal: AbortSignal) {
+async function request(
+  path: string,
+  method: 'GET' | 'POST',
+  signal: AbortSignal,
+  accept = 'application/json'
+) {
   const session = document.querySelector<HTMLMetaElement>('meta[name="dashboard-session"]')?.content
   if (!session || session === '__DASHBOARD_SESSION__')
     throw new Error('Görüntüleyiciyi masaüstü uygulamasından açın.')
   const response = await fetch(path, {
     method,
-    headers: { 'X-Dashboard-Session': session, Accept: 'application/json' },
+    headers: { 'X-Dashboard-Session': session, Accept: accept },
     redirect: 'error',
     credentials: 'same-origin',
     cache: 'no-store',
@@ -46,6 +52,9 @@ async function read(path: string, method: 'GET' | 'POST', signal: AbortSignal) {
   })
   if (!response.ok) {
     if (response.status === 403) throw new Error('Oturumu masaüstü uygulamasından yeniden açın.')
+    if (response.status === 404 && accept === 'application/pdf') {
+      throw new Error('TC sertifikası şu anda kullanılamıyor.')
+    }
     if (response.status === 409) {
       const problem = await response.json().catch(() => null)
       if (typeof problem?.detail === 'string') throw new Error(problem.detail)
@@ -54,7 +63,21 @@ async function read(path: string, method: 'GET' | 'POST', signal: AbortSignal) {
       'Veri kaynağı okunamadı. Masaüstü uygulamasındaki kaynak seçimini kontrol edin.'
     )
   }
-  return response.json()
+  return response
+}
+
+async function read(path: string, method: 'GET' | 'POST', signal: AbortSignal) {
+  return (await request(path, method, signal)).json()
+}
+
+export async function readTcCertificate(project: string, signal: AbortSignal): Promise<Blob> {
+  const response = await request(
+    `/viewer/projects/${encodeURIComponent(project)}/tc-certificate`,
+    'GET',
+    signal,
+    'application/pdf'
+  )
+  return response.blob()
 }
 
 export async function readSource(signal: AbortSignal, refresh = false): Promise<ViewerSource> {

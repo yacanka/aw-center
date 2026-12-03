@@ -8,7 +8,13 @@ import CertificationProjectPicker from '@/features/compliance/components/Certifi
 import { certificationCards } from '@/features/compliance/models/certificationProjects'
 import { formatApiError } from '@/shared/api/apiError'
 import { formatTurkishDateTime } from '@/shared/utils/time'
-import { readDashboard, readDocuments, readSource, type ViewerSource } from './api'
+import {
+  readDashboard,
+  readDocuments,
+  readSource,
+  readTcCertificate,
+  type ViewerSource
+} from './api'
 import ViewerDocuments from './ViewerDocuments.vue'
 
 defineProps<{ themeName: ThemeName }>()
@@ -74,10 +80,14 @@ onBeforeUnmount(() => bootstrap.abort())
 </script>
 
 <template>
-  <main class="viewer" :style="{ colorScheme: themeName }">
+  <main class="viewer">
     <CertificationProjectHeading
       v-if="!selectingProject"
       :project-name="project?.name"
+      :certificate-project="
+        !viewingDocuments && project?.has_tc_certificate ? project.slug : undefined
+      "
+      :load-certificate="readTcCertificate"
       :documents="viewingDocuments"
       :picker="{ name: 'projects', query: viewingDocuments ? { view: 'documents' } : {} }"
       :alternate="{

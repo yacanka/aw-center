@@ -4,8 +4,8 @@ Technical project slugs, capability sets, routes, controller allowlists and
 `orgs.Project` identities are unchanged. Business display names remain in the
 existing database. Historical migrations are preserved. No automatic data import,
 project creation, role grant or database synchronization occurs when a JSON file
-is read. The public project catalog keeps its existing safe field set and
-continues to work without private integration configuration.
+is read. The authenticated project catalog continues to work without private
+integration configuration.
 
 ## Files and setup
 
@@ -43,8 +43,8 @@ approved private channel; do not reconstruct real mappings from synthetic exampl
 
 ## Project configuration schema
 
-The following synthetic example configures a single JIRA project. Other installed
-JIRA projects may be omitted. Existing
+The following synthetic example configures a project with JIRA and Compliance
+capabilities. Other installed projects may be omitted. Existing
 compliance-only project capabilities remain static and cannot be added here.
 
 ```json
@@ -56,7 +56,8 @@ compliance-only project capabilities remain static and cannot be added here.
       "aliases": ["EXAMPLE-ALIAS"],
       "dcc_label": "Example Document Label",
       "dcc_template_name": "example_dcc.docx",
-      "mail_template_name": "example_mail_template"
+      "mail_template_name": "example_mail_template",
+      "tc_certificate": "C:/AWCenter/config/certificates/hys-tc.pdf"
     }
   },
   "cover_pages": {
@@ -91,6 +92,15 @@ administrators a diagnostic code, for example `file_not_found` when the server
 cannot find the configured file. File paths and raw invalid input are excluded.
 Technical navigation grouping and stable route keys remain unchanged;
 this is not a project-renaming or historical-data-anonymization operation.
+
+`tc_certificate` is optional for any installed Compliance project. Set it to
+the absolute path of a readable PDF up to 20 MiB on the host and keep the file
+outside the source checkout and private-artifact storage. Only users with
+Compliance access to the project can see the certificate badge and download
+the PDF. The project catalog includes `has_tc_certificate: true` when the file
+is available. It does not include the path. Missing or invalid files do not
+prevent the dashboard from loading. The standalone Windows viewer reads the same
+field from its own `PROJECT_CONFIGURATION_FILE` process environment variable.
 
 Cover-page selection retains the previous case-insensitive **contains** rule.
 The first workbook row chooses one label for every DOCX in the ZIP, including a

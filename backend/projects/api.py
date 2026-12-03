@@ -6,13 +6,15 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from awcenter.private_configuration import private_path_allowed
 from orgs.access_policy import accessible_projects, authorized_project_ids, catalog_roles
 from orgs.models import Project, ProjectRoleAssignment
 from users.dashboard_role import is_dashboard_user
 
-from .configuration import inspect_project_fields
+from .configuration import inspect_project_fields, load_tc_certificate_configuration
 from .constants import ALLOWED_PROJECT_CAPABILITIES
 from .registry import PROJECT_DEFINITIONS, get_project_definitions_by_capability
+from .tc_certificates import has_tc_certificate
 
 
 def _capability_filter(raw_value: str | None) -> str:
@@ -61,13 +63,21 @@ def project_catalog(request):
         ))
     payload = []
     roles = catalog_roles(request.user, list(projects))
+    certificates = load_tc_certificate_configuration() if any(domain == "compliance" for _, domain in roles) else {}
     for project in projects:
         definition = PROJECT_DEFINITIONS[project.slug]
         if capability and capability not in definition.capabilities:
             continue
         capabilities = (capability,) if dashboard_only else definition.capabilities
-        payload.append(serialize_project(project, roles, capabilities))
-    return Response(payload)
+        item = serialize_project(project, roles, capabilities)
+        if item["roles"]["compliance"] and has_tc_certificate(
+            certificates.get(project.slug), path_allowed=private_path_allowed,
+        ):
+            item["has_tc_certificate"] = True
+        payload.append(item)
+    response = Response(payload)
+    patch_cache_control(response, private=True, no_store=True)
+    return response
 
 
 @api_view(["GET"])

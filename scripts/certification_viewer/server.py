@@ -13,14 +13,17 @@ from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
+from projects.tc_certificates import configured_tc_certificates, has_tc_certificate, read_tc_certificate
+
 from .source import SourceError
 
 
 class ViewerServer(ThreadingHTTPServer):
-    def __init__(self, source, assets):
+    def __init__(self, source, assets, *, project_configuration_file=''):
         super().__init__(('127.0.0.1', 0), ViewerHandler)
         self.source = source
         self.assets = assets
+        self.project_configuration_file = project_configuration_file
         self.origin = f'http://127.0.0.1:{self.server_port}'
         self.ui_path = f'/ui/{secrets.token_hex(8)}/'
         self.cookie = secrets.token_urlsafe(32)
@@ -41,6 +44,22 @@ class ViewerServer(ThreadingHTTPServer):
                 return False
             self._ticket = ''
             return True
+
+    def source_payload(self, status):
+        certificates = configured_tc_certificates(self.project_configuration_file)
+        if 'projects' in status:
+            status['projects'] = [
+                {**project, 'has_tc_certificate': True}
+                if has_tc_certificate(certificates.get(project['slug'])) else project
+                for project in status['projects']
+            ]
+        return status
+
+    def tc_certificate(self, slug):
+        if not any(project['slug'] == slug for project in self.source.status().get('projects', [])):
+            return None
+        certificates = configured_tc_certificates(self.project_configuration_file)
+        return read_tc_certificate(certificates.get(slug))
 
 
 def _matches(received, expected):
@@ -107,7 +126,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
         if self.path != '/viewer/refresh':
             return self.reply(404)
         try:
-            self.data(self.server.source.refresh())
+            self.data(self.server.source_payload(self.server.source.refresh()))
         except SourceError as exc:
             self.data({'detail': str(exc)}, 409)
 
@@ -137,10 +156,17 @@ class ViewerHandler(BaseHTTPRequestHandler):
         if not self.authorized():
             return self.reply(403)
         if path == '/viewer/projects':
-            return self.data(self.server.source.status())
-        match = re.fullmatch(r'/viewer/projects/([-\w]+)/(dashboard|documents)', path)
+            return self.data(self.server.source_payload(self.server.source.status()))
+        match = re.fullmatch(r'/viewer/projects/([-\w]+)/(dashboard|documents|tc-certificate)', path)
         if not match:
             return self.reply(404)
+        if match[2] == 'tc-certificate':
+            contents = self.server.tc_certificate(match[1])
+            if contents is None:
+                return self.reply(HTTPStatus.NOT_FOUND)
+            return self.reply(200, contents, 'application/pdf', headers=[
+                ('Content-Disposition', f'attachment; filename="{match[1]}-tc-certificate.pdf"'),
+            ])
         try:
             self.data(self.server.source.read(match[2], match[1]))
         except LookupError:

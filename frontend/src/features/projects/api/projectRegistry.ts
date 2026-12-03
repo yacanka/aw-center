@@ -38,6 +38,7 @@ function isProjectRegistryItem(item: unknown): item is ProjectRegistryItem {
     typeof item.name !== 'string' ||
     !item.name.trim() ||
     item.name.length > 200 ||
+    (item.has_tc_certificate !== undefined && typeof item.has_tc_certificate !== 'boolean') ||
     !isProjectCapabilityArray(capabilities) ||
     !isProjectRoles(roles)
   ) {

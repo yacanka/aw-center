@@ -26,7 +26,7 @@ for (const [width, theme] of [
     })
     const source = {
       projects: [
-        { slug: 'ozgur', name: 'OZGUR' },
+        { slug: 'ozgur', name: 'OZGUR', has_tc_certificate: true },
         { slug: 'aesa', name: 'AESA' }
       ],
       source_kind: 'backup',
@@ -114,6 +114,8 @@ for (const [width, theme] of [
               : route.fulfill({ json: { ...source, read_at: '2026-11-25T09:10:00Z' } })
           if (pathname.endsWith('/dashboard'))
             return route.fulfill({ json: { ...summary, project: pathname.split('/')[3] } })
+          if (pathname === '/viewer/projects/ozgur/tc-certificate')
+            return route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4\n%%EOF\n' })
           if (pathname === '/viewer/projects/aesa/documents') {
             await aesaRowsReady
             return route.fulfill({ json: [] })
@@ -129,17 +131,32 @@ for (const [width, theme] of [
     await expect(page.getByText('Son okuma', { exact: false })).toContainText('25.11.2026 12:00:00')
     const family = page.getByRole('button', { name: 'Özgür', exact: true })
     await expect(family).toBeVisible()
+    await expect(family.getByText('TC Sertifikası')).toHaveCount(0)
     await expect(family).toHaveCSS('color-scheme', theme)
+    await expect(family.getByText('Özgür', { exact: true })).toHaveCSS(
+      'color',
+      'rgb(255, 255, 255)'
+    )
     await expect
       .poll(() => family.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth))
       .toBeGreaterThan(0)
     expect(queries).toEqual(['GET /viewer/projects'])
     await family.press('Enter')
     const picker = page.getByRole('dialog', { name: 'Özgür' })
+    await expect(
+      picker.getByRole('link', { name: 'OZGUR', exact: true })
+    ).toHaveAccessibleDescription('TC sertifikalı proje')
+    await expect(
+      picker.getByRole('link', { name: 'AESA', exact: true })
+    ).toHaveAccessibleDescription('')
     await picker.getByRole('link', { name: 'OZGUR', exact: true }).click()
     await expect(
       page.getByRole('heading', { name: 'OZGUR · Certification Dashboard' })
     ).toBeVisible()
+    const certificateAction = page.getByRole('button', { name: 'TC sertifikasını indir' })
+    const certificateDownload = page.waitForEvent('download')
+    await certificateAction.press('Enter')
+    expect((await certificateDownload).suggestedFilename()).toBe('ozgur-tc-certificate.pdf')
     await expect(page.getByText('Active documents', { exact: true })).toBeVisible()
     await expect(page.locator('.dashboard-grid + .panel-breakdown')).toBeVisible()
     await page.getByRole('button', { name: 'Refresh', exact: true }).click()
@@ -157,6 +174,7 @@ for (const [width, theme] of [
     await page.getByRole('tab', { name: 'ATA based' }).click()
     await page.getByRole('row', { name: 'Focus Systems · 27', exact: true }).press('Enter')
     await page.getByRole('link', { name: 'Delayed', exact: true }).click()
+    await expect(certificateAction).toHaveCount(0)
     await expect(page).toHaveURL(/dashboard_panel_id=21/)
     await expect(page).toHaveURL(/dashboard_ata=27/)
     const firstDocument = page.getByRole('button', { name: first.document_name })

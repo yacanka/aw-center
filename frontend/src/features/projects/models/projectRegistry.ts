@@ -15,6 +15,7 @@ export interface ProjectRegistryItem {
   name: string
   capabilities: ProjectCapability[]
   roles: Record<ProjectCapability, ProjectRole | null>
+  has_tc_certificate?: boolean
 }
 
 const MANAGEMENT_ROLE_RANK: Record<ProjectManagementRole, number> = {

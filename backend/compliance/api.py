@@ -21,11 +21,14 @@ from rest_framework.views import APIView
 from awcenter.file_security import OOXML_WORKBOOK_POLICY, validate_request_upload
 from awcenter.api_errors import error_response
 from awcenter.pagination import StandardResultsSetPagination
+from awcenter.private_configuration import private_path_allowed
 from awcenter.spreadsheet_security import spreadsheet_safe_rows
 from jobs.models import Job, JobStatus
 from orgs.access_policy import has_project_role, require_project_role
 from orgs.models import PanelAtaChapter, Project, ProjectRoleAssignment
+from projects.configuration import load_tc_certificate_configuration
 from projects.registry import PROJECT_DEFINITIONS
+from projects.tc_certificates import read_tc_certificate
 from users.dashboard_role import is_dashboard_user
 
 from .status_catalog import create_status, delete_status, status_options, status_payload
@@ -545,6 +548,21 @@ class DashboardView(ProjectComplianceMixin, APIView):
 class DashboardExecutableView(ProjectComplianceMixin, APIView):
     def post(self, request, project_slug):
         return download_executable(request)
+
+
+class DashboardTcCertificateView(ProjectComplianceMixin, APIView):
+    def get(self, request, project_slug):
+        path = load_tc_certificate_configuration().get(self.project.slug)
+        contents = read_tc_certificate(path, path_allowed=private_path_allowed)
+        if contents is None:
+            return error_response(
+                "TC sertifikası şu anda kullanılamıyor.", "TC_CERTIFICATE_UNAVAILABLE", response_status=404,
+            )
+        return HttpResponse(contents, content_type="application/pdf", headers={
+            "Content-Disposition": f'attachment; filename="{self.project.slug}-tc-certificate.pdf"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        })
 
 
 class TransitionInputSerializer(serializers.Serializer):

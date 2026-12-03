@@ -174,6 +174,13 @@ An administrator may set `AWCENTER_DASHBOARD_SHARES` to newline-separated
 locations open automatically. On first use of another network location the
 recipient confirms the displayed destination before Windows connects to it.
 
+To display TC certificates in the Windows viewer, set `PROJECT_CONFIGURATION_FILE`
+in the Windows user's environment before opening the EXE. Use the same
+`projects.<slug>.tc_certificate` format as in the web app, with absolute PDF
+paths readable from that Windows account. The EXE and the SQLite backup do not
+carry the JSON or the PDFs. The project picker and dashboard show certificates
+for the enabled Compliance projects in the selected SQLite source.
+
 ### Building the download template
 
 Build from one checkout on Windows x64 with CPython 3.11, in an isolated

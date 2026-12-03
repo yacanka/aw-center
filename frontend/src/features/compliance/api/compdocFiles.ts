@@ -10,6 +10,17 @@ export async function exportCompdocWorkbook(project: string): Promise<Blob> {
   ).data
 }
 
+export async function downloadTcCertificate(project: string, signal: AbortSignal): Promise<Blob> {
+  const { data } = await apiClient.get<Blob>(
+    `${compdocCollectionPath(project)}dashboard/tc-certificate/`,
+    {
+      responseType: 'blob',
+      signal
+    }
+  )
+  return data
+}
+
 /** Download the anonymized analytics for the projects readable by the current session. */
 export async function exportDashboardJson(): Promise<Blob> {
   const { data } = await apiClient.get<unknown>('compliance/dashboard/export/')
