@@ -7,6 +7,7 @@ from .api import (
     ArchiveView,
     DashboardView,
     DashboardExecutableView,
+    DashboardTcCertificateView,
     DocumentCollectionView,
     DocumentDetailView,
     DocumentFieldsView,
@@ -44,6 +45,7 @@ urlpatterns = [
     path("options/", ReferenceOptionCollectionView.as_view(), name="compliance-document-options"),
     path("dashboard/", DashboardView.as_view(), name="compliance-dashboard"),
     path("dashboard/executable/", DashboardExecutableView.as_view(), name="compliance-dashboard-executable"),
+    path("dashboard/tc-certificate/", DashboardTcCertificateView.as_view(), name="compliance-dashboard-tc-certificate"),
     path("notification-policy/", NotificationPolicyView.as_view(), name="compliance-notification-policy"),
     path("numbering-options/", NumberingOptionsView.as_view(), name="compliance-numbering-options"),
     path(

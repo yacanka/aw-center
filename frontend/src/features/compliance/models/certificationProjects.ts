@@ -1,6 +1,6 @@
 import type { ProjectRegistryItem } from '@/features/projects/models/projectRegistry'
 
-type CertificationProject = Pick<ProjectRegistryItem, 'slug' | 'name'>
+export type CertificationProject = Pick<ProjectRegistryItem, 'slug' | 'name' | 'has_tc_certificate'>
 
 export type CertificationCard = {
   key: string

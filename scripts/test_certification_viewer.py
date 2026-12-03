@@ -155,7 +155,15 @@ class ViewerTests(unittest.TestCase):
     def test_browser_handoff_is_single_use_and_private(self):
         self.source.select(self.file)
         (self.root / 'index.html').write_text('<meta name="dashboard-session" content="__DASHBOARD_SESSION__">')
-        server = ViewerServer(self.source, self.root)
+        pdf = b'%PDF-1.4\n%%EOF\n'
+        certificate = self.root / 'private-tc.pdf'
+        certificate.write_bytes(pdf)
+        configuration = self.root / 'projects.json'
+        configuration.write_text(json.dumps({'schema_version': 1, 'projects': {
+            slug: {'tc_certificate': str(certificate)} for slug in ('test', 'another')
+        }}), encoding='utf-8')
+        configuration.chmod(0o600)
+        server = ViewerServer(self.source, self.root, project_configuration_file=str(configuration))
         self.addCleanup(server.server_close)
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -181,7 +189,18 @@ class ViewerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(server.session.encode(), page)
         auth = {'X-Dashboard-Session': server.session}
-        self.assertEqual(json.loads(request('GET', '/viewer/projects', headers=auth)[2])['projects'][0]['slug'], 'test')
+        payload = request('GET', '/viewer/projects', headers=auth)[2]
+        self.assertEqual(json.loads(payload)['projects'], [{'slug': 'test', 'name': 'Bir', 'has_tc_certificate': True}])
+        self.assertNotIn(certificate.name.encode(), payload)
+        cert_url = '/viewer/projects/test/tc-certificate'
+        self.assertEqual(request('GET', cert_url)[0], 403)
+        self.assertEqual(request('GET', '/viewer/projects/another/tc-certificate', headers=auth)[0], 404)
+        status, headers, body = request('GET', cert_url, headers=auth)
+        self.assertEqual((status, headers['Content-Type'], body), (200, 'application/pdf', pdf))
+        self.assertEqual(headers['Content-Disposition'], 'attachment; filename="test-tc-certificate.pdf"')
+        certificate.unlink()
+        self.assertEqual(request('GET', cert_url, headers=auth)[0], 404)
+        self.assertNotIn(b'has_tc_certificate', request('GET', '/viewer/projects', headers=auth)[2])
         self.assertEqual(request('GET', '/viewer/projects', headers={**auth, 'Host': 'other.example'})[0], 403)
         self.assertEqual(request('POST', '/viewer/refresh', headers={**auth, 'Origin': 'https://other.example'})[0], 403)
         self.assertEqual(request('GET', '/assets/../index.html', headers=auth)[0], 404)

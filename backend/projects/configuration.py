@@ -3,9 +3,12 @@
 from collections import Counter
 import re
 
+from django.conf import settings
 from rest_framework.exceptions import APIException
 
-from awcenter.private_configuration import PrivateConfigurationError, read_private_json
+from awcenter.private_configuration import PrivateConfigurationError, private_path_allowed, read_private_json
+
+from .tc_certificates import configured_tc_certificates
 
 
 class ProjectConfigurationError(APIException):
@@ -29,6 +32,10 @@ def load_project_configuration(expected_slugs):
         if slug in expected_slugs and (fields := _project_fields(record))
     }
     return value
+
+
+def load_tc_certificate_configuration():
+    return configured_tc_certificates(settings.PROJECT_CONFIGURATION_FILE, path_allowed=private_path_allowed)
 
 
 def _read_configuration():

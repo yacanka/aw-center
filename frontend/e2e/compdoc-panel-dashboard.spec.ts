@@ -32,9 +32,12 @@ for (const theme of ['light', 'dark'] as const) {
               slug: 'ozgur',
               name: 'OZGUR',
               capabilities: ['compliance'],
-              roles: { compliance: 'manager', jira: null, organization: null }
+              roles: { compliance: 'manager', jira: null, organization: null },
+              has_tc_certificate: true
             }
           ]
+        else if (path.endsWith('/dashboard/tc-certificate/'))
+          return route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4\n%%EOF\n' })
         else if (path.endsWith('/compliance-documents/dashboard/')) {
           const summary = dashboardSummary()
           summary.statuses = [{ value: 'airworthiness_review', label: 'Airworthiness Review' }]
@@ -95,7 +98,14 @@ for (const theme of ['light', 'dark'] as const) {
       })
 
       await page.goto('/app/compdocs/home')
-      await page.getByRole('button', { name: 'Özgür', exact: true }).click()
+      const projectCard = page.getByRole('button', { name: 'Özgür', exact: true })
+      await expect(projectCard.getByText('TC Sertifikası')).toBeVisible()
+      await expect(projectCard).toHaveAccessibleDescription('TC sertifikalı proje')
+      await projectCard.click()
+      const certificateAction = page.getByRole('button', { name: 'TC sertifikasını indir' })
+      const certificateDownload = page.waitForEvent('download')
+      await certificateAction.press('Enter')
+      expect((await certificateDownload).suggestedFilename()).toBe('ozgur-tc-certificate.pdf')
       const card = page.locator('.dashboard-grid + .panel-breakdown')
       const rows = card.locator('tbody tr')
       await expect(rows).toHaveCount(2)

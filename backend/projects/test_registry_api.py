@@ -71,6 +71,57 @@ class ProjectRegistryApiTests(TestCase):
 
         self.assertEqual(self.client.get("/api/projects/").data, [])
 
+    def test_tc_certificate_is_advertised_and_downloaded_only_with_compliance_access(self):
+        self.client.force_authenticate(self.user)
+        cert_url = "/api/projects/ozgur/compliance-documents/dashboard/tc-certificate/"
+        ProjectRoleAssignment.objects.create(
+            project=self.ozgur, user=self.user, domain="jira", role="viewer",
+        )
+        with private_workflow_configuration() as configuration:
+            config = Path(configuration["PROJECT_CONFIGURATION_FILE"])
+            certificate = config.with_name("private-certificate.pdf")
+            pdf = b"%PDF-1.4\n%%EOF\n"
+            certificate.write_bytes(pdf)
+            data = json.loads(config.read_text(encoding="utf-8"))
+            data["projects"]["ozgur"]["tc_certificate"] = str(certificate)
+            config.write_text(json.dumps(data), encoding="utf-8")
+
+            self.assertNotIn("has_tc_certificate", self.client.get("/api/projects/").data[0])
+            self.assertEqual(self.client.get(cert_url).status_code, 403)
+            ProjectRoleAssignment.objects.create(
+                project=self.ozgur, user=self.user, domain="compliance", role="viewer",
+            )
+
+            item = self.client.get("/api/projects/").data[0]
+            self.assertIs(item["has_tc_certificate"], True)
+            self.assertEqual(set(item), SAFE_KEYS | {"has_tc_certificate"})
+            response = self.client.get(cert_url)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response["Content-Type"], "application/pdf")
+            self.assertEqual(response["Content-Disposition"], 'attachment; filename="ozgur-tc-certificate.pdf"')
+            self.assertIn("no-store", response["Cache-Control"])
+            self.assertEqual(response.content, pdf)
+
+            certificate.write_bytes(b"invalid PDF")
+            self.assertNotIn("has_tc_certificate", self.client.get("/api/projects/").data[0])
+            response = self.client.get(cert_url)
+            self.assertEqual(response.status_code, 404)
+            self.assertEqual(response.data["code"], "TC_CERTIFICATE_UNAVAILABLE")
+            self.assertNotIn(certificate.name, str(response.data))
+
+            certificate.unlink()
+            self.assertNotIn("has_tc_certificate", self.client.get("/api/projects/").data[0])
+
+            private_media = config.parent / "private-media"
+            private_media.mkdir()
+            protected = private_media / "protected.pdf"
+            protected.write_bytes(pdf)
+            data["projects"]["ozgur"]["tc_certificate"] = str(protected)
+            config.write_text(json.dumps(data), encoding="utf-8")
+            with override_settings(PRIVATE_MEDIA_ROOT=private_media):
+                self.assertNotIn("has_tc_certificate", self.client.get("/api/projects/").data[0])
+                self.assertEqual(self.client.get(cert_url).status_code, 404)
+
     def test_new_compliance_projects_require_individual_roles_and_use_shared_api(self):
         self.client.force_authenticate(self.user)
         for slug in (

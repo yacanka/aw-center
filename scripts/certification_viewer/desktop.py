@@ -124,7 +124,10 @@ class ViewerWindow:
     def load(self, path, source):
         try:
             source.select(Path(path))
-            server = ViewerServer(source, self.assets)
+            server = ViewerServer(
+                source, self.assets,
+                project_configuration_file=os.environ.get('PROJECT_CONFIGURATION_FILE', '').strip(),
+            )
         except (SourceError, OSError) as exc:
             source.close()
             message = str(exc) if isinstance(exc, SourceError) else 'Yerel görüntüleyici başlatılamadı.'

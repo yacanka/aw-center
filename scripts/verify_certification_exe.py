@@ -84,8 +84,16 @@ def run(directory, count, share=None, *, legacy=False):
     shutil.copyfile(ROOT / 'packaging/dist' / exe.name, exe)
     with exe.open('ab') as stream:
         stream.write(database_path_trailer(str(selected), auto_open_network=bool(share)))
+    configuration = directory / 'projects.json'
+    certificate = directory / 'Fixture TC certificate.pdf'
+    pdf = b'%PDF-1.4\n%%EOF\n'
+    certificate.write_bytes(pdf)
+    configuration.write_text(json.dumps({'schema_version': 1, 'projects': {
+        'ozgur': {'tc_certificate': str(certificate)},
+    }}), encoding='utf-8')
     # Intercept the default browser for automation. Production uses the same local HTML handoff.
     env = {**os.environ, 'TEMP': str(directory), 'TMP': str(directory), 'LOCALAPPDATA': str(directory),
+           'PROJECT_CONFIGURATION_FILE': str(configuration),
            'BROWSER': f'"{Path(sys.executable).as_posix()}" -c pass %s'}
     start = monotonic()
     proc = subprocess.Popen([str(exe)], env=env, cwd=directory)
@@ -120,7 +128,15 @@ def run(directory, count, share=None, *, legacy=False):
 
         initial = query('projects')
         assert initial['source_kind'] == ('backup' if share else 'local')
-        assert initial['projects'] == [{'slug': 'ozgur', 'name': 'Test project'}]
+        assert initial['projects'] == [{'slug': 'ozgur', 'name': 'Test project', 'has_tc_certificate': True}]
+        download = Request(origin + '/viewer/projects/ozgur/tc-certificate', headers={
+            'X-Dashboard-Session': page.session,
+        })
+        with opener.open(download, timeout=10) as response:
+            assert response.headers.get_content_type() == 'application/pdf'
+            assert response.read() == pdf
+        certificate.unlink()
+        assert query('projects')['projects'] == [{'slug': 'ozgur', 'name': 'Test project'}]
         dashboard = query('projects/ozgur/dashboard')
         assert dashboard['total'] == count
         assert dashboard['risk']['priorities'][0]['document_name'] == 'Test document 1'

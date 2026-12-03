@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useThemeVars } from 'naive-ui'
+import { Certificate24Filled } from '@vicons/fluent'
 import type { CertificationCard } from '../models/certificationProjects'
 import CertificationArtwork from './CertificationArtwork.vue'
 
@@ -21,6 +22,14 @@ const router = useRouter()
 const theme = useThemeVars()
 const openFamily = ref('')
 const selected = computed(() => props.cards.find((card) => card.key === openFamily.value))
+const certifiedCards = computed(
+  () =>
+    new Set(
+      props.cards
+        .filter((card) => card.members.every((item) => item.has_tc_certificate === true))
+        .map((card) => card.key)
+    )
+)
 const destination = (project: string) => ({ name: props.routeName, params: { project } })
 
 function choose(card: CertificationCard) {
@@ -47,12 +56,26 @@ function choose(card: CertificationCard) {
         v-for="card in cards"
         :key="card.key"
         class="project-card"
+        :class="{ 'project-card--certified': certifiedCards.has(card.key) }"
         text
         block
         :aria-haspopup="card.members.length > 1 ? 'dialog' : undefined"
+        :aria-description="
+          certifiedCards.has(card.key)
+            ? card.members.length === 1
+              ? 'TC sertifikalı proje'
+              : 'Tüm projeler TC sertifikalı'
+            : undefined
+        "
         @click="choose(card)"
       >
-        <CertificationArtwork :family="card.key" />
+        <span class="project-artwork">
+          <CertificationArtwork :family="card.key" />
+          <span v-if="certifiedCards.has(card.key)" class="certificate-seal" aria-hidden="true">
+            <Certificate24Filled />
+            TC Sertifikası
+          </span>
+        </span>
         <span class="project-label">{{ card.label }}</span>
       </n-button>
     </div>
@@ -77,7 +100,21 @@ function choose(card: CertificationCard) {
         :to="destination(item.slug)"
         v-slot="{ href, navigate }"
       >
-        <n-button tag="a" :href="href" @click="navigate">{{ item.name }}</n-button>
+        <n-button
+          tag="a"
+          :href="href"
+          :type="item.has_tc_certificate ? 'warning' : 'default'"
+          :secondary="item.has_tc_certificate === true"
+          :aria-description="item.has_tc_certificate ? 'TC sertifikalı proje' : undefined"
+          class="project-option"
+          @click="navigate"
+        >
+          <span class="project-option-name">{{ item.name }}</span>
+          <span v-if="item.has_tc_certificate" class="project-option-seal" aria-hidden="true">
+            <Certificate24Filled />
+            TC Sertifikası
+          </span>
+        </n-button>
       </router-link>
     </n-flex>
   </n-modal>
@@ -149,6 +186,85 @@ h1 {
 }
 .project-card:is(:hover, :focus-visible) .project-label {
   text-decoration: underline;
+}
+.project-artwork {
+  position: relative;
+  display: block;
+  width: 100%;
+}
+.project-card--certified,
+.project-card--certified:is(:hover, :focus-visible) {
+  --frame-border: v-bind('theme.warningColor');
+}
+.certificate-seal {
+  position: absolute;
+  inset-block-start: 8%;
+  inset-inline-end: 8%;
+  display: inline-flex;
+  align-items: center;
+  column-gap: 0.35em;
+  padding: 0.35em 0.65em;
+  overflow: hidden;
+  border: 1px solid v-bind('theme.warningColor');
+  border-radius: 999px;
+  background: linear-gradient(
+    140deg,
+    color-mix(in srgb, v-bind('theme.cardColor') 86%, v-bind('theme.warningColor')),
+    v-bind('theme.cardColor') 70%
+  );
+  box-shadow:
+    inset 0 0 0 1px v-bind('theme.cardColor'),
+    0 4px 12px color-mix(in srgb, v-bind('theme.warningColor') 35%, var(--board-shadow));
+  color: v-bind('theme.textColor1');
+  font-size: clamp(0.625rem, 1.2cqw, 0.875rem);
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.certificate-seal > svg,
+.project-option-seal > svg {
+  flex: none;
+  width: 1.3em;
+  height: 1.3em;
+  color: v-bind('theme.warningColor');
+}
+.certificate-seal::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+  background: linear-gradient(
+    110deg,
+    transparent 25%,
+    color-mix(in srgb, v-bind('theme.warningColor') 22%, transparent) 50%,
+    transparent 75%
+  );
+  transform: translateX(-100%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .project-card--certified:is(:hover, :focus-visible) .certificate-seal::after {
+    transform: translateX(100%);
+    transition: transform 650ms ease-out;
+  }
+}
+.project-option {
+  height: auto;
+  min-height: 44px;
+  padding-block: 0.45em;
+}
+.project-option :deep(.n-button__content) {
+  flex-wrap: wrap;
+  gap: 0.35em 0.75em;
+  white-space: normal;
+}
+.project-option-name {
+  overflow-wrap: anywhere;
+}
+.project-option-seal {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  color: v-bind('theme.textColor2');
+  font-size: v-bind('theme.fontSizeSmall');
 }
 .empty {
   background: v-bind('theme.cardColor');
