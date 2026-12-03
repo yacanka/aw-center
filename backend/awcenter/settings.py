@@ -85,6 +85,9 @@ if AWCENTER_DEPLOYMENT_MODE not in {"development", "windows-native", "container"
         "AWCENTER_DEPLOYMENT_MODE must be development, windows-native, or container."
     )
 
+# Manager sets this for the local web process and probes Vite separately.
+AWCENTER_VITE_DEV_SERVER = env.bool("AWCENTER_VITE_DEV_SERVER", default=False)
+
 IPV4_ADDRESS = env.str("IPV4_ADDRESS", default="127.0.0.1")
 PORT = env.int("PORT", default=8000)
 

@@ -310,6 +310,7 @@ def _serve(project, values, connection, settings, notify):
     certificate = None if local else connection['tls_cert_file']
     origin = runtime.public_url(host, port) if local else runtime.production_url(browser_host, port)
     web = {**settings, **process.non_notification_environment(), 'NUMARATOR_API_KEY': ''}
+    web['AWCENTER_VITE_DEV_SERVER'] = '1' if local else '0'
     node = node_environment() if local else {}
     vite = project.frontend / 'node_modules' / 'vite' / 'bin' / 'vite.js'
     if local and not vite.is_file():
@@ -347,6 +348,10 @@ def _serve(project, values, connection, settings, notify):
                 next_check = time.monotonic() + 10
                 details = []
                 ok = probe_http(origin + '/health/ready/', certificate, diagnostic=details.append)
+                if frontend:
+                    vite_ok = probe_http(frontend + '/app/',
+                                         diagnostic=lambda message: details.append('Vite: ' + message))
+                    ok = ok and vite_ok
                 message = ('Süreçler çalışıyor. Veritabanı, önbellek ve frontend hazır.' if ok else
                            'Süreçler çalışıyor. Hizmet hazır değil. ' + ' '.join(details))
                 if message != previous:
