@@ -49,6 +49,8 @@ class IntegrationHubTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.json()["integrations"]), 9)
+        jira = next(item for item in response.json()["integrations"] if item["id"] == "jira")
+        self.assertEqual(jira["route"], "/jira")
         self.assertNotIn("service-password", serialized)
         self.assertNotIn("internal.example", serialized)
 

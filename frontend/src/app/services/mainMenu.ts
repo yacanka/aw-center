@@ -90,13 +90,7 @@ function workflowOptions(
     )
   }
   const jiraPosition = projects.length ? 3 : 2
-  options.splice(
-    jiraPosition,
-    0,
-    groupItem('JIRA', 'jiraGroup', 'jiraGroup', JiraIcon, [
-      menuItem('Workspace', '/jira', 'jira', JiraIcon)
-    ])
-  )
+  options.splice(jiraPosition, 0, menuItem('JIRA', '/jira', 'jira', JiraIcon))
   if (organizationAvailable) {
     options.push(menuItem('Organization', '/organization', 'organization', PeopleAudience24Regular))
   }

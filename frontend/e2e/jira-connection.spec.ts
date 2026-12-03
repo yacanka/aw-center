@@ -19,6 +19,19 @@ async function shell(page: Page, theme = 'light') {
         }
       }
     else if (path === '/api/users/preferences/') body = { theme, has_particles: false }
+    else if (path === '/api/integrations/')
+      body = {
+        integrations: [
+          {
+            id: 'jira',
+            name: 'JIRA',
+            status: 'ready',
+            configured: true,
+            capabilities: [],
+            route: '/jira'
+          }
+        ]
+      }
     else if (path === '/api/projects/')
       body = [
         {
@@ -67,7 +80,9 @@ for (const theme of ['light', 'dark']) {
           }
         })
       })
-      await page.goto('/app/jira')
+      await page.goto('/app/integrations')
+      await page.getByRole('button', { name: 'Connect to JIRA', exact: true }).click()
+      await expect(page.getByRole('dialog', { name: 'Connect to JIRA' })).toBeVisible()
       const sessionTab = page.getByRole('tab', { name: 'Session ID', exact: true })
       const patTab = page.getByRole('tab', { name: 'Personal Access Token', exact: true })
       await expect(sessionTab).toHaveAttribute('aria-selected', 'true')
@@ -110,15 +125,10 @@ for (const theme of ['light', 'dark']) {
       await expect(sessionTab).toHaveAttribute('aria-disabled', 'true')
       await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeDisabled()
       release()
-      const account = page.getByText(`JIRA: ${user.display_name} (${user.username})`, {
+      const account = page.getByText(`${user.display_name} (${user.username})`, {
         exact: true
       })
       await expect(account).toBeVisible()
-      const accountBounds = await account.boundingBox()
-      const tagBounds = await page.locator('.jira-account-tag').boundingBox()
-      expect(accountBounds!.x + accountBounds!.width).toBeLessThanOrEqual(
-        tagBounds!.x + tagBounds!.width
-      )
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true
       )
@@ -130,6 +140,7 @@ for (const theme of ['light', 'dark']) {
       await page.reload()
       await expect(account).toBeVisible()
       await page.getByRole('button', { name: 'Disconnect from JIRA' }).click()
+      await page.getByRole('button', { name: 'Connect to JIRA', exact: true }).click()
       await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeVisible()
       await expect(patTab).toHaveAttribute('aria-selected', 'true')
       await expect(
@@ -146,7 +157,7 @@ test('remembers the last connection tab across reloads and visits without retain
   await page.route('**/api/integrations/jira/session/', (route) =>
     route.fulfill({ json: { state: 'disconnected', user: null, expires_at: null } })
   )
-  await page.goto('/app/jira')
+  await page.goto('/app/integrations?connect=jira')
   const sessionTab = page.getByRole('tab', { name: 'Session ID', exact: true })
   const patTab = page.getByRole('tab', { name: 'Personal Access Token', exact: true })
   await expect(sessionTab).toHaveAttribute('aria-selected', 'true')
@@ -157,7 +168,7 @@ test('remembers the last connection tab across reloads and visits without retain
   await expect(patTab).toHaveAttribute('aria-selected', 'true')
   await expect(token).toHaveValue('')
   await page.goto('/app/')
-  await page.goto('/app/jira')
+  await page.goto('/app/integrations?connect=jira')
   await expect(patTab).toHaveAttribute('aria-selected', 'true')
   await patTab.press('Home')
   await expect(sessionTab).toHaveAttribute('aria-selected', 'true')
@@ -200,7 +211,10 @@ test('Session ID login displays its real account and failed PAT attempts clear t
     }
     await route.fulfill({ json: connection })
   })
-  await page.goto('/app/jira')
+  await page.goto('/app/jira?jira_tab=documents')
+  await expect(page.getByText('Documents', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Connect in Integration Hub' }).click()
+  await expect(page).toHaveURL(/\/app\/integrations\?connect=jira$/)
   await page.getByRole('tab', { name: 'Personal Access Token', exact: true }).click()
   await page
     .getByLabel('Personal Access Token', { exact: true })
@@ -219,7 +233,8 @@ test('Session ID login displays its real account and failed PAT attempts clear t
     .and(page.locator('input'))
     .fill('fixture-session')
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
-  await expect(page.getByText('JIRA: another-user', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL(/\/app\/jira\?jira_tab=documents$/)
+  await expect(page.getByText('Generate document', { exact: true })).toBeVisible()
 })
 
 test('revalidates a saved token on entry and presents a replacement field after revocation', async ({
@@ -250,13 +265,15 @@ test('revalidates a saved token on entry and presents a replacement field after 
     })
   })
   await page.goto('/app/jira')
-  await expect(page.getByText('JIRA: operator', { exact: true })).toBeVisible()
+  await expect(page.getByText('Watcher', { exact: true })).toBeVisible()
   revoked = true
   await page.reload()
   await expect(page.getByRole('alert').filter({ hasText: 'saved JIRA token' })).toBeVisible()
+  await expect(page.getByText('Watcher', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Connect in Integration Hub' }).click()
   await expect(
     page.getByLabel('Personal Access Token', { exact: true }).and(page.locator('input'))
   ).toHaveValue('')
   await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeDisabled()
-  expect(restoreCount).toBe(2)
+  expect(restoreCount).toBe(3)
 })

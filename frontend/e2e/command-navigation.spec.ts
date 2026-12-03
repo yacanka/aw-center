@@ -89,7 +89,7 @@ test('Jira navigation renders a theme-inheriting decorative vector icon', async 
   await expect(svg).toHaveAttribute('focusable', 'false')
   await expect(svg.locator('path')).toHaveAttribute('fill', 'currentColor')
   await jira.click()
-  await page.getByRole('menuitem', { name: 'Workspace', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: 'Workspace', exact: true })).toHaveCount(0)
   await expect(page).toHaveURL(/\/app\/jira$/)
 })
 
