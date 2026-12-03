@@ -19,7 +19,11 @@ function toggle(event: Event) {
     <ul v-if="expanded">
       <li v-for="(warning, index) in warnings" :key="index">
         <strong>Row {{ warning.row }}</strong> ·
-        {{ warning.code === 'IMPORT_ATA_UNASSIGNED' ? 'ATA chapter needs a panel' : warning.code }}
+        {{
+          warning.code === 'IMPORT_ATA_UNASSIGNED'
+            ? 'Row accepted. The listed ATA chapters have no panel assignment.'
+            : warning.code
+        }}
         <div v-for="(value, field) in warning.fields" :key="field">
           {{ field === 'ata' ? 'ATA' : field }}:
           {{ Array.isArray(value) ? value.join(', ') : value }}

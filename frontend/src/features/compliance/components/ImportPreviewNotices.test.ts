@@ -17,6 +17,7 @@ it('shows accepted row warnings separately from rejected rows', async () => {
   details.element.open = true
   await details.trigger('toggle')
   expect(wrapper.get('details').text()).toContain('Row 4')
+  expect(wrapper.get('li').text()).toMatch(/accepted.*no panel assignment/i)
   expect(wrapper.get('details').text()).toContain('27-00')
   wrapper.unmount()
 })
