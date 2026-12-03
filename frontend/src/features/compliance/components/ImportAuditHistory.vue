@@ -1,5 +1,4 @@
 <template>
-  <n-button v-if="allowed" secondary @click="openModal">Import history</n-button>
   <n-modal
     v-model:show="show"
     preset="card"
@@ -148,6 +147,7 @@ function openLinkedAudit(): void {
 }
 
 function openModal(): void {
+  if (!props.allowed) return
   show.value = true
   fetchFirstPage()
 }
@@ -195,4 +195,6 @@ function formatDate(value: string): string {
 function titleCase(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1)
 }
+
+defineExpose({ openModal })
 </script>

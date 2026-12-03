@@ -5,12 +5,15 @@ import {
   Branch24Regular,
   ChannelAdd24Regular,
   ChartMultiple24Regular,
+  ChevronDown20Regular,
   DataBarVertical24Regular,
   DatabaseLink20Regular,
   DocumentArrowDown20Regular,
+  History20Regular,
   Settings24Regular
 } from '@vicons/fluent'
-import { ref, watch } from 'vue'
+import { NIcon, type DropdownOption } from 'naive-ui'
+import { computed, h, ref, watch, type Component } from 'vue'
 import ImportAuditHistory from '@/features/compliance/components/ImportAuditHistory.vue'
 
 const props = defineProps<{
@@ -41,6 +44,22 @@ const emit = defineEmits<{
   search: [value: string]
   quickFilter: [value: string]
 }>()
+const importMenuOpen = ref(false)
+const importHistory = ref<InstanceType<typeof ImportAuditHistory>>()
+const importOptions = computed<DropdownOption[]>(() => {
+  const options: DropdownOption[] = []
+  if (props.canImport) {
+    options.push(
+      { key: 'excel', label: t('Import Excel'), icon: importIcon(ChannelAdd24Regular) },
+      { key: 'doors', label: t('Import DOORS'), icon: importIcon(DatabaseLink20Regular) }
+    )
+  }
+  if (props.canViewAudits) {
+    if (options.length) options.push({ key: 'history-divider', type: 'divider' })
+    options.push({ key: 'history', label: t('Import history'), icon: importIcon(History20Regular) })
+  }
+  return options
+})
 const search = ref(props.searchValue)
 watch(
   () => props.searchValue,
@@ -48,6 +67,16 @@ watch(
     search.value = value
   }
 )
+
+function importIcon(component: Component) {
+  return () => h(NIcon, { component, 'aria-hidden': true })
+}
+
+function selectImportAction(key: string) {
+  if (key === 'excel') emit('import')
+  if (key === 'doors') emit('importDoors')
+  if (key === 'history') importHistory.value?.openModal()
+}
 
 function updatePageSize(value: number | null) {
   if (value) emit('pageSize', value)
@@ -57,20 +86,28 @@ function updatePageSize(value: number | null) {
 <template>
   <n-flex justify="space-between" class="toolbar-primary">
     <n-flex>
-      <n-button v-if="canImport" @click="emit('import')">
-        <template #icon
-          ><n-icon size="24"><ChannelAdd24Regular /></n-icon
-        ></template>
-        {{ t('Import Excel') }}
-      </n-button>
-      <n-button v-if="canImport" @click="emit('importDoors')">
-        <template #icon
-          ><n-icon size="24"><DatabaseLink20Regular /></n-icon
-        ></template>
-        {{ t('Import DOORS') }}
-      </n-button>
+      <n-dropdown
+        v-if="importOptions.length"
+        v-model:show="importMenuOpen"
+        trigger="click"
+        placement="bottom-start"
+        :options="importOptions"
+        :menu-props="() => ({ role: 'menu', 'aria-label': t('Import') })"
+        :node-props="() => ({ role: 'menuitem' })"
+        @select="selectImportAction"
+      >
+        <n-button
+          icon-placement="right"
+          aria-haspopup="menu"
+          :aria-expanded="importMenuOpen"
+          @keydown.tab="importMenuOpen = false"
+        >
+          <template #icon><ChevronDown20Regular aria-hidden="true" /></template>
+          {{ t('Import') }}
+        </n-button>
+      </n-dropdown>
       <slot name="allocations" />
-      <ImportAuditHistory :allowed="canViewAudits" :project="project" />
+      <ImportAuditHistory ref="importHistory" :allowed="canViewAudits" :project="project" />
       <n-button v-if="canCreate" @click="emit('create')">
         <template #icon
           ><n-icon size="24"><Add24Regular /></n-icon

@@ -349,33 +349,9 @@ for (const theme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width, height: 900 })
       await page.emulateMedia({ colorScheme: theme })
       await routeAuthenticatedShell(page)
+      await routeComplianceImportProject(page, 'editor')
       await page.route('**/api/users/preferences/', (route) =>
         json(route, { theme, has_particles: false })
-      )
-      await page.route('**/api/projects/', (route) =>
-        json(route, [
-          {
-            slug: 'aesa',
-            name: 'AESA',
-            capabilities: ['compliance'],
-            roles: { compliance: 'editor', organization: null, jira: null }
-          }
-        ])
-      )
-      await page.route('**/api/projects/aesa/compliance-documents/options/**', (route) =>
-        json(route, { count: 0, next: null, previous: null, results: [] })
-      )
-      await page.route('**/api/projects/aesa/compliance-documents/fields/', (route) =>
-        json(route, {
-          schema_version: 5,
-          project: 'aesa',
-          fields: [
-            { key: 'document_name', label: 'Document Name', required: true, read_only: false }
-          ]
-        })
-      )
-      await page.route('**/api/projects/aesa/compliance-documents/?*', (route) =>
-        json(route, { count: 0, next: null, previous: null, results: [] })
       )
       let previewCount = 0
       await page.route('**/api/projects/aesa/compliance-documents/imports/**', async (route) => {
@@ -392,9 +368,37 @@ for (const theme of ['light', 'dark'] as const) {
         previewCount += 1
         return json(route, importPreview(`preview-${previewCount}`, previewCount))
       })
+      await page.route(
+        '**/api/projects/aesa/compliance-documents/imports/doors/settings/',
+        (route) => json(route, { module_path: '/AESA/Compliance' })
+      )
 
       await page.goto('/app/compdocs/aesa')
-      await page.getByRole('button', { name: 'Import Excel', exact: true }).click()
+      const importButton = page.getByRole('button', { name: 'Import', exact: true })
+      await importButton.click()
+      const importMenu = page.getByRole('menu', { name: 'Import', exact: true })
+      await expect(importMenu.getByRole('menuitem')).toHaveText([
+        'Import Excel',
+        'Import DOORS',
+        'Import history'
+      ])
+      await importButton.press('Tab')
+      await expect(importMenu).toBeHidden()
+      await importButton.click()
+      await importMenu.getByRole('menuitem', { name: 'Import DOORS' }).click()
+      await expect(page.getByText('Import from DOORS', { exact: true })).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(page.getByText('Import from DOORS', { exact: true })).toBeHidden()
+
+      await importButton.click()
+      await importMenu.getByRole('menuitem', { name: 'Import history' }).click()
+      await expect(page.getByText('CompDoc import history', { exact: true })).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(page.getByText('CompDoc import history', { exact: true })).toBeHidden()
+
+      await importButton.click()
+      await importMenu.getByRole('menuitem', { name: 'Import Excel' }).click()
+      await expect(page.getByText('Upload Excel', { exact: true })).toBeVisible()
       await page.locator('input[type="file"]').setInputFiles({
         name: 'compliance.xlsx',
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -418,6 +422,19 @@ for (const theme of ['light', 'dark'] as const) {
     })
   }
 }
+
+test('a compliance viewer can open import history from the Import menu', async ({ page }) => {
+  await routeAuthenticatedShell(page)
+  await routeComplianceImportProject(page, 'viewer')
+  await page.goto('/app/compdocs/aesa')
+
+  await page.getByRole('button', { name: 'Import', exact: true }).press('Enter')
+  const actions = page.getByRole('menu', { name: 'Import', exact: true }).getByRole('menuitem')
+  await expect(actions).toHaveText(['Import history'])
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('CompDoc import history', { exact: true })).toBeVisible()
+})
 
 test('reconciled ECR publication resumes with a new idempotent durable attempt', async ({
   page
@@ -500,6 +517,31 @@ async function routeAuthenticatedShell(page: Page): Promise<void> {
   await page.route('**/api/users/preferences/', (route) => json(route, {}))
   await page.route('**/api/releases/**', (route) => route.fulfill({ status: 204 }))
   await page.route('**/api/projects/', (route) => json(route, []))
+}
+
+async function routeComplianceImportProject(page: Page, role: 'editor' | 'viewer'): Promise<void> {
+  await page.route('**/api/projects/', (route) =>
+    json(route, [
+      {
+        slug: 'aesa',
+        name: 'AESA',
+        capabilities: ['compliance'],
+        roles: { compliance: role, organization: null, jira: null }
+      }
+    ])
+  )
+  const documents = '**/api/projects/aesa/compliance-documents/'
+  await page.route(`${documents}fields/`, (route) =>
+    json(route, {
+      schema_version: 5,
+      project: 'aesa',
+      fields: [{ key: 'document_name', label: 'Document Name', required: true, read_only: false }]
+    })
+  )
+  const emptyPage = { count: 0, next: null, previous: null, results: [] }
+  for (const suffix of ['?*', 'options/**', 'import-audits/?*']) {
+    await page.route(`${documents}${suffix}`, (route) => json(route, emptyPage))
+  }
 }
 
 function completedJob() {
