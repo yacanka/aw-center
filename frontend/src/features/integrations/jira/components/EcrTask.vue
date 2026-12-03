@@ -244,7 +244,22 @@
               :extra-fields="approvalForm.extra_fields"
               @check="checkEcrPreflight"
               @update-field="updateEcrField"
-            />
+            >
+              <template #connection-action>
+                <n-popconfirm
+                  v-if="approvalFingerprint() !== loadedApprovalFingerprint"
+                  @positive-click="openJiraConnection()"
+                >
+                  <template #trigger>
+                    <n-button text type="primary">Connect in Integration Hub</n-button>
+                  </template>
+                  Continue to Integration Hub and discard unsaved review changes?
+                </n-popconfirm>
+                <n-button v-else text type="primary" @click="openJiraConnection()">
+                  Connect in Integration Hub
+                </n-button>
+              </template>
+            </JiraDraftPreflightPanel>
             <n-alert
               v-if="
                 selectedWorkflow.allowed_actions.approve && preflightResult?.effectivity_suggestion
@@ -297,8 +312,8 @@
               <n-alert v-if="requiresJiraConnection && !jiraStore.isJiraConnected" type="warning">
                 Connect your short-lived JIRA session before publishing or resuming.
                 <template #action>
-                  <n-button text type="primary" @click="router.push({ name: 'jira' })">
-                    Open JIRA connection
+                  <n-button text type="primary" @click="openJiraConnection()">
+                    Connect in Integration Hub
                   </n-button>
                 </template>
               </n-alert>
@@ -375,6 +390,7 @@ import { formatTurkishDateTime } from '@/shared/utils/time'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { UploadFileInfo } from 'naive-ui'
 import { useRoute, useRouter } from 'vue-router'
+import { useJiraConnectionNavigation } from '../composables/useJiraConnectionNavigation'
 import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
 import {
   approveEcrWorkflow,
@@ -401,6 +417,7 @@ import { useMediaQuery } from '@/shared/composables/mediaQuery'
 
 const route = useRoute()
 const router = useRouter()
+const { openJiraConnection } = useJiraConnectionNavigation()
 const catalog = useProjectCatalogStore()
 const jiraStore = useJiraStore()
 const isNarrow = useMediaQuery('(max-width: 640px)')
@@ -488,6 +505,7 @@ const canApprove = computed(
 const preflightDirty = computed(
   () => Boolean(preflightResult.value) && preflightFingerprint.value !== approvalFingerprint()
 )
+const loadedApprovalFingerprint = ref('')
 const requiresJiraConnection = computed(() =>
   Boolean(
     selectedWorkflow.value?.allowed_actions.publish ||
@@ -610,6 +628,7 @@ function setSelectedWorkflow(workflow: EcrWorkflow): void {
   approvalForm.project_key = workflow.approval.project_key
   approvalForm.extra_fields = { ...workflow.approval.extra_fields }
   approvalForm.subtasks = workflow.approval.subtasks.map((subtask) => ({ ...subtask }))
+  loadedApprovalFingerprint.value = approvalFingerprint()
   preflightResult.value = null
   preflightFingerprint.value = ''
 }
@@ -642,7 +661,7 @@ async function checkEcrPreflight(): Promise<void> {
     preflightResult.value = result
     preflightFingerprint.value = fingerprint
   } catch (error) {
-    if (isCurrentDetail(selection, revision)) errorMessage.value = formatApiError(error)
+    if (isCurrentDetail(selection, revision)) showJiraActionError(error)
   } finally {
     if (isCurrentDetail(selection, revision)) {
       acting.value = false
@@ -733,8 +752,14 @@ async function handleActionError(error: unknown, selection: number): Promise<voi
     errorMessage.value = 'The workflow changed. The latest reviewed version has been loaded.'
     return
   }
-  if (code === 'JIRA_SESSION_REQUIRED') await refreshJiraConnection()
-  if (!isCurrentSelection(selection)) return
+  showJiraActionError(error)
+}
+
+function showJiraActionError(error: unknown): void {
+  const code = getApiErrorCode(error)
+  if (code === 'JIRA_SESSION_REQUIRED' || code === 'JIRA_SESSION_INVALID') {
+    jiraStore.invalidateJiraConnection()
+  }
   errorMessage.value = formatApiError(error)
 }
 

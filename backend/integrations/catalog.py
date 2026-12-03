@@ -34,7 +34,7 @@ def _jira_integration():
         configured,
         "Change control, issue creation, subtasks, attachments and traceability.",
         ["change-control", "issues", "attachments", "workflow"],
-        "/dcc",
+        "/jira",
     )
 
 

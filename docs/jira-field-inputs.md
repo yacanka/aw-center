@@ -26,7 +26,7 @@ Referans: https://developer.atlassian.com/server/jira/platform/jira-rest-api-exa
 
 ## Word şablonlarında JIRA alanlarını kullanma
 
-**JIRA → Workspace → Documents** sekmesi `/app/jira?jira_tab=documents` adresindedir. Şablon yayımlayacak kullanıcıya veya gruba `integrations.manage_jira_document_templates` iznini verin. Belge üretmek için AW Center oturumu ve ilgili kaydı okuyabilen bir JIRA bağlantısı yeterlidir.
+**JIRA → Documents** sekmesi `/app/jira?jira_tab=documents` adresindedir. JIRA hesabınızı **Integration Hub** üzerinden bağladıktan sonra sekme açılır. Şablon yayımlayacak kullanıcıya veya gruba `integrations.manage_jira_document_templates` iznini verin. Belge üretmek için bağlı hesabın ilgili JIRA kaydını okuyabilmesi gerekir.
 
 Şablon tablosunu `integrations/0003_jira_document_templates` migration'ı oluşturur. Tablo hazır ve katalog boşsa **No published templates** görünür. Kütüphane veritabanı güncellemesi istiyorsa, yöneticinin çalışan profilin veritabanındaki bekleyen migration'ları uygulaması gerekir.
 

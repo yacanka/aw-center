@@ -7,6 +7,7 @@ import {
   type IntegrationItem
 } from '@/features/integrations/api/integrationHub'
 import { formatApiError } from '@/shared/api/apiError'
+import JiraIntegrationConnection from '@/features/integrations/jira/components/JiraIntegrationConnection.vue'
 
 const integrations = ref<IntegrationItem[]>([])
 const loading = ref(false)
@@ -110,6 +111,7 @@ onMounted(() => loadIntegrations())
                   {{ capability }}
                 </n-tag>
               </n-flex>
+              <JiraIntegrationConnection v-if="item.id === 'jira' && item.configured" />
               <n-button
                 v-if="item.route"
                 type="primary"
@@ -117,7 +119,7 @@ onMounted(() => loadIntegrations())
                 :disabled="item.status !== 'ready'"
                 @click="openIntegration(item)"
               >
-                Open
+                {{ item.id === 'jira' ? 'Open JIRA' : 'Open' }}
               </n-button>
             </n-space>
           </n-card>

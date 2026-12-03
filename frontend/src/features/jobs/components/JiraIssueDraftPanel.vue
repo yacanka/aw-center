@@ -141,7 +141,13 @@
         :extra-fields="form.extra_fields"
         @update-field="setExtraField"
         @check="checkPreflight"
-      />
+      >
+        <template #connection-action>
+          <n-button text type="primary" :disabled="dirty" @click="openJiraConnection(job.id)">
+            Connect in Integration Hub
+          </n-button>
+        </template>
+      </jira-draft-preflight-panel>
       <n-alert
         v-else-if="!canPreflight && !requiresReconciliation && draft.status !== 'published'"
         type="info"
@@ -171,6 +177,14 @@
       <template v-if="publishable">
         <n-space v-if="canPublish" vertical>
           <template v-if="requiresReconciliation">
+            <n-alert v-if="!isJiraConnected" type="warning" :bordered="false">
+              Connect to JIRA before reconciling publication.
+              <template #action>
+                <n-button text type="primary" :disabled="dirty" @click="openJiraConnection(job.id)">
+                  Connect in Integration Hub
+                </n-button>
+              </template>
+            </n-alert>
             <n-alert type="info" :bordered="false">
               Check the existing publication marker in JIRA. Reconciliation does not create or
               change issues.
@@ -226,8 +240,10 @@ import { useJiraIssueDraft } from '@/features/integrations/jira/composables/useJ
 import type { Job } from '@/features/jobs/api/jobs'
 import MeetingActions from '@/features/integrations/jira/components/MeetingActions.vue'
 import JiraDraftPreflightPanel from './JiraDraftPreflightPanel.vue'
+import { useJiraConnectionNavigation } from '@/features/integrations/jira/composables/useJiraConnectionNavigation'
 
 const props = defineProps<{ job: Job }>()
+const { openJiraConnection } = useJiraConnectionNavigation()
 const {
   draft,
   busy,

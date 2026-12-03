@@ -34,9 +34,8 @@ describe('project-aware main navigation', () => {
     expect(keys).not.toContain('/compdocs/home')
     expect(keys).not.toContain('/organization')
     expect(keys).not.toContain('/jira/documents')
-    expect(options.find((option) => option.label === 'JIRA')?.children).toEqual([
-      expect.objectContaining({ key: '/jira', label: 'Workspace' })
-    ])
+    expect(options.find((option) => option.label === 'JIRA')).toMatchObject({ key: '/jira' })
+    expect(options.find((option) => option.label === 'JIRA')?.children).toBeUndefined()
     expect(menuKeys(createMainMenuOptions([], {}))).not.toContain('/jira')
   })
 
@@ -48,9 +47,8 @@ describe('project-aware main navigation', () => {
     expect(keys).not.toContain('/compdocs/ozgur')
     expect(keys).toContain('/organization')
     expect(keys).toContain('/jira')
-    expect(options.find((option) => option.label === 'JIRA')?.children).toEqual([
-      expect.objectContaining({ key: '/jira', label: 'Workspace' })
-    ])
+    expect(options.find((option) => option.label === 'JIRA')).toMatchObject({ key: '/jira' })
+    expect(options.find((option) => option.label === 'JIRA')?.children).toBeUndefined()
   })
 })
 

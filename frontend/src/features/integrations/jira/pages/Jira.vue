@@ -2,9 +2,11 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import JiraConnection from '@/features/integrations/jira/components/JiraConnection.vue'
+import { formatApiError } from '@/shared/api/apiError'
 import JiraDocumentGeneration from '../components/JiraDocumentGeneration.vue'
 import JiraTemplateLibrary from '../components/JiraTemplateLibrary.vue'
+import { useJiraConnectionNavigation } from '../composables/useJiraConnectionNavigation'
+import { useJiraStore } from '../stores/jira'
 import DCCCreator from '@/features/integrations/jira/pages/DCCCreator.vue'
 import MeetingMinutes from './MeetingMinutes.vue'
 import Watcher from '@/features/integrations/jira/pages/Watcher.vue'
@@ -23,7 +25,10 @@ const jobTabs = [
 const route = useRoute()
 const router = useRouter()
 const projectCatalog = useProjectCatalogStore()
+const jira = useJiraStore()
+const { openJiraConnection } = useJiraConnectionNavigation()
 const initializing = ref(true)
+const connectionError = ref('')
 const canUseWatcher = computed(() => projectCatalog.hasAnyRole('jira'))
 const canCreateDcc = computed(
   () =>
@@ -53,9 +58,12 @@ const activeTab = computed(() => {
 
 async function initialize(): Promise<void> {
   try {
-    await projectCatalog.load()
-  } catch {
-    // Documents can still be used while project roles are unavailable.
+    const connection = await jira.restoreJiraConnection()
+    if (connection.state === 'connected') {
+      await projectCatalog.load().catch(() => undefined)
+    }
+  } catch (error) {
+    connectionError.value = formatApiError(error)
   } finally {
     initializing.value = false
   }
@@ -70,43 +78,44 @@ onMounted(initialize)
 
 <template>
   <n-spin v-if="initializing" />
-  <JiraConnection v-else v-slot="{ connected }">
+  <n-result v-else-if="!jira.isJiraConnected" status="info" title="Connect to JIRA">
+    <template #default>
+      <n-alert v-if="connectionError" type="warning" role="alert">{{ connectionError }}</n-alert>
+      <n-text v-else>Connect your JIRA account to open the tools.</n-text>
+    </template>
+    <template #footer>
+      <n-button type="primary" @click="openJiraConnection()">Connect in Integration Hub</n-button>
+    </template>
+  </n-result>
+  <template v-else>
     <n-alert v-if="projectCatalog.status === 'error'" type="warning">
       Project catalog unavailable. Tools that require a project role are disabled.
     </n-alert>
     <n-tabs :value="activeTab" placement="top" style="width: 100%" @update:value="handleTabChange">
       <n-tab-pane v-if="canUseWatcher" name="watcher" tab="Watcher">
-        <template v-if="connected">
-          <n-divider style="margin: 0 0 10px" />
-          <Watcher />
-        </template>
+        <n-divider style="margin: 0 0 10px" />
+        <Watcher />
       </n-tab-pane>
       <n-tab-pane v-if="canCreateDcc" name="minutes" tab="Meeting Minutes">
-        <MeetingMinutes v-if="connected" />
+        <MeetingMinutes />
       </n-tab-pane>
       <n-tab-pane v-if="canCreateDcc" name="jira" tab="DCC Creator">
-        <template v-if="connected">
-          <n-divider style="margin: 0 0 10px" />
-          <DCCCreator />
-        </template>
+        <n-divider style="margin: 0 0 10px" />
+        <DCCCreator />
       </n-tab-pane>
       <n-tab-pane v-if="canCreateDcc" name="subtask" tab="Subtask Generator (List)">
-        <template v-if="connected">
-          <n-divider style="margin: 0 0 10px" />
-          <SubtaskGenerator />
-        </template>
+        <n-divider style="margin: 0 0 10px" />
+        <SubtaskGenerator />
       </n-tab-pane>
       <n-tab-pane v-if="canCreateDcc" name="excelSubtask" tab="Subtask Generator (Excel)">
-        <template v-if="connected">
-          <n-divider style="margin: 0 0 10px" />
-          <ExcelSubtaskGenerator />
-        </template>
+        <n-divider style="margin: 0 0 10px" />
+        <ExcelSubtaskGenerator />
       </n-tab-pane>
       <n-tab-pane name="documents" tab="Documents">
         <n-card class="app-page-container">
           <n-tabs type="line" default-value="generate">
             <n-tab-pane name="generate" tab="Generate document">
-              <JiraDocumentGeneration v-if="connected" />
+              <JiraDocumentGeneration />
             </n-tab-pane>
             <n-tab-pane name="library" tab="Template library">
               <JiraTemplateLibrary />
@@ -115,7 +124,7 @@ onMounted(initialize)
         </n-card>
       </n-tab-pane>
     </n-tabs>
-  </JiraConnection>
+  </template>
 </template>
 
 <style scoped>

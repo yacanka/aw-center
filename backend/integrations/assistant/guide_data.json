@@ -455,7 +455,7 @@
   },
   {
     "id": "jira",
-    "title": "JIRA Workspace",
+    "title": "JIRA",
     "path": "/jira",
     "purpose": "Generate Word documents from JIRA issues and use permitted Watcher, Meeting Minutes, DCC and subtask workflows.",
     "inputs": [
@@ -467,9 +467,9 @@
       "Private DOCX in Job Center"
     ],
     "steps": [
-      "Open Documents to browse the template library.",
-      "To generate a document, connect to JIRA, look up an issue, choose a matching template and review the values.",
-      "For project tools, connect to JIRA and select the tool and an authorized project."
+      "Connect your JIRA account in Integration Hub, then open JIRA.",
+      "Open Documents to browse templates or generate a document from an issue.",
+      "For project tools, select the tool and an authorized project."
     ],
     "limitations": [
       "Watcher requires a JIRA project role. Meeting Minutes, DCC and subtasks require an operator or publisher role.",

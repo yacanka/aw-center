@@ -83,24 +83,39 @@ async function lookup(page: Page, key: string) {
   await page.getByRole('button', { name: 'Look up issue' }).click()
 }
 
-test('opens Documents from Workspace and shows the template library without a project role or JIRA connection', async ({
+test('hides all tools until connected and opens the library without a project role', async ({
   page
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await shell(page, 'light')
+  let connected = false
+  let templateRequests = 0
   await page.route(jira + 'session/', (route) =>
-    route.fulfill({ json: { state: 'disconnected', user: null, expires_at: null } })
+    route.fulfill({
+      json: {
+        state: connected ? 'connected' : 'disconnected',
+        user: connected ? { username: 'document-user', display_name: '' } : null,
+        expires_at: null
+      }
+    })
   )
-  await page.route(templatesPath, (route) => route.fulfill({ json: { templates: [] } }))
+  await page.route(templatesPath, (route) => {
+    templateRequests++
+    return route.fulfill({ json: { templates: [] } })
+  })
   await page.goto('/app/home')
   await page.getByRole('menuitem', { name: 'JIRA', exact: true }).click()
   await expect(page.getByRole('menuitem', { name: 'Documents', exact: true })).toHaveCount(0)
-  await page.getByRole('menuitem', { name: 'Workspace', exact: true }).click()
   await expect(page).toHaveURL(/\/app\/jira$/)
+  await expect(page.getByRole('button', { name: 'Connect in Integration Hub' })).toBeVisible()
+  await expect(page.getByText('Documents', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('Watcher', { exact: true })).toHaveCount(0)
+  expect(templateRequests).toBe(0)
+  connected = true
+  await page.goto(documentsUrl)
   await expect(page.getByText('Documents', { exact: true })).toBeVisible()
   await expect(page.getByText('Watcher', { exact: true })).toHaveCount(0)
   await expect(page.getByText('DCC Creator', { exact: true })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeVisible()
   await page.getByText('Template library', { exact: true }).click()
   await expect(page.getByText('No published templates.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'New template' })).toHaveCount(0)
@@ -137,7 +152,7 @@ test('switches between role-gated tools and Documents using one JIRA connection'
   await expect(page.getByPlaceholder('Issue key or JIRA browse URL')).toBeVisible()
   await page.getByText('Template library', { exact: true }).click()
   await expect(page.getByText(template.name, { exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Disconnect from JIRA' })).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Disconnect from JIRA' })).toHaveCount(0)
   expect(restores).toBe(1)
 
   await page.getByText('Meeting Minutes', { exact: true }).click()

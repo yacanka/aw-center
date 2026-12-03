@@ -3,7 +3,7 @@
     <n-card title="JIRA DCC Creator" class="app-page-container">
       <n-space vertical size="large">
         <n-alert type="info" :bordered="false">
-          JIRA is read with the session connected from the JIRA workspace. The captured source and
+          JIRA is read with the account connected from Integration Hub. The captured source and
           generated DOCX remain private in Job Center.
         </n-alert>
         <n-form label-placement="top" @submit.prevent="previewDcc">

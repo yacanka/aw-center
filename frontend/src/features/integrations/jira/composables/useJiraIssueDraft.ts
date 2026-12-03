@@ -245,6 +245,10 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
       window.$message.success(successMessage)
     } catch (error) {
       if (!isCurrent()) return
+      const code = getApiErrorCode(error)
+      if (code === 'JIRA_SESSION_REQUIRED' || code === 'JIRA_SESSION_INVALID') {
+        jiraStore.invalidateJiraConnection()
+      }
       if (lostDraftAccess(error)) resetPanel()
       else await recoverDraft(isCurrent)
       if (isCurrent()) window.$message.error(formatApiError(error))
