@@ -382,6 +382,34 @@ class ComplianceImportTests(TestCase):
             "document_name", "document_no", "document_issue", "cover_page__issue", "cat", "notes",
         )), [("First", "001", "5", "7", "2", "shared"), ("Second", "002", "A", "7", "2", "shared")])
 
+    def test_confirmed_import_returns_integer_quality_counts_in_single_document_scopes(self):
+        content = self.workbook(cover="", panel=self.panel.name, ata="27")
+        preview = self.preview(content)
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.data["created_count"], 1)
+        confirmed = self.confirm(content, preview.data["confirmation_token"])
+        self.assertEqual(confirmed.status_code, 201)
+
+        response = self.client.get("/api/projects/ozgur/compliance-documents/dashboard/")
+        self.assertEqual(response.status_code, 200)
+        summary = response.json()
+        self.assertEqual(len(summary["panel_groups"]), 1)
+        self.assertEqual(len(summary["panels"]), 1)
+        expected = {
+            "issue_count": 2, "missing_panel": 0, "unknown_status": 1,
+            "blank_cover_page": 1, "out_of_order_dates": 0,
+        }
+        for scope, analytics in (
+            ("project", summary),
+            ("panel", summary["panel_groups"][0]["analytics"]),
+            ("ATA", summary["panels"][0]["analytics"]),
+        ):
+            with self.subTest(scope=scope):
+                self.assertEqual(analytics["total"], 1)
+                quality = analytics["data_quality"]
+                self.assertEqual(quality, expected)
+                self.assertEqual({key: type(value) for key, value in quality.items()}, dict.fromkeys(expected, int))
+
     @override_settings(AWCENTER_MAX_COMPDOC_IMPORT_ROWS=2)
     def test_expanded_document_count_obeys_the_import_limit(self):
         content = workbook_bytes([("Documents", [

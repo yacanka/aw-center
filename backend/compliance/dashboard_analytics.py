@@ -122,7 +122,8 @@ def _empty_state():
         "scheduled": Counter(),
         "actual": Counter(),
         "pending_days": Counter({"authority": 0, "ubm": 0, "aw": 0}),
-        "quality": Counter(),
+        # An empty Counter can copy the first document's flags as booleans.
+        "quality": Counter(dict.fromkeys(QUALITY_KEYS, 0)),
         "risk": create_risk_state(),
     }
 
