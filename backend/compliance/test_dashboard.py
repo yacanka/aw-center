@@ -7,10 +7,10 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from orgs.models import Panel, Project, ProjectRoleAssignment
+from orgs.models import Panel, PanelAtaChapter, Project, ProjectRoleAssignment
 
 from .dashboard import build_dashboard
-from .models import ComplianceDocument, CoverPage, WorkflowEvent
+from .models import ComplianceDocument, CoverPage, DocumentAtaChapter, DocumentPanel, WorkflowEvent
 
 
 TODAY = date(2026, 7, 22)
@@ -21,7 +21,7 @@ class DashboardTests(TestCase):
         self.project = Project.objects.get(slug="ozgur")
         self.other_project = Project.objects.get(slug="aesa")
         self.panel = Panel.objects.create(project=self.project, name="Systems", ata="27")
-        self.other_panel = Panel.objects.create(project=self.project, name="Systems", ata="28")
+        self.other_panel = Panel.objects.create(project=self.project, name="Avionics", ata="28")
         self.cover = CoverPage.objects.create(project=self.project, number="CP-DASHBOARD")
         self.user = get_user_model().objects.create_user("dashboard-viewer")
         self.client = APIClient()
@@ -135,8 +135,8 @@ class DashboardTests(TestCase):
             )
             for index in range(205)
         ])
-        # The project vocabulary adds one bounded query, independent of document count.
-        with self.assertNumQueries(4):
+        # Prefetch workflow, panels and chapters in bounded queries, independent of document count.
+        with self.assertNumQueries(6):
             summary = build_dashboard(self.project, today=TODAY)
 
         self.assertEqual(summary["total"], 205)
@@ -164,7 +164,7 @@ class DashboardTests(TestCase):
             ],
         )
         summary = build_dashboard(self.project, today=TODAY)
-        panels = {panel["id"]: panel["analytics"] for panel in summary["panels"]}
+        panels = {panel["panel_id"]: panel["analytics"] for panel in summary["panels"]}
         overdue = panels[str(self.panel.pk)]
         review = panels[str(self.other_panel.pk)]
 
@@ -206,25 +206,63 @@ class DashboardTests(TestCase):
             next_action_due_date=date(2026, 7, 21),
             events=[("to_be_issued", date(2026, 7, 1))],
         )
-        self.document(
-            "Approved", panel=self.other_panel, status="authority_approved",
+        approved = self.document(
+            "Approved", status="authority_approved",
             target_date=date(2026, 7, 2), release_date=date(2026, 7, 3),
             events=[("authority_approved", date(2026, 7, 3))],
         )
+        chapter = PanelAtaChapter.objects.create(project=self.project, panel=self.panel, ata="29")
+        DocumentPanel.objects.create(document=approved, panel=self.panel)
+        DocumentAtaChapter.objects.create(document=approved, ata=chapter.ata, panel_chapter=chapter)
         self.document("Archived", is_archived=True)
-        with self.assertNumQueries(4):
+        with self.assertNumQueries(6):
             summary = build_dashboard(self.project, today=TODAY)
 
         self.assertEqual(len(summary["panels"]), 2)
         self.assertEqual(len(summary["panel_groups"]), 1)
         group = summary["panel_groups"][0]
         self.assertEqual(group["panel"], "Systems")
-        self.assertEqual(group["ata"], "27, 28")
+        self.assertEqual(group["ata"], "27-00, 29-00")
         self.assertEqual(group["analytics"], {
             key: summary[key] for key in group["analytics"]
         })
         self.assertEqual(group["analytics"]["performance"]["approved"]["percentage"], 50)
         self.assertEqual(group["analytics"]["timeline"]["today"], [{"x": "22.07.2026", "y": 1}])
+
+    def test_multi_panel_counts_and_same_panel_ata_drilldown(self):
+        ProjectRoleAssignment.objects.create(project=self.project, user=self.user, domain="compliance", role="viewer")
+        self.client.force_authenticate(self.user)
+        doc = self.document("Shared", panel=None, cat="X")
+        chapter_only = self.document("Chapter only", panel=None, cat="X")
+        no_chapter = self.document("Named panel only", panel=None, cat="X")
+        extra = PanelAtaChapter.objects.create(project=self.project, panel=self.panel, ata="29")
+        for panel in (self.panel, self.other_panel):
+            DocumentPanel.objects.create(document=doc, panel=panel)
+        DocumentPanel.objects.create(document=no_chapter, panel=self.panel)
+        for chapter in (self.panel.ata_chapters.get(ata="27-00"), extra, self.other_panel.ata_chapters.get()):
+            DocumentAtaChapter.objects.create(document=doc, ata=chapter.ata, panel_chapter=chapter)
+        for row in (doc, chapter_only):
+            DocumentAtaChapter.objects.create(document=row, ata="99-00")
+
+        summary = build_dashboard(self.project, today=TODAY)
+        self.assertEqual(summary["total"], 3)
+        self.assertEqual(summary["data_quality"]["missing_panel"], 1)
+        self.assertEqual({r["panel"]: r["analytics"]["total"] for r in summary["panel_groups"]},
+                         {"Systems": 2, "Avionics": 1, "Unassigned": 1})
+        self.assertEqual({(r["panel"], r["ata"]): r["analytics"]["total"] for r in summary["panels"]},
+                         {("Systems", "27-00"): 1, ("Systems", "29-00"): 1, ("Avionics", "28-00"): 1,
+                          ("Unassigned", ""): 1})
+        for panel, ata, expected in (
+            (self.panel.pk, None, {"Shared", "Named panel only"}), (self.other_panel.pk, "28-00", {"Shared"}),
+            (self.panel.pk, "28-00", set()), (self.panel.pk, "99-00", set()), ("unassigned", None, {"Chapter only"}),
+        ):
+            with self.subTest(panel=panel, ata=ata):
+                query = {"dashboard_panel_id": panel, "dashboard_cat": "X"}
+                if ata:
+                    query["dashboard_ata"] = ata
+                data = self.client.get(self.url.removesuffix("dashboard/"), query).data
+                self.assertEqual({row["document_name"] for row in data["results"]}, expected)
+                self.assertEqual(data["count"], len(expected))
 
     def test_named_panel_groups_isolate_other_names_and_unassigned_documents(self):
         self.document("Systems")
@@ -260,15 +298,15 @@ class DashboardTests(TestCase):
             project=self.other_project, cover_page=other_cover, document_name="Other CAT", cat="C",
         )
 
-        with self.assertNumQueries(4):
+        with self.assertNumQueries(6):
             summary = build_dashboard(self.project, today=TODAY)
 
         self.assertEqual(summary["cat_counts"], {"A": 2, "B": 1, "": 2})
-        panels = {panel["id"]: panel["analytics"] for panel in summary["panels"]}
+        panels = {panel["panel_id"]: panel["analytics"] for panel in summary["panels"]}
         self.assertEqual(panels[str(self.panel.pk)]["cat_counts"], {"A": 1, "": 1})
         self.assertEqual(panels[str(self.other_panel.pk)]["cat_counts"], {"A": 1, "B": 1})
         groups = {group["panel"]: group["analytics"] for group in summary["panel_groups"]}
-        self.assertEqual(groups["Systems"]["cat_counts"], {"A": 2, "B": 1, "": 1})
+        self.assertEqual(groups["Systems"]["cat_counts"], {"A": 1, "": 1})
         self.assertEqual(groups["Unassigned"]["cat_counts"], {"": 1})
 
     def test_future_targets_and_delivery_dates_do_not_add_elapsed_time(self):
@@ -318,7 +356,7 @@ class DashboardTests(TestCase):
         self.document("Delivered", status="custom_review", release_date=TODAY, moc="3")
         self.document("Future delivery", status="to_be_issued", release_date=date(2026, 8, 2))
         self.document("Archived", is_archived=True, moc="4")
-        with self.assertNumQueries(4):
+        with self.assertNumQueries(6):
             summary = build_dashboard(self.project, today=TODAY)
         self.assertEqual(summary["publication"], {
             "issued": {"total": 2, "status_counts": {"custom_review": 1, "to_be_issued": 1}},
@@ -355,7 +393,7 @@ class DashboardTests(TestCase):
         blank_cover = CoverPage.objects.create(project=self.project, number="")
         self.document("No cover", cover_page=blank_cover, status="authority_approved",
                       target_date=date(2026, 9, 1))
-        with self.assertNumQueries(4):
+        with self.assertNumQueries(6):
             summary = build_dashboard(self.project, today=TODAY)
         risk = summary["risk"]
         self.assertEqual(risk["counts"], {"very_high": 0, "high": 0, "medium": 1, "low": 3})

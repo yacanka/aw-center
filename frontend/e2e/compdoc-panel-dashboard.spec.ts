@@ -38,7 +38,7 @@ for (const theme of ['light', 'dark'] as const) {
         else if (path.endsWith('/compliance-documents/dashboard/')) {
           const summary = dashboardSummary()
           summary.statuses = [{ value: 'airworthiness_review', label: 'Airworthiness Review' }]
-          summary.panels[0].id = '21'
+          summary.panels[0].panel_id = '21'
           summary.panels[0].analytics.cat_counts = { '': 1 }
           const structures = {
             id: 'panel-3',
@@ -84,7 +84,7 @@ for (const theme of ['light', 'dark'] as const) {
         } else if (path.endsWith('/compliance-documents/options/')) {
           body = {
             count: 1,
-            results: [{ id: 21, name: 'Systems', ata: '27', label: 'Systems · ATA 27' }],
+            results: [{ id: 21, name: 'Systems', ata: '27', label: 'Systems' }],
             next: null,
             previous: null
           }
@@ -265,6 +265,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(deliveryFilter).toBeVisible()
       await expect.poll(() => listQueries.at(-1)?.get('dashboard_delivery')).toBe('delayed')
       expect(listQueries[0].get('dashboard_panel_id')).toBe('21')
+      expect(listQueries[0].get('dashboard_ata')).toBe('27')
       expect(listQueries[0].get('page')).toBe('1')
 
       const requestsBeforeReload = listQueries.length

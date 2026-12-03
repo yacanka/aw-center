@@ -11,7 +11,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from projects.registry import get_project_definitions_by_capability
 
-from .dashboard_analytics import UNASSIGNED_PANEL_NAME, aggregate_dashboard, document_quality, publication_status
+from .dashboard_analytics import (
+    UNASSIGNED_PANEL_NAME, aggregate_dashboard, document_quality, publication_status, set_document_memberships,
+)
 from .risk import score_document
 
 
@@ -34,6 +36,11 @@ _REQUIRED_COLUMNS = {
     },
     "compliance_workflowevent": {"document_id", "sequence", "status", "effective_date"},
     "compliance_documentstatus": {"project_id", "value", "label"},
+}
+_MEMBERSHIP_COLUMNS = {
+    "compliance_documentpanel": {"document_id", "panel_id"},
+    "compliance_documentatachapter": {"document_id", "ata", "panel_chapter_id"},
+    "orgs_panelatachapter": {"id", "panel_id", "project_id"},
 }
 # Only these fixed layouts may supply identifiers to the reader's SQL.
 _DOCUMENT_COLUMN_LAYOUTS = (
@@ -65,7 +72,10 @@ def _validate_schema(db):
     # Require ordinary tables and stored columns. A similarly named view or virtual table
     # must never redirect dashboard reads into unrelated database content.
     document_columns = set()
-    for table, required in _REQUIRED_COLUMNS.items():
+    names = {row["name"] for row in db.execute("PRAGMA main.table_list")}
+    has_memberships = bool(names.intersection(_MEMBERSHIP_COLUMNS))
+    tables = _REQUIRED_COLUMNS | (_MEMBERSHIP_COLUMNS if has_memberships else {})
+    for table, required in tables.items():
         table_info = db.execute(f"PRAGMA main.table_list('{table}')").fetchone()
         if table_info is None or table_info["type"] != "table":
             raise DashboardReadError("The selected file does not have a supported AW Center schema.")
@@ -77,7 +87,7 @@ def _validate_schema(db):
             document_columns = stored
     for layout in _DOCUMENT_COLUMN_LAYOUTS:
         if document_columns.issuperset(layout):
-            return layout
+            return layout, has_memberships
     raise DashboardReadError("The selected file does not have a supported AW Center schema.")
 
 
@@ -98,7 +108,30 @@ def _read_document(row):
     return result
 
 
-def _analytics_records(db, project_id, layout):
+def _membership_rows(db, project_id):
+    panels, chapters = {}, {}
+    for row in db.execute("""
+        SELECT link.document_id, p.id, p.name
+        FROM compliance_documentpanel AS link
+        JOIN compliance_compliancedocument AS d ON d.id = link.document_id
+        JOIN orgs_panel AS p ON p.id = link.panel_id AND p.project_id = d.project_id
+        WHERE d.project_id = ? AND d.is_archived = 0
+    """, (project_id,)):
+        panels.setdefault(row["document_id"], []).append((row["id"], row["name"]))
+    for row in db.execute("""
+        SELECT link.document_id, link.ata, c.panel_id
+        FROM compliance_documentatachapter AS link
+        JOIN compliance_compliancedocument AS d ON d.id = link.document_id
+        LEFT JOIN orgs_panelatachapter AS c ON c.id = link.panel_chapter_id AND c.project_id = d.project_id
+        WHERE d.project_id = ? AND d.is_archived = 0
+    """, (project_id,)):
+        chapters.setdefault(row["document_id"], []).append((row["ata"], row["panel_id"]))
+    return panels, chapters
+
+
+def _analytics_records(db, project_id, schema):
+    layout, has_memberships = schema
+    panels, chapters = _membership_rows(db, project_id) if has_memberships else ({}, {})
     rows = db.execute(
         f"""SELECT {_DOCUMENT_FIELDS.format(*layout)}, event.status AS event_status, event.effective_date AS event_date
             {_DOCUMENT_TABLES}
@@ -106,11 +139,12 @@ def _analytics_records(db, project_id, layout):
             {_ACTIVE_DOCUMENTS.format(*layout)}, event.sequence""",
         (project_id,),
     )
-    for _, group in groupby(rows, key=itemgetter("id")):
+    for pk, group in groupby(rows, key=itemgetter("id")):
         first = next(group)
         document = _read_document(first)
         document.pop("event_status", None)
         document.pop("event_date", None)
+        set_document_memberships(document, panels.pop(pk, ()), chapters.pop(pk, ()))
         entries = [
             (row["event_status"], date.fromisoformat(row["event_date"]))
             for row in chain((first,), group) if row["event_date"] is not None
@@ -168,11 +202,11 @@ class DashboardReader:
 
     def projects(self):
         """Validate the source and return enabled projects with the installed compliance capability."""
-        with self._snapshot() as (db, _):
+        with self._snapshot() as (db, schema):
             if self.immutable:
                 # Verify the copied register pages before replacing the last good backup.
-                # Scope checks to the six dashboard tables, including empty registers.
-                for table in _REQUIRED_COLUMNS:
+                tables = _REQUIRED_COLUMNS | (_MEMBERSHIP_COLUMNS if schema[1] else {})
+                for table in tables:
                     result = db.execute(f"PRAGMA main.quick_check('{table}')").fetchone()
                     if result is None or result[0] != "ok":
                         raise DashboardReadError("The selected AW Center backup is damaged.")

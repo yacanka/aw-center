@@ -74,7 +74,9 @@ def _export_project(dashboard, project_id):
     category_aliases = {**_aliases(filter(None, dashboard["cat_counts"]), "cat"), "": "unspecified"}
     moc_aliases = {**_aliases(filter(None, dashboard["unissued_moc_counts"]), "moc"), "": "unspecified"}
     panels = dashboard["panels"]
-    panel_aliases = _aliases((row["panel"] for row in panels if row["id"] != "unassigned"), "panel")
+    panel_aliases = _aliases(
+        (row["panel"] for row in dashboard["panel_groups"] if row["id"] != "unassigned"), "panel",
+    )
     ata_aliases = _aliases((row["ata"] for row in panels if row["ata"]), "ata")
     group_atas = defaultdict(set)
 
@@ -97,7 +99,7 @@ def _export_project(dashboard, project_id):
 
     exported_groups = []
     for row in dashboard["panel_groups"]:
-        panel = panel_aliases.get(row["panel"], "unassigned")
+        panel = panel_alias(row)
         exported_groups.append({
             "id": panel, "panel": panel,
             "ata": sorted(group_atas[panel]),

@@ -8,13 +8,14 @@ export const DASHBOARD_FILTER_KEYS = [
   'dashboard_panel',
   'dashboard_panel_id',
   'dashboard_risk',
-  'dashboard_quality'
+  'dashboard_quality',
+  'dashboard_ata'
 ] as const
 
 /** Read the dashboard selection and its optional scope from a document table URL. */
 export function compdocDashboardFilters(query: Record<string, unknown>): Record<string, string> {
   const filters: Record<string, string> = {}
-  const [delivery, cat, panel, panelId, risk, quality] = DASHBOARD_FILTER_KEYS.map(
+  const [delivery, cat, panel, panelId, risk, quality, ata] = DASHBOARD_FILTER_KEYS.map(
     (key) => query[key]
   )
   if (
@@ -36,6 +37,14 @@ export function compdocDashboardFilters(query: Record<string, unknown>): Record<
     filters.dashboard_panel = panel
   if (typeof panelId === 'string' && /^(unassigned|[1-9][0-9]{0,18})$/.test(panelId))
     filters.dashboard_panel_id = panelId
+  if (
+    filters.dashboard_panel_id &&
+    panelId !== 'unassigned' &&
+    typeof ata === 'string' &&
+    ata.length > 0 &&
+    Array.from(ata).length <= 128
+  )
+    filters.dashboard_ata = ata
   return filters
 }
 

@@ -1,6 +1,6 @@
 """Framework-independent Certification Dashboard calculations for web and desktop readers."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 
 from .dashboard_timeline import build_timeline
 from .risk import (
@@ -21,28 +21,60 @@ QUALITY_KEYS = ("missing_panel", "unknown_status", "blank_cover_page", "out_of_o
 UNASSIGNED_PANEL_NAME = "Unassigned"
 
 
+def set_document_memberships(document, panels, chapters):
+    """Project the same resolved panel and ATA links for both database readers."""
+    panel_names = dict(panels)
+    by_panel = defaultdict(set)
+    unresolved = set()
+    for code, panel_id in chapters:
+        if panel_id in panel_names:
+            by_panel[panel_id].add(code)
+        else:
+            unresolved.add(code)
+    if not panel_names and not unresolved and document["panel_id"] is not None:
+        # A legacy document has only a scalar panel/ATA pair.
+        legacy_id = document["panel_id"]
+        panel_names[legacy_id] = document["panel"]
+        if document["ata"]:
+            by_panel[legacy_id].add(document["ata"])
+    memberships = [
+        {"id": str(pk), "panel": name, "atas": sorted(by_panel[pk])}
+        for pk, name in sorted(panel_names.items(), key=lambda pair: (pair[1].casefold(), pair[0]))
+    ]
+    document["panel_memberships"] = memberships
+    document["unassigned_atas"] = sorted(unresolved)
+    document["panel_id"] = memberships[0]["id"] if memberships else None
+    document["panel"] = ", ".join(item["panel"] for item in memberships)
+    document["ata"] = ", ".join(sorted(unresolved.union(*by_panel.values())))
+
+
 def aggregate_dashboard(slug, records, statuses, archived, current_day, generated_at):
     """Build all scopes from (flat document, ordered status/date entries) pairs."""
     overall = _empty_state()
     panels = {}
     panel_groups = {}
     for document, entries in records:
-        panel_id = str(document["panel_id"]) if document["panel_id"] else "unassigned"
-        if panel_id not in panels:
-            panels[panel_id] = {
-                "id": panel_id,
-                "panel": document["panel"] if document["panel_id"] else UNASSIGNED_PANEL_NAME,
-                "ata": document["ata"] if document["panel_id"] else "",
-                "state": _empty_state(),
-            }
-        panel_name = panels[panel_id]["panel"]
-        if panel_name not in panel_groups:
-            panel_groups[panel_name] = {"chapters": set(), "state": _empty_state()}
-        group = panel_groups[panel_name]
-        if panels[panel_id]["ata"]:
-            group["chapters"].add(panels[panel_id]["ata"])
-        for state in (overall, panels[panel_id]["state"], group["state"]):
-            _accumulate(state, document, entries, current_day)
+        _accumulate(overall, document, entries, current_day)
+        memberships = document["panel_memberships"] or [
+            {"id": "unassigned", "panel": UNASSIGNED_PANEL_NAME, "atas": [""]}
+        ]
+        for member in memberships:
+            pk, name, atas = member["id"], member["panel"], member["atas"]
+            # Older databases represented chapters as different panel IDs with the same name.
+            key = None if pk == "unassigned" else name
+            if key not in panel_groups:
+                panel_groups[key] = {"panel": name, "ids": set(), "chapters": set(), "state": _empty_state()}
+            group = panel_groups[key]
+            group["ids"].add(pk)
+            group["chapters"].update(filter(None, atas))
+            _accumulate(group["state"], document, entries, current_day)
+            for ata in atas:
+                if (pk, ata) not in panels:
+                    panels[pk, ata] = {
+                        "id": "unassigned" if pk == "unassigned" else f"{pk}:{ata}",
+                        "panel_id": pk, "panel": name, "ata": ata, "state": _empty_state(),
+                    }
+                _accumulate(panels[pk, ata]["state"], document, entries, current_day)
     ordered_panels = sorted(
         panels.values(), key=lambda item: (item["panel"].casefold(), item["ata"])
     )
@@ -54,6 +86,7 @@ def aggregate_dashboard(slug, records, statuses, archived, current_day, generate
         "panels": [
             {
                 "id": panel["id"],
+                "panel_id": panel["panel_id"],
                 "panel": panel["panel"],
                 "ata": panel["ata"],
                 "analytics": _serialize(panel["state"], current_day),
@@ -63,12 +96,13 @@ def aggregate_dashboard(slug, records, statuses, archived, current_day, generate
         "generated_at": generated_at.isoformat(),
         "panel_groups": [
             {
-                "id": f"panel:{name}",
-                "panel": name,
+                "id": f"panel:{name}" if name is not None else "unassigned",
+                "panel_id": next(iter(group["ids"])) if len(group["ids"]) == 1 else None,
+                "panel": group["panel"],
                 "ata": ", ".join(sorted(group["chapters"])),
                 "analytics": _serialize(group["state"], current_day),
             }
-            for name, group in sorted(panel_groups.items(), key=lambda item: item[0].casefold())
+            for name, group in sorted(panel_groups.items(), key=lambda item: item[1]["panel"].casefold())
         ],
     }
 

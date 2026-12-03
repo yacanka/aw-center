@@ -6,11 +6,11 @@ from django.contrib.auth.models import Group
 from django.test import TestCase
 from django.utils.crypto import salted_hmac
 
-from orgs.models import Panel, Project, ProjectRoleAssignment
+from orgs.models import Panel, PanelAtaChapter, Project, ProjectRoleAssignment
 from users.dashboard_role import DASHBOARD_USER_GROUP
 
 from .dashboard import build_dashboard
-from .models import ComplianceDocument, CoverPage, DocumentStatus
+from .models import ComplianceDocument, CoverPage, DocumentAtaChapter, DocumentPanel, DocumentStatus
 
 
 EXPORT_URL = "/api/compliance/dashboard/export/"
@@ -66,10 +66,8 @@ class DashboardExportTests(TestCase):
         self.grant(self.project, user=self.user)
         self.client.force_login(self.user)
         cover = CoverPage.objects.create(project=self.project, number="PRIVATE-COVER-NUMBER")
-        first_panel, second_panel = [
-            Panel.objects.create(project=self.project, name="Private panel title", ata=chapter)
-            for chapter in ("27", "28")
-        ]
+        first_panel = Panel.objects.create(project=self.project, name="Private panel title", ata="27")
+        second = PanelAtaChapter.objects.create(project=self.project, panel=first_panel, ata="28")
         DocumentStatus.objects.create(project=self.project, value="secret-status", label="Private status title")
         DocumentStatus.objects.filter(project=self.project, value="unknown").update(label="Private unknown title")
         document = ComplianceDocument.objects.create(
@@ -78,10 +76,12 @@ class DashboardExportTests(TestCase):
             document_issue="PRIVATE-DOCUMENT-ISSUE", status="secret-status",
             target_date=date(2026, 11, 25), release_date=REPORT_DAY, cat="private-cat",
         )
-        ComplianceDocument.objects.create(
-            project=self.project, cover_page=cover, panel=second_panel, document_name="Pending document",
+        pending = ComplianceDocument.objects.create(
+            project=self.project, cover_page=cover, panel=first_panel, document_name="Pending document",
             target_date=date(2026, 11, 29), revised_target_date=REPORT_DAY, cat="private-cat", moc="Q",
         )
+        DocumentPanel.objects.create(document=pending, panel=first_panel)
+        DocumentAtaChapter.objects.create(document=pending, panel_chapter=second, ata=second.ata)
         ComplianceDocument.objects.create(project=self.project, cover_page=cover, document_name="Unassigned document")
 
         with patch("compliance.dashboard_export.timezone.now", return_value=CAPTURED_AT):
@@ -92,7 +92,7 @@ class DashboardExportTests(TestCase):
         for private in (
             str(document.pk), f'"{first_panel.pk}"', self.project.slug, self.project.name, cover.number,
             document.document_name, document.document_no, document.document_issue, first_panel.name,
-            '"27"', '"28"', '"Q"', "secret-status",
+            '"27-00"', '"28-00"', '"Q"', "secret-status",
             "Private status title", "Private unknown title", "private-cat", "risk", "priorities",
             "pending_days", "data_quality", "overdue", "archived", "last_scheduled",
         ):

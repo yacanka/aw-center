@@ -14,6 +14,8 @@ export interface ViewerDocument {
   status: string
   panel: string
   panel_id: string
+  panel_memberships: Array<{ id: string; panel: string; atas: string[] }>
+  unassigned_atas: string[]
   ata: string
   cat: string | null
   trimmed_cat: string

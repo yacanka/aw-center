@@ -34,8 +34,8 @@ for (const [width, theme] of [
       warning: ''
     }
     const summary = dashboardSummary()
-    summary.panels[0].id = '21'
-    summary.panels[1].id = '22'
+    summary.panels[0].panel_id = '21'
+    summary.panels[1].panel_id = '21'
     summary.data_quality.issue_count = 1
     summary.data_quality.blank_cover_page = 1
     const first: ViewerDocument = {
@@ -43,9 +43,14 @@ for (const [width, theme] of [
       document_name: 'Read-only document',
       document_no: 'DOC-01',
       status: 'to_be_issued',
-      panel: 'Systems',
-      panel_id: '21',
-      ata: '27',
+      panel: 'Controls, Systems',
+      panel_id: '23',
+      panel_memberships: [
+        { id: '23', panel: 'Controls', atas: ['34'] },
+        { id: '21', panel: 'Systems', atas: ['27'] }
+      ],
+      unassigned_atas: ['99'],
+      ata: '27, 34, 99',
       cat: 'A',
       trimmed_cat: 'A',
       delivery_bucket: 'delayed',
@@ -66,9 +71,12 @@ for (const [width, theme] of [
         ...first,
         id: randomUUID(),
         document_name: 'Other ATA',
-        panel_id: '22',
+        panel: 'Systems',
+        panel_id: '21',
+        panel_memberships: [{ id: '21', panel: 'Systems', atas: ['28'] }],
+        unassigned_atas: [],
         ata: '28',
-        delivery_bucket: 'expected',
+        delivery_bucket: 'delayed',
         risk_level: 'medium',
         cover_page_no: '',
         quality_issues: ['blank_cover_page'],
@@ -149,6 +157,7 @@ for (const [width, theme] of [
     await page.getByRole('row', { name: 'Focus Systems · 27', exact: true }).press('Enter')
     await page.getByRole('link', { name: 'Delayed', exact: true }).click()
     await expect(page).toHaveURL(/dashboard_panel_id=21/)
+    await expect(page).toHaveURL(/dashboard_ata=27/)
     const firstDocument = page.getByRole('button', { name: first.document_name })
     await expect(firstDocument).toBeVisible()
     await expect(page.getByRole('button', { name: 'Other ATA' })).toHaveCount(0)
@@ -162,6 +171,11 @@ for (const [width, theme] of [
     const detail = page.getByRole('dialog')
     await expect(detail).toContainText('25.11.2026')
     await expect(detail).toContainText('DOC-01')
+    await expect(detail).toContainText('Controls · 34')
+    await expect(detail).toContainText('Systems · 27')
+    await expect(
+      detail.getByText('Paneli atanmamış ATA').locator('xpath=following-sibling::dd[1]')
+    ).toHaveText('99')
     for (const [label, value] of [
       ['Doküman revizyonu', '2'],
       ['Kapak revizyonu', '1']

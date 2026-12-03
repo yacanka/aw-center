@@ -21,19 +21,20 @@ projects the user can read.
 
 The Compliance Documents workbook import accepts an ATA chapter on its own or
 within a description. For example, `12-34 ABC` and `Hydraulics (1234)` both
-resolve to `12-34`, and `Chapter 12 general` resolves to `12-00`. A nonempty
-ATA cell must identify one chapter. Preview flags the row if it contains no
-recognizable chapter or more than one distinct chapter. Leave the cell blank
-when the panel has no ATA chapter.
+resolve to `12-34`, and `Chapter 12 general` resolves to `12-00`. Enter multiple
+chapters on separate lines. A document can have several panels. When the
+catalog and workbook evidence leave more than one possible panel, the
+import stores the chapter on the document and reports an assignment warning.
 
 ## Dashboard response
 
 The response preserves `project`, `total`, `archived`, `overdue` and canonical
 `status_counts`. Added fields include `chart_status_counts`, `timeline`,
 `performance`, `pending_days`, `risk`, `data_quality`, `generated_at` and `panels`.
-Each panel includes its stable `id`, display `panel`, `ata` and `analytics` with
-the same active-document metrics as the project. `unassigned` identifies documents
-without a panel. Archived documents contribute only to the project archive count.
+Each ATA row includes a stable `id`, owning `panel_id`, display `panel`, `ata` and
+`analytics`. A document counts once in project totals, once for each named
+panel membership, and once for each resolved ATA scope. `unassigned` identifies
+documents without a panel. Archived documents contribute to the project archive count.
 
 Double-clicking a panel row, or selecting it with Enter/Space, focuses all charts,
 performance metrics, active counts, quality signals and risk priorities together.
