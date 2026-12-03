@@ -1,36 +1,14 @@
 <template>
   <n-flex class="app-page-container">
-    <n-card title="DOORS Script Generator (Excel)">
-      <template #header-extra>
-        <n-tooltip trigger="hover" :delay="500">
-          <template #trigger>
-            <n-button disabled> DXL Library </n-button>
-          </template>
-          Authenticated DXL library delivery is not available in this deployment.
-        </n-tooltip>
-      </template>
+    <n-card title="DXL Generator">
       <n-grid responsive="self" item-responsive cols="12" x-gap="12" y-gap="18">
         <n-grid-item span="12">
           <n-form-item label="Mode">
             <n-select v-model:value="mode" :options="modeOptions" aria-label="Script mode" />
           </n-form-item>
-          <n-p depth="3">
-            {{
-              mode === 'update'
-                ? 'Update all objects matching every selected Unique Attribute. Unique Attributes are not changed.'
-                : 'Add objects at the end of the module. Existing combinations of Unique Attributes are skipped with a DXL warning.'
-            }}
-            Rows with an empty Unique Attribute are skipped. Review and save changes in DOORS
-            manually.
-          </n-p>
-          <n-p depth="3">
-            Matching is case-sensitive. Object Number and Absolute Number are read-only search
-            fields for update mode. Date attributes accept Excel dates, dd.MM.yyyy, or yyyy-MM-dd;
-            dates are validated before any changes are made. Contains searches use ISO date text.
-          </n-p>
         </n-grid-item>
         <n-grid-item span="12">
-          <n-form-item label="DOORS Module Path (optional attribute discovery)">
+          <n-form-item label="DOORS Module Path (optional)">
             <n-flex align="center" style="width: 100%" :wrap="true">
               <n-input
                 v-model:value="modulePath"
@@ -71,10 +49,7 @@
             @remove="handleFileRemove"
           >
             <n-upload-dragger>
-              <n-text style="font-size: 16px"> Click or drag a file to this area to upload </n-text>
-              <n-p depth="3" style="margin: 8px 0 0 0">
-                Upload the excel file you wish to synchronize with DOORS.
-              </n-p>
+              <n-text>Click or drag an Excel file (.xlsx, .xlsm)</n-text>
             </n-upload-dragger>
           </n-upload>
         </n-grid-item>
@@ -153,7 +128,7 @@
   <n-modal
     v-model:show="modal.show"
     preset="card"
-    title="Script"
+    title="Generated DXL"
     transform-origin="center"
     class="app-modal app-modal--large"
   >

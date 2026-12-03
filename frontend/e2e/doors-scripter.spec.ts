@@ -40,7 +40,17 @@ for (const theme of ['light', 'dark'] as const) {
         return route.fulfill({ json: { count: 0, results: [], next: null, previous: null } })
       })
 
-      await page.goto('/app/doors/scripter')
+      if (width === 1440) {
+        await page.goto('/app/home')
+        await page.getByRole('menuitem', { name: 'DOORS', exact: true }).click()
+        await page.getByRole('menuitem', { name: 'DXL Generator', exact: true }).click()
+        await expect(page).toHaveURL(/\/app\/doors\/scripter$/)
+      } else {
+        await page.goto('/app/doors/scripter')
+      }
+      await expect(page.locator('.n-card-header__main').first()).toHaveText('DXL Generator')
+      await expect(page.getByText('DXL Library', { exact: true })).toHaveCount(0)
+      await expect(page.getByText('Click or drag an Excel file (.xlsx, .xlsm)')).toBeVisible()
       await page.locator('input[type=file]').setInputFiles({
         name: 'mapping.xlsx',
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -77,6 +87,7 @@ for (const theme of ['light', 'dark'] as const) {
         animations: 'disabled'
       })
       await page.getByRole('button', { name: 'Generate', exact: true }).click()
+      await expect(page.getByText('Generated DXL', { exact: true })).toBeVisible()
       await expect(page.getByText('// Review generated DXL', { exact: true })).toBeVisible()
       expect(submitted).toContain('"match_mode":"contains"')
       expect(submitted).toContain('"doors":"Object Number"')

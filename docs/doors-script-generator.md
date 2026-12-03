@@ -1,8 +1,7 @@
-# DOORS Script Generator (Excel)
+# DXL Generator
 
-Generator, Excel çalışma kitabının ilk sayfasındaki başlıkları DOORS object
-attribute'larına eşleştirir ve bağımsız bir DXL script üretir. AW Center scripti
-çalıştırmaz; harici DXL library/include kurulumu gerekmez.
+DXL Generator, Excel çalışma kitabının ilk sayfasındaki başlıkları DOORS object
+attribute'larına eşleştirir ve DOORS'ta çalıştırılacak bağımsız bir DXL script üretir.
 
 ## Attribute adlarını modülden yükleme
 

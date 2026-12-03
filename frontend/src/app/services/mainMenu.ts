@@ -114,7 +114,7 @@ function doorsGroup(): ProjectMenuOption {
   return groupItem('DOORS', '/doors', 'doors', Door20Regular, [
     menuItem('PoC Linker', '/doors/poclinker', 'pocLinker', LinkSquare24Regular),
     menuItem('Agent', '/doors/agent', 'agent', Glasses24Regular),
-    menuItem('Script Generator', '/doors/scripter', 'scripter', Edit24Regular)
+    menuItem('DXL Generator', '/doors/scripter', 'scripter', Edit24Regular)
   ])
 }
 
