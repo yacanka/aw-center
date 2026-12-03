@@ -20,13 +20,10 @@ def authorized_guides(user) -> tuple[GuideEntry, ...]:
     if not user or not user.is_authenticated or not user.is_active:
         return ()
     compliance_projects = _domain_projects(user, "compliance")
-    has_dcc = bool(_domain_projects(user, "jira"))
     has_organization = bool(_domain_projects(user, "organization"))
     entries = []
     for entry in load_guides():
         if entry.path.startswith("/compdocs/") and not compliance_projects:
-            continue
-        if entry.path == "/jira" and not has_dcc:
             continue
         if entry.path == "/organization" and not has_organization:
             continue

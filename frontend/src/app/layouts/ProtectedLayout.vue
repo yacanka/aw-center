@@ -96,7 +96,6 @@ const menuOptions = computed(() =>
   createMainMenuOptions(
     projectCatalog.complianceProjects,
     userStore.getUser,
-    projectCatalog.hasAnyRole('jira'),
     projectCatalog.hasAnyRole('organization')
   )
 )

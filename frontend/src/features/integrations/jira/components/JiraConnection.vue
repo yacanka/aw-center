@@ -223,7 +223,7 @@ onMounted(ensureJiraSession)
           </template>
         </n-tag>
       </n-flex>
-      <slot v-if="!sessionField.visible && store.isJiraConnected" />
+      <slot :connected="!sessionField.visible && store.isJiraConnected" />
     </div>
   </div>
 </template>

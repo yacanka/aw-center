@@ -2,8 +2,8 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import type { UploadFileInfo } from 'naive-ui'
 import { selectedUploadFile } from '@/shared/utils/uploads'
-import JiraConnection from './JiraConnection.vue'
 import DocumentIssueLookup from './DocumentIssueLookup.vue'
+import { useJiraStore } from '../stores/jira'
 import {
   documentError,
   inspectDocumentTemplate,
@@ -16,6 +16,7 @@ import {
 
 const props = defineProps<{ template: DocumentTemplate | null }>()
 const emit = defineEmits<{ saved: [template: DocumentTemplate]; cancel: [] }>()
+const jira = useJiraStore()
 const name = ref(props.template?.name || '')
 const file = ref<File | null>(null)
 const issue = ref<ResolvedDocumentIssue | null>(null)
@@ -166,12 +167,13 @@ async function save() {
           >Use <span v-pre>{{Field name}}</span> for each placeholder in your Word document.</n-text
         >
       </div>
-      <JiraConnection
-        ><DocumentIssueLookup
-          label="Example JIRA issue"
-          :disabled="saving"
-          @resolved="issue = $event"
-      /></JiraConnection>
+      <DocumentIssueLookup
+        v-if="jira.isJiraConnected"
+        label="Example JIRA issue"
+        :disabled="saving"
+        @resolved="issue = $event"
+      />
+      <n-text v-else>Connect to JIRA to look up an example issue.</n-text>
       <n-text v-if="issue || template">
         {{ (issue || template)?.project_name }} · {{ (issue || template)?.issue_type_name }}
       </n-text>

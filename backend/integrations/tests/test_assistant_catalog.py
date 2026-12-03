@@ -30,6 +30,7 @@ class AssistantAccessTests(TestCase):
     def test_catalog_matches_effective_menu_access(self):
         paths = self.paths()
         self.assertIn("/compare", paths)
+        self.assertIn("/jira", paths)
         self.assertNotIn("/users", paths)
         self.assertNotIn("/developer/doors", paths)
         self.assertNotIn("/developer/test-data", paths)
@@ -73,7 +74,7 @@ class AssistantAccessTests(TestCase):
         self.project.enabled = False
         self.project.save()
         self.assertNotIn("/compdocs/aesa", self.paths())
-        self.assertNotIn("/jira", self.paths())
+        self.assertIn("/jira", self.paths())
 
     def test_context_refilters_after_role_revocation(self):
         assignment = self.grant("compliance")

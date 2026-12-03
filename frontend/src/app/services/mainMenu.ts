@@ -36,13 +36,12 @@ export const MAIN_MENU_OPTIONS_KEY: InjectionKey<ComputedRef<ProjectMenuOption[]
 export function createMainMenuOptions(
   projects: ProjectRegistryItem[],
   user: IUser,
-  dccAvailable = false,
   organizationAvailable = false
 ): ProjectMenuOption[] {
   const options = [
     ...primaryOptions(),
     { key: 'divider1', type: 'divider', name: 'mainDivider' },
-    ...workflowOptions(projects, dccAvailable, organizationAvailable),
+    ...workflowOptions(projects, organizationAvailable),
     ...administrationOptions()
   ]
   return filterNavigationByAccess(options, user)
@@ -59,7 +58,6 @@ function primaryOptions(): ProjectMenuOption[] {
 
 function workflowOptions(
   projects: ProjectRegistryItem[],
-  dccAvailable: boolean,
   organizationAvailable: boolean
 ): ProjectMenuOption[] {
   const options = [
@@ -92,7 +90,13 @@ function workflowOptions(
     )
   }
   const jiraPosition = projects.length ? 3 : 2
-  options.splice(jiraPosition, 0, jiraGroup(dccAvailable))
+  options.splice(
+    jiraPosition,
+    0,
+    groupItem('JIRA', 'jiraGroup', 'jiraGroup', JiraIcon, [
+      menuItem('Workspace', '/jira', 'jira', JiraIcon)
+    ])
+  )
   if (organizationAvailable) {
     options.push(menuItem('Organization', '/organization', 'organization', PeopleAudience24Regular))
   }
@@ -101,13 +105,6 @@ function workflowOptions(
 
 function administrationOptions(): ProjectMenuOption[] {
   return [menuItem('Users', '/users', 'users', People24Regular)]
-}
-
-function jiraGroup(dccAvailable: boolean): ProjectMenuOption {
-  return groupItem('JIRA', 'jiraGroup', 'jiraGroup', JiraIcon, [
-    ...(dccAvailable ? [menuItem('Workspace', '/jira', 'jira', JiraIcon)] : []),
-    menuItem('Documents', '/jira/documents', 'jiraDocuments', Document24Regular)
-  ])
 }
 
 function doorsGroup(): ProjectMenuOption {
