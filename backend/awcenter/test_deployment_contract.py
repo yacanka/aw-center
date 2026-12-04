@@ -114,6 +114,10 @@ class DeploymentContractTests(SimpleTestCase):
         self.assertIn("python manage.py verify_frontend_artifact", dockerfile)
         self.assertIn("AWCENTER_DEPLOYMENT_MODE=container", dockerfile)
         self.assertIn("SECRET_KEY=\"$(python -c 'import secrets; print(secrets.token_urlsafe(64))')\"", dockerfile)
+        self.assertNotRegex(
+            dockerfile,
+            r"(?m)^\s*(JIRA_URL|DOCPROOF_URL|TEAMCENTER_BASE_URL|NUMARATOR_BASE_URL|DOORS_EXECUTABLE|DOORS_DATABASE)=\S",
+        )
         self.assertIn("/app/ai-models", dockerfile)
         self.assertIn("/app/document-templates", dockerfile)
         self.assertIn("chmod -R a-w /app", dockerfile)
@@ -298,7 +302,7 @@ class DeploymentContractTests(SimpleTestCase):
             workflow,
         )
         self.assertIn("not os.access('/app/manage.py', os.W_OK)", workflow)
-        self.assertIn('JIRA_ENABLED: "False"', workflow)
+        self.assertIn('JIRA_URL: ""', workflow)
         self.assertNotIn("JIRA_LEGACY_URL", workflow)
         self.assertNotIn("JIRA_BTB_URL", workflow)
         for line in workflow.splitlines():

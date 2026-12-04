@@ -7,6 +7,7 @@ from typing import TypeVar
 from django.conf import settings
 from django.utils import timezone
 
+from awcenter.integration_configuration import has_doors_target
 from integrations.doors import DoorsClient, DoorsClientConfig, DoorsConnectionError
 from .exceptions import DoorsConfigurationError
 
@@ -84,7 +85,7 @@ def integration_status() -> dict[str, object]:
         heartbeat_at__gte=timezone.now() - timedelta(seconds=stale_seconds),
     ).count()
     platform_supported = sys.platform == "win32"
-    configured = bool(settings.DOORS_ENABLED and platform_supported)
+    configured = platform_supported and has_doors_target()
     if configured:
         try:
             build_client_config()

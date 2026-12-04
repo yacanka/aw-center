@@ -150,18 +150,17 @@ Remove-Item Env:AWCENTER_DEPLOYMENT_MODE
 Production environment'ında:
 
 ```text
-DOORS_ENABLED=True
 DOORS_EXECUTABLE=C:/IBM/DOORS/bin/doors.exe
 DOORS_DATABASE=36677@doors-server
 ```
 
-Production worker'ı DOORS etkin olduğunda `doors` queue'sunu varsayılan olarak
+Production worker'ı `DOORS_EXECUTABLE` veya `DOORS_DATABASE` tanımlandığında `doors` queue'sunu varsayılan olarak
 tüketir; yalnız local queue'lar için komuta `--exclude-doors` ekleyin. Worker yalnız
 catalog'daki `doors` kind'larını kabul eder, her executor'ü child process'te çalıştırır
 ve belirsiz write sonucunu `reconciliation_required` yapar. Aynı lock dosyasını
 kullanan Windows process'leri arasında alınan kilit, ikinci DOORS-capable worker'ı reddeder.
 
-Development worker'ı `DOORS_ENABLED=True` olduğunda DOORS queue'sunu varsayılan
+Development worker'ı da aynı ayarlara göre DOORS queue'sunu varsayılan
 olarak tüketir. Yalnız local queue'ları çalıştırmak için
 `launcher.py dev --exclude-doors` kullanın. Aynı masaüstü DOORS instance'ına iki ortamın eşzamanlı
 yazmasına izin vermeyin; development başlatmadan önce production worker'ını durdurun.

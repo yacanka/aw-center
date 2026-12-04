@@ -311,7 +311,7 @@ def session_cipher():
 
 
 def ensure_jira_enabled():
-    if not settings.JIRA_ENABLED:
+    if not settings.JIRA_URL:
         raise JiraSessionConfigurationError()
     if not settings.DEBUG and not production_cache_is_valid(
         settings.AWCENTER_DEPLOYMENT_MODE,

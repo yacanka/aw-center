@@ -21,7 +21,7 @@ _CHECK_SETTINGS = {
     30: 'AWCENTER_DEPLOYMENT_MODE windows-native veya container olmalı',
     31: 'SQLite DATABASE_URL kaynak dışında mutlak bir yol ve DATABASE_CONN_MAX_AGE=0 olmalı',
     32: 'PRIVATE_MEDIA_ROOT kaynak dışında olmalı', 33: 'Windows-native dağıtım Windows gerektirir',
-    34: 'DOORS_ENABLED için Windows worker gerekli',
+    34: 'DOORS hedefi için Windows worker gerekli',
     35: 'CACHE_DIRECTORY kaynak ağacı dışında paylaşılan dosya önbelleği olmalı',
     36: 'STATIC_ROOT, MEDIA_ROOT, MODEL_RUNTIME_DIR ve CUSTOM_TEMPLATE_DIR kaynak dışında mutlak yollar olmalı',
     37: 'JIRA TLS doğrulaması veya CA dosyası gerekli', 38: 'Merkezi AI sağlayıcı ayarları eksik veya geçersiz',

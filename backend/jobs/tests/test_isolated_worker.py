@@ -722,18 +722,17 @@ class WorkerCompositionTests(SimpleTestCase):
         self.assertEqual(execute.call_args.kwargs["timeout_seconds"], 91)
         self.assertTrue(execute.call_args.kwargs["isolate"])
 
-    @override_settings(DOORS_ENABLED=True)
-    def test_settings_aware_worker_includes_enabled_doors_queue(self):
+    def test_settings_aware_worker_includes_doors_with_either_target(self):
         from jobs.management.commands.run_job_worker import resolve_include_doors
 
-        self.assertTrue(
-            resolve_include_doors(
-                {"include_doors": False, "include_doors_if_enabled": True}
-            )
-        )
+        for executable, database in (("doors.exe", ""), ("", "36677@doors.example.test")):
+            with self.subTest(executable=executable, database=database), override_settings(
+                DOORS_EXECUTABLE=executable, DOORS_DATABASE=database,
+            ):
+                self.assertTrue(resolve_include_doors({"include_doors_if_enabled": True}))
 
-    @override_settings(DOORS_ENABLED=False)
-    def test_settings_aware_worker_keeps_disabled_doors_queue_excluded(self):
+    @override_settings(DOORS_EXECUTABLE="", DOORS_DATABASE="")
+    def test_settings_aware_worker_excludes_doors_without_a_target(self):
         from jobs.management.commands.run_job_worker import resolve_include_doors
 
         self.assertFalse(

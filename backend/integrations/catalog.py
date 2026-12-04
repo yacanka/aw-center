@@ -27,7 +27,7 @@ def integration_catalog():
 
 
 def _jira_integration():
-    configured = bool(settings.JIRA_ENABLED and settings.JIRA_URL)
+    configured = bool(settings.JIRA_URL)
     return _item(
         "jira",
         "JIRA",
@@ -40,15 +40,10 @@ def _jira_integration():
 
 def _teamcenter_integration():
     status = teamcenter_status()
-    configured = bool(
-        settings.TEAMCENTER_ENABLED
-        and settings.TEAMCENTER_BASE_URL
-        and status["configured"]
-    )
     return _item(
         "teamcenter",
         "Teamcenter",
-        configured,
+        status["configured"],
         "PLM saved queries, object properties and controlled updates.",
         ["plm", "saved-queries", "objects", "properties"],
         "/teamcenter/agent",
@@ -59,22 +54,20 @@ def _doors_integration():
     from integrations.doors.services import integration_status
 
     status = integration_status()
-    ready = bool(settings.DOORS_ENABLED and status["available"])
     return _item(
         "doors",
         "IBM Rational DOORS",
-        ready,
+        status["available"],
         "Requirements modules, object discovery and controlled DXL automation.",
         ["requirements", "dxl", "objects", "traceability"],
         "/doors/agent",
-        configured=bool(settings.DOORS_ENABLED and status["configured"]),
+        configured=status["configured"],
     )
 
 
 def _docproof_integration():
     configured = all(
         [
-            settings.DOCPROOF_ENABLED,
             settings.DOCPROOF_URL,
             settings.DOCPROOF_USERNAME,
             settings.DOCPROOF_PASSWORD,
@@ -94,8 +87,7 @@ def _numarator_integration():
     from integrations.numarator.client import is_configured
 
     configured = bool(
-        settings.NUMARATOR_ENABLED
-        and settings.NUMARATOR_BASE_URL
+        settings.NUMARATOR_BASE_URL
         and settings.NUMARATOR_PROJECT_FORMATS
     )
     return _item(

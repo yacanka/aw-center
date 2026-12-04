@@ -344,7 +344,7 @@ class DoorsWorkerTaskTests(SimpleTestCase):
 class DoorsWorkerAdapterTests(SimpleTestCase):
     """Adapt artifact-only DOORS tasks to the durable Windows worker contract."""
 
-    @override_settings(DOORS_ENABLED=True)
+    @override_settings(DOORS_DATABASE="fixture-database")
     def test_locked_cleanup_preserves_success_and_structured_operation_failure(self):
         for failed in (False, True):
             for locked_file in ("input", "output") if failed else ("input",):
@@ -374,7 +374,7 @@ class DoorsWorkerAdapterTests(SimpleTestCase):
                             output_path.unlink.assert_not_called()
                     self.assertEqual(paths[locked_file].unlink.call_count, 6)
 
-    @override_settings(DOORS_ENABLED=True)
+    @override_settings(DOORS_DATABASE="fixture-database")
     def test_worker_adapter_returns_a_private_job_result(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -411,7 +411,7 @@ class DoorsWorkerAdapterTests(SimpleTestCase):
             self.assertEqual(result.path, output_path)
             self.assertEqual(result.filename, "doors-result.json")
 
-    @override_settings(DOORS_ENABLED=True)
+    @override_settings(DOORS_DATABASE="fixture-database")
     def test_ambiguous_doors_write_requires_reconciliation(self):
         from integrations.doors import DoorsDxlError
 
@@ -443,7 +443,7 @@ class DoorsWorkerAdapterTests(SimpleTestCase):
             ):
                 execute_doors_job(job)
 
-    @override_settings(DOORS_ENABLED=False)
+    @override_settings(DOORS_EXECUTABLE="", DOORS_DATABASE="")
     def test_worker_adapter_fails_closed_when_doors_is_disabled(self):
         job = SimpleNamespace(kind="doors.run_dxl", reconcile_on_lease_loss=False)
 

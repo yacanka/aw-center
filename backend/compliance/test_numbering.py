@@ -22,7 +22,6 @@ from .models import ComplianceDocument, CoverPage, CoverPageNumberAllocation, Re
 
 
 NUMARATOR_SETTINGS = {
-    "NUMARATOR_ENABLED": True,
     "NUMARATOR_BASE_URL": "https://numarator.example.test",
     "NUMARATOR_API_KEY": "dnk_test_secret",
     "NUMARATOR_CREDENTIAL_ID": "test-v1",

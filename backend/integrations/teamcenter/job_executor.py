@@ -32,7 +32,7 @@ def execute_set_properties(job):
     output_path = temporary_output(".json")
     result_ready = False
     try:
-        if not settings.TEAMCENTER_ENABLED:
+        if not settings.TEAMCENTER_BASE_URL:
             raise JobExecutionFailure(
                 "Teamcenter is not enabled.",
                 "TEAMCENTER_NOT_CONFIGURED",

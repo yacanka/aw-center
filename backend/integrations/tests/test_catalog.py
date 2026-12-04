@@ -27,17 +27,14 @@ class IntegrationHubTests(TestCase):
 
     @override_settings(
         JIRA_URL="https://jira.internal.example",
-        JIRA_ENABLED=True,
         TEAMCENTER_BASE_URL="https://teamcenter.internal.example",
-        TEAMCENTER_ENABLED=True,
         TEAMCENTER_USERNAME="service-user",
         TEAMCENTER_PASSWORD="service-password",
         DOCPROOF_URL="https://docproof.internal.example",
-        DOCPROOF_ENABLED=True,
         DOCPROOF_USERNAME="service-user",
         DOCPROOF_PASSWORD="service-password",
-        NUMARATOR_ENABLED=True,
         NUMARATOR_BASE_URL="https://numarator.internal.example",
+        NUMARATOR_CREDENTIAL_ID="numbering-service",
         NUMARATOR_PROJECT_FORMATS={"ozgur": "COVER_PAGE"},
     )
     def test_catalog_reports_capabilities_without_secrets(self):
@@ -49,8 +46,11 @@ class IntegrationHubTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.json()["integrations"]), 9)
-        jira = next(item for item in response.json()["integrations"] if item["id"] == "jira")
-        self.assertEqual(jira["route"], "/jira")
+        integrations = {item["id"]: item for item in response.json()["integrations"]}
+        self.assertEqual(integrations["jira"]["route"], "/jira")
+        for integration in ("jira", "teamcenter", "docproof", "numarator"):
+            self.assertTrue(integrations[integration]["configured"], integration)
+            self.assertEqual(integrations[integration]["status"], "ready", integration)
         self.assertNotIn("service-password", serialized)
         self.assertNotIn("internal.example", serialized)
 

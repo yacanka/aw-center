@@ -24,7 +24,7 @@ def measure(root, documents, repetitions):
     os.environ.update(AWCENTER_ENV_FILE=str(envfile), DJANGO_SETTINGS_MODULE="awcenter.settings",
                       AWCENTER_DEPLOYMENT_MODE="development", SECRET_KEY=secrets.token_hex(40),
                       DATABASE_URL="sqlite:///" + quote(database.as_posix(), safe="/:"), DEBUG="True", CACHE_URL="",
-                      PRIVATE_MEDIA_ROOT=str(root / "private"), JIRA_ENABLED="False")
+                      PRIVATE_MEDIA_ROOT=str(root / "private"), JIRA_URL="")
     sys.path.insert(0, str(ROOT / "backend"))
     import django
     django.setup()

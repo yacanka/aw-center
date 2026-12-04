@@ -62,6 +62,20 @@ class JiraTrackedIssueApiTests(TestCase):
         record = JiraTrackedIssue.objects.get(pk=response.data["id"])
         self.assertEqual(record.owner, self.owner)
 
+    @override_settings(JIRA_URL="")
+    def test_local_record_remains_readable_and_writable_without_a_jira_target(self):
+        created = self.create_record()
+        self.assertIsNone(created.data["jira_issue_url"])
+        url = f"/api/integrations/jira/records/{created.data['id']}/"
+        updated = self.client.patch(
+            url, {"version": created.data["version"], "assigned_users": []}, format="json",
+        )
+        self.assertEqual(updated.status_code, 200)
+        readback = self.client.get(url)
+        self.assertEqual(readback.status_code, 200)
+        self.assertEqual(readback.data["assigned_users"], [])
+        self.assertIsNone(readback.data["jira_issue_url"])
+
     def test_assigned_viewer_must_hold_role_for_every_project(self):
         response = self.create_record()
         detail_url = f"/api/integrations/jira/records/{response.data['id']}/"

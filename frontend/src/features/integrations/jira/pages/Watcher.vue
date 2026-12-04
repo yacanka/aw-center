@@ -126,7 +126,7 @@ const columns = computed<DataTableColumns<IJiraTrackedIssue>>(() => [
               text: true,
               type: 'primary',
               tag: 'a',
-              href: row.jira_issue_url,
+              href: row.jira_issue_url ?? undefined,
               target: '_blank',
               rel: 'noopener noreferrer',
               disabled: !row.jira_issue_url
@@ -539,7 +539,8 @@ onMounted(() => {
               ><n-button
                 text
                 tag="a"
-                :href="row.jira_issue_url"
+                :href="row.jira_issue_url ?? undefined"
+                :disabled="!row.jira_issue_url"
                 target="_blank"
                 rel="noopener noreferrer"
                 type="primary"
@@ -600,6 +601,7 @@ onMounted(() => {
                 @click="syncRow(selectedRecord)"
                 >Refresh status</n-button
               ><n-button
+                v-if="selectedRecord.jira_issue_url"
                 tag="a"
                 :href="selectedRecord.jira_issue_url"
                 target="_blank"

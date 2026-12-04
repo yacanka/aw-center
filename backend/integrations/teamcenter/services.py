@@ -82,7 +82,7 @@ def integration_status() -> dict[str, Any]:
     auth_mode = settings.TEAMCENTER_AUTH_MODE.lower()
     try:
         build_client_config()
-        configured = bool(settings.TEAMCENTER_ENABLED and settings.TEAMCENTER_BASE_URL)
+        configured = bool(settings.TEAMCENTER_BASE_URL)
     except TeamcenterConfigurationError:
         configured = False
     return {

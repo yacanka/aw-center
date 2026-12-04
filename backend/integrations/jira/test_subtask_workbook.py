@@ -71,7 +71,7 @@ class WorkbookFieldTests(SimpleTestCase):
             ], metadata=[field("summary", "string")])
 
 
-@override_settings(JIRA_ENABLED=True)
+@override_settings(JIRA_URL="https://jira.example.test")
 class WorkbookMappingApiTests(JobTestCase):
     @patch("integrations.jira.subtask_views.inspect_subtask_target")
     def test_field_inspection_requests_live_summary_for_workbook_only(self, inspect_target):

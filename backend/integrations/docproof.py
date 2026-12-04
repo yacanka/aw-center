@@ -81,8 +81,8 @@ def get_json(client: Session, path: str, params: dict[str, Any]) -> dict[str, An
 def search_document_issue(document_number: str) -> tuple[int | None, str | None]:
     """Authenticate and search inside one isolated HTTP session."""
 
-    if not settings.DOCPROOF_ENABLED:
-        raise RequestException("DocProof is disabled.")
+    if not settings.DOCPROOF_URL:
+        raise RequestException("DocProof is not configured.")
     with requests.Session() as client:
         client.verify = tls_verification()
         configure_session_tls(client, client.verify)

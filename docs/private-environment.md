@@ -149,6 +149,14 @@ tercihler, iş verileri ve private artifact'lar anahtar geçişinde silinmez.
 - Windows CI private config smoke'u NTFS DACL'yi ve iki ayrı settings import'unu
   doğrular. macOS sonucu Windows üzerinde çalıştırılmış doğrulama yerine geçmez.
 
+## Entegrasyon hedefleri
+
+`JIRA_URL`, `TEAMCENTER_BASE_URL`, `DOCPROOF_URL` ve `NUMARATOR_BASE_URL`
+ilgili entegrasyonu etkinleştirir. DOORS için `DOORS_EXECUTABLE` veya
+`DOORS_DATABASE` yeterlidir. Kullanılmayan entegrasyonların hedef alanlarını boş
+bırakın. Eski `_ENABLED` değişkenleri okunmaz. Kimlik bilgileri, TLS ve Windows
+worker denetimleri ilgili entegrasyon için geçerlidir.
+
 ## DCC reviewer configuration
 
 The existing Gokbey DCC rule also needs `GOKBEY_DCC_POLICY_FILE`, an absolute path

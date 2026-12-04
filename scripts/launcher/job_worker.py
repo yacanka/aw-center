@@ -46,10 +46,10 @@ def start_job_workers(
             for key in ("AWCENTER_USERNAME", "AWCENTER_PASSWORD", "AI_API_TOKEN",
                         "DOORS_USERNAME", "DOORS_PASSWORD", "DOCPROOF_USERNAME", "DOCPROOF_PASSWORD",
                         "TEAMCENTER_USERNAME", "TEAMCENTER_PASSWORD", "TEAMCENTER_JSESSIONID",
-                        "TEAMCENTER_XSRF_TOKEN", "JIRA_SESSION_ENCRYPTION_KEY"):
+                        "TEAMCENTER_XSRF_TOKEN", "JIRA_SESSION_ENCRYPTION_KEY",
+                        "DOORS_EXECUTABLE", "DOORS_DATABASE", "DOCPROOF_URL",
+                        "TEAMCENTER_BASE_URL", "JIRA_URL", "NUMARATOR_BASE_URL"):
                 auxiliary_env[key] = ""
-            for provider in ("DOORS", "DOCPROOF", "TEAMCENTER", "JIRA", "NUMARATOR"):
-                auxiliary_env[provider + "_ENABLED"] = "False"
         if (project.backend / WORKER_COMMAND_PATH).is_file():
             command = [project.python, "manage.py", "run_job_worker", "--poll-interval", "1"]
             if include_doors_if_enabled:

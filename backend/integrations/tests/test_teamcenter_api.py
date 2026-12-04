@@ -143,7 +143,6 @@ class TeamcenterTransportTests(SimpleTestCase):
 
 
 @override_settings(
-    TEAMCENTER_ENABLED=True,
     TEAMCENTER_BASE_URL="https://teamcenter.example/tc",
     TEAMCENTER_AUTH_MODE="password",
     TEAMCENTER_USERNAME="service-user",
@@ -207,7 +206,6 @@ class TeamcenterApiTests(TestCase):
 
 
 @override_settings(
-    TEAMCENTER_ENABLED=True,
     TEAMCENTER_BASE_URL="https://teamcenter.internal.example",
     TEAMCENTER_USERNAME="service-user",
     TEAMCENTER_PASSWORD="service-password",

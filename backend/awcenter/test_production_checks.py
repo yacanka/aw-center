@@ -37,7 +37,6 @@ class ProductionConfigurationCheckTests(SimpleTestCase):
 
     @override_settings(
         DEBUG=False,
-        JIRA_ENABLED=True,
         JIRA_URL="https://jira.example.test",
         JIRA_SESSION_ENCRYPTION_KEY="not-a-fernet-key",
     )
@@ -46,7 +45,6 @@ class ProductionConfigurationCheckTests(SimpleTestCase):
 
     @override_settings(
         DEBUG=False,
-        DOCPROOF_ENABLED=True,
         DOCPROOF_URL="https://docproof.example.test",
         DOCPROOF_USERNAME="",
         DOCPROOF_PASSWORD="",
@@ -61,14 +59,13 @@ class ProductionConfigurationCheckTests(SimpleTestCase):
         self.assertIn("awcenter.E019", identifiers)
         self.assertIn("awcenter.E020", identifiers)
 
-    @override_settings(DEBUG=False, DOCPROOF_ENABLED=True, DOCPROOF_VERIFY_SSL=True,
+    @override_settings(DEBUG=False, DOCPROOF_URL="https://docproof.example.test", DOCPROOF_VERIFY_SSL=True,
                        DOCPROOF_CERTIFICATE_FILE=Path("/missing-explicit-ca.pem"))
     def test_explicit_docproof_ca_must_be_available_even_with_system_tls_enabled(self):
         self.assertIn("awcenter.E039", self.error_ids())
 
     @override_settings(
         DEBUG=False,
-        TEAMCENTER_ENABLED=True,
         TEAMCENTER_BASE_URL="https://user:secret@teamcenter.example.test?unsafe=1",
     )
     def test_integration_urls_reject_credentials_and_request_parts(self):
@@ -76,7 +73,6 @@ class ProductionConfigurationCheckTests(SimpleTestCase):
 
     @override_settings(
         DEBUG=False,
-        NUMARATOR_ENABLED=True,
         NUMARATOR_BASE_URL="http://numarator.example.test",
         NUMARATOR_CREDENTIAL_ID="",
         NUMARATOR_PROJECT_FORMATS={},
@@ -94,7 +90,7 @@ class ProductionConfigurationCheckTests(SimpleTestCase):
     def test_assessment_host_requires_explicit_allowlist(self):
         self.assertIn("awcenter.E038", self.error_ids())
 
-    @override_settings(DEBUG=False, DOORS_ENABLED=True)
+    @override_settings(DEBUG=False, DOORS_DATABASE="36677@doors.example.test")
     def test_doors_requires_windows(self):
         with patch("awcenter.checks.sys.platform", "win32"):
             self.assertNotIn("awcenter.E034", self.error_ids())

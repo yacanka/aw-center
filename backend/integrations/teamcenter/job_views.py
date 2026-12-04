@@ -24,7 +24,7 @@ from .serializers import SetPropertiesSerializer
 def create_property_update_job(request):
     """Queue a validated write instead of mutating Teamcenter in the web process."""
 
-    if not settings.TEAMCENTER_ENABLED:
+    if not settings.TEAMCENTER_BASE_URL:
         return error_response(
             "Teamcenter is not enabled.",
             code="TEAMCENTER_NOT_CONFIGURED",

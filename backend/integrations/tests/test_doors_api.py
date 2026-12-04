@@ -258,7 +258,6 @@ class DoorsClientFoundationTests(SimpleTestCase):
 class DoorsApiTests(TestCase):
     """Verify durable DOORS API authorization, availability, and ownership."""
 
-    @override_settings(DOORS_ENABLED=True)
     @patch("integrations.doors.api_views.integration_status")
     def test_attribute_job_is_idempotent_read_only_and_owner_scoped(self, status):
         status.return_value = self.bridge_state(available=True)
@@ -328,7 +327,6 @@ class DoorsApiTests(TestCase):
         self.settings_override.disable()
         shutil.rmtree(self.media_directory, ignore_errors=True)
 
-    @override_settings(DOORS_ENABLED=True)
     @patch("integrations.doors.api_views.integration_status")
     def test_status_never_returns_database_or_credentials(self, bridge_status):
         """DOORS readiness output contains only non-secret worker state."""
@@ -351,7 +349,6 @@ class DoorsApiTests(TestCase):
         self.assertNotIn("password", response.data)
 
     @override_settings(
-        DOORS_ENABLED=True,
         JOB_WORKER_STALE_SECONDS=10,
     )
     @patch("integrations.doors.services.sys.platform", "win32")
@@ -371,17 +368,11 @@ class DoorsApiTests(TestCase):
             },
         )
 
-    @override_settings(DOORS_ENABLED=False)
-    @patch("integrations.doors.api_views.integration_status")
-    def test_disabled_integration_stays_unavailable_when_worker_is_live(self, bridge_status):
-        """A live worker cannot bypass the DOORS feature flag."""
-
-        bridge_status.return_value = {
-            "configured": False,
-            "available": False,
-            "active_workers": 0,
-            "transport": "windows-worker",
-        }
+    @override_settings(DOORS_EXECUTABLE="", DOORS_DATABASE="")
+    @patch("integrations.doors.services.sys.platform", "win32")
+    def test_unconfigured_integration_stays_unavailable_when_worker_is_live(self):
+        """A live worker cannot bypass the DOORS target requirement."""
+        WorkerHeartbeat.objects.create(worker_id="doors-worker:production")
 
         status_response = self.client.get(reverse("doors_status"))
         create_response = self.enqueue_module("doors-disabled-1")
@@ -394,7 +385,6 @@ class DoorsApiTests(TestCase):
         self.assertEqual(create_response.data["code"], "DOORS_WORKER_UNAVAILABLE")
         self.assertFalse(Job.objects.exists())
 
-    @override_settings(DOORS_ENABLED=True)
     @patch("integrations.doors.api_views.integration_status")
     def test_module_check_creates_credential_free_private_job(self, bridge_status):
         """HTTP serializes an allowlisted operation and never invokes COM."""
@@ -418,7 +408,6 @@ class DoorsApiTests(TestCase):
         self.assertNotRegex(json.dumps(payload), r"password|credential|username|token")
         execute_client.assert_not_called()
 
-    @override_settings(DOORS_ENABLED=True)
     @patch("integrations.doors.api_views.integration_status")
     def test_read_routes_persist_only_their_allowlisted_operation(self, bridge_status):
         """Each read route emits its fixed operation rather than caller-selected DXL."""
@@ -467,7 +456,6 @@ class DoorsApiTests(TestCase):
                 self.assertEqual(stored.pop("operation"), operation)
                 self.assertNotRegex(json.dumps(stored), r"password|credential|username|token")
 
-    @override_settings(DOORS_ENABLED=True)
     @patch("integrations.doors.api_views.integration_status")
     def test_idempotent_replay_is_owner_scoped(self, bridge_status):
         """Exact retries replay per owner while another owner gets a new job."""
@@ -489,7 +477,6 @@ class DoorsApiTests(TestCase):
         detail = self.client.get(reverse("job_detail", args=[first_job.id]))
         self.assertEqual(detail.status_code, 404)
 
-    @override_settings(DOORS_ENABLED=True)
     @patch("integrations.doors.api_views.integration_status")
     def test_idempotency_key_cannot_be_reused_for_different_input(self, bridge_status):
         """One owner cannot alias two different operations to the same request key."""
@@ -508,7 +495,6 @@ class DoorsApiTests(TestCase):
         self.assertEqual(response.data["code"], "IDEMPOTENCY_CONFLICT")
         self.assertEqual(Job.objects.count(), 1)
 
-    @override_settings(DOORS_ENABLED=True)
     @patch("integrations.doors.api_views.integration_status")
     def test_enqueue_requires_live_runner_and_idempotency_key(self, bridge_status):
         """No unclaimable job or keyless external operation enters the queue."""
@@ -528,7 +514,6 @@ class DoorsApiTests(TestCase):
         self.assertEqual(keyless.data["code"], "IDEMPOTENCY_KEY_REQUIRED")
         self.assertFalse(Job.objects.exists())
 
-    @override_settings(DOORS_ENABLED=True)
     @patch("integrations.doors.api_views.integration_status")
     def test_enqueue_rejects_unknown_credential_fields(self, bridge_status):
         """Credentials cannot be silently accepted or persisted with an operation."""
@@ -547,7 +532,7 @@ class DoorsApiTests(TestCase):
         self.assertNotIn("not-accepted", json.dumps(response.data))
         self.assertFalse(Job.objects.exists())
 
-    @override_settings(DOORS_ENABLED=True, JOB_JSON_MAX_INPUT_BYTES=16)
+    @override_settings(JOB_JSON_MAX_INPUT_BYTES=16)
     @patch("integrations.doors.api_views.integration_status")
     def test_enqueue_rejects_artifacts_the_runner_cannot_claim(self, bridge_status):
         """The HTTP boundary and DOORS worker enforce the same payload limit."""
@@ -576,7 +561,6 @@ class DoorsApiTests(TestCase):
 
         self.assertEqual(response.status_code, 403)
 
-    @override_settings(DOORS_ENABLED=True)
     @patch("integrations.doors.api_views.integration_status")
     def test_administrator_can_queue_validated_object_update(self, bridge_status):
         """An administrator mutation becomes a durable operation-specific job."""
@@ -603,7 +587,6 @@ class DoorsApiTests(TestCase):
         self.assertEqual(payload["absolute_number"], 42)
         self.assertNotIn("operation", payload)
 
-    @override_settings(DOORS_ENABLED=True)
     @patch("integrations.doors.api_views.integration_status")
     def test_administrator_can_queue_validated_object_create(self, bridge_status):
         """Object creation is an explicit durable write with scalar-only input."""
@@ -631,7 +614,6 @@ class DoorsApiTests(TestCase):
         self.assertEqual(payload["relative_absolute_number"], 42)
         self.assertNotIn("operation", payload)
 
-    @override_settings(DOORS_ENABLED=True)
     @patch("integrations.doors.api_views.integration_status")
     def test_authenticated_user_can_queue_link_preview(self, bridge_status):
         """Show mode remains available without granting an external write."""
@@ -658,7 +640,6 @@ class DoorsApiTests(TestCase):
         self.assertEqual(response.data["code"], "DOORS_LINK_PERMISSION_REQUIRED")
         self.assertFalse(Job.objects.exists())
 
-    @override_settings(DOORS_ENABLED=True)
     @patch("integrations.doors.api_views.integration_status")
     def test_administrator_can_queue_fenced_link_creation(self, bridge_status):
         """Link mode is durable and reconciles an uncertain Windows outcome."""
@@ -882,7 +863,6 @@ class DoorsApiTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.data["code"], "DOORS_SCRIPT_SIZE_LIMIT")
 
-    @override_settings(DOORS_ENABLED=True)
     @patch("integrations.doors.api_views.integration_status")
     def test_quality_job_is_read_only_idempotent_and_owner_scoped(self, status):
         status.return_value = self.bridge_state(available=True)
@@ -903,7 +883,6 @@ class DoorsApiTests(TestCase):
         self.assertEqual(self.client.get(f"/api/jobs/{job.pk}/").status_code, 404)
         self.assertEqual(self.client.get(f"/api/jobs/{job.pk}/download/").status_code, 404)
 
-    @override_settings(DOORS_ENABLED=True)
     @patch("integrations.doors.api_views.integration_status")
     def test_quality_endpoint_rejects_unknown_fields_and_requires_session_csrf(self, status):
         status.return_value = self.bridge_state(available=True)
@@ -918,7 +897,6 @@ class DoorsApiTests(TestCase):
                                       HTTP_IDEMPOTENCY_KEY="quality-csrf").status_code, 403)
         self.assertFalse(Job.objects.exists())
 
-    @override_settings(DOORS_ENABLED=True)
     @patch("integrations.doors.worker_tasks.execute_with_client")
     @patch("integrations.doors.api_views.integration_status")
     def test_quality_worker_persists_fenced_steps_and_a_private_report(self, status, execute):
