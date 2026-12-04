@@ -1,4 +1,4 @@
-"""Reviewed pip failure evidence; never publish raw subprocess diagnostics."""
+"""Reviewed package failure evidence; never publish raw subprocess diagnostics."""
 from pathlib import Path
 import re
 
@@ -49,6 +49,39 @@ def pip_failure(output: str) -> tuple[str, str, str] | None:
     for patterns, code, message, remedy in _FAILURES:
         if any(re.search(pattern, output, re.MULTILINE | re.IGNORECASE) for pattern in patterns):
             return code, message, remedy
+    return None
+
+
+_NPM_FAILURES = {
+    'EBADENGINE': ('package_npm_engine_incompatible', 'Kilitli frontend paketleri seçilen Node.js/npm sürümüyle uyumsuz.',
+                   'Paketlerin desteklediği Node.js ve npm sürümlerini kullanın.'),
+    'ENOTCACHED': ('package_npm_offline_cache_missing', 'Seçilen npm önbelleğinde gerekli paket dosyası bulunamadı.',
+                   'Bu sürümün package-lock.json dosyasıyla hazırlanmış npm önbelleğini seçin.'),
+    'ETARGET': ('package_npm_version_not_found', 'Kilitli npm paket sürümü seçilen depoda bulunamadı.',
+                'Seçili deponun kilitli paket sürümünü sunduğunu kontrol edin.'),
+    'ERESOLVE': ('package_npm_dependency_conflict', 'npm kilitli bağımlılıkları birlikte çözümleyemedi.',
+                 'package.json ve package-lock.json dosyalarını aynı proje sürümünden alın.'),
+}
+NPM_SOURCE_CODES = frozenset({
+    'E401', 'E403', 'E404', 'E407', 'E408', 'E429', 'E500', 'E502', 'E503', 'E504',
+    'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ERR_SOCKET_TIMEOUT',
+})
+_NPM_CODE = re.compile(r'^[ \t]*npm (?:error|err!) code ([a-z0-9_]+)[ \t]*$', re.IGNORECASE | re.MULTILINE)
+
+
+def npm_error_code(output: str) -> str:
+    match = _NPM_CODE.search(output.replace('\r\n', '\n'))
+    return match[1].upper() if match else ''
+
+
+def npm_failure(code: str, output: str) -> tuple[str, str, str] | None:
+    if code == 'EUSAGE' and all(term in output.casefold() for term in
+                                ('can only install packages when', 'package-lock.json', 'are in sync')):
+        return ('package_npm_lock_mismatch', 'package.json ile package-lock.json uyuşmuyor (EUSAGE).',
+                'İki dosyayı aynı proje sürümünden alın ve kurulumu yeniden deneyin.')
+    if code in _NPM_FAILURES:
+        category, message, remedy = _NPM_FAILURES[code]
+        return category, f'{message} ({code})', remedy
     return None
 
 
