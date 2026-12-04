@@ -38,12 +38,12 @@ class ReleaseMetadataTests(unittest.TestCase):
 
         values = deployment_preflight.read_env_file(template_path)
         for feature in (
-            "DOCPROOF_ENABLED",
-            "JIRA_ENABLED",
-            "NUMARATOR_ENABLED",
-            "TEAMCENTER_ENABLED",
+            "DOCPROOF_URL",
+            "JIRA_URL",
+            "NUMARATOR_BASE_URL",
+            "TEAMCENTER_BASE_URL",
         ):
-            self.assertEqual(values[feature], "false")
+            self.assertEqual(values[feature], "")
         self.assertEqual(values["AWCENTER_MAIL_TRANSPORT"], "disabled")
         self.assertNotIn("AWCENTER_ENV_FILE", values)
 

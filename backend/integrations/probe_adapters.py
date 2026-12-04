@@ -38,16 +38,16 @@ def probe_integration(identifier: str) -> ProbeOutcome:
 def probe_jira() -> ProbeOutcome:
     """Check whether the configured JIRA origin accepts a connection."""
 
-    if not settings.JIRA_ENABLED:
-        return ProbeOutcome("not_configured", "JIRA is disabled.")
+    if not settings.JIRA_URL:
+        return ProbeOutcome("not_configured", "The JIRA URL is not configured.")
     return _http_probe(settings.JIRA_URL, jira_tls_verification())
 
 
 def probe_teamcenter() -> ProbeOutcome:
     """Check Teamcenter reachability without authenticating or exposing secrets."""
 
-    if not settings.TEAMCENTER_ENABLED:
-        return ProbeOutcome("not_configured", "Teamcenter is disabled.")
+    if not settings.TEAMCENTER_BASE_URL:
+        return ProbeOutcome("not_configured", "The Teamcenter URL is not configured.")
     verify_ssl = teamcenter_tls_verification()
     return _http_probe(settings.TEAMCENTER_BASE_URL, verify_ssl)
 
@@ -55,8 +55,8 @@ def probe_teamcenter() -> ProbeOutcome:
 def probe_docproof() -> ProbeOutcome:
     """Check DocProof reachability without sending configured credentials."""
 
-    if not settings.DOCPROOF_ENABLED:
-        return ProbeOutcome("not_configured", "DocProof is disabled.")
+    if not settings.DOCPROOF_URL:
+        return ProbeOutcome("not_configured", "The DocProof URL is not configured.")
     if not settings.DOCPROOF_USERNAME or not settings.DOCPROOF_PASSWORD:
         return ProbeOutcome("not_configured", "Server credentials are not configured.")
     try:
@@ -69,16 +69,14 @@ def probe_docproof() -> ProbeOutcome:
 def probe_numarator() -> ProbeOutcome:
     """Check Numarator reachability without sending the API credential."""
 
-    if not settings.NUMARATOR_ENABLED:
-        return ProbeOutcome("not_configured", "Numarator is disabled.")
+    if not settings.NUMARATOR_BASE_URL:
+        return ProbeOutcome("not_configured", "The Numarator URL is not configured.")
     return _http_probe(settings.NUMARATOR_BASE_URL, numarator_tls_verification())
 
 
 def probe_doors() -> ProbeOutcome:
     """Report only the server-observed Windows worker state."""
 
-    if not settings.DOORS_ENABLED:
-        return ProbeOutcome("not_configured", "DOORS automation is disabled.")
     status = doors_status()
     if not status["configured"]:
         return ProbeOutcome("not_configured", "The DOORS worker is not configured.")

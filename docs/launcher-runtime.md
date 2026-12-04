@@ -26,7 +26,7 @@ state'i oluşturur. `doctor` bunları oluşturmaz veya düzeltmez.
 - `prod`, migration'ı yalnız `--migrate` verildiğinde uygular; her başlangıçta
   migration drift, deploy check ve frontend artifact kontrollerini çalıştırır.
 - Dolu veya geçersiz portta başka port seçmez; fail-fast durur.
-- `dev`, seçilen scope'a göre Django/Vite ile mevcut durable job, password-reset/compliance notification ve cleanup command'larını foreground child process olarak supervise eder. `DOORS_ENABLED=True` olduğunda durable worker DOORS queue'sunu varsayılan olarak tüketir; `--exclude-doors` bu davranışı kapatır.
+- `dev`, seçilen scope'a göre Django/Vite ile mevcut durable job, password-reset/compliance notification ve cleanup command'larını foreground child process olarak supervise eder. `DOORS_EXECUTABLE` veya `DOORS_DATABASE` tanımlandığında durable worker DOORS queue'sunu varsayılan olarak tüketir; `--exclude-doors` bu davranışı kapatır.
 - `prod`, Windows'ta static IPv4 üzerinde doğrudan TLS sunan tek Uvicorn process'i
   ile job, notification ve cleanup worker'larını aynı terminal lifecycle'ında supervise eder.
 - `prod` environment, TLS certificate ve private key girdilerini repository dışından
@@ -170,7 +170,7 @@ komuta `--migrate` eklenir. Normal yeniden başlatmada eklenmez. Production SQLi
 private artifact, AI ağırlığı, DOCX şablonu, env ve certificate dosyalarının tamamı
 repository dışında `%LOCALAPPDATA%\AWCenter\` altında tutulur.
 
-`DOORS_ENABLED=True` ise production worker DOORS queue'sunu varsayılan olarak
+DOORS hedefi tanımlıysa production worker DOORS queue'sunu varsayılan olarak
 tüketir. Yalnız local queue'ları çalıştırmak için komuta `--exclude-doors` eklenir.
 
 `backend/Dockerfile`, `docker-compose.yml`, Nginx, PostgreSQL ve Redis sözleşmesi

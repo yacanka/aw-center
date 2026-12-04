@@ -37,7 +37,6 @@ SESSION_URL = "/api/integrations/jira/session/"
 
 @override_settings(
     DEBUG=True,
-    JIRA_ENABLED=True,
     JIRA_URL="https://jira.example.test",
     JIRA_SESSION_ENCRYPTION_KEY=TEST_FERNET_KEY,
     JIRA_SESSION_TTL_SECONDS=60,
@@ -494,7 +493,7 @@ config = json.load(sys.stdin)
 django.setup()
 from integrations.jira.sessions import ensure_jira_enabled, get_jira_session, clear_jira_session
 with override_settings(DEBUG=False, AWCENTER_DEPLOYMENT_MODE="windows-native",
-        JIRA_ENABLED=True, JIRA_URL="https://jira.example.test", JIRA_SESSION_ENCRYPTION_KEY=config["key"],
+        JIRA_URL="https://jira.example.test", JIRA_SESSION_ENCRYPTION_KEY=config["key"],
         CACHES={"default": config["cache"]}):
     ensure_jira_enabled()
     record = get_jira_session(config["owner"])

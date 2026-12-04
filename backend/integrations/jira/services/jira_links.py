@@ -6,10 +6,12 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 
 
-def build_jira_issue_url(issue_key: object) -> str:
-    """Return the configured JIRA browse URL for one non-empty issue key."""
+def build_jira_issue_url(issue_key: object) -> str | None:
+    """Return the browse URL when the JIRA server is configured."""
 
     base_url = str(settings.JIRA_URL).strip().rstrip("/")
+    if not base_url:
+        return None
     parsed_url = urlsplit(base_url)
     has_unsafe_parts = parsed_url.username or parsed_url.password or parsed_url.query
     if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:

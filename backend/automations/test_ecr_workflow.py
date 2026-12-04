@@ -36,7 +36,6 @@ TEST_FERNET_KEY = Fernet.generate_key().decode("ascii")
 
 @override_settings(
     DEBUG=True,
-    JIRA_ENABLED=True,
     JIRA_URL="https://jira.example.test",
     JIRA_SESSION_ENCRYPTION_KEY=TEST_FERNET_KEY,
     JIRA_SESSION_TTL_SECONDS=60,
@@ -371,7 +370,6 @@ class EcrWorkflowApiTests(JobTestCase):
 
 @override_settings(
     DEBUG=True,
-    JIRA_ENABLED=True,
     JIRA_URL="https://jira.example.test",
     JIRA_SESSION_ENCRYPTION_KEY=TEST_FERNET_KEY,
     JIRA_SESSION_TTL_SECONDS=60,

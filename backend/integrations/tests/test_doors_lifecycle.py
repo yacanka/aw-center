@@ -293,7 +293,7 @@ class DoorsDesktopLifecycleTests(SimpleTestCase):
         self.assertEqual(worker_job_timeout("doors.create_object", True), 225)
         self.assertEqual(worker_job_timeout("doors.check_module_quality", True), 225)
 
-    @override_settings(DOORS_ENABLED=True)
+    @override_settings(DOORS_DATABASE="fixture-database")
     def test_connection_failure_is_sanitized_and_not_an_ambiguous_write(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -313,7 +313,7 @@ class DoorsDesktopLifecycleTests(SimpleTestCase):
             self.assertFalse(source.exists())
             self.assertFalse(output.exists())
 
-    @override_settings(DOORS_ENABLED=True)
+    @override_settings(DOORS_DATABASE="fixture-database")
     def test_connection_stage_codes_survive_job_boundary_without_raw_details(self):
         for code in (*CONNECTION_FAILURES, "UNTRUSTED_UPSTREAM_CODE"):
             with self.subTest(code=code), tempfile.TemporaryDirectory() as directory:
@@ -373,7 +373,7 @@ class DoorsResultIntegrityTests(SimpleTestCase):
             sleep.assert_not_called()
             self.assertIn("timeout", raised.exception.public_message)
 
-    @override_settings(DOORS_ENABLED=True)
+    @override_settings(DOORS_DATABASE="fixture-database")
     def test_dxl_failure_messages_are_sanitized_and_writes_still_require_reconciliation(self):
         for reason in (*DoorsDxlError.PUBLIC_MESSAGES, "private unknown reason"):
             for writing in (False, True):

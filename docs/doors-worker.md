@@ -1,13 +1,13 @@
 # Windows DOORS execution
 
 Güncel production'da AW Center ve IBM Rational DOORS aynı Windows cihazda, aynı
-logged-in kullanıcı oturumunda çalışır. `DOORS_ENABLED=True` olduğunda
+logged-in kullanıcı oturumunda çalışır. `DOORS_EXECUTABLE` veya `DOORS_DATABASE` tanımlandığında
 `launcher.py prod`, genel job worker'ına varsayılan olarak hem `local` hem `doors`
 queue allowlist'ini verir. Ayrı Task Scheduler
 kaydı, Windows Credential Manager token'ı, loopback HTTP servisi veya ikinci Python
 process'i elle başlatılmaz.
 
-Development'ta `DOORS_ENABLED=True` ise `launcher.py dev` aynı allowlist'i
+Development'ta da bir DOORS hedefi tanımlandığında `launcher.py dev` aynı allowlist'i
 varsayılan olarak açar. Yalnız local queue'ları çalıştırmak için
 `launcher.py dev --exclude-doors` kullanılır. Gerekiyorsa migration startup'tan önce
 `launcher.py dev --migrate` ile açıkça uygulanır.
@@ -53,7 +53,6 @@ durdurmaz ve ikinci worker açmak için kullanılmamalıdır.
 Repository dışındaki production env dosyasında:
 
 ```text
-DOORS_ENABLED=True
 DOORS_OLE_PROG_ID=DOORS.Application
 DOORS_EXECUTABLE=
 DOORS_DATABASE=36677@doors-server
@@ -114,8 +113,8 @@ python launcher.py prod `
 ```
 
 DOORS queue'sunu tüketmeden production çalıştırmak için `--exclude-doors` verilir;
-integration status bunu unavailable olarak bildirir. `DOORS_ENABLED` yanlışlıkla
-açık bırakılıp worker Windows dışında başlatılırsa production check fail-closed durur.
+integration status bunu unavailable olarak bildirir. DOORS hedefi tanımlıysa
+Windows dışında production kontrolü başlatmayı engeller.
 
 ## Güvenlik sınırı
 

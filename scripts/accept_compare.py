@@ -32,8 +32,9 @@ def run(channel=None):
                "EMAIL_BACKEND": "django.core.mail.backends.locmem.EmailBackend",
                "DJANGO_SUPERUSER_USERNAME": "R12345", "DJANGO_SUPERUSER_EMAIL": "test@example.invalid",
                "DJANGO_SUPERUSER_PASSWORD": secrets.token_urlsafe(24)}
-        for service in ("TEAMCENTER", "DOORS", "JIRA", "DOCPROOF", "NUMARATOR"):
-            env[service + "_ENABLED"] = "False"
+        for key in ("TEAMCENTER_BASE_URL", "DOORS_EXECUTABLE", "DOORS_DATABASE", "JIRA_URL",
+                    "DOCPROOF_URL", "NUMARATOR_BASE_URL"):
+            env[key] = ""
         manage = [sys.executable, str(ROOT / "backend/manage.py")]
         for args in (["migrate", "--noinput"], ["createsuperuser", "--noinput"],
                      ["collectstatic", "--noinput"], ["verify_frontend_artifact"]):

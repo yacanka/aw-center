@@ -1,7 +1,6 @@
 """Windows-worker adapter for the existing allowlisted DOORS task functions."""
 
-from django.conf import settings
-
+from awcenter.integration_configuration import has_doors_target
 from jobs.artifacts import materialize_job_input, remove_temporary_artifact, temporary_output
 from jobs.execution import update_progress
 from jobs.contracts import JobExecutionFailure, JobExecutionResult, JobExecutionUncertain
@@ -24,7 +23,7 @@ DOORS_TASKS = {
 def execute_doors_job(job):
     """Execute one catalogued DOORS job inside the supervised Windows worker."""
 
-    if not settings.DOORS_ENABLED:
+    if not has_doors_target():
         raise JobExecutionFailure(
             "DOORS worker execution is not configured.",
             "DOORS_NOT_CONFIGURED",

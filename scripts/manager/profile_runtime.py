@@ -139,7 +139,7 @@ def _identity(project, home, database, settings, stored):
     if not missing:
         return
     if database.exists():
-        if 'SECRET_KEY' in missing or settings.get('JIRA_ENABLED', '').lower() in ('1', 'true', 'yes', 'on'):
+        if 'SECRET_KEY' in missing or settings.get('JIRA_URL', '').strip():
             raise LauncherError('Mevcut veritabanının kimlik anahtarlarını içeren .env dosyasını seçin.')
         return
     for key in missing:

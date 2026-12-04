@@ -66,6 +66,7 @@ def inspect_backend(*, startup_only=False) -> dict:
     from django.conf import settings
     from django.contrib.auth import get_user_model
     from django.db.migrations.loader import MigrationLoader
+    from awcenter.integration_configuration import has_doors_target
 
     database = settings.DATABASES['default']
     if database['ENGINE'] != 'django.db.backends.sqlite3':
@@ -98,12 +99,15 @@ def inspect_backend(*, startup_only=False) -> dict:
         sources['/'.join(key)] = hashlib.sha256(source.read_bytes()).hexdigest()
     result['migration_plan']['source_sha256'] = hashlib.sha256(
         json.dumps(sources, sort_keys=True).encode()).hexdigest()
-    for name, enabled in (
-        ('JIRA', settings.JIRA_ENABLED), ('DOORS', settings.DOORS_ENABLED),
-        ('Teamcenter', settings.TEAMCENTER_ENABLED), ('DocProof', settings.DOCPROOF_ENABLED),
-        ('Numarator', settings.NUMARATOR_ENABLED),
+    for name, configured in (
+        ('JIRA', bool(settings.JIRA_URL)), ('DOORS', has_doors_target()),
+        ('Teamcenter', bool(settings.TEAMCENTER_BASE_URL)), ('DocProof', bool(settings.DOCPROOF_URL)),
+        ('Numarator', bool(settings.NUMARATOR_BASE_URL)),
     ):
-        result['diagnostics'].append({'name': name, 'status': 'configured' if enabled else 'missing', 'detail': 'Enabled; connectivity requires a separate operator check.' if enabled else 'Disabled until operator configuration is supplied.'})
+        result['diagnostics'].append({
+            'name': name, 'status': 'configured' if configured else 'missing',
+            'detail': 'Target configured; connectivity requires a separate operator check.' if configured else 'No target configured.',
+        })
     result['diagnostics'].append({'name': 'mail', 'status': 'configured' if settings.AWCENTER_MAIL_TRANSPORT == 'django' else 'missing', 'detail': 'Mail transport configuration inspected; no message sent.'})
     return result
 

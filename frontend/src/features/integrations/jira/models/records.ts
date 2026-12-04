@@ -1,7 +1,7 @@
 export interface IJiraTrackedIssue {
   id: string
   issue: string
-  jira_issue_url?: string
+  jira_issue_url?: string | null
   title: string
   components?: string[] | null
   owner: number | null

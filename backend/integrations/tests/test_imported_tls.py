@@ -15,9 +15,8 @@ class ImportedTlsTests(SimpleTestCase):
             certificate = Path(directory) / "ca.pem"
             certificate.touch()
             with override_settings(
-                DEBUG=False, NUMARATOR_ENABLED=True, NUMARATOR_BASE_URL="https://num.example.invalid",
+                DEBUG=False, NUMARATOR_BASE_URL="https://num.example.invalid",
                 NUMARATOR_CERTIFICATE_FILE=certificate, NUMARATOR_VERIFY_SSL=False, NUMARATOR_API_KEY="fixture",
-                JIRA_ENABLED=True, TEAMCENTER_ENABLED=True, DOCPROOF_ENABLED=True,
                 JIRA_URL="https://jira.example.invalid", TEAMCENTER_BASE_URL="https://tc.example.invalid",
                 DOCPROOF_URL="https://doc.example.invalid", DOCPROOF_USERNAME="fixture", DOCPROOF_PASSWORD="fixture",
                 JIRA_CERTIFICATE_FILE=certificate, TEAMCENTER_CERTIFICATE_FILE=certificate, DOCPROOF_CERTIFICATE_FILE=certificate,
@@ -47,7 +46,7 @@ class ImportedTlsTests(SimpleTestCase):
     def test_missing_bundle_keeps_system_verification(self):
         self.assertIs(tls_verification(), True)
 
-    @override_settings(NUMARATOR_ENABLED=True, NUMARATOR_API_KEY="fixture",
+    @override_settings(NUMARATOR_API_KEY="fixture",
                        NUMARATOR_BASE_URL="https://num.example.invalid",
                        NUMARATOR_CERTIFICATE_FILE=Path("/missing-ca.pem"))
     def test_numarator_missing_bundle_keeps_boolean_verification(self):
@@ -70,7 +69,7 @@ class DocProofExplicitCaTests(SimpleTestCase):
     def test_missing_explicit_ca_fails_before_authentication(self):
         from integrations.docproof import search_document_issue
         from requests.exceptions import RequestException
-        with override_settings(DOCPROOF_ENABLED=True), patch('integrations.docproof.login') as login, patch(
+        with override_settings(DOCPROOF_URL="https://doc.example.invalid"), patch('integrations.docproof.login') as login, patch(
             'requests.Session.send', side_effect=RequestException('Synthetic upstream failure')
         ):
             with self.assertRaises(RequestException) as raised:
@@ -78,7 +77,7 @@ class DocProofExplicitCaTests(SimpleTestCase):
             self.assertNotIn('missing-explicit-ca', str(raised.exception))
         login.assert_not_called()
 
-    @override_settings(DOCPROOF_ENABLED=True, DOCPROOF_URL="https://doc.example.invalid",
+    @override_settings(DOCPROOF_URL="https://doc.example.invalid",
                        DOCPROOF_USERNAME="fixture", DOCPROOF_PASSWORD="fixture",
                        DOCPROOF_CERTIFICATE_FILE=Path("/missing-explicit-ca.pem"))
     def test_invalid_ca_probe_is_sanitized_without_network(self):
@@ -103,7 +102,7 @@ class DocProofExplicitCaTests(SimpleTestCase):
                 response._content = b'{"total": 0, "entries": []}'
                 response._content_consumed = True
                 return response
-            with override_settings(DOCPROOF_ENABLED=True, DOCPROOF_URL='https://doc.example.invalid',
+            with override_settings(DOCPROOF_URL='https://doc.example.invalid',
                                    DOCPROOF_USERNAME='fixture', DOCPROOF_PASSWORD='fixture',
                                    DOCPROOF_CERTIFICATE_FILE=certificate), patch.dict(
                 os.environ, {'REQUESTS_CA_BUNDLE': '/synthetic/ambient.pem',

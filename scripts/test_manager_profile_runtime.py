@@ -326,7 +326,13 @@ class ProfileRuntimeTests(unittest.TestCase):
         from scripts.test_launcher_jobs import add_worker_command, add_auxiliary_worker_commands
         add_worker_command(self.project)
         add_auxiliary_worker_commands(self.project)
-        config = {'AWCENTER_MAIL_TRANSPORT': 'django', 'AWCENTER_PASSWORD': 'shared-fixture',
+        targets = {
+            'JIRA_URL': 'https://jira.example.test', 'DOCPROOF_URL': 'https://docproof.example.test',
+            'TEAMCENTER_BASE_URL': 'https://teamcenter.example.test',
+            'NUMARATOR_BASE_URL': 'https://numarator.example.test', 'DOORS_EXECUTABLE': 'doors.exe',
+            'DOORS_DATABASE': '36677@doors.example.test',
+        }
+        config = {**targets, 'AWCENTER_MAIL_TRANSPORT': 'django', 'AWCENTER_PASSWORD': 'shared-fixture',
                   'TEAMCENTER_PASSWORD': 'vendor-fixture', 'JIRA_SESSION_ENCRYPTION_KEY': 'jira-fixture'}
         with patch('scripts.launcher.job_worker.start') as start:
             runner.start_job_workers(self.project, config, protect_credentials=True, isolate_integrations=True)
@@ -337,7 +343,9 @@ class ProfileRuntimeTests(unittest.TestCase):
         for env in (notification, cleanup):
             self.assertEqual(env['AWCENTER_PASSWORD'], '')
             self.assertEqual(env['TEAMCENTER_PASSWORD'], '')
-            self.assertEqual(env['JIRA_ENABLED'], 'False')
+            self.assertEqual(env['JIRA_SESSION_ENCRYPTION_KEY'], '')
+            self.assertEqual({key: env[key] for key in targets}, dict.fromkeys(targets, ''))
+        self.assertEqual({key: job[key] for key in targets}, targets)
 
 
 @unittest.skipUnless(importlib.util.find_spec('django') and importlib.util.find_spec('cryptography'),

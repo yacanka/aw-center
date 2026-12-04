@@ -83,12 +83,11 @@ class AttentionContractTests(TestCase):
         self.assertEqual(ActionCenterDecision.objects.filter(user=self.user).count(), 9)
         self.assertEqual(self.client.get("/api/attention/").json()["items"], [])
 
-    @override_settings(TEAMCENTER_ENABLED=True)
     def integration_errors(self):
         rows = []
         for enabled, error, status in [(False, None, 503), (True, TeamcenterAuthenticationError("private"), 502),
                                        (True, TeamcenterConnectionError("private"), 502)]:
-            with override_settings(TEAMCENTER_ENABLED=enabled), patch(
+            with override_settings(TEAMCENTER_BASE_URL="https://teamcenter.example.test" if enabled else ""), patch(
                 "integrations.teamcenter.views.execute_with_client", side_effect=error,
             ):
                 response = self.client.get("/api/integrations/teamcenter/saved-queries/", HTTP_X_REQUEST_ID="synthetic-contract")

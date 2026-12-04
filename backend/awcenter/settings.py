@@ -112,8 +112,7 @@ def credential_from_env(name, default=""):
 USERNAME = credential_from_env("AWCENTER_USERNAME")
 PASSWORD = credential_from_env("AWCENTER_PASSWORD")
 
-DOCPROOF_ENABLED = env.bool("DOCPROOF_ENABLED", default=False)
-DOCPROOF_URL = env.str("DOCPROOF_URL", default="")
+DOCPROOF_URL = env.str("DOCPROOF_URL", default="").strip()
 DOCPROOF_VERIFY_SSL = env.bool("DOCPROOF_VERIFY_SSL", default=True)
 DOCPROOF_USERNAME = credential_from_env("DOCPROOF_USERNAME", default=USERNAME)
 DOCPROOF_PASSWORD = credential_from_env("DOCPROOF_PASSWORD", default=PASSWORD)
@@ -126,8 +125,7 @@ DOCPROOF_CERTIFICATE_FILE = (
     Path(_docproof_certificate_file).expanduser() if _docproof_certificate_file else None
 )
 GOKBEY_DCC_POLICY_FILE = env.str("GOKBEY_DCC_POLICY_FILE", default="").strip()
-NUMARATOR_ENABLED = env.bool("NUMARATOR_ENABLED", default=False)
-NUMARATOR_BASE_URL = env.str("NUMARATOR_BASE_URL", default="")
+NUMARATOR_BASE_URL = env.str("NUMARATOR_BASE_URL", default="").strip()
 NUMARATOR_API_KEY = env.str("NUMARATOR_API_KEY", default="")
 NUMARATOR_CREDENTIAL_ID = env.str("NUMARATOR_CREDENTIAL_ID", default="")
 NUMARATOR_VERIFY_SSL = env.bool("NUMARATOR_VERIFY_SSL", default=True)
@@ -144,9 +142,8 @@ NUMARATOR_READ_TIMEOUT_SECONDS = env.float(
 NUMARATOR_MAX_RESPONSE_BYTES = env.int(
     "NUMARATOR_MAX_RESPONSE_BYTES", default=1024 * 1024
 )
-DOORS_ENABLED = env.bool("DOORS_ENABLED", default=False)
-DOORS_EXECUTABLE = env.str("DOORS_EXECUTABLE", default="")
-DOORS_DATABASE = env.str("DOORS_DATABASE", default="")
+DOORS_EXECUTABLE = env.str("DOORS_EXECUTABLE", default="").strip()
+DOORS_DATABASE = env.str("DOORS_DATABASE", default="").strip()
 DOORS_OLE_PROG_ID = env.str("DOORS_OLE_PROG_ID", default="DOORS.Application")
 DOORS_USERNAME = credential_from_env("DOORS_USERNAME", default=USERNAME)
 DOORS_PASSWORD = credential_from_env("DOORS_PASSWORD", default=PASSWORD)
@@ -167,8 +164,7 @@ DOORS_WORKER_LOCK_FILE = Path(
         default=_LOCAL_APP_DATA / "AWCenter" / "state" / "doors-worker.lock",
     )
 )
-TEAMCENTER_ENABLED = env.bool("TEAMCENTER_ENABLED", default=False)
-TEAMCENTER_BASE_URL = env.str("TEAMCENTER_BASE_URL", default="")
+TEAMCENTER_BASE_URL = env.str("TEAMCENTER_BASE_URL", default="").strip()
 TEAMCENTER_SERVICE_ROOT = env.str("TEAMCENTER_SERVICE_ROOT", default="RestServices")
 TEAMCENTER_AUTH_MODE = env.str("TEAMCENTER_AUTH_MODE", default="password")
 TEAMCENTER_USERNAME = credential_from_env("TEAMCENTER_USERNAME", default=USERNAME)
@@ -192,19 +188,18 @@ TEAMCENTER_CERTIFICATE_FILE = Path(
 )
 GOKBEY_SOFTWARE_AS_NAME = env.str("GOKBEY_SOFTWARE_AS_NAME", default="")
 
-JIRA_ENABLED = env.bool("JIRA_ENABLED", default=False)
-JIRA_URL = env.str("JIRA_URL", default="")
+JIRA_URL = env.str("JIRA_URL", default="").strip()
 JIRA_DEFAULT_PROJECT_KEY = env.str("JIRA_DEFAULT_PROJECT_KEY", default="CHN")
 JIRA_DRAFT_PUBLISH_STALE_SECONDS = env.int("JIRA_DRAFT_PUBLISH_STALE_SECONDS", default=300)
 JIRA_SESSION_TTL_SECONDS = env.int("JIRA_SESSION_TTL_SECONDS", default=3600)
 JIRA_SESSION_ENCRYPTION_KEY = env.str("JIRA_SESSION_ENCRYPTION_KEY", default="").strip()
-if JIRA_ENABLED:
+if JIRA_URL:
     try:
         Fernet(JIRA_SESSION_ENCRYPTION_KEY.encode("ascii"))
     except (TypeError, ValueError, UnicodeError):
         raise ImproperlyConfigured(
             "JIRA_SESSION_ENCRYPTION_KEY must be explicitly configured as a valid "
-            "Fernet key when JIRA is enabled."
+            "Fernet key when JIRA_URL is set."
         ) from None
 # One provider for assistant and assessment; preserve absence until validation.
 AI_API_URL = os.environ.get("AI_API_URL")

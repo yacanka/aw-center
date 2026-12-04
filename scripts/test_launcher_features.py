@@ -25,7 +25,7 @@ class FeatureTests(unittest.TestCase):
                         'env_file':str(self.root / 'private/dev.env')}
 
     def test_inventory_reports_private_inputs_and_never_exposes_config_values(self):
-        values = {'JIRA_ENABLED':'True', 'JIRA_URL':'https://private-host.example',
+        values = {'JIRA_URL':'https://private-host.example',
                   'JIRA_SESSION_ENCRYPTION_KEY':'secret-value', 'AI_API_TOKEN':'secret-token'}
         with patch.object(self.features, 'read_profile_environment', return_value=values), \
              patch.object(self.features.shutil, 'which', return_value=None):

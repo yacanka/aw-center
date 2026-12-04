@@ -41,7 +41,7 @@ def validate(serializer_class, data):
 
 def execute(operation):
     """Execute a Teamcenter operation with sanitized error mapping."""
-    if not settings.TEAMCENTER_ENABLED:
+    if not settings.TEAMCENTER_BASE_URL:
         return integration_error(
             "Teamcenter is not configured.",
             "TEAMCENTER_NOT_CONFIGURED",

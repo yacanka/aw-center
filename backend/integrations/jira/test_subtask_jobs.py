@@ -25,7 +25,7 @@ from .subtask_views import workbook_items
 from .sessions import owner_cache_key, store_jira_session
 
 
-@override_settings(JIRA_ENABLED=True)
+@override_settings(JIRA_URL="https://jira.example.test")
 class JiraSubtaskJobTests(JobTestCase):
     def setUp(self):
         super().setUp()

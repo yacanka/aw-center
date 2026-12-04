@@ -10,6 +10,7 @@ from django.core.checks import Error, Tags, register
 from django.http.request import validate_host
 
 from awcenter.cache_policy import production_cache_is_valid
+from awcenter.integration_configuration import has_doors_target
 from awcenter.outbound_urls import normalize_outbound_base_url
 from integrations.ai.config import configuration_status
 
@@ -240,27 +241,27 @@ def _valid_frontend_capability_url(value, expected_path):
 
 def _integration_checks():
     checks = []
-    for enabled_name, url_name, code in (
-        ("JIRA_ENABLED", "JIRA_URL", "awcenter.E010"),
-        ("DOCPROOF_ENABLED", "DOCPROOF_URL", "awcenter.E011"),
-        ("TEAMCENTER_ENABLED", "TEAMCENTER_BASE_URL", "awcenter.E012"),
-        ("NUMARATOR_ENABLED", "NUMARATOR_BASE_URL", "awcenter.E027"),
+    for url_name, code in (
+        ("JIRA_URL", "awcenter.E010"),
+        ("DOCPROOF_URL", "awcenter.E011"),
+        ("TEAMCENTER_BASE_URL", "awcenter.E012"),
+        ("NUMARATOR_BASE_URL", "awcenter.E027"),
     ):
-        if not getattr(settings, enabled_name, False):
+        value = getattr(settings, url_name)
+        if not value:
             continue
-        value = getattr(settings, url_name, "")
         try:
             normalize_outbound_base_url(value, require_https=True)
         except ValueError:
             checks.append(Error(f"{url_name} must be an HTTPS URL.", id=code))
-    if settings.JIRA_ENABLED and not settings.JIRA_SESSION_ENCRYPTION_KEY:
+    if settings.JIRA_URL and not settings.JIRA_SESSION_ENCRYPTION_KEY:
         checks.append(
             Error(
-                "JIRA_SESSION_ENCRYPTION_KEY is required when JIRA is enabled.",
+                "JIRA_SESSION_ENCRYPTION_KEY is required when JIRA_URL is set.",
                 id="awcenter.E013",
             )
         )
-    elif settings.JIRA_ENABLED:
+    elif settings.JIRA_URL:
         try:
             Fernet(settings.JIRA_SESSION_ENCRYPTION_KEY.encode("ascii"))
         except (TypeError, ValueError, UnicodeError):
@@ -270,7 +271,7 @@ def _integration_checks():
                     id="awcenter.E018",
                 )
             )
-    if settings.DOCPROOF_ENABLED:
+    if settings.DOCPROOF_URL:
         certificate = settings.DOCPROOF_CERTIFICATE_FILE
         if certificate is not None and (
             not certificate.is_absolute() or not certificate.is_file()
@@ -282,7 +283,7 @@ def _integration_checks():
         if not settings.DOCPROOF_USERNAME or not settings.DOCPROOF_PASSWORD:
             checks.append(
                 Error(
-                    "DocProof credentials are required when DocProof is enabled.",
+                    "DocProof credentials are required when DOCPROOF_URL is set.",
                     id="awcenter.E019",
                 )
             )
@@ -297,14 +298,14 @@ def _integration_checks():
                 )
             )
     if (
-        settings.JIRA_ENABLED and not settings.JIRA_VERIFY_SSL
+        settings.JIRA_URL and not settings.JIRA_VERIFY_SSL
         and not settings.JIRA_CERTIFICATE_FILE.is_file()
     ):
         checks.append(
             Error("JIRA TLS verification cannot be disabled in production.", id="awcenter.E037")
         )
     if (
-        settings.TEAMCENTER_ENABLED and settings.TEAMCENTER_VERIFY_SSL is False
+        settings.TEAMCENTER_BASE_URL and settings.TEAMCENTER_VERIFY_SSL is False
         and not settings.TEAMCENTER_CERTIFICATE_FILE.is_file()
     ):
         checks.append(
@@ -313,7 +314,7 @@ def _integration_checks():
                 id="awcenter.E021",
             )
         )
-    if settings.NUMARATOR_ENABLED:
+    if settings.NUMARATOR_BASE_URL:
         if not settings.NUMARATOR_CREDENTIAL_ID or not settings.NUMARATOR_PROJECT_FORMATS:
             checks.append(
                 Error(
@@ -331,14 +332,8 @@ def _integration_checks():
                     id="awcenter.E029",
                 )
             )
-    if settings.DOORS_ENABLED:
-        if sys.platform != "win32":
-            checks.append(
-                Error(
-                    "DOORS worker execution requires Windows.",
-                    id="awcenter.E034",
-                )
-            )
+    if has_doors_target() and sys.platform != "win32":
+        checks.append(Error("DOORS worker execution requires Windows.", id="awcenter.E034"))
     if configuration_status() == "invalid":
         checks.append(
             Error(

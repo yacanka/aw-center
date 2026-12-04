@@ -173,7 +173,7 @@ print(json.dumps({
                 with self.subTest(debug=debug, key=key):
                     result = self.load_settings(
                         f"DEBUG={debug}\nSECRET_KEY=synthetic-startup-secret\n"
-                        f"JIRA_ENABLED=True\nJIRA_SESSION_ENCRYPTION_KEY={key}\n"
+                        f"JIRA_URL=https://jira.example.test\nJIRA_SESSION_ENCRYPTION_KEY={key}\n"
                     )
                     self.assertEqual(result.returncode, 1)
                     self.assertIn("JIRA_SESSION_ENCRYPTION_KEY", result.stdout)
@@ -181,16 +181,16 @@ print(json.dumps({
                         self.assertNotIn(key, result.stdout + result.stderr)
                     self.assertEqual(result.stderr, "")
 
-    def test_disabled_jira_does_not_require_an_encryption_key(self):
+    def test_jira_without_url_does_not_require_an_encryption_key(self):
         result = self.load_settings(
-            "DEBUG=True\nSECRET_KEY=synthetic-startup-secret\nJIRA_ENABLED=False\n"
+            "DEBUG=True\nSECRET_KEY=synthetic-startup-secret\nJIRA_URL=\n"
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_private_configuration_is_stable_and_keeps_data_paths(self):
         key = Fernet.generate_key().decode("ascii")
         values = (
-            "DEBUG=True\nSECRET_KEY=synthetic-startup-secret\nJIRA_ENABLED=True\n"
+            "DEBUG=True\nSECRET_KEY=synthetic-startup-secret\nJIRA_URL=https://jira.example.test\n"
             f"JIRA_SESSION_ENCRYPTION_KEY={key}\n"
             "DATABASE_URL=sqlite:///unchanged.sqlite3\nPRIVATE_MEDIA_ROOT=unchanged-private\n"
         )
@@ -237,13 +237,14 @@ class DevelopmentEnvironmentTemplateTests(SimpleTestCase):
         self.assertEqual(values["SESSION_COOKIE_SECURE"], "False")
         self.assertEqual(values["CSRF_COOKIE_SECURE"], "False")
         for feature in (
-            "DOCPROOF_ENABLED",
-            "DOORS_ENABLED",
-            "JIRA_ENABLED",
-            "NUMARATOR_ENABLED",
-            "TEAMCENTER_ENABLED",
+            "DOCPROOF_URL",
+            "DOORS_EXECUTABLE",
+            "DOORS_DATABASE",
+            "JIRA_URL",
+            "NUMARATOR_BASE_URL",
+            "TEAMCENTER_BASE_URL",
         ):
-            self.assertEqual(values[feature].casefold(), "false")
+            self.assertEqual(values[feature], "")
         for credential in (
             "DOCPROOF_USERNAME",
             "DOCPROOF_PASSWORD",

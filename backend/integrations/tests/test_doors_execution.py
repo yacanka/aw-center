@@ -42,7 +42,7 @@ class ResultApplication(ReadyApplication):
         self.Result = f"AW_DOORS_OK|{output}"
 
 
-@override_settings(DOORS_ENABLED=True, DOORS_EXECUTABLE="doors.exe", DOORS_RESULT_MODE="file")
+@override_settings(DOORS_EXECUTABLE="doors.exe", DOORS_RESULT_MODE="file")
 class DoorsExecutionPipelineTests(JobTestCase):
     def setUp(self):
         super().setUp()

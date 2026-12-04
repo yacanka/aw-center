@@ -234,16 +234,15 @@ def _com_row(label: str, progid: str) -> dict:
 
 def _remote_rows(values: dict) -> list[dict]:
     definitions = (
-        ('JIRA', 'JIRA_ENABLED', ('JIRA_URL', 'JIRA_SESSION_ENCRYPTION_KEY')),
-        ('Teamcenter', 'TEAMCENTER_ENABLED', ('TEAMCENTER_BASE_URL',)),
-        ('DocProof', 'DOCPROOF_ENABLED', ('DOCPROOF_URL',)),
-        ('Numarator', 'NUMARATOR_ENABLED', ('NUMARATOR_BASE_URL', 'NUMARATOR_API_KEY')),
-        ('AI API', '', ('AI_API_URL', 'AI_API_MODEL_ID', 'AI_API_TOKEN', 'AI_API_ALLOWED_HOSTS')),
+        ('JIRA', ('JIRA_URL', 'JIRA_SESSION_ENCRYPTION_KEY')),
+        ('Teamcenter', ('TEAMCENTER_BASE_URL',)),
+        ('DocProof', ('DOCPROOF_URL',)),
+        ('Numarator', ('NUMARATOR_BASE_URL', 'NUMARATOR_API_KEY')),
+        ('AI API', ('AI_API_URL', 'AI_API_MODEL_ID', 'AI_API_TOKEN', 'AI_API_ALLOWED_HOSTS')),
     )
     rows = []
-    for name, enabled, required in definitions:
-        active = not enabled or values.get(enabled, '').casefold() in {'1', 'true', 'yes', 'on'}
-        configured = active and all(values.get(key) for key in required)
+    for name, required in definitions:
+        configured = all(values.get(key, '').strip() for key in required)
         rows.append(_row(name, 'configured' if configured else 'missing',
                          'Configured; remote connectivity, authorization and corporate TLS not verified.' if configured else
                          'Supply approved endpoint, trust and credential configuration; integration remains unverified.'))
@@ -265,11 +264,10 @@ def inspect_features(project, profile) -> list[dict]:
                          'Executable available; conversion runtime not verified.' if present else
                          'Executable missing; use a reviewed optional tool artifact or approved local installation.'))
     rows.extend(_model_rows(project, profile, values))
-    executable = values.get('DOORS_EXECUTABLE', '')
-    doors = bool(executable and shutil.which(executable)) and bool(values.get('DOORS_DATABASE'))
+    doors = any(values.get(key, '').strip() for key in ('DOORS_EXECUTABLE', 'DOORS_DATABASE'))
     rows.append(_row('DOORS', 'configured' if doors else 'missing',
-                     'DOORS executable and database configured; license, connection and worker execution not verified.' if doors else
-                     'Requires licensed DOORS client, executable and database configuration; no automatic license installation.'))
+                     'DOORS target configured; client, license, connection and worker execution not verified.' if doors else
+                     'Configure the DOORS executable or database address.'))
     rows.extend((_com_row('Word COM', 'Word.Application'),
                  _com_row('Outlook COM', 'Outlook.Application'),
                  _com_row('PowerPoint COM', 'PowerPoint.Application')))

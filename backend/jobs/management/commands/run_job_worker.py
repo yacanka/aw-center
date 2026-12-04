@@ -9,6 +9,7 @@ from uuid import uuid4
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
+from awcenter.integration_configuration import has_doors_target
 from awcenter.job_executors import (
     local_job_kinds,
     local_job_timeout,
@@ -41,7 +42,7 @@ class Command(BaseCommand):
         doors_mode.add_argument(
             "--include-doors-if-enabled",
             action="store_true",
-            help="Consume the DOORS queue when DOORS_ENABLED is true.",
+            help="Consume the DOORS queue when an executable or database is configured.",
         )
 
     def handle(self, *args, **options):
@@ -114,15 +115,15 @@ def validate_doors_worker(include_doors):
         return
     if sys.platform != "win32":
         raise CommandError("Embedded DOORS execution is supported only on Windows.")
-    if not settings.DOORS_ENABLED:
-        raise CommandError("--include-doors requires DOORS_ENABLED=True.")
+    if not has_doors_target():
+        raise CommandError("--include-doors requires DOORS_EXECUTABLE or DOORS_DATABASE.")
 
 
 def resolve_include_doors(options):
     """Resolve strict production and settings-aware development worker modes."""
 
     if options.get("include_doors_if_enabled", False):
-        return bool(settings.DOORS_ENABLED)
+        return has_doors_target()
     return bool(options.get("include_doors", False))
 
 

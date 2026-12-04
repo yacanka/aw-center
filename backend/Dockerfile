@@ -69,9 +69,6 @@ RUN mkdir -p /app/ai-models /app/document-templates /app/private_media /app/stat
         SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(64))')" \
         IPV4_ADDRESS=127.0.0.1 \
         PORT=8000 \
-        DOCPROOF_URL=http://localhost/docproof \
-        DOORS_EXECUTABLE=/usr/bin/false \
-        JIRA_URL=http://localhost/jira-btb \
     && python manage.py collectstatic --clear --noinput \
     && python manage.py verify_frontend_artifact \
     && addgroup --system --gid 10001 awcenter \

@@ -23,7 +23,6 @@ mevcut local job worker'ından Numarator özel API'sine gider.
    Aşağıdaki kodları Numarator'de oluşturduğun gerçek format kodlarıyla değiştir:
 
 ```dotenv
-NUMARATOR_ENABLED=True
 NUMARATOR_BASE_URL=http://127.0.0.1:8100
 NUMARATOR_CREDENTIAL_ID=aw-center-local-v1
 NUMARATOR_VERIFY_SSL=True

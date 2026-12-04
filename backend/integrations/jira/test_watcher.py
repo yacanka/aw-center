@@ -11,7 +11,7 @@ from orgs.models import Project, ProjectRoleAssignment
 from .workflow_models import JiraTrackedIssue
 
 
-@override_settings(JIRA_URL="https://jira.example.test", JIRA_ENABLED=True)
+@override_settings(JIRA_URL="https://jira.example.test")
 class WatcherTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user("watcher-owner")

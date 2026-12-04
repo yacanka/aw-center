@@ -19,7 +19,6 @@ def install():
     if Path(settings.DATABASES["default"]["NAME"]).resolve() != generation / "demo.sqlite3":
         raise RuntimeError("The numbering adapter requires the isolated database.")
     database = generation / "numarator.sqlite3"
-    settings.NUMARATOR_ENABLED = True
     settings.NUMARATOR_BASE_URL = "https://numarator.example.invalid"
     settings.NUMARATOR_CREDENTIAL_ID = "video-local"
     settings.NUMARATOR_PROJECT_FORMATS = {"gokbey": [FORMAT]}

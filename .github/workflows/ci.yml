@@ -50,9 +50,10 @@ jobs:
       PORT: 8000
       DATABASE_URL: postgres://awcenter:ci-database-password@127.0.0.1:5432/awcenter
       CACHE_URL: redis://127.0.0.1:6379/1
-      JIRA_ENABLED: "False"
-      DOCPROOF_ENABLED: "False"
-      DOORS_ENABLED: "False"
+      JIRA_URL: ""
+      DOCPROOF_URL: ""
+      DOORS_EXECUTABLE: ""
+      DOORS_DATABASE: ""
       ALLOWED_HOSTS: 127.0.0.1,localhost
     steps:
       - name: Checkout repository
@@ -243,11 +244,12 @@ jobs:
     env:
       SECRET_KEY: development-only-ci-key
       DEBUG: "True"
-      JIRA_ENABLED: "False"
-      DOCPROOF_ENABLED: "False"
-      DOORS_ENABLED: "False"
-      NUMARATOR_ENABLED: "False"
-      TEAMCENTER_ENABLED: "False"
+      JIRA_URL: ""
+      DOCPROOF_URL: ""
+      DOORS_EXECUTABLE: ""
+      DOORS_DATABASE: ""
+      NUMARATOR_BASE_URL: ""
+      TEAMCENTER_BASE_URL: ""
       ALLOWED_HOSTS: 127.0.0.1,localhost
     steps:
       - name: Checkout repository
@@ -323,7 +325,7 @@ jobs:
           from pathlib import Path
           from cryptography.fernet import Fernet
           content = (
-              "DEBUG=True\nJIRA_ENABLED=True\n"
+              "DEBUG=True\nJIRA_URL=https://jira.example.invalid\n"
               "SECRET_KEY=" + secrets.token_urlsafe(64) + "\n"
               "JIRA_SESSION_ENCRYPTION_KEY=" + Fernet.generate_key().decode("ascii") + "\n"
           )
@@ -337,12 +339,12 @@ jobs:
                 $fileAcl.Access[0].AccessControlType -ne 'Allow' -or -not $fileAcl.Access[0].IsInherited) {
               throw 'Private configuration file ACL verification failed.'
             }
-            Remove-Item Env:SECRET_KEY, Env:JIRA_ENABLED -ErrorAction SilentlyContinue
+            Remove-Item Env:SECRET_KEY, Env:JIRA_URL -ErrorAction SilentlyContinue
             $env:PYTHONPATH = (Resolve-Path backend).Path
             $probe = @'
           import hashlib
           from awcenter import settings
-          assert settings.DEBUG and settings.JIRA_ENABLED
+          assert settings.DEBUG and settings.JIRA_URL == "https://jira.example.invalid"
           assert len(settings.SECRET_KEY) >= 50
           print(hashlib.sha256((settings.SECRET_KEY + settings.JIRA_SESSION_ENCRYPTION_KEY).encode()).hexdigest())
           '@
@@ -435,11 +437,12 @@ jobs:
           $env:CSRF_COOKIE_SECURE = "True"
           $env:TRUST_PROXY_HEADERS = "False"
           $env:TRUSTED_PROXY_COUNT = "0"
-          $env:JIRA_ENABLED = "False"
-          $env:DOCPROOF_ENABLED = "False"
-          $env:DOORS_ENABLED = "False"
-          $env:NUMARATOR_ENABLED = "False"
-          $env:TEAMCENTER_ENABLED = "False"
+          $env:JIRA_URL = ""
+          $env:DOCPROOF_URL = ""
+          $env:DOORS_EXECUTABLE = ""
+          $env:DOORS_DATABASE = ""
+          $env:NUMARATOR_BASE_URL = ""
+          $env:TEAMCENTER_BASE_URL = ""
 
           python backend/manage.py migrate --noinput
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -551,7 +554,7 @@ jobs:
           DOCUMENT_TEMPLATE_DIRECTORY="$evidence_root/document-templates" \
           TLS_CERTIFICATE_FILE="$evidence_root/tls.crt" \
           TLS_PRIVATE_KEY_FILE="$evidence_root/tls.key" \
-          DOORS_ENABLED=false \
+          DOORS_EXECUTABLE= DOORS_DATABASE= \
           python scripts/deployment_preflight.py \
             --release-manifest release-metadata/release-manifest.json \
             --image-verification release-metadata/image-verification.json
@@ -601,9 +604,10 @@ jobs:
             -e SECURE_SSL_REDIRECT=True
             -e TRUST_PROXY_HEADERS=True
             -e TRUSTED_PROXY_COUNT=1
-            -e JIRA_ENABLED=False
-            -e DOCPROOF_ENABLED=False
-            -e DOORS_ENABLED=False
+            -e JIRA_URL=
+            -e DOCPROOF_URL=
+            -e DOORS_EXECUTABLE=
+            -e DOORS_DATABASE=
           )
           docker volume create awcenter-ci-private
           docker volume create awcenter-ci-ai-models

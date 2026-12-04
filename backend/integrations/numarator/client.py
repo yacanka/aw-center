@@ -85,8 +85,7 @@ def is_configured(project_slug: str, *, require_credential: bool = False) -> boo
     """Report whether the requested integration surface has required settings."""
 
     configured = bool(
-        settings.NUMARATOR_ENABLED
-        and settings.NUMARATOR_BASE_URL
+        settings.NUMARATOR_BASE_URL
         and settings.NUMARATOR_CREDENTIAL_ID
         and project_format_codes(project_slug)
     )
@@ -103,7 +102,7 @@ class NumaratorClient:
     """Call the allowlisted Numarator endpoints with bounded JSON responses."""
 
     def __init__(self, session=None):
-        if not settings.NUMARATOR_ENABLED or not settings.NUMARATOR_API_KEY:
+        if not settings.NUMARATOR_BASE_URL or not settings.NUMARATOR_API_KEY:
             raise NumaratorConfigurationError("Numarator is not configured.")
         try:
             self.base_url = normalize_outbound_base_url(
