@@ -1,5 +1,7 @@
 """The desktop profile form remembers manual inputs independently of ENV overlays."""
+import gc
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -8,6 +10,18 @@ from scripts.manager import preferences
 
 
 class ProfileStorageTests(unittest.TestCase):
+    def test_python_cache_distinguishes_missing_and_empty_and_keeps_profile_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory) / 'preferences'
+            self.assertIsNone(preferences.load_python_choices(home))
+            preferences.save_preferences(home, {'_last_form': 'prod'})
+            preferences.save_python_choices(home, [])
+            self.assertEqual(preferences.load_python_choices(home), [])
+            choices = [('Python 3.11.17', str(Path(directory) / 'python.exe'))]
+            preferences.save_python_choices(home, choices)
+            self.assertEqual(preferences.load_python_choices(home), choices)
+            self.assertEqual(preferences.load_preferences(home)['_last_form'], 'prod')
+
     def test_migration_selection_is_saved_per_profile(self):
         from scripts.manager.profile_window import _profile_drafts
 
@@ -40,6 +54,7 @@ class ProfileWindowTests(unittest.TestCase):
         import tkinter as tk
         from scripts.manager import profile_window
 
+        gc.collect()  # Collect prior Tk reference cycles on their owning thread.
         try:
             self.root = tk.Tk()
         except tk.TclError:
@@ -53,12 +68,63 @@ class ProfileWindowTests(unittest.TestCase):
         home.start()
         self.addCleanup(home.stop)
         discovery = patch.object(profile_window, 'python_choices', return_value=[])
-        discovery.start()
+        self.discovery = discovery.start()
         self.addCleanup(discovery.stop)
+        for method in ('_discover_defaults',):
+            background = patch.object(profile_window.ProfileWindow, method)
+            background.start()
+            self.addCleanup(background.stop)
         run = patch.object(profile_window, 'start_task')
         self.run_task = run.start()
         self.addCleanup(run.stop)
         self.window = profile_window.ProfileWindow(self.root, self.source)
+        self._wait_for_python(self.window)
+
+    def _wait_for_python(self, window):
+        deadline = time.monotonic() + 3
+        while window.python_scanning and time.monotonic() < deadline:
+            window.drain()
+            time.sleep(0.01)
+        self.assertFalse(window.python_scanning)
+
+    def test_first_scan_is_cached_and_refresh_updates_both_profiles(self):
+        import tkinter as tk
+        from scripts.manager.profile_window import ProfileWindow
+
+        self.discovery.assert_called_once()
+        self.assertEqual(preferences.load_python_choices(self.home), [])
+
+        second = tk.Toplevel(self.root)
+        self.addCleanup(second.destroy)
+        restored = ProfileWindow(second, self.source)
+        self._wait_for_python(restored)
+        self.discovery.assert_called_once()
+        restored.select('dev')
+        selected = str(self.source / 'manual-python.exe')
+        restored.variables['python_command'].set(selected)
+        new_choice = ('Python 3.12.10', str(self.source / 'python.exe'))
+        self.discovery.return_value = [new_choice]
+        refresh = restored.buttons['python-refresh']
+        self.assertEqual(refresh.cget('text'), '↻')
+        refresh.invoke()
+        self.assertTrue(refresh.instate(['disabled']))
+        refresh.invoke()
+        self._wait_for_python(restored)
+        self.assertEqual(self.discovery.call_count, 2)
+        self.assertFalse(refresh.instate(['disabled']))
+        self.assertEqual(restored.variables['python_command'].get(), selected)
+        self.assertEqual(restored.python_label.get(), selected)
+        self.assertIn(new_choice[0], restored.python.cget('values'))
+        restored.select('prod')
+        self.assertIn(new_choice[0], restored.python.cget('values'))
+        self.assertEqual(preferences.load_python_choices(self.home), [new_choice])
+
+        self.discovery.side_effect = OSError('failed scan')
+        restored.buttons['python-refresh'].invoke()
+        self._wait_for_python(restored)
+        self.assertEqual(restored.interpreters, [new_choice])
+        self.assertEqual(preferences.load_python_choices(self.home), [new_choice])
+        self.assertIn('taranamadı', restored.python_feedback.get())
 
     def test_select_edit_switch_and_reopen_without_starting(self):
         self.assertIsNone(self.window.profile)

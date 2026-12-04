@@ -81,10 +81,11 @@ def _selected_base(selection):
 def _run(command, timeout=15):
     environment = {**os.environ, 'PYTHON_MANAGER_AUTOMATIC_INSTALL': 'false', 'PYTHONDONTWRITEBYTECODE': '1'}
     environment.pop('PYLAUNCHER_ALLOW_INSTALL', None)
+    # The profile window also probes from a background thread without a WorkerSession.
+    window_flags = {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
     return controlled_run([str(part) for part in command], capture_output=True, text=True,
                           encoding='utf-8', errors='replace', check=False, timeout=timeout,
-                          stdin=subprocess.DEVNULL,
-                          env=environment)
+                          stdin=subprocess.DEVNULL, env=environment, **window_flags)
 
 
 def _python_hint(executable):
