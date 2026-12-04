@@ -16,6 +16,7 @@ from scripts.launcher.model import LauncherError
 from .view_model import DEFAULT_VALUES, PROFILE_OVERRIDE_FIELDS, FormError, _https
 
 _LIMIT = 128 * 1024
+_PYTHON_CACHE = 'python-interpreters.json'
 _PREFERENCE_DEFAULTS = DEFAULT_VALUES | {
     f'{profile}_{key}': '' for profile in ('dev', 'prod') for key in PROFILE_OVERRIDE_FIELDS
 }
@@ -186,7 +187,7 @@ def load_preferences(home: Path) -> dict:
     return _read_preferences(legacy, (legacy.parent.parent, legacy.parent, legacy), legacy=True)
 
 
-def _read_preferences(path, private_paths, *, legacy=False):
+def _read_document(path, private_paths, *, legacy=False):
     with _step('permissions', legacy=legacy):
         for item in private_paths:
             require_private(item)
@@ -196,7 +197,14 @@ def _read_preferences(path, private_paths, *, legacy=False):
     try:
         if len(content) > _LIMIT:
             raise PreferencesError('decode', 'too_large', legacy=legacy)
-        document = json.loads(content)
+        return json.loads(content)
+    except (ValueError, UnicodeError, RecursionError):
+        raise PreferencesError('decode', 'invalid_format', legacy=legacy) from None
+
+
+def _read_preferences(path, private_paths, *, legacy=False):
+    document = _read_document(path, private_paths, legacy=legacy)
+    try:
         if (not isinstance(document, dict) or document.get('version') not in {1, 2, 3} or
                 not isinstance(document.get('values'), dict)):
             raise ValueError
@@ -218,11 +226,61 @@ def save_preferences(home: Path, values: dict) -> None:
                              ensure_ascii=False).encode('utf-8')
     except UnicodeError:
         raise PreferencesError('encode', 'invalid_format') from None
+    _write_document(home, 'manager.json', content)
+
+
+def _python_choices(values) -> list[tuple[str, str]]:
+    if not isinstance(values, list):
+        raise ValueError
+    choices = []
+    for choice in values:
+        if (not isinstance(choice, (list, tuple)) or len(choice) != 2
+                or not all(isinstance(value, str) and value and not any(ord(char) < 32 for char in value)
+                           for value in choice)):
+            raise ValueError
+        label, path = choice
+        if not Path(path).is_absolute():
+            raise ValueError
+        choices.append((label, path))
+    return choices
+
+
+def load_python_choices(home: Path) -> list[tuple[str, str]] | None:
+    """Return the last completed scan, or None when it must be run again."""
+    path = home / _PYTHON_CACHE
+    with _step('path'):
+        require_unlinked(path)
+        if not path.exists():
+            return None
+    try:
+        record = _read_document(path, (home, path))
+        if not isinstance(record, dict) or record.get('version') != 1:
+            return None
+        return _python_choices(record.get('choices'))
+    except ValueError:
+        return None
+    except PreferencesError as error:
+        if error.stage == 'decode':
+            return None
+        raise
+
+
+def save_python_choices(home: Path, choices: list[tuple[str, str]]) -> None:
+    """Persist system discovery independently from the Local and Prod drafts."""
+    try:
+        record = {'version': 1, 'choices': _python_choices(choices)}
+        content = json.dumps(record, ensure_ascii=False).encode('utf-8')
+    except (ValueError, UnicodeError):
+        raise PreferencesError('encode', 'invalid_format') from None
+    _write_document(home, _PYTHON_CACHE, content)
+
+
+def _write_document(home: Path, name: str, content: bytes) -> None:
     if len(content) > _LIMIT:
         raise PreferencesError('encode', 'too_large')
     with _step('directory'):
         directory = private_directory(home)
-    destination = directory / 'manager.json'
+    destination = directory / name
     with _step('path'):
         require_unlinked(destination)
     with _step('permissions'):

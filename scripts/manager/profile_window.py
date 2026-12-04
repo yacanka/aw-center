@@ -55,6 +55,36 @@ def _profile_drafts(saved):
     return forms
 
 
+def _load_python_list(events, refresh):
+    """Read or replace the discovery cache without holding any Tk objects."""
+    home = None
+    cached = None
+    try:
+        home = preferences.preferences_home()
+        if not refresh:
+            cached = preferences.load_python_choices(home)
+    except preferences.PreferencesError:
+        pass
+    if cached is not None:
+        events.put(('python', (cached, '')))
+        return
+    events.put(('python-scanning', 'Kurulu Python sürümleri aranıyor…'))
+    try:
+        choices = python_choices()
+    except Exception:
+        events.put(('python', (None, 'Kurulu Python listesi taranamadı. Yeniden deneyin.')))
+        return
+    message = ''
+    try:
+        if home is not None:
+            preferences.save_python_choices(home, choices)
+        else:
+            message = 'Python listesi sonraki açılış için kaydedilemedi.'
+    except preferences.PreferencesError:
+        message = 'Python listesi sonraki açılış için kaydedilemedi.'
+    events.put(('python', (choices, message)))
+
+
 class ProfileWindow:
     def __init__(self, root, source: Path):
         self.root, self.source = root, Path(source)
@@ -64,6 +94,9 @@ class ProfileWindow:
         self.ready_url = ''
         self.events = SimpleQueue()
         self.interpreters = []
+        self.python_scanning = False
+        self.python_scan_message = ''
+        self.python_feedback = tk.StringVar(root)
         self.locked = {}
         self.env_error = ''
         self.fields = {}
@@ -99,6 +132,7 @@ class ProfileWindow:
             self.back()
         self.root.after(75, self._poll)
         threading.Thread(target=self._discover_defaults, daemon=True).start()
+        self._start_python_scan()
 
     def _discover_defaults(self):
         try:
@@ -110,10 +144,19 @@ class ProfileWindow:
                     break
         except (OSError, ValueError):
             pass
-        try:
-            self.events.put(('python', python_choices()))
-        except (OSError, LauncherError):
-            self.events.put(('python', []))
+
+    def _start_python_scan(self, *, refresh=False):
+        if self.python_scanning or self.closing:
+            return
+        self.python_scanning = True
+        self.python_scan_message = 'Python listesi yenileniyor…' if refresh else ''
+        self._python_refresh_hint(False)
+        self._update_buttons()
+        threading.Thread(target=_load_python_list, args=(self.events, refresh), daemon=True).start()
+
+    def _python_refresh_hint(self, visible):
+        self.python_feedback.set(self.python_scan_message or ('Kurulu Python listesini yenile' if visible else ''))
+
 
     def _clear(self):
         self.error_details.grid_remove()
@@ -247,6 +290,15 @@ class ProfileWindow:
         self.python.grid(row=3, column=1, sticky='ew', pady=4)
         self.python.bind('<<ComboboxSelected>>', self._python_selected)
         ttk.Button(required, text='Seç…', command=lambda: self._pick('python_command', 'file')).grid(row=3, column=2)
+        refresh = ttk.Button(required, text='↻', width=3, command=lambda: self._start_python_scan(refresh=True))
+        refresh.grid(row=3, column=3, padx=(4, 0))
+        self.buttons['python-refresh'] = refresh
+        for event in ('<Enter>', '<FocusIn>'):
+            refresh.bind(event, lambda _: self._python_refresh_hint(True))
+        for event in ('<Leave>', '<FocusOut>'):
+            refresh.bind(event, lambda _: self._python_refresh_hint(False))
+        ttk.Label(required, textvariable=self.python_feedback, wraplength=425).grid(
+            row=7, column=1, columnspan=3, sticky='w')
         if self.profile == 'dev':
             self._field(required, 2, 'frontend_port', 'Frontend portu')
             ttk.Checkbutton(optional, text='Canlı yenileme (Django ve Vite)',
@@ -449,7 +501,8 @@ class ProfileWindow:
     def _update_buttons(self):
         for key, button in self.buttons.items():
             enabled = (bool(self.task) if key == 'stop' else bool(self.ready_url)
-                       if key == 'browser' else not self.task)
+                       if key == 'browser' else not self.python_scanning
+                       if key == 'python-refresh' else not self.task)
             button.state(['!disabled'] if enabled else ['disabled'])
 
     def stop(self):
@@ -483,10 +536,18 @@ class ProfileWindow:
                     self.forms['prod']['host'] = value
                     if self.profile == 'prod' and 'host' not in self.locked:
                         self.variables['host'].set(value)
+            elif kind == 'python-scanning':
+                self.python_scan_message = value
+                self._python_refresh_hint(False)
             elif kind == 'python':
-                self.interpreters = value
+                choices, self.python_scan_message = value
+                self.python_scanning = False
+                if choices is not None:
+                    self.interpreters = choices
+                self._python_refresh_hint(False)
                 if self.profile:
                     self._show_python()
+                    self._update_buttons()
             elif kind == 'admin':
                 self._prompt_admin(value)
             elif kind == 'ready' and not self.closing:

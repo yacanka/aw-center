@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -216,3 +217,9 @@ class ProfileResourceTests(unittest.TestCase):
         with patch.object(resources, '_python_candidates', return_value=paths), \
                 patch.object(resources, '_python_hint', side_effect=versions.get):
             self.assertEqual([path for label, path in resources.python_choices()], [str(paths[1]), str(paths[0])])
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows console creation flags')
+    def test_python_discovery_does_not_create_a_console_outside_a_worker(self):
+        with patch.object(resources, 'controlled_run') as run:
+            resources._run(['python.exe', '--version'])
+        self.assertEqual(run.call_args.kwargs.get('creationflags'), subprocess.CREATE_NO_WINDOW)
