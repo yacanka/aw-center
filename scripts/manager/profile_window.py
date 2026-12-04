@@ -20,6 +20,8 @@ from .view_model import FormError, _ready_url, safe_text, validate_admin
 
 
 PROFILES = {'dev': 'Local', 'prod': 'Prod'}
+PACKAGE_FIELDS = ('source_mode', 'python_command', 'python_index_url', 'npm_registry_url',
+                  'wheels_dir', 'npm_cache_dir')
 CHECKS = (
     ('deploy_check', 'Django dağıtım kontrolü (check --deploy)'),
     ('migration_check', 'Bekleyen migration kontrolü'),
@@ -89,6 +91,9 @@ class ProfileWindow:
     def __init__(self, root, source: Path):
         self.root, self.source = root, Path(source)
         self.profile = self.task = self.admin = None
+        self.archive_dialog = None
+        self.archive_available = False
+        self.archive_summary = ''
         self.closing = False
         self.stopping = False
         self.ready_url = ''
@@ -132,6 +137,7 @@ class ProfileWindow:
             self.back()
         self.root.after(75, self._poll)
         threading.Thread(target=self._discover_defaults, daemon=True).start()
+        threading.Thread(target=self._discover_archive_git, daemon=True).start()
         self._start_python_scan()
 
     def _discover_defaults(self):
@@ -157,6 +163,10 @@ class ProfileWindow:
     def _python_refresh_hint(self, visible):
         self.python_feedback.set(self.python_scan_message or ('Kurulu Python listesini yenile' if visible else ''))
 
+    def _discover_archive_git(self):
+        from .archive import git_available
+
+        self.events.put(('archive-availability', git_available(self.source)))
 
     def _clear(self):
         self.error_details.grid_remove()
@@ -209,17 +219,18 @@ class ProfileWindow:
         ttk.Label(header, text=PROFILES[profile], font=self.title_font).grid(row=0, column=0, sticky='w')
         self.buttons['back'] = ttk.Button(header, text='Geri', command=self.back)
         self.buttons['back'].grid(row=0, column=1, sticky='e')
-        tabs = ttk.Notebook(self.body)
+        self.tabs = tabs = ttk.Notebook(self.body)
         tabs.grid(row=1, column=0, sticky='nsew')
         self.body.rowconfigure(1, weight=1)
         server = ttk.Frame(tabs, padding=(12, 10))
         server.columnconfigure(1, weight=1)
         tabs.add(server, text='Sunucu')
-        resources = ttk.Frame(tabs, padding=(12, 10))
+        self.resources_tab = resources = ttk.Frame(tabs, padding=(12, 10))
         resources.columnconfigure(1, weight=1)
         tabs.add(resources, text='Kaynaklar')
         self._server(server)
         self._resources(resources)
+        self._show_archive_tools()
         controls = ttk.Frame(self.body)
         controls.grid(row=2, column=0, sticky='ew', pady=(10, 0))
         self._button(controls, 'run', 'Çalıştır', 0)
@@ -346,10 +357,17 @@ class ProfileWindow:
         actions.grid(row=2, column=0, columnspan=3, sticky='w', pady=(14, 4))
         self._button(actions, 'check', 'Eksik paketleri listele', 0)
         self._button(actions, 'install', 'Eksik paketleri kur', 1)
-        ttk.Label(frame, text='İşlem çıktısı').grid(row=3, column=0, sticky='w', pady=(10, 4))
+        self.archive_actions = ttk.Frame(frame)
+        self.archive_actions.grid(row=3, column=0, columnspan=3, sticky='w', pady=(5, 0))
+        for column, (key, label) in enumerate((('project', 'Proje ZIP’i oluştur…'),
+                                              ('commits', 'Git değişikliklerini paketle…'))):
+            button = ttk.Button(self.archive_actions, text=label, command=lambda kind=key: self._open_archive(kind))
+            button.grid(row=0, column=column, padx=(6 if column else 0, 0), sticky='w')
+            self.buttons['archive-' + key] = button
+        ttk.Label(frame, text='İşlem çıktısı').grid(row=4, column=0, sticky='w', pady=(10, 4))
         result = ttk.Frame(frame)
-        result.grid(row=4, column=0, columnspan=3, sticky='nsew')
-        frame.rowconfigure(4, weight=1)
+        result.grid(row=5, column=0, columnspan=3, sticky='nsew')
+        frame.rowconfigure(5, weight=1)
         result.rowconfigure(0, weight=1)
         result.columnconfigure(0, weight=1)
         self.log = tk.Text(result, height=6, width=30, wrap='word', state='disabled')
@@ -358,6 +376,37 @@ class ProfileWindow:
         self.log.grid(row=0, column=0, sticky='nsew')
         scrollbar.grid(row=0, column=1, sticky='ns')
         self._resource_mode()
+
+    def _show_archive_tools(self):
+        if self.archive_available:
+            self.tabs.tab(self.resources_tab, text='Paketler ve Arşivler')
+            self.archive_actions.grid()
+        else:
+            self.tabs.tab(self.resources_tab, text='Kaynaklar')
+            self.archive_actions.grid_remove()
+
+    def _open_archive(self, kind):
+        if self.task or self.closing or not self.archive_available:
+            return
+        from .archive_window import CommitArchiveDialog, show_project_options
+
+        if kind == 'project':
+            show_project_options(self.root, self._archive_task)
+        else:
+            self.archive_dialog = CommitArchiveDialog(self.root, self._archive_task, self.stop,
+                                                       self._archive_dialog_closed)
+            self.archive_dialog.request(0)
+
+    def _archive_dialog_closed(self):
+        self.archive_dialog = None
+
+    def _archive_task(self, action, options):
+        if self.task or not self.profile or self.closing or not self.archive_available:
+            return False
+        values = {'profile': self.profile, **options}
+        if action == 'archive-project' and options.get('include_packages'):
+            values.update({key: self.variables[key].get() for key in PACKAGE_FIELDS})
+        return self._start_task(action, values)
 
     def _resource_mode(self):
         for mode, group in self.resource_groups.items():
@@ -433,6 +482,9 @@ class ProfileWindow:
                 parent=self.root)
             if not confirmed:
                 return
+        self._start_task(action, values)
+
+    def _start_task(self, action, values):
         self.log.configure(state='normal')
         self.log.delete('1.0', 'end')
         self.log.configure(state='disabled')
@@ -440,11 +492,14 @@ class ProfileWindow:
         self.error_details.grid_remove()
         self.ready_url = ''
         self.last_error = ''
+        self.archive_summary = ''
         try:
             self.task = start_task(action, values, self._notify, self._ask)
         except (OSError, LauncherError):
             self.status.set('İşlem başlatılamadı. Python ve kaynak klasörünü kontrol edin.')
+            return False
         self._update_buttons()
+        return True
 
     def _notify(self, kind, text):
         self.events.put((kind, text))
@@ -523,6 +578,13 @@ class ProfileWindow:
             if not opened:
                 self.status.set('Tarayıcı açılamadı. Adres ' + self.ready_url)
 
+    def _log_message(self, message):
+        self.log.configure(state='normal')
+        self.log.insert('end', message + '\n')
+        self.log.see('end')
+        self.log.configure(state='disabled')
+        self.status.set(message[:180])
+
     def drain(self):
         while True:
             try:
@@ -548,6 +610,17 @@ class ProfileWindow:
                 if self.profile:
                     self._show_python()
                     self._update_buttons()
+            elif kind == 'archive-availability':
+                self.archive_available = value
+                if self.profile:
+                    self._show_archive_tools()
+            elif kind == 'archive-history' and self.archive_dialog and not self.closing:
+                self.archive_dialog.append_page(value)
+            elif kind == 'archive-result':
+                message = value['message']
+                path = value['path']
+                self.archive_summary = message + (' ' + path if path else '')
+                self._log_message(self.archive_summary)
             elif kind == 'admin':
                 self._prompt_admin(value)
             elif kind == 'ready' and not self.closing:
@@ -565,20 +638,20 @@ class ProfileWindow:
                 self.save()
             elif kind == 'done':
                 self.task = None
+                stopped = self.stopping
                 self.stopping = False
                 self.ready_url = ''
                 self._update_buttons()
-                self.status.set((self.last_error or safe_text(value) or 'İşlem tamamlandı.')[:180])
+                message = safe_text(value)
+                if self.archive_dialog and not self.closing:
+                    self.archive_dialog.complete(self.last_error or (message if stopped else ''))
+                self.status.set((self.last_error or self.archive_summary or message or 'İşlem tamamlandı.')[:180])
                 if self.closing:
                     self.root.destroy()
                     return
             elif kind in ('status', 'error'):
                 message = safe_text(value, limit=len(value)) if isinstance(value, str) else ''
-                self.log.configure(state='normal')
-                self.log.insert('end', message + '\n')
-                self.log.see('end')
-                self.log.configure(state='disabled')
-                self.status.set(message[:180])
+                self._log_message(message)
                 if kind == 'error':
                     self.last_error = message
                     self.error_details.grid()

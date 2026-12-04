@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-import shutil
+import stat
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -11,12 +11,13 @@ from pathlib import Path
 from .dependencies import require_files
 from .model import LauncherError, Project, Scope
 from .offline_manifest import MANIFEST_NAME, verify_offline_manifest
-from .process import controlled_run
+from .process import check_cancelled, controlled_run
 
 EXCLUDED_NAMES = {
     ".env", ".env.local", ".DS_Store", "db.sqlite3",
     ".npmrc", ".pypirc", ".netrc", "_netrc",
 }
+EXCLUDED_NAMES_FOLDED = {name.casefold() for name in EXCLUDED_NAMES}
 EXCLUDED_PARTS = {
     ".git",
     ".aws",
@@ -25,6 +26,7 @@ EXCLUDED_PARTS = {
     "backup",
     "backups",
     "node_modules",
+    "_cacache",
     "offline",
     "wheels",
     "npm-cache",
@@ -69,6 +71,8 @@ EXCLUDED_SOURCE_PATHS = tuple(Path(name) for name in (
     "backend/static", "frontend/test-results", "frontend/playwright-report",
     "frontend/.cache/mermaid", "frontend/dist-viewer", ".playwright-cli", "output",
 ))
+SQLITE_SIDECARS = tuple(extension + suffix for extension in ('.sqlite', '.sqlite3', '.db')
+                        for suffix in ('-wal', '-shm', '-journal'))
 
 
 def package_offline(
@@ -173,15 +177,21 @@ def git_paths(project: Project, arguments: list[str]) -> list[Path]:
 
 def packageable(path: Path, *, root: Path | None = None) -> bool:
     """Reject generated artifacts and common secret-bearing file types."""
-    if not path.is_file():
+    return path.is_file() and source_path_allowed(path.relative_to(root) if root is not None else path,
+                                                  check_project_paths=root is not None)
+
+
+def source_path_allowed(path: Path, *, check_project_paths: bool = True) -> bool:
+    """Apply the source policy without opening working-tree files or Git blobs."""
+    path = Path(path.as_posix().casefold())
+    name = path.name
+    unsafe_env = name.startswith(".env") and not name.endswith((".example", ".sample"))
+    if (unsafe_env or name.endswith(SQLITE_SIDECARS) or name in EXCLUDED_NAMES_FOLDED
+            or path.suffix in EXCLUDED_SUFFIXES):
         return False
-    unsafe_env = path.name.startswith(".env") and not path.name.endswith((".example", ".sample"))
-    if unsafe_env or path.name in EXCLUDED_NAMES or path.suffix.lower() in EXCLUDED_SUFFIXES:
+    if set(path.parts).intersection(EXCLUDED_PARTS):
         return False
-    relative = path.relative_to(root) if root is not None else path
-    if set(relative.parts).intersection(EXCLUDED_PARTS):
-        return False
-    return root is None or not any(relative.is_relative_to(part) for part in EXCLUDED_SOURCE_PATHS)
+    return not check_project_paths or not any(path.is_relative_to(part) for part in EXCLUDED_SOURCE_PATHS)
 
 
 def mapped_tree(source: Path, destination: Path) -> list[tuple[Path, Path]]:
@@ -205,6 +215,7 @@ def write_zip(
     roots = tuple(root.expanduser().absolute() for root in allowed_roots)
     unique = {}
     for source, archive_path in entries:
+        check_cancelled()
         archive_name = safe_archive_name(archive_path)
         resolved_source = safe_source_file(source, roots)
         if resolved_source == output:
@@ -219,8 +230,11 @@ def write_zip(
             info = zipfile.ZipInfo(archive_name, date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o100644 << 16
-            with source.open("rb") as input_file, archive.open(info, "w") as output_file:
-                shutil.copyfileobj(input_file, output_file, length=1024 * 1024)
+            needs_zip64 = source.stat().st_size > zipfile.ZIP64_LIMIT / 1.05
+            with source.open("rb") as input_file, archive.open(info, "w", force_zip64=needs_zip64) as output_file:
+                for chunk in iter(lambda: input_file.read(1024 * 1024), b""):
+                    check_cancelled()
+                    output_file.write(chunk)
 
 
 def safe_archive_name(path: Path) -> str:
@@ -230,18 +244,19 @@ def safe_archive_name(path: Path) -> str:
 
 
 def safe_source_file(path: Path, roots: tuple[Path, ...]) -> Path:
-    """Reject symlinks and files resolving outside their declared source roots."""
+    """Reject links, junctions and files resolving outside their declared roots."""
 
     lexical = path.expanduser().absolute()
     matching_root = next((root for root in roots if lexical.is_relative_to(root)), None)
     if matching_root is None:
         raise LauncherError("archive source is outside the allowed roots")
     current = matching_root
-    for part in lexical.relative_to(matching_root).parts:
-        current = current / part
-        if current.is_symlink():
-            raise LauncherError("symbolic links are not allowed in packages")
     try:
+        for part in lexical.relative_to(matching_root).parts:
+            current = current / part
+            info = current.lstat()
+            if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+                raise LauncherError("symbolic links and junctions are not allowed in packages")
         resolved = lexical.resolve(strict=True)
     except OSError as error:
         raise LauncherError("archive source is unavailable") from error

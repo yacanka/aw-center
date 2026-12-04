@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, build_opener
 
 from .model import LauncherError
@@ -102,6 +102,30 @@ def _https_url(url: str, *, allow_query: bool = False) -> str:
     if (parsed.query and not allow_query) or parsed.fragment or any(character in url for character in "\r\n"):
         raise LauncherError("artifact source URLs cannot contain queries or fragments")
     return url
+
+
+def stage_npm_lock(source: Path, destination: Path, registry: str | None) -> None:
+    """Preserve full corporate tarball URLs and integrity in an isolated lock copy."""
+    if not registry:
+        shutil.copyfile(source, destination)
+        return
+    prefix = _https_url(registry).rstrip('/') + '/'
+    lock = json.loads(source.read_text(encoding='utf-8'))
+    for package in lock['packages'].values():
+        resolved = package.get('resolved')
+        if not resolved:
+            continue
+        parsed = urlsplit(_https_url(resolved))
+        if resolved.startswith(prefix):
+            relative = resolved[len(prefix):]
+        elif parsed.hostname in {'registry.npmjs.org', 'registry.npmjs.com'}:
+            relative = parsed.path.lstrip('/')
+        else:
+            raise LauncherError('Kilitli npm dosyasının adresi kurumsal registry altında çözülemiyor.')
+        if not relative or any(part in {'', '.', '..'} for part in unquote(relative).replace('\\', '/').split('/')):
+            raise LauncherError('Kilitli npm dosyasının kurumsal registry yolu geçersiz.')
+        package['resolved'] = prefix + relative
+    destination.write_text(json.dumps(lock, ensure_ascii=False), encoding='utf-8')
 
 
 def _validate_artifact(artifact: Artifact) -> None:

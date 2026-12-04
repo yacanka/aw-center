@@ -70,7 +70,7 @@ class ProfileWindowTests(unittest.TestCase):
         discovery = patch.object(profile_window, 'python_choices', return_value=[])
         self.discovery = discovery.start()
         self.addCleanup(discovery.stop)
-        for method in ('_discover_defaults',):
+        for method in ('_discover_defaults', '_discover_archive_git'):
             background = patch.object(profile_window.ProfileWindow, method)
             background.start()
             self.addCleanup(background.stop)
@@ -212,6 +212,53 @@ class ProfileWindowTests(unittest.TestCase):
         self.window.drain()
         self.assertIn('package-1499==1.0', self.window.log.get('1.0', 'end'))
         self.assertEqual(self.window.status.get(), 'Tamamlandı.')
+
+    def test_archive_tools_are_visible_only_for_a_detected_checkout_in_both_profiles(self):
+        for profile in ('dev', 'prod'):
+            self.window.select(profile)
+            for available, title in ((False, 'Kaynaklar'), (True, 'Paketler ve Arşivler')):
+                self.window.events.put(('archive-availability', available))
+                self.window.drain()
+                self.assertEqual(self.window.tabs.tab(self.window.resources_tab, 'text'), title)
+                self.assertEqual(bool(self.window.archive_actions.grid_info()), available)
+        self.run_task.assert_not_called()
+
+    def test_source_only_archive_does_not_send_profile_env_or_prepare_packages(self):
+        self.window.select('dev')
+        self.window.events.put(('archive-availability', True))
+        self.window.drain()
+        output = str(self.source / 'package.zip')
+        self.window._archive_task('archive-project', {'output': output, 'include_packages': False})
+        action, values, notify, _ask = self.run_task.call_args.args
+        self.assertEqual(action, 'archive-project')
+        self.assertEqual(values, {'profile': 'dev', 'output': output, 'include_packages': False})
+        notify('archive-result', {'path': output, 'message': 'ZIP oluşturuldu.'})
+        notify('done', 'Tamamlandı.')
+        self.window.drain()
+        self.assertIn(output, self.window.log.get('1.0', 'end'))
+
+    def test_history_dialog_exports_the_selected_prefix_from_the_displayed_head(self):
+        self.window.select('prod')
+        self.window.events.put(('archive-availability', True))
+        self.window.drain()
+        self.window.buttons['archive-commits'].invoke()
+        action, values, notify, _ask = self.run_task.call_args.args
+        self.assertEqual((action, values['offset']), ('archive-history', 0))
+        commits = [{'id': key * 40, 'date': '04.12.2026 11:00', 'subject': 'Git change'} for key in 'abc']
+        notify('archive-history', {'head': 'a' * 40, 'offset': 0, 'commits': commits, 'more': False})
+        notify('done', 'Tamamlandı.')
+        self.window.drain()
+        dialog = self.window.archive_dialog
+        self.assertEqual(len(dialog.history.get_children()), 3)
+        dialog.count.set('4')
+        self.assertTrue(dialog.save.instate(['disabled']))
+        dialog.count.set('2')
+        output = str(self.source / 'changes.zip')
+        with patch('scripts.manager.archive_window._save_zip', return_value=output):
+            dialog.save.invoke()
+        action, values, *_ = self.run_task.call_args.args
+        self.assertEqual((action, values), ('archive-commits', {'profile': 'prod', 'output': output,
+                                                               'count': 2, 'head': 'a' * 40}))
 
     def test_saved_form_opens_without_writing_or_starting(self):
         import tkinter as tk

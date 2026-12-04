@@ -42,6 +42,7 @@ MANAGER_SOURCE_FILES = (
     *(f'scripts/manager/{name}.py' for name in (
         '__init__', 'main', 'controller', 'worker', 'transport', 'payload', 'view', 'view_model', 'view_theme',
         'profile_diagnostics', 'profile_state', 'profile_tasks', 'profile_window', 'profile_runtime', 'profile_resources',
+        'archive', 'archive_window',
         'paths', 'task_policy', 'operations', 'source_checks', 'source_probe', 'source_packages',
         'preferences', 'desktop', 'desktop_startup', 'distribution', 'bundle_preparation', 'inspection', 'ensure')),
 )

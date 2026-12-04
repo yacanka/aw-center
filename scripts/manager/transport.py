@@ -17,7 +17,7 @@ MAX_OUTBOUND = 8
 IO_POLL_INTERVAL = 0.05
 CANCEL_DELIVERY_TIMEOUT = 1.0
 EVENT_TYPES = {'phase', 'status', 'checks', 'ready', 'error', 'input', 'admin_complete',
-               'done', 'profile', 'health', 'resources', 'startup-work'}
+               'done', 'profile', 'health', 'resources', 'startup-work', 'archive-history', 'archive-result'}
 
 
 def _encode(value):
