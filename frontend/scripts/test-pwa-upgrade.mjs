@@ -35,7 +35,7 @@ try {
     }
     const root = resolve(directory, active)
     let target = resolve(root, '.' + pathname.replace(/^\/core\//, '/'))
-    if (pathname.startsWith('/app/') && !/\.(js|webmanifest|png)$/.test(pathname))
+    if (pathname.startsWith('/app/') && !/\.(js|webmanifest|png|ico)$/.test(pathname))
       target = join(root, 'index.html')
     if (!target.startsWith(root + sep)) {
       res.writeHead(404).end()
@@ -51,7 +51,9 @@ try {
             ? 'text/html'
             : target.endsWith('.png')
               ? 'image/png'
-              : 'application/octet-stream'
+              : target.endsWith('.ico')
+                ? 'image/vnd.microsoft.icon'
+                : 'application/octet-stream'
       res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache' }).end(content)
     } catch {
       res.writeHead(404).end()

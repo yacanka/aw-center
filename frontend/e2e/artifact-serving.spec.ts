@@ -10,6 +10,8 @@ test('serves the compiled SPA and public assets at the Django URL boundaries', a
   const script = html.match(/<script[^>]+src="([^"]+)"/)
   expect(script?.[1]).toMatch(/^\/core\/assets\/.+\.js$/)
   expect(html).not.toContain('/@vite/client')
+  expect(html).toContain('rel="icon" href="/app/icons/favicon.ico"')
+  expect(html).toContain('rel="apple-touch-icon" href="/app/icons/apple-touch-icon.png"')
 
   const javascript = await request.get(script![1])
   expect(javascript.status()).toBe(200)
@@ -27,6 +29,14 @@ test('serves the compiled SPA and public assets at the Django URL boundaries', a
   const icon = await request.get('/app/icons/pwa-192.png')
   expect(icon.status()).toBe(200)
   expect(icon.headers()['content-type']).toContain('image/png')
+
+  const favicon = await request.get('/app/icons/favicon.ico')
+  expect(favicon.status()).toBe(200)
+  expect((await favicon.body()).subarray(0, 4)).toEqual(Buffer.from([0, 0, 1, 0]))
+
+  const touchIcon = await request.get('/app/icons/apple-touch-icon.png')
+  expect(touchIcon.status()).toBe(200)
+  expect(touchIcon.headers()['content-type']).toContain('image/png')
 
   const serviceWorker = await request.get('/app/sw.js')
   expect(serviceWorker.status()).toBe(200)
