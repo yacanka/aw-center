@@ -90,14 +90,22 @@ class PackageCommandError(LauncherError):
 
     @staticmethod
     def _failure_details(output):
-        from .package_diagnostics import pip_failure
+        from .package_diagnostics import NPM_SOURCE_CODES, npm_error_code, npm_failure, pip_failure
+        # npm can report Windows cleanup warnings before the actual install error.
+        npm_code = npm_error_code(output)
+        if npm_code in NPM_SOURCE_CODES:
+            category, message, remedy = _package_source_failure(npm_code, npm=True)
+            if category != 'package_source_http_rejected':
+                message += f' ({npm_code})'
+            return category, message, remedy
+        diagnostic = npm_failure(npm_code, output)
+        if diagnostic:
+            return diagnostic
         failure = _package_failure(output)
-        if failure[0] == 'package_command_failed':
-            return pip_failure(output) or failure
-        return failure
+        return (pip_failure(output) or failure) if failure[0] == 'package_command_failed' else failure
 
 
-def _package_source_failure(output: str) -> tuple[str, str, str]:
+def _package_source_failure(output: str, *, npm: bool = False) -> tuple[str, str, str]:
     text = output.casefold()
     transient_responses = {502: '502 bad gateway', 503: '503 service unavailable', 504: '504 gateway timeout'}
     for code in (407, 401, 403, 404, 408, 429, 500, 502, 503, 504):
@@ -118,9 +126,10 @@ def _package_source_failure(output: str) -> tuple[str, str, str]:
             detail = 'Paket kaynağından yanıt veya veri beklenirken zaman aşımı oluştu.'
         elif 'connecttimeouterror' in text:
             detail = 'Paket kaynağına bağlantı kurulurken zaman aşımı oluştu.'
-        return ('package_source_timeout', detail,
-                'Manager’ın seçili Python deposu ile konsoldaki pip depo/proxy ayarlarını karşılaştırın. '
-                'Paket indeksi ve dosya sunucusunun erişimini kontrol edip yeniden deneyin.')
+        remedy = ('Seçili npm deposuna ve paket dosyalarına ağ/proxy erişimini kontrol edip yeniden deneyin.' if npm else
+                  'Manager’ın seçili Python deposu ile konsoldaki pip depo/proxy ayarlarını karşılaştırın. '
+                  'Paket indeksi ve dosya sunucusunun erişimini kontrol edip yeniden deneyin.')
+        return 'package_source_timeout', detail, remedy
     if any(value in text for value in ('nameresolutionerror', 'enotfound', 'eai_again')):
         return ('package_source_dns_failed', 'Paket kaynağının DNS adresi çözümlenemedi.',
                 'Depo adresini, DNS ve kurumsal ağ/VPN erişimini kontrol edin.')

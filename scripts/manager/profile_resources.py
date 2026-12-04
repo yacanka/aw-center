@@ -15,7 +15,7 @@ import tempfile
 
 from scripts.launcher import toolchain
 from scripts.launcher.certificates import package_trust_environment
-from scripts.launcher.installation_dependencies import capture, _pip_proxy_environment, _succeeded
+from scripts.launcher.installation_dependencies import PackageCommandError, capture, _pip_proxy_environment, _succeeded
 from scripts.launcher.installation_permissions import require_unlinked
 from scripts.launcher.installation_profiles import installation_home
 from scripts.launcher.installation_sources import (
@@ -534,9 +534,10 @@ def execute(action, values, notify, ask=None):
             step(project, values, settings, notify)
         except OperationCancelled:
             raise
+        except PackageCommandError as exc:
+            errors.append(f'{exc} {exc.remedy}')
         except LauncherError as exc:
             errors.append(str(exc))
-            notify('status', str(exc))
     if errors:
-        raise LauncherError(' '.join(errors))
+        raise LauncherError('\n'.join(errors))
     notify('status', 'Paket kurulumu tamamlandı.' if settings else 'Paket kontrolü tamamlandı.')

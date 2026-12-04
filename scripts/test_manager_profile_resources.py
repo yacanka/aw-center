@@ -143,9 +143,14 @@ class ProfileResourceTests(unittest.TestCase):
         (self.project.root / '_cacache').mkdir()
         with patch.object(resources, 'node_environment', return_value={
                 'AWCENTER_MANAGED_NODE': 'node', 'AWCENTER_MANAGED_NPM_CLI': 'npm.js'}), \
-                patch.object(resources, 'capture', return_value=subprocess.CompletedProcess([], 1, '', '')):
-            with self.assertRaises(LauncherError):
-                resources._frontend_resources(self.project, self.values, settings, self.notify)
+                patch.object(resources, '_python_resources'), \
+                patch.object(resources, 'capture', return_value=subprocess.CompletedProcess(
+                    [], 1, '', 'npm error code ENOTCACHED\nnpm error https://private.invalid/secret')):
+            with self.assertRaises(LauncherError) as error:
+                resources.execute('install', self.values, self.notify)
+        self.assertIn('ENOTCACHED', str(error.exception))
+        self.assertIn('package-lock.json dosyasıyla hazırlanmış npm önbelleğini seçin', str(error.exception))
+        self.assertNotIn('private.invalid', str(error.exception))
         self.assertEqual(valuable.read_text(), 'preserve')
 
     def test_run_resolves_node_without_spawning_or_installing_anything(self):

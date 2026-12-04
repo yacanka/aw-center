@@ -40,6 +40,26 @@ class PackageDiagnosticTests(unittest.TestCase):
                     bundle._acquire_wheels(self.project, self.root / 'wheels', settings, {})
         return caught.exception, events
 
+    def test_npm_failures_expose_fixed_diagnostics_without_private_output(self):
+        cases = (
+            ('npm error code EUSAGE\nnpm error npm ci can only install packages when your package.json and package-lock.json are in sync.',
+             'package_npm_lock_mismatch', 'EUSAGE'),
+            ('npm ERR! code EBADENGINE', 'package_npm_engine_incompatible', 'EBADENGINE'),
+            ('npm warn cleanup Failed to remove a temporary directory: EPERM\nnpm error code ENOTCACHED',
+             'package_npm_offline_cache_missing', 'ENOTCACHED'),
+            ('npm error code ETARGET', 'package_npm_version_not_found', 'ETARGET'),
+            ('npm error code ECONNRESET', 'package_source_connection_failed', 'ECONNRESET'),
+            ('npm error code E403', 'package_source_http_rejected', 'HTTP 403'),
+        )
+        for diagnostic, code, label in cases:
+            with self.subTest(code=code):
+                error = deps.PackageCommandError(subprocess.CompletedProcess([], 1, '',
+                    diagnostic + '\nnpm error private-token-fixture https://private.invalid/path'),
+                    'Frontend paket kurulumu')
+                self.assertEqual(error.code, code)
+                self.assertIn(label, str(error))
+                self.assertNotIn('private', str(error) + error.remedy)
+
     def test_missing_distribution_names_the_locked_package_in_install_and_bundle(self):
         for operation in ('install', 'bundle'):
             with self.subTest(operation=operation):
