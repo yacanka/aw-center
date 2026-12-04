@@ -12,14 +12,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from urllib.parse import unquote, urlsplit
 
 from scripts.launcher import toolchain
 from scripts.launcher.certificates import package_trust_environment
 from scripts.launcher.installation_dependencies import capture, _pip_proxy_environment, _succeeded
 from scripts.launcher.installation_permissions import require_unlinked
 from scripts.launcher.installation_profiles import installation_home
-from scripts.launcher.installation_sources import SourceSettings, _https_url, fetch_artifact, load_catalog
+from scripts.launcher.installation_sources import (
+    SourceSettings, _https_url, fetch_artifact, load_catalog, stage_npm_lock as _stage_npm_lock,
+)
 from scripts.launcher.installation_state import private_directory
 from scripts.launcher.model import LauncherError, Project
 from scripts.launcher.process import OperationCancelled, check_cancelled, controlled_run, environment, frontend_environment
@@ -467,30 +468,6 @@ def _prepare_renderer(project, tools, notify):
         raise LauncherError('Mermaid görüntüleyicisi hazırlanamadı. Node ve frontend paketlerini kontrol edin.') from None
     if result.returncode or not output.is_file():
         raise LauncherError('Mermaid görüntüleyicisi oluşturulamadı. Frontend paketlerini ve .cache yazma iznini kontrol edin.')
-
-
-def _stage_npm_lock(source, destination, registry):
-    if not registry:
-        shutil.copyfile(source, destination)
-        return
-    prefix = _https_url(registry).rstrip('/') + '/'
-    lock = json.loads(source.read_text(encoding='utf-8'))
-    for package in lock['packages'].values():
-        resolved = package.get('resolved')
-        if not resolved:
-            continue
-        parsed = urlsplit(_https_url(resolved))
-        if resolved.startswith(prefix):
-            relative = resolved[len(prefix):]
-        elif parsed.hostname in {'registry.npmjs.org', 'registry.npmjs.com'}:
-            relative = parsed.path.lstrip('/')
-        else:
-            raise LauncherError('Kilitli npm dosyasının adresi kurumsal registry altında çözülemiyor.')
-        if not relative or any(part in {'', '.', '..'} for part in unquote(relative).replace('\\', '/').split('/')):
-            raise LauncherError('Kilitli npm dosyasının kurumsal registry yolu geçersiz.')
-        # Pacote host replacement discards registry path prefixes. Keep each full tarball URL and its lock integrity.
-        package['resolved'] = prefix + relative
-    destination.write_text(json.dumps(lock, ensure_ascii=False), encoding='utf-8')
 
 
 def _install_frontend(project, values, settings, tools, source):

@@ -6,6 +6,7 @@ Verification is read-only and must precede installation mutations.
 """
 from __future__ import annotations
 
+import base64
 import json
 import hashlib
 import sys
@@ -21,7 +22,7 @@ from .model import LauncherError, Project, Scope
 from .offline_manifest import (artifact_metadata, ensure_wheels_only, file_sha256,
                                lock_metadata, target_metadata, verify_offline_manifest)
 from .packaging import EXCLUDED_NAMES, EXCLUDED_PARTS, EXCLUDED_SUFFIXES
-from .process import controlled_run
+from .process import check_cancelled, controlled_run
 
 INSTALL_MANIFEST = 'install-manifest.json'
 ASSET_MANIFEST = 'asset-manifest.json'
@@ -492,6 +493,9 @@ for line in text.splitlines():
     if not line or line.startswith("#"):
         continue
     requirement = Requirement(line)
+    pins = list(requirement.specifier)
+    if requirement.url or requirement.extras or len(pins) != 1 or pins[0].operator != '==' or '*' in pins[0].version:
+        raise ValueError('Exactly pinned index requirements are required')
     if requirement.marker is None or any(requirement.marker.evaluate(env) for env in environments):
         requirement.marker = None
         print(requirement)
@@ -504,17 +508,30 @@ for line in text.splitlines():
     return destination
 
 
-def _acquire_wheels(project: Project, destination: Path, settings, overrides: dict) -> None:
+def _acquire_wheels(project: Project, destination: Path, settings, overrides: dict, *,
+                    local_source=None, check_lock=False) -> None:
     from .installation_dependencies import PackageSourceError, availability_failure
     from .installation_sources import acquisition_urls
     python = os.environ.get('AWCENTER_MANAGED_PYTHON', sys.executable)
     indexes = acquisition_urls(settings, 'https://pypi.org/simple', settings.python_index_url)
     with tempfile.TemporaryDirectory(prefix='awcenter-wheel-acquire-') as temporary:
         requirements = project.requirements
-        if 'python_full_version' in requirements.read_text(encoding='utf-8'):
+        if check_lock or local_source is not None or 'python_full_version' in requirements.read_text(encoding='utf-8'):
             requirements = _patch_requirements(project, python, Path(temporary) / 'requirements.txt', overrides)
-        offline = _offline_source(project, settings)
-        selected = offline / 'wheels' if offline else None
+        if local_source is not None:
+            selected = Path(temporary) / 'wheels'
+            selected.mkdir()
+            _safe_path(local_source, local_source)
+            for wheel in local_source.glob('*.whl'):
+                check_cancelled()
+                _safe_path(local_source, wheel)
+            _require_success(_capture([python, '-m', 'pip', 'download', '--no-index', '--only-binary=:all:',
+                                       '--find-links', local_source, '--dest', selected, '-r', requirements],
+                                      project, overrides),
+                             'Yerel Python paketlerini seçme', requirements=project.requirements)
+        else:
+            offline = _offline_source(project, settings)
+            selected = offline / 'wheels' if offline else None
         if selected is not None:
             settings.report('Python paketleri: doğrulanmış yerel wheel paketi kullanılıyor')
         source_error = None
@@ -547,14 +564,56 @@ def _acquire_wheels(project: Project, destination: Path, settings, overrides: di
         shutil.copytree(selected, destination)
 
 
-def _acquire_npm(project: Project, destination: Path, settings, overrides: dict) -> None:
+def _copy_locked_npm_content(project: Project, cache: Path, destination: Path) -> None:
+    """Select lock-referenced tarballs without copying URL/request indexes."""
+    packages = _json_object(project.frontend / 'package-lock.json').get('packages')
+    if not isinstance(packages, dict):
+        raise LauncherError('npm bağımlılık kilidi okunamadı.')
+    _safe_path(cache, cache / '_cacache')
+    for entry in packages.values():
+        if not isinstance(entry, dict):
+            raise LauncherError('npm bağımlılık kilidi okunamadı.')
+        integrity = entry.get('integrity', '')
+        if not isinstance(integrity, str):
+            raise LauncherError('npm bağımlılık kilidindeki bütünlük değeri geçersiz.')
+        for token in integrity.split():
+            check_cancelled()
+            algorithm, _, encoded = token.partition('-')
+            if algorithm not in {'sha1', 'sha256', 'sha384', 'sha512'}:
+                continue
+            try:
+                digest = base64.b64decode(encoded.partition('?')[0], validate=True)
+            except ValueError:
+                raise LauncherError('npm bağımlılık kilidindeki bütünlük değeri geçersiz.') from None
+            if len(digest) != hashlib.new(algorithm).digest_size:
+                raise LauncherError('npm bağımlılık kilidindeki bütünlük değeri geçersiz.')
+            name = digest.hex()
+            relative = Path('_cacache/content-v2') / algorithm / name[:2] / name[2:4] / name[4:]
+            source, target = cache / relative, destination / relative
+            if target.exists() or (not source.exists() and not source.is_symlink()):
+                continue  # npm's offline smoke checks the platform's required tarballs.
+            _safe_path(cache, source)
+            if not stat.S_ISREG(source.stat().st_mode):
+                raise LauncherError('npm önbelleği normal dosyalardan oluşmalıdır.')
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+            with target.open('rb') as artifact:
+                if hashlib.file_digest(artifact, algorithm).digest() != digest:
+                    raise LauncherError('npm önbelleğindeki paket bütünlük kontrolünden geçemedi.')
+
+
+def _acquire_npm(project: Project, destination: Path, settings, overrides: dict, *,
+                 local_source=None, lock_content_only=False) -> None:
     from .installation_dependencies import PackageTimeoutError, availability_failure
-    from .installation_sources import acquisition_urls
+    from .installation_sources import acquisition_urls, stage_npm_lock
     registries = acquisition_urls(settings, 'https://registry.npmjs.org', settings.npm_registry_url)
     npm = _npm_argv()
     with tempfile.TemporaryDirectory(prefix='awcenter-npm-acquire-') as temporary:
-        offline = _offline_source(project, settings)
-        selected = offline / 'npm-cache' if offline else None
+        if local_source is None:
+            offline = _offline_source(project, settings)
+            selected = offline / 'npm-cache' if offline else None
+        else:
+            selected = local_source
         timeout = None
         if selected is not None:
             settings.report('npm paketleri: doğrulanmış yerel paket cache kullanılıyor')
@@ -562,13 +621,14 @@ def _acquire_npm(project: Project, destination: Path, settings, overrides: dict)
             settings.report(f'npm paketleri: izinli kaynak {index + 1}/{len(registries)} deneniyor')
             stage = Path(temporary) / str(index)
             stage.mkdir()
-            for name in ('package.json', 'package-lock.json'):
-                shutil.copyfile(project.frontend / name, stage / name)
+            shutil.copyfile(project.package_json, stage / 'package.json')
+            corporate = registry if settings.mode == 'corporate' else None
+            stage_npm_lock(project.frontend / 'package-lock.json', stage / 'package-lock.json', corporate)
             cache = stage / 'cache'
             isolated = Project(stage, stage / 'manage.py', stage / 'package.json', project.requirements)
             try:
                 result = _capture([*npm, 'ci', '--ignore-scripts', '--cache', cache,
-                                   '--registry', registry, '--replace-registry-host=npmjs',
+                                   '--registry', registry, '--replace-registry-host=' + ('never' if corporate else 'npmjs'),
                                    '--no-audit', '--no-fund'], isolated, overrides)
             except PackageTimeoutError as error:
                 timeout = error
@@ -593,7 +653,10 @@ def _acquire_npm(project: Project, destination: Path, settings, overrides: dict)
         if not (selected / '_cacache').is_dir():
             raise LauncherError('npm content-addressed cache is incomplete')
         destination.mkdir()
-        shutil.copytree(selected / '_cacache', destination / '_cacache')
+        if local_source is not None or lock_content_only:
+            _copy_locked_npm_content(project, selected, destination)
+        else:
+            shutil.copytree(selected / '_cacache', destination / '_cacache')
 
 
 def _dependency_toolchain(project: Project, overrides: dict) -> dict:
@@ -617,10 +680,14 @@ def _component_versions(project, overrides, kind):
     return versions
 
 
-def _prepare_dependencies(project: Project, directory: Path, settings) -> None:
+def _prepare_dependencies(project: Project, directory: Path, settings, *,
+                          local_sources: tuple[Path, Path] | None = None, project_archive=False) -> None:
     """Acquire complete caches without Git, workspace installs or raw diagnostics."""
     from .certificates import package_trust_environment
     from .process import required_tool
+    if local_sources is not None and settings.mode != 'offline':
+        raise LauncherError('Yerel paket klasörleri için Offline modunu seçin.')
+    wheel_source, npm_source = local_sources or (None, None)
     overrides = {key: os.environ[key] for key in ('PATH', 'AWCENTER_MANAGED_PYTHON', 'AWCENTER_MANAGED_NODE', 'AWCENTER_MANAGED_NPM_CLI') if key in os.environ}
     overrides.update(NODE_TLS_REJECT_UNAUTHORIZED='1', NPM_CONFIG_STRICT_SSL='true',
                      PIP_NO_CACHE_DIR='1')
@@ -630,9 +697,11 @@ def _prepare_dependencies(project: Project, directory: Path, settings) -> None:
                                    progress=settings.report) as trusted_env:
         directory.mkdir(parents=True)
         settings.report('Çevrimdışı Python bağımlılıkları hazırlanıyor')
-        _acquire_wheels(project, directory / 'wheels', settings, trusted_env)
+        _acquire_wheels(project, directory / 'wheels', settings, trusted_env, local_source=wheel_source,
+                        check_lock=project_archive)
         settings.report('Çevrimdışı npm bağımlılıkları hazırlanıyor')
-        _acquire_npm(project, directory / 'npm-cache', settings, trusted_env)
+        _acquire_npm(project, directory / 'npm-cache', settings, trusted_env, local_source=npm_source,
+                     lock_content_only=project_archive)
         settings.report('npm paketleri çevrimdışı kurulum ve build ile doğrulanıyor')
         _verify_npm_offline(project, directory / 'npm-cache', trusted_env)
         manifest = {'format_version': 1, 'commit': source_provenance(project),

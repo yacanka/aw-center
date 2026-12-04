@@ -16,13 +16,19 @@ Her profil kendi `.env` dosyasını seçebilir. Seçili dosyadaki bağlantı de�
 
 Proje klasöründe hazır bir `.venv` varsa varsayılan ortam odur. Listeden kurulu bir CPython da seçebilirsiniz. Manager listeyi ilk açılışta sessizce tarar ve sonraki açılışlarda kaydedilen sonucu gösterir. Python kurduğunuzda veya kaldırdığınızda listenin yanındaki **↻** düğmesiyle yeniden tarayın. Hazır ortamdan farklı bir yorumlayıcı seçildiğinde paket kurulumu o profil için ayrı bir sanal ortam hazırlar. Projenin CI’da sınanan Python sürümü 3.11.x’tir.
 
-**Kaynaklar** bölümünde önce kurulu Python ve frontend paketlerini kontrol edebilir, sonra gerekirse kurulum başlatabilirsiniz. Çalıştır günlük kullanımda paket taraması veya kurulumu yapmaz.
+**Kaynaklar** bölümünde önce kurulu Python ve frontend paketlerini kontrol edebilir, sonra gerekirse kurulum başlatabilirsiniz. Manager bir Git checkout’undan açıldığında bu bölümün adı **Paketler ve Arşivler** olur. Çalıştır günlük kullanımda paket taraması veya kurulumu yapmaz.
 
 | Mod | Gerekli bilgiler |
 | --- | --- |
 | Online | Genel PyPI ve npm depoları kullanılır. |
 | Kurumsal | PyPI indeksinin ve npm registry’nin tam URL’leri, varsa tüm alt yollarıyla girilir. |
 | Offline | Wheels klasörünü ve npm cache klasörünü ayrı ayrı seçin. Tam pakette bunlar `dependencies/wheels` ve `dependencies/npm-cache` altındadır. |
+
+## ZIP arşivleri
+
+**Proje ZIP’i oluştur** Git’in takip ettiği kaynak dosyalarının diskteki hâlini alır. Takip edilmeyen yeni bir dosyayı dahil etmek için önce Git takibine alın. **Bağımlılıkları ekle** seçiliyse Manager, sekmedeki paket kaynaklarından kilitli Python wheel dosyalarını ve npm önbelleğini hazırlar ve doğrular. Hedef Windows x64 bilgisayarda CPython 3.11.x ve proje ile uyumlu Node.js/npm kurulu olmalıdır. ZIP’i çıkarıp proje kökünde `python launcher.py setup --mode offline --offline-dir offline` komutunu çalıştırın. Seçeneği kaldırırsanız ZIP kaynak ve lock dosyalarını içerir. Bu durumda bağımlılıkları hedef bilgisayarda ayrıca sağlayın.
+
+**Git değişikliklerini paketle** ile en yeni commit’ten başlayarak paketlenecek commit sayısını seçin. ZIP seçili aralığın sonundaki dosya sürümlerini, silinen yolları ve commit özetini içerir. Hedefte ZIP’i ayrı bir klasöre çıkarın ve `UYGULAMA.txt` dosyasında belirtilen başlangıç sürümüne uygulayın. Yeni bir ZIP dosyası adı seçerek kaydedin.
 
 ## Çalıştırma
 

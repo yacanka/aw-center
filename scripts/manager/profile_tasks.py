@@ -21,6 +21,8 @@ def start_task(action, values, notify, ask):
                 'Tamamlandı.' if message.get('ok') else 'İşlem başarısız.')
         elif kind == 'profile':
             notify('tls', message['paths'])
+        elif kind in {'archive-history', 'archive-result'}:
+            notify(kind, message['result'])
         else:
             notify(kind, message.get('message', ''))
 
@@ -39,6 +41,7 @@ def start_task(action, values, notify, ask):
 def execute_profile(request, emit, ask, stop):
     from scripts.launcher.installation_profiles import installation_home
     from scripts.launcher.resource_locks import resource_locks, path_claims
+    from . import archive
     from .operations import _system_failure
 
     def notify(kind, text):
@@ -53,19 +56,28 @@ def execute_profile(request, emit, ask, stop):
         profile = values['profile']
         if profile not in {'dev', 'prod'}:
             raise LauncherError('Geçersiz çalışma profili.')
-        if action in {'check', 'install'}:
+        archive_action = action in archive.ARCHIVE_ACTIONS
+        if archive_action:
+            execute = archive.execute
+        elif action in {'check', 'install'}:
             from .profile_resources import execute
         elif action in {'run', 'build', 'tls'}:
             from .profile_runtime import execute
         else:
             raise LauncherError('Geçersiz Manager işlemi.')
         claims = path_claims(source, write=action in {'install', 'build'})
-        claims.update({'runtime': action == 'install', 'profile:' + profile: action != 'check'})
+        claims.update({'runtime': action == 'install',
+                       'profile:' + profile: action != 'check' and not archive_action})
         with operation_control(stop, hide_server_window=True), resource_locks(installation_home(), claims):
             check_cancelled()
-            result = execute(action, values, notify, ask)
-            if action == 'tls' and result:
-                emit({'type': 'profile', 'paths': result})
+            if archive_action:
+                result = execute(action, source, values, notify)
+                event = 'archive-history' if action == 'archive-history' else 'archive-result'
+                emit({'type': event, 'result': result})
+            else:
+                result = execute(action, values, notify, ask)
+                if action == 'tls' and result:
+                    emit({'type': 'profile', 'paths': result})
     except OperationCancelled:
         emit({'type': 'done', 'ok': True, 'cancelled': True})
         return
