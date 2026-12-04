@@ -6,10 +6,15 @@ import {
 
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [390, 1440]) {
-    test(`panel breakdown modes inherit ${theme} theme at ${width}px`, async ({ page }) => {
+    test(`panel breakdown modes inherit ${theme} theme at ${width}px`, async ({
+      page
+    }, testInfo) => {
       const listQueries: URLSearchParams[] = []
+      let hasCertificate = false
       await page.setViewportSize({ width, height: 900 })
       await page.emulateMedia({ colorScheme: theme })
+      await page.setContent('<h1>TC certificate</h1>')
+      const certificatePdf = await page.pdf()
       await page.route('**/api/**', async (route) => {
         const { pathname: path, searchParams } = new URL(route.request().url())
         if (!path.startsWith('/api/')) return route.fallback()
@@ -33,11 +38,11 @@ for (const theme of ['light', 'dark'] as const) {
               name: 'OZGUR',
               capabilities: ['compliance'],
               roles: { compliance: 'manager', jira: null, organization: null },
-              has_tc_certificate: true
+              has_tc_certificate: hasCertificate
             }
           ]
         else if (path.endsWith('/dashboard/tc-certificate/'))
-          return route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4\n%%EOF\n' })
+          return route.fulfill({ contentType: 'application/pdf', body: certificatePdf })
         else if (path.endsWith('/compliance-documents/dashboard/')) {
           const summary = dashboardSummary()
           summary.statuses = [{ value: 'airworthiness_review', label: 'Airworthiness Review' }]
@@ -99,13 +104,57 @@ for (const theme of ['light', 'dark'] as const) {
 
       await page.goto('/app/compdocs/home')
       const projectCard = page.getByRole('button', { name: 'Özgür', exact: true })
-      await expect(projectCard.getByText('TC Sertifikası')).toBeVisible()
+      const certificateAction = page.getByRole('button', {
+        name: 'Tip sertifikasını önizle: OZGUR',
+        exact: true
+      })
+      await expect(projectCard).toBeVisible()
+      await expect(certificateAction).toHaveCount(0)
+      const frameBorder = await projectCard.evaluate((card) =>
+        getComputedStyle(card).getPropertyValue('--frame-border')
+      )
+      hasCertificate = true
+      await page.getByRole('button', { name: 'Yenile', exact: true }).click()
+      const seal = certificateAction.locator('.certificate-seal')
+      await expect(seal).toBeVisible()
+      expect(
+        await seal.evaluate((node) => getComputedStyle(node, '::after').animationDuration)
+      ).toBe('5s')
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      expect(await seal.evaluate((node) => getComputedStyle(node, '::after').animationName)).toBe(
+        'none'
+      )
+      await page.emulateMedia({ reducedMotion: 'no-preference' })
+      expect(
+        await projectCard.evaluate((card) =>
+          getComputedStyle(card).getPropertyValue('--frame-border')
+        )
+      ).toBe(frameBorder)
       await expect(projectCard).toHaveAccessibleDescription('TC sertifikalı proje')
-      await projectCard.click()
-      const certificateAction = page.getByRole('button', { name: 'TC sertifikasını indir' })
+      await expect(projectCard.getByRole('button')).toHaveCount(0)
+      await expect(certificateAction).toHaveText('')
+      await certificateAction.click()
+      const preview = page.getByRole('dialog', { name: 'Tip sertifikası' })
+      const renderedPage = preview.getByRole('img', { name: 'Tip sertifikası sayfa 1' })
+      await expect(renderedPage).toBeVisible()
+      await expect(page).toHaveURL(/\/app\/compdocs\/home$/)
+      expect(
+        await renderedPage.evaluate((surface: HTMLCanvasElement) => {
+          const pixels = surface.getContext('2d')!.getImageData(0, 0, surface.width, 200).data
+          return pixels.some((channel, index) => index % 4 === 0 && channel < 100)
+        })
+      ).toBe(true)
+      await preview.screenshot({ path: testInfo.outputPath('certificate-preview.png') })
       const certificateDownload = page.waitForEvent('download')
-      await certificateAction.press('Enter')
+      await preview.getByRole('button', { name: 'İndir', exact: true }).click()
       expect((await certificateDownload).suggestedFilename()).toBe('ozgur-tc-certificate.pdf')
+      await page.keyboard.press('Escape')
+      await expect(preview).toBeHidden()
+      await expect(certificateAction).toBeFocused()
+      await projectCard.click()
+      await expect(page).toHaveURL(/\/app\/compdocs\/ozgur\/dashboard$/)
+      await expect(page.getByRole('button', { name: /^Tip sertifikasını önizle/ })).toHaveCount(0)
+      await expect(preview).toBeHidden()
       const card = page.locator('.dashboard-grid + .panel-breakdown')
       const rows = card.locator('tbody tr')
       await expect(rows).toHaveCount(2)
@@ -160,7 +209,16 @@ for (const theme of ['light', 'dark'] as const) {
       const statusBox = await distributions.first().boundingBox()
       const catBox = await catCard.boundingBox()
       const graphBox = await page.locator('.dashboard-grid').boundingBox()
+      const burndownBox = await page
+        .locator('.dashboard-grid .chart-card')
+        .filter({ hasText: 'Schedule and delivery burndown' })
+        .boundingBox()
+      const flowBox = await page.locator('.dashboard-grid .metric-card').boundingBox()
       const riskBox = await page.locator('.risk-card').boundingBox()
+      expect(burndownBox!.y + burndownBox!.height).toBeLessThanOrEqual(
+        Math.min(statusBox!.y, flowBox!.y)
+      )
+      expect(burndownBox!.width).toBeCloseTo(graphBox!.width, 0)
       expect(catBox!.y).toBeGreaterThanOrEqual(statusBox!.y + statusBox!.height)
       expect(riskBox!.y).toBeGreaterThanOrEqual(graphBox!.y + graphBox!.height)
       expect(riskBox!.width).toBeCloseTo(graphBox!.width, 0)

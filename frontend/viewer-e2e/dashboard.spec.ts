@@ -26,13 +26,17 @@ for (const [width, theme] of [
     })
     const source = {
       projects: [
-        { slug: 'ozgur', name: 'OZGUR', has_tc_certificate: true },
+        { slug: 'ozgur', name: 'OZGUR', has_tc_certificate: false },
         { slug: 'aesa', name: 'AESA' }
       ],
       source_kind: 'backup',
       read_at: '2026-11-25T09:00:00Z',
       warning: ''
     }
+    await page.setContent(
+      '<h1>TC certificate</h1><p style="break-before: page">Certificate appendix</p>'
+    )
+    const certificatePdf = await page.pdf()
     const summary = dashboardSummary()
     summary.panels[0].panel_id = '21'
     summary.panels[1].panel_id = '21'
@@ -85,6 +89,7 @@ for (const [width, theme] of [
       }
     ]
     let failRefresh = false
+    let refreshedAt = '2026-11-25T09:10:00Z'
     const unexpected: string[] = []
     const dist = resolve('dist-viewer')
 
@@ -96,10 +101,14 @@ for (const [width, theme] of [
           const index = await readFile(resolve(dist, 'index.html'), 'utf-8')
           return route.fulfill({
             contentType: 'text/html',
+            headers: {
+              'Content-Security-Policy':
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
+            },
             body: index.replace('__DASHBOARD_SESSION__', session)
           })
         }
-        if (/^\/assets\/[\w.-]+\.(js|css|webp)$/.test(pathname))
+        if (/^\/assets\/[\w.-]+\.(js|css|webp|bcmap|pfb|ttf)$/.test(pathname))
           return route.fulfill({ path: resolve(dist, pathname.slice(1)) })
         if (
           pathname.startsWith('/viewer/') &&
@@ -111,11 +120,11 @@ for (const [width, theme] of [
           if (pathname === '/viewer/refresh' && req.method() === 'POST')
             return failRefresh
               ? route.fulfill({ status: 409, json: { detail: 'Ağ yedeğine erişilemiyor.' } })
-              : route.fulfill({ json: { ...source, read_at: '2026-11-25T09:10:00Z' } })
+              : route.fulfill({ json: { ...source, read_at: refreshedAt } })
           if (pathname.endsWith('/dashboard'))
             return route.fulfill({ json: { ...summary, project: pathname.split('/')[3] } })
           if (pathname === '/viewer/projects/ozgur/tc-certificate')
-            return route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4\n%%EOF\n' })
+            return route.fulfill({ contentType: 'application/pdf', body: certificatePdf })
           if (pathname === '/viewer/projects/aesa/documents') {
             await aesaRowsReady
             return route.fulfill({ json: [] })
@@ -141,6 +150,10 @@ for (const [width, theme] of [
       .poll(() => family.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth))
       .toBeGreaterThan(0)
     expect(queries).toEqual(['GET /viewer/projects'])
+    source.projects[0].has_tc_certificate = true
+    await page.getByRole('button', { name: 'Yenile', exact: true }).click()
+    await expect(page.getByText('Son okuma', { exact: false })).toContainText('12:10:00')
+    expect(queries).toEqual(['GET /viewer/projects', 'POST /viewer/refresh'])
     await family.press('Enter')
     const picker = page.getByRole('dialog', { name: 'Özgür' })
     await expect(
@@ -149,18 +162,64 @@ for (const [width, theme] of [
     await expect(
       picker.getByRole('link', { name: 'AESA', exact: true })
     ).toHaveAccessibleDescription('')
-    await picker.getByRole('link', { name: 'OZGUR', exact: true }).click()
+    const projectCard = picker.getByRole('link', { name: 'OZGUR', exact: true })
+    await expect(projectCard).toHaveClass(/\bn-card\b/)
+    const bounds = (await projectCard.boundingBox())!
+    const aesaBounds = (await picker
+      .getByRole('link', { name: 'AESA', exact: true })
+      .boundingBox())!
+    if (width === 390) {
+      expect(bounds.x).toBe(aesaBounds.x)
+      expect(bounds.y).toBeGreaterThan(aesaBounds.y)
+    } else {
+      expect(bounds.y).toBe(aesaBounds.y)
+      expect(bounds.x).toBeGreaterThan(aesaBounds.x)
+    }
+    const certificateActions = page.getByRole('button', { name: /^Tip sertifikasını önizle/ })
+    const certificateAction = picker.getByRole('button', {
+      name: 'Tip sertifikasını önizle: OZGUR',
+      exact: true
+    })
+    await expect(certificateActions).toHaveCount(1)
+    await expect(projectCard.getByRole('button')).toHaveCount(0)
+    await certificateAction.press('Enter')
+    const preview = page.getByRole('dialog', { name: 'Tip sertifikası' })
+    await expect(preview.getByRole('img', { name: 'Tip sertifikası sayfa 1' })).toBeVisible()
+    expect(queries.slice(-1)).toEqual(['GET /viewer/projects/ozgur/tc-certificate'])
+    await preview.getByRole('button', { name: 'Sonraki sayfa' }).click()
+    await expect(preview.getByRole('img', { name: 'Tip sertifikası sayfa 2' })).toBeVisible()
+    const certificateDownload = page.waitForEvent('download')
+    await preview.getByRole('button', { name: 'İndir', exact: true }).click()
+    expect((await certificateDownload).suggestedFilename()).toBe('ozgur-tc-certificate.pdf')
+    await page.keyboard.press('Escape')
+    await expect(preview).toBeHidden()
+    await expect(picker).toBeVisible()
+    await expect(certificateAction).toBeFocused()
+    await projectCard.click({ position: { x: bounds.width - 10, y: bounds.height - 10 } })
     await expect(
       page.getByRole('heading', { name: 'OZGUR · Certification Dashboard' })
     ).toBeVisible()
-    const certificateAction = page.getByRole('button', { name: 'TC sertifikasını indir' })
-    const certificateDownload = page.waitForEvent('download')
-    await certificateAction.press('Enter')
-    expect((await certificateDownload).suggestedFilename()).toBe('ozgur-tc-certificate.pdf')
+    await expect(certificateActions).toHaveCount(0)
+    await expect(preview).toBeHidden()
     await expect(page.getByText('Active documents', { exact: true })).toBeVisible()
     await expect(page.locator('.dashboard-grid + .panel-breakdown')).toBeVisible()
+    const graphBox = (await page.locator('.dashboard-grid').boundingBox())!
+    const burndownBox = (await page
+      .locator('.dashboard-grid .chart-card')
+      .filter({ hasText: 'Schedule and delivery burndown' })
+      .boundingBox())!
+    const statusBox = (await page
+      .locator('.dashboard-column .dashboard-card')
+      .first()
+      .boundingBox())!
+    const flowBox = (await page.locator('.dashboard-grid .metric-card').boundingBox())!
+    expect(burndownBox.y + burndownBox.height).toBeLessThanOrEqual(Math.min(statusBox.y, flowBox.y))
+    expect(burndownBox.width).toBeCloseTo(graphBox.width, 0)
+    refreshedAt = '2026-11-25T09:20:00Z'
+    source.projects[0].has_tc_certificate = false
     await page.getByRole('button', { name: 'Refresh', exact: true }).click()
-    await expect(page.getByText('Son okuma', { exact: false })).toContainText('12:10:00')
+    await expect(page.getByText('Son okuma', { exact: false })).toContainText('12:20:00')
+    await expect(certificateActions).toHaveCount(0)
     expect(queries.slice(-2)).toEqual([
       'POST /viewer/refresh',
       'GET /viewer/projects/ozgur/dashboard'
@@ -169,12 +228,12 @@ for (const [width, theme] of [
     await page.getByRole('button', { name: 'Refresh', exact: true }).click()
     await expect(page.getByText('Ağ yedeğine erişilemiyor.', { exact: false })).toBeVisible()
     await expect(page.getByText('Active documents', { exact: true })).toBeVisible()
-    await expect(page.getByText('Son okuma', { exact: false })).toContainText('12:10:00')
+    await expect(page.getByText('Son okuma', { exact: false })).toContainText('12:20:00')
     failRefresh = false
     await page.getByRole('tab', { name: 'ATA based' }).click()
     await page.getByRole('row', { name: 'Focus Systems · 27', exact: true }).press('Enter')
     await page.getByRole('link', { name: 'Delayed', exact: true }).click()
-    await expect(certificateAction).toHaveCount(0)
+    await expect(certificateActions).toHaveCount(0)
     await expect(page).toHaveURL(/dashboard_panel_id=21/)
     await expect(page).toHaveURL(/dashboard_ata=27/)
     const firstDocument = page.getByRole('button', { name: first.document_name })

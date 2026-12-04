@@ -68,46 +68,48 @@
           ></n-flex
         >
       </n-alert>
-      <div class="dashboard-grid">
-        <div class="dashboard-column">
-          <CompDocStatusDashboard
-            :theme-name="themeName"
-            :statuses="summary.statuses"
-            :counts="focusedAnalytics.chart_status_counts"
-            :groups="publicationGroups"
-            :slice-route="deliverySliceRoute"
-            subtitle="Delivery status · percentages of all documents"
-          />
-          <CompDocStatusDashboard
-            :theme-name="themeName"
-            title="Document CAT"
-            subtitle="Category distribution"
-            empty-description="No CAT data"
-            :counts="focusedAnalytics.cat_counts"
-            :rows="catRows"
-            :slice-route="catSliceRoute"
-          >
-            <template #distribution-extra>
-              <section class="moc-distribution">
-                <h3 class="distribution-heading">Not issued by MoC</h3>
-                <div v-for="item in mocRows" :key="item.value" class="moc-row">
-                  <span>{{ item.label }}</span>
-                  <strong>{{ item.count }}</strong>
-                  <n-text depth="3">{{ item.percentage }}%</n-text>
-                </div>
-                <n-text v-if="!mocRows.length" depth="3">No unissued documents</n-text>
-              </section>
-            </template>
-          </CompDocStatusDashboard>
-        </div>
-        <CompDocTimelineDashboard
-          :theme-name="themeName"
-          :document-count="focusedAnalytics.total"
-          :timeline="focusedAnalytics.timeline"
-          :performance="focusedAnalytics.performance"
-          :pending-days="focusedAnalytics.pending_days"
-        />
-      </div>
+      <CompDocTimelineDashboard
+        class="dashboard-grid"
+        :theme-name="themeName"
+        :document-count="focusedAnalytics.total"
+        :timeline="focusedAnalytics.timeline"
+        :performance="focusedAnalytics.performance"
+        :pending-days="focusedAnalytics.pending_days"
+      >
+        <template #distributions>
+          <div class="dashboard-column">
+            <CompDocStatusDashboard
+              :theme-name="themeName"
+              :statuses="summary.statuses"
+              :counts="focusedAnalytics.chart_status_counts"
+              :groups="publicationGroups"
+              :slice-route="deliverySliceRoute"
+              subtitle="Delivery status · percentages of all documents"
+            />
+            <CompDocStatusDashboard
+              :theme-name="themeName"
+              title="Document CAT"
+              subtitle="Category distribution"
+              empty-description="No CAT data"
+              :counts="focusedAnalytics.cat_counts"
+              :rows="catRows"
+              :slice-route="catSliceRoute"
+            >
+              <template #distribution-extra>
+                <section class="moc-distribution">
+                  <h3 class="distribution-heading">Not issued by MoC</h3>
+                  <div v-for="item in mocRows" :key="item.value" class="moc-row">
+                    <span>{{ item.label }}</span>
+                    <strong>{{ item.count }}</strong>
+                    <n-text depth="3">{{ item.percentage }}%</n-text>
+                  </div>
+                  <n-text v-if="!mocRows.length" depth="3">No unissued documents</n-text>
+                </section>
+              </template>
+            </CompDocStatusDashboard>
+          </div>
+        </template>
+      </CompDocTimelineDashboard>
       <CompDocPanelDashboard
         v-model:mode="breakdownMode"
         :statuses="summary.statuses"
