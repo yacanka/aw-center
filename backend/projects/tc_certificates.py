@@ -4,18 +4,12 @@ import os
 from pathlib import Path
 from stat import S_ISREG
 
-from awcenter.private_json import PrivateConfigurationError, read_private_json_file
-
-
 MAX_CERTIFICATE_BYTES = 20 * 1024 * 1024
 PDF_SIGNATURE = b"%PDF-"
 
 
-def configured_tc_certificates(configured, *, path_allowed=None):
-    try:
-        projects = read_private_json_file(configured, path_allowed=path_allowed).get("projects")
-    except PrivateConfigurationError:
-        return {}
+def configured_tc_certificates(configuration):
+    projects = configuration.get("projects")
     if not isinstance(projects, dict):
         return {}
     return {

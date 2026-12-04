@@ -6,9 +6,13 @@ import re
 from django.conf import settings
 from rest_framework.exceptions import APIException
 
-from awcenter.private_configuration import PrivateConfigurationError, private_path_allowed, read_private_json
+from awcenter.private_configuration import private_path_allowed
+from awcenter.private_json import PrivateConfigurationError, PrivateJsonSnapshot
 
 from .tc_certificates import configured_tc_certificates
+
+
+_snapshot = PrivateJsonSnapshot()
 
 
 class ProjectConfigurationError(APIException):
@@ -27,20 +31,27 @@ def normalize_component(value):
 
 def load_project_configuration(expected_slugs):
     value = _read_configuration()
-    value["projects"] = {
+    projects = {
         slug: fields for slug, record in value["projects"].items()
         if slug in expected_slugs and (fields := _project_fields(record))
     }
-    return value
+    return {**value, "projects": projects, "cover_pages": dict(value["cover_pages"])}
 
 
 def load_tc_certificate_configuration():
-    return configured_tc_certificates(settings.PROJECT_CONFIGURATION_FILE, path_allowed=private_path_allowed)
-
-
-def _read_configuration():
     try:
-        value = read_private_json("PROJECT_CONFIGURATION_FILE")
+        return configured_tc_certificates(_read_snapshot())
+    except PrivateConfigurationError:
+        return {}
+
+
+def _read_snapshot(*, refresh=False):
+    return _snapshot.read(settings.PROJECT_CONFIGURATION_FILE, path_allowed=private_path_allowed, refresh=refresh)
+
+
+def _read_configuration(*, refresh=False):
+    try:
+        value = _read_snapshot(refresh=refresh)
         if set(value) != {"schema_version", "projects", "cover_pages"}:
             raise ValueError
         if not isinstance(value["projects"], dict):
@@ -88,10 +99,10 @@ def _valid_text(value):
 PROJECT_FIELDS = ("jira_component", "aliases", "dcc_label", "dcc_template_name", "mail_template_name")
 
 
-def inspect_project_fields(slugs, *, include_values):
+def inspect_project_fields(slugs, *, include_values, refresh=False):
     """Return the field states from one private snapshot and a safe failure code."""
     try:
-        records = _read_configuration()["projects"]
+        records = _read_configuration(refresh=refresh)["projects"]
     except ProjectConfigurationError as error:
         unavailable = {slug: {key: {"status": "unavailable"} for key in PROJECT_FIELDS} for slug in slugs}
         return unavailable, error.reason

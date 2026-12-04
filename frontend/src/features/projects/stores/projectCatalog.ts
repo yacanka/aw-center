@@ -10,6 +10,10 @@ import {
   hasProjectManagementRole
 } from '@/features/projects/models/projectRegistry'
 import { fetchProjectRegistry } from '@/features/projects/api/projectRegistry'
+import {
+  refreshProjectOverview,
+  type ProjectOverview
+} from '@/features/projects/api/projectOverview'
 import { formatApiError } from '@/shared/api/apiError'
 
 export type ProjectCatalogStatus = 'unknown' | 'loading' | 'ready' | 'error'
@@ -57,6 +61,13 @@ export const useProjectCatalogStore = defineStore('projectCatalog', {
       )
   },
   actions: {
+    async refreshConfiguration(): Promise<ProjectOverview[]> {
+      const overview = await refreshProjectOverview()
+      // A catalog read started before the configuration reload can contain the old metadata.
+      pendingRequest = null
+      await this.load(true)
+      return overview
+    },
     async load(force = false): Promise<ProjectRegistryItem[]> {
       if (!force && this.status === 'ready') return this.projects
       if (pendingRequest) return pendingRequest

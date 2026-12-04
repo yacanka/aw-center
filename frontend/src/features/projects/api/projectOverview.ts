@@ -52,3 +52,7 @@ export interface ProjectOverview extends ProjectRegistryItem {
 export async function fetchProjectOverview(): Promise<ProjectOverview[]> {
   return (await apiClient.get<ProjectOverview[]>('projects/overview/')).data
 }
+
+export async function refreshProjectOverview(): Promise<ProjectOverview[]> {
+  return (await apiClient.post<ProjectOverview[]>('projects/overview/')).data
+}

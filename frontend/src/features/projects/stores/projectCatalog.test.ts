@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 vi.mock('@/features/projects/api/projectRegistry', () => ({ fetchProjectRegistry: vi.fn() }))
+vi.mock('@/features/projects/api/projectOverview', () => ({ refreshProjectOverview: vi.fn() }))
 
 import { fetchProjectRegistry } from '@/features/projects/api/projectRegistry'
+import { refreshProjectOverview } from '@/features/projects/api/projectOverview'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import type { ProjectRegistryItem } from '@/features/projects/models/projectRegistry'
 
@@ -59,6 +61,27 @@ describe('project catalog authorization state', () => {
     expect(catalog.hasAnyRole('jira')).toBe(true)
     expect(catalog.hasAnyRole('compliance')).toBe(false)
     expect(catalog.hasAnyRole('organization')).toBe(false)
+  })
+
+  it('publishes refreshed certificate availability even if an earlier catalog read finishes later', async () => {
+    let resolveOriginal!: (projects: ProjectRegistryItem[]) => void
+    const before = {
+      ...dccProject,
+      capabilities: ['compliance' as const],
+      roles: { compliance: 'viewer' as const, jira: null, organization: null }
+    }
+    vi.mocked(fetchProjectRegistry)
+      .mockReturnValueOnce(new Promise((resolve) => (resolveOriginal = resolve)))
+      .mockResolvedValueOnce([{ ...before, has_tc_certificate: true }])
+    vi.mocked(refreshProjectOverview).mockResolvedValueOnce([])
+    const catalog = useProjectCatalogStore()
+
+    const original = catalog.load()
+    await catalog.refreshConfiguration()
+    resolveOriginal([before])
+    await original
+
+    expect(catalog.complianceProjects[0].has_tc_certificate).toBe(true)
   })
 
   it('does not repopulate account data when an in-flight request resolves after clear', async () => {
