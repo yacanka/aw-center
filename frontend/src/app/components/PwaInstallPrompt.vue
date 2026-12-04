@@ -126,7 +126,6 @@ onUnmounted(stop)
 
 .pwa-install-dismiss {
   grid-area: dismiss;
-  align-self: start;
 }
 
 @media (max-width: 760px) {

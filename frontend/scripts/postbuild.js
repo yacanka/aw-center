@@ -21,8 +21,8 @@ function summarizeBuildOutput() {
   const html = fs.readFileSync(frontendIndexFile, 'utf8')
   for (const [rel, href] of [
     ['manifest', '/app/manifest.webmanifest'],
-    ['icon', '/app/icons/pwa-192.png'],
-    ['apple-touch-icon', '/app/icons/pwa-192.png']
+    ['icon', '/app/icons/favicon.ico'],
+    ['apple-touch-icon', '/app/icons/apple-touch-icon.png']
   ]) {
     if (!html.includes(`rel="${rel}" href="${href}"`)) {
       throw new Error(`Frontend ${rel} must use the Django URL ${href}`)
@@ -43,6 +43,8 @@ function summarizeBuildOutput() {
   }
   for (const file of [
     'manifest.webmanifest',
+    'icons/favicon.ico',
+    'icons/apple-touch-icon.png',
     'icons/pwa-192.png',
     'icons/pwa-512.png',
     'icons/pwa-maskable-512.png'

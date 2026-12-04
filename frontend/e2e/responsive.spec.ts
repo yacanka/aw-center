@@ -280,6 +280,14 @@ for (const theme of ['light', 'dark'] as const) {
       })
       const prompt = page.locator('.pwa-install-prompt')
       const dismiss = page.getByRole('button', { name: 'Dismiss install suggestion' })
+      const installIcon = prompt.locator('.pwa-install-icon')
+      const expectDismissAligned = async () => {
+        const button = (await dismiss.boundingBox())!
+        const icon = (await installIcon.boundingBox())!
+        const glyph = (await dismiss.locator('svg').boundingBox())!
+        expect(button.y + button.height / 2).toBeCloseTo(icon.y + icon.height / 2, 0)
+        expect(glyph.y + glyph.height / 2).toBeCloseTo(button.y + button.height / 2, 0)
+      }
       await expect(prompt).toBeVisible()
       await expect(prompt).toHaveCSS(
         'background-color',
@@ -288,6 +296,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expectElementInsideViewport(prompt, width, 568)
       await expectElementInsideViewport(dismiss, width, 568)
       await expect(dismiss.locator('svg')).toBeVisible()
+      await expectDismissAligned()
       await expectNoElementOverflow(prompt)
       await page.screenshot({ path: `test-results/shell-${theme}-${width}.png` })
       await dismiss.click()
@@ -298,6 +307,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.getByRole('button', { name: 'Install app', exact: true }).click()
       await expect(prompt.getByText(/installation window could not be opened/)).toBeVisible()
       await expectElementInsideViewport(dismiss, width, 568)
+      await expectDismissAligned()
       await dismiss.click()
       await expect(prompt).toHaveCount(0)
     })

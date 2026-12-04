@@ -41,6 +41,20 @@ class FrontendArtifactTests(SimpleTestCase):
 
         call_command("verify_frontend_artifact", verbosity=0)
 
+    def test_serves_favicon_and_apple_touch_icon(self):
+        """The browser and iOS icons are served from the app's artifact."""
+
+        for name, media_type, body in (
+            ("favicon.ico", "image/vnd.microsoft.icon", b"ico"),
+            ("apple-touch-icon.png", "image/png", b"png"),
+        ):
+            with self.subTest(name=name):
+                response = self.client.get(f"/app/icons/{name}", secure=True)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers["Content-Type"], media_type)
+                self.assertEqual(response.headers["Cache-Control"], "no-cache")
+                self.assertEqual(b"".join(response.streaming_content), body)
+
     def test_collectstatic_copies_only_explicit_frontend_assets(self):
         """The collectstatic source cannot include its surrounding Python package."""
 
@@ -168,8 +182,9 @@ class FrontendArtifactTests(SimpleTestCase):
         icon_root.mkdir(parents=True, exist_ok=True)
         (pwa_root / "manifest.webmanifest").write_text("{}", encoding="utf-8")
         (pwa_root / "sw.js").write_text("self.addEventListener('fetch', () => {})", encoding="utf-8")
-        for name in ("pwa-192.png", "pwa-512.png", "pwa-maskable-512.png"):
+        for name in ("pwa-192.png", "pwa-512.png", "pwa-maskable-512.png", "apple-touch-icon.png"):
             (icon_root / name).write_bytes(b"png")
+        (icon_root / "favicon.ico").write_bytes(b"ico")
 
     def write_index(self, script, stylesheet="/core/assets/app.css"):
         """Write a bounded SPA shell with configurable asset references."""
