@@ -296,11 +296,8 @@ describe('compliance dashboard scope', () => {
         .findAll('.status-row')
         .map((row) => row.text())
     ).toEqual(['B267%', 'Unspecified133%'])
-    mocks.fetch.mockResolvedValueOnce({ ...summary, cat_counts: {} })
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Refresh')!
-      .trigger('click')
+    mocks.fetch.mockResolvedValueOnce({ ...summary, project: 'aesa', cat_counts: {} })
+    await wrapper.setProps({ project: 'aesa' })
     await flushPromises()
     expect(catCard().findAll('.status-row')).toHaveLength(0)
     expect(catCard().findComponent({ name: 'DoughnutChart' }).exists()).toBe(false)
@@ -409,47 +406,6 @@ describe('compliance dashboard scope', () => {
       .findAll('button')
       .find((button) => button.text() === 'Retry')!
       .trigger('click')
-    await flushPromises()
-    expect(wrapper.findComponent(CompDocTimelineDashboard).props('documentCount')).toBe(3)
-  })
-
-  it('preserves selection on refresh and clears it if the panel disappears', async () => {
-    const wrapper = await dashboard()
-    await wrapper.findAll('tr')[0].trigger('dblclick')
-    const refresh = () =>
-      wrapper
-        .findAll('button')
-        .find((button) => button.text() === 'Refresh')!
-        .trigger('click')
-    await refresh()
-    await flushPromises()
-    expect(wrapper.findComponent(CompDocTimelineDashboard).props('documentCount')).toBe(1)
-    const updated = dashboardSummary()
-    updated.panels = []
-    mocks.fetch.mockResolvedValueOnce(updated)
-    await refresh()
-    await flushPromises()
-    expect(wrapper.findComponent(CompDocTimelineDashboard).props('documentCount')).toBe(3)
-  })
-
-  it('refreshes focused panel groups and clears groups that disappear', async () => {
-    const wrapper = await dashboard('panel')
-    await wrapper.findAll('tr')[0].trigger('dblclick')
-    const updated = dashboardSummary()
-    updated.panel_groups[0].ata = '27, 28, 29'
-    updated.panel_groups[0].analytics.total = 4
-    mocks.fetch.mockResolvedValueOnce(updated)
-    const refresh = () =>
-      wrapper
-        .findAll('button')
-        .find((button) => button.text() === 'Refresh')!
-        .trigger('click')
-    await refresh()
-    await flushPromises()
-    expect(wrapper.findComponent(CompDocTimelineDashboard).props('documentCount')).toBe(4)
-    expect(wrapper.findAll('tr')[0].text()).toContain('27, 28, 29')
-    mocks.fetch.mockResolvedValueOnce({ ...updated, panel_groups: [] })
-    await refresh()
     await flushPromises()
     expect(wrapper.findComponent(CompDocTimelineDashboard).props('documentCount')).toBe(3)
   })

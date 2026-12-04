@@ -11,7 +11,7 @@ for (const [width, theme] of [
   [390, 'light'],
   [390, 'dark']
 ] as const) {
-  test(`standalone dashboard, drill-down and refresh at ${width}px in ${theme}`, async ({
+  test(`standalone dashboard and document drill-down at ${width}px in ${theme}`, async ({
     page
   }) => {
     await page.setViewportSize({ width, height: 900 })
@@ -26,7 +26,7 @@ for (const [width, theme] of [
     })
     const source = {
       projects: [
-        { slug: 'ozgur', name: 'OZGUR', has_tc_certificate: false },
+        { slug: 'ozgur', name: 'OZGUR', has_tc_certificate: true },
         { slug: 'aesa', name: 'AESA' }
       ],
       source_kind: 'backup',
@@ -89,7 +89,7 @@ for (const [width, theme] of [
       }
     ]
     let failRefresh = false
-    let refreshedAt = '2026-11-25T09:10:00Z'
+    const refreshedAt = '2026-11-25T09:20:00Z'
     const unexpected: string[] = []
     const dist = resolve('dist-viewer')
 
@@ -142,18 +142,16 @@ for (const [width, theme] of [
     await expect(family).toBeVisible()
     await expect(family.getByText('TC Sertifikası')).toHaveCount(0)
     await expect(family).toHaveCSS('color-scheme', theme)
+    await family.hover()
     await expect(family.getByText('Özgür', { exact: true })).toHaveCSS(
-      'color',
-      'rgb(255, 255, 255)'
+      'text-decoration-line',
+      'none'
     )
     await expect
       .poll(() => family.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth))
       .toBeGreaterThan(0)
     expect(queries).toEqual(['GET /viewer/projects'])
-    source.projects[0].has_tc_certificate = true
-    await page.getByRole('button', { name: 'Yenile', exact: true }).click()
-    await expect(page.getByText('Son okuma', { exact: false })).toContainText('12:10:00')
-    expect(queries).toEqual(['GET /viewer/projects', 'POST /viewer/refresh'])
+    await expect(page.getByRole('button', { name: 'Yenile', exact: true })).toHaveCount(0)
     await family.press('Enter')
     const picker = page.getByRole('dialog', { name: 'Özgür' })
     await expect(
@@ -182,6 +180,12 @@ for (const [width, theme] of [
     })
     await expect(certificateActions).toHaveCount(1)
     await expect(projectCard.getByRole('button')).toHaveCount(0)
+    await projectCard.hover()
+    await expect(projectCard.getByText('OZGUR', { exact: true })).toHaveCSS(
+      'text-decoration-line',
+      'none'
+    )
+    expect((await certificateAction.locator('svg').boundingBox())!.width).toBeGreaterThanOrEqual(24)
     await certificateAction.press('Enter')
     const preview = page.getByRole('dialog', { name: 'Tip sertifikası' })
     await expect(preview.getByRole('img', { name: 'Tip sertifikası sayfa 1' })).toBeVisible()
@@ -215,21 +219,7 @@ for (const [width, theme] of [
     const flowBox = (await page.locator('.dashboard-grid .metric-card').boundingBox())!
     expect(burndownBox.y + burndownBox.height).toBeLessThanOrEqual(Math.min(statusBox.y, flowBox.y))
     expect(burndownBox.width).toBeCloseTo(graphBox.width, 0)
-    refreshedAt = '2026-11-25T09:20:00Z'
-    source.projects[0].has_tc_certificate = false
-    await page.getByRole('button', { name: 'Refresh', exact: true }).click()
-    await expect(page.getByText('Son okuma', { exact: false })).toContainText('12:20:00')
-    await expect(certificateActions).toHaveCount(0)
-    expect(queries.slice(-2)).toEqual([
-      'POST /viewer/refresh',
-      'GET /viewer/projects/ozgur/dashboard'
-    ])
-    failRefresh = true
-    await page.getByRole('button', { name: 'Refresh', exact: true }).click()
-    await expect(page.getByText('Ağ yedeğine erişilemiyor.', { exact: false })).toBeVisible()
-    await expect(page.getByText('Active documents', { exact: true })).toBeVisible()
-    await expect(page.getByText('Son okuma', { exact: false })).toContainText('12:20:00')
-    failRefresh = false
+    await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toHaveCount(0)
     await page.getByRole('tab', { name: 'ATA based' }).click()
     await page.getByRole('row', { name: 'Focus Systems · 27', exact: true }).press('Enter')
     await page.getByRole('link', { name: 'Delayed', exact: true }).click()
@@ -263,10 +253,18 @@ for (const [width, theme] of [
       ).toHaveText(value)
     }
     await page.keyboard.press('Escape')
+    failRefresh = true
+    await page.getByRole('button', { name: 'Yenile' }).click()
+    await expect(page.getByText('Ağ yedeğine erişilemiyor.', { exact: false })).toBeVisible()
+    await expect(firstDocument).toBeVisible()
+    await expect(page.getByText('Son okuma', { exact: false })).toContainText('12:00:00')
+    failRefresh = false
+    source.read_at = refreshedAt
     await page.getByRole('button', { name: 'Yenile' }).click()
     await expect
       .poll(() => queries.slice(-2))
       .toEqual(['POST /viewer/refresh', 'GET /viewer/projects/ozgur/documents'])
+    await expect(page.getByText('Son okuma', { exact: false })).toContainText('12:20:00')
     await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
     await page.getByRole('link', { name: 'A', exact: true }).click()
     await expect(firstDocument).toBeVisible()
@@ -296,7 +294,7 @@ for (const [width, theme] of [
     returnAesaRows()
     await expect(page.getByText('0 doküman', { exact: true })).toBeVisible()
     source.projects = []
-    await page.getByRole('button', { name: 'Yenile' }).click()
+    await page.getByRole('link', { name: 'Proje seçimi' }).click()
     await expect(page.getByText('Kaynakta görüntülenebilecek proje bulunamadı.')).toBeVisible()
     await expect(page.getByRole('link', { name: 'Dashboard', exact: true })).toHaveCount(0)
     expect(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0])

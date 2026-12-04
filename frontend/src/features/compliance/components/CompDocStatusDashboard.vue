@@ -39,7 +39,8 @@
               class="status-label status-link"
               :title="item.label"
             >
-              {{ item.label }}
+              <span class="status-label">{{ item.label }}</span>
+              <ChevronRight20Regular class="status-chevron" aria-hidden="true" />
             </RouterLink>
             <span v-else class="status-label">{{ item.label }}</span>
             <strong>{{ item.count }}</strong>
@@ -60,6 +61,7 @@
 </template>
 
 <script setup lang="ts">
+import { ChevronRight20Regular } from '@vicons/fluent'
 import { useThemeVars } from 'naive-ui'
 import type { CompdocOption } from '@/features/compliance/api/compdocCatalog'
 import { computed } from 'vue'
@@ -222,9 +224,25 @@ const chartOptions = computed<ChartOptions<'doughnut'>>(() => {
 }
 
 .status-link {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  border-radius: 4px;
   color: v-bind('themeVars.textColor1');
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.status-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: v-bind('themeVars.textColor3');
+}
+
+.status-link:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, v-bind('themeVars.primaryColor') 12%, transparent);
 }
 
 .status-link:focus-visible {

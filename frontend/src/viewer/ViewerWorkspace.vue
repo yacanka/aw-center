@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { ThemeName } from '@/app/services/theme'
 import CertificationProjectHeading from '@/features/compliance/components/CertificationProjectHeading.vue'
@@ -23,7 +23,7 @@ const route = useRoute()
 const source = shallowRef<ViewerSource>()
 const sourceError = ref('')
 const loadingSource = ref(true)
-const bootstrap = new AbortController()
+let sourceRequest: AbortController | undefined
 const project = computed(() =>
   source.value?.projects.find((item) => item.slug === route.params.project)
 )
@@ -39,15 +39,18 @@ async function selectSource(next: ViewerSource) {
 }
 
 async function initialize(refresh = false) {
+  sourceRequest?.abort()
+  const controller = new AbortController()
+  sourceRequest = controller
   loadingSource.value = true
   sourceError.value = ''
   try {
-    const next = await readSource(bootstrap.signal, refresh)
-    if (!bootstrap.signal.aborted) await selectSource(next)
+    const next = await readSource(controller.signal, refresh)
+    if (!controller.signal.aborted) await selectSource(next)
   } catch (error) {
-    if (!bootstrap.signal.aborted) sourceError.value = formatApiError(error)
+    if (!controller.signal.aborted) sourceError.value = formatApiError(error)
   } finally {
-    loadingSource.value = false
+    if (!controller.signal.aborted) loadingSource.value = false
   }
 }
 
@@ -76,7 +79,10 @@ const loadDocuments = (slug: string, signal: AbortSignal, refresh: boolean) =>
   loadProject(readDocuments, slug, signal, refresh)
 
 onMounted(() => initialize())
-onBeforeUnmount(() => bootstrap.abort())
+watch(selectingProject, (selecting) => {
+  if (selecting && !loadingSource.value) void initialize()
+})
+onBeforeUnmount(() => sourceRequest?.abort())
 </script>
 
 <template>
@@ -100,7 +106,7 @@ onBeforeUnmount(() => bootstrap.abort())
       :loading="loadingSource"
       :error="sourceError"
       empty-description="Kaynakta görüntülenebilecek proje bulunamadı."
-      @refresh="initialize(true)"
+      @retry="initialize(true)"
     />
     <n-spin v-else-if="loadingSource" />
     <template v-else-if="project">
@@ -114,12 +120,11 @@ onBeforeUnmount(() => bootstrap.abort())
         :project="project.slug"
         :load-dashboard="loadDashboard"
         :theme-name="themeName"
-        keep-last-result
       />
     </template>
     <n-alert v-else-if="sourceError" type="error">
       {{ sourceError }}
-      <n-button @click="initialize(true)">Yenile</n-button>
+      <n-button @click="initialize(true)">Tekrar dene</n-button>
     </n-alert>
     <footer v-if="source">
       <n-text depth="3">

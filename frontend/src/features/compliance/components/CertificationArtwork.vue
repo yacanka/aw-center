@@ -34,48 +34,40 @@ const aircraft = new Map([
       alt=""
       decoding="async"
     />
-    <n-icon v-else size="clamp(1.6rem, 5cqw, 3rem)"><Document24Regular /></n-icon>
+    <n-icon v-else size="clamp(1.75rem, 4cqw, 2.75rem)"><Document24Regular /></n-icon>
   </span>
 </template>
 
 <style scoped>
 .artwork {
-  --artwork-frame-inset: 13%;
-  --artwork-frame-radius: clamp(16px, 4cqw, 48px);
   position: relative;
-  isolation: isolate;
   display: grid;
   place-items: center;
-  width: 100%;
-  aspect-ratio: 1.62;
-  color: var(--board-text);
-}
-
-.artwork::before {
-  position: absolute;
-  z-index: -1;
-  inset: 0 var(--artwork-frame-inset);
-  content: '';
-  border: 2px solid var(--frame-border);
-  border-radius: var(--artwork-frame-radius);
-  background: var(--board-surface);
-  box-shadow: 0 6px 16px var(--board-shadow);
+  aspect-ratio: 1.9;
+  background: radial-gradient(ellipse at 50% 0%, var(--artwork-glow), var(--artwork-surface) 82%);
 }
 
 .artwork img {
-  width: 98%;
-  height: 94%;
-  min-width: 0;
-  min-height: 0;
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding-block: 4%;
+  padding-inline: 6% max(6%, var(--artwork-clearance, 0px));
   object-fit: contain;
-  filter: drop-shadow(0 5px 5px var(--board-shadow));
+  filter: drop-shadow(0 4px 5px var(--artwork-shadow));
 }
 
 .artwork .artwork-photo {
-  width: calc(100% - (2 * var(--artwork-frame-inset)) - 4px);
-  height: calc(100% - 4px);
-  border-radius: calc(var(--artwork-frame-radius) - 2px);
+  padding: 0;
   object-fit: cover;
   filter: none;
+}
+
+@container (min-width: 651px) {
+  .artwork {
+    aspect-ratio: 2.1;
+  }
 }
 </style>
