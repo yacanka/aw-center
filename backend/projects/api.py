@@ -80,10 +80,10 @@ def project_catalog(request):
     return response
 
 
-@api_view(["GET"])
+@api_view(["GET", "POST"])
 @permission_classes([IsAuthenticated])
 def project_overview(request):
-    """Project inventory. Only unrestricted system administrators see private values."""
+    """Project inventory with an explicit reload of the private file on POST."""
     if is_dashboard_user(request.user):
         raise PermissionDenied()
     admin = request.user.is_superuser
@@ -98,10 +98,12 @@ def project_overview(request):
             items.append({**item, "enabled": project.enabled})
     fields = {}
     configuration_error = None
-    if any("jira" in item["capabilities"] for item in items):
+    refresh = request.method == "POST"
+    if refresh or any("jira" in item["capabilities"] for item in items):
         fields, configuration_error = inspect_project_fields(
             [project.slug for project in get_project_definitions_by_capability("jira")],
             include_values=admin,
+            refresh=refresh,
         )
     for item in items:
         item["configuration"] = fields.get(item["slug"], {})

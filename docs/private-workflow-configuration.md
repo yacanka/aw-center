@@ -22,7 +22,12 @@ In Windows Manager, select the `.env` file that directly contains
 `PROJECT_CONFIGURATION_FILE` in the active Local or Prod profile. Manager reads
 settings directly from the selected file and requires each key to appear once.
 Restart the server after changing the setting or selecting a different `.env`.
-After editing the JSON at the same path, use **Projeler → Yenile** to read it again.
+After editing the project JSON at the same path, use **Developer → Projeler →
+Yenile** to reload the server's project configuration and update the shared project
+catalog in your session. JIRA, cover pages and TC certificates use that same
+configuration. Other processes using the same file pick up its changed revision
+on their next read. The Certification Dashboard project picker loads the current
+catalog when opened.
 
 These files use the same bounded private-file reader as the DCC signatory policy:
 maximum 64 KiB, schema version 1, no duplicate JSON keys, absolute external path
@@ -101,6 +106,9 @@ the PDF. The project catalog includes `has_tc_certificate: true` when the file
 is available. It does not include the path. Missing or invalid files do not
 prevent the dashboard from loading. The standalone Windows viewer reads the same
 field from its own `PROJECT_CONFIGURATION_FILE` process environment variable.
+It uses the same configuration reader and checks the file revision when loading
+the project picker or a certificate. Publish the same file to each host that uses
+a separate local copy.
 
 Cover-page selection retains the previous case-insensitive **contains** rule.
 The first workbook row chooses one label for every DOCX in the ZIP, including a
@@ -142,12 +150,12 @@ verified on the actual integration host.
 
 ## Deployment and updates
 
-Deploy the files to both backend and applicable job-worker environments before
-restarting them. Pause affected submissions, drain related queued work, atomically
-replace each approved file and restart all participating processes together.
-Regenerate previews before resuming. Files are read afresh; do not change project
-mapping/template policy between a preview and its worker render. Existing stored
-snapshots, document IDs and role assignments are not rewritten.
+Deploy the files to both backend and applicable job-worker environments. Pause
+affected submissions, drain related queued work and atomically replace each
+approved file. Use **Developer → Projeler → Yenile** and regenerate previews
+before resuming. Keep project mapping and template policy consistent between a
+preview and its worker render. Existing stored snapshots, document IDs and role
+assignments are preserved.
 
 For the future Compose profile, put `project-configuration.json` and
 `ddf-assessment-policy.json` in the operator-owned `DOCUMENT_TEMPLATE_DIRECTORY`,
@@ -177,4 +185,5 @@ request. No database lock is held during the network call. Existing records are
 not migrated or rewritten by deployment.
 
 JIRA component batches use one validated private configuration snapshot per
-resolution operation. No process-global cache delays operator configuration changes.
+resolution operation. Each process reuses the parsed JSON until the file revision
+changes. An explicit refresh also reparses the file in the web process.

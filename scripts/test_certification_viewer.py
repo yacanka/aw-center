@@ -16,6 +16,8 @@ import unittest
 from urllib.parse import urlencode
 from zipfile import ZipFile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
+
 from scripts.certification_viewer.source import DatabaseSource, SourceError
 from scripts.certification_viewer.server import ViewerServer
 from scripts.verify_certification_exe import seed
@@ -199,6 +201,13 @@ class ViewerTests(unittest.TestCase):
         self.assertEqual((status, headers['Content-Type'], body), (200, 'application/pdf', pdf))
         self.assertEqual(headers['Content-Disposition'], 'attachment; filename="test-tc-certificate.pdf"')
         certificate.unlink()
+        self.assertEqual(request('GET', cert_url, headers=auth)[0], 404)
+        self.assertNotIn(b'has_tc_certificate', request('GET', '/viewer/projects', headers=auth)[2])
+        certificate.write_bytes(pdf)
+        replacement = self.root / 'updated-projects.json'
+        replacement.write_text(json.dumps({'schema_version': 1, 'projects': {}}), encoding='utf-8')
+        replacement.chmod(0o600)
+        replacement.replace(configuration)
         self.assertEqual(request('GET', cert_url, headers=auth)[0], 404)
         self.assertNotIn(b'has_tc_certificate', request('GET', '/viewer/projects', headers=auth)[2])
         self.assertEqual(request('GET', '/viewer/projects', headers={**auth, 'Host': 'other.example'})[0], 403)

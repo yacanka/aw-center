@@ -84,7 +84,7 @@ def find_project_by_jira_component(jira_component: str) -> ProjectDefinition | N
 
 
 def find_projects_by_jira_components(components):
-    """Resolve a batch against one validated snapshot, without a stale global cache."""
+    """Resolve a batch against one validated configuration snapshot."""
     from dataclasses import replace
     from .configuration import normalize_component
 

@@ -33,18 +33,16 @@ const configurationError = computed(
   () => projects.value.find((project) => project.configuration_error)?.configuration_error
 )
 
-async function load(refreshCatalog = false) {
+async function load(refresh = false) {
   if (loading.value) return
   loading.value = true
   error.value = ''
-  const catalogRefresh = refreshCatalog ? catalog.load(true).catch(() => undefined) : undefined
   try {
-    projects.value = await fetchProjectOverview()
+    projects.value = refresh ? await catalog.refreshConfiguration() : await fetchProjectOverview()
   } catch (cause) {
     projects.value = []
     error.value = formatApiError(cause)
   } finally {
-    await catalogRefresh
     loading.value = false
   }
 }

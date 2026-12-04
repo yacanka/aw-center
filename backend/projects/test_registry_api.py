@@ -2,13 +2,17 @@
 
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
+from awcenter import private_json
 from awcenter.workflow_test_utils import private_workflow_configuration
+from excel.cover_pages import resolve_project_label
 from orgs.models import Project, ProjectRoleAssignment
+from projects.registry import find_project_by_jira_component
 
 
 SAFE_KEYS = {"slug", "name", "capabilities", "roles"}
@@ -304,6 +308,45 @@ class ProjectRegistryApiTests(TestCase):
                 {"status": "configured", "value": "Updated Component"},
             )
             self.assertNotIn("configuration_error", project)
+
+    def test_overview_refresh_updates_the_snapshot_used_by_feature_consumers(self):
+        self.user.is_superuser = True
+        self.client.force_authenticate(self.user)
+        overview_url = "/api/projects/overview/"
+        cert_url = "/api/projects/ozgur/compliance-documents/dashboard/tc-certificate/"
+        with private_workflow_configuration() as configuration:
+            path = Path(configuration["PROJECT_CONFIGURATION_FILE"])
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(self.client.get(overview_url).status_code, 200)
+            self.assertEqual(find_project_by_jira_component("OZGUR").slug, "ozgur")
+
+            certificate = path.with_name("private-certificate.pdf")
+            pdf = b"%PDF-1.4\n%%EOF\n"
+            certificate.write_bytes(pdf)
+            data["projects"]["ozgur"].update(jira_component="Updated Component", tc_certificate=str(certificate))
+            data["cover_pages"]["match_label"] = "Updated Work Package"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            with patch.object(private_json, "_parse_private_json", wraps=private_json._parse_private_json) as parse:
+                response = self.client.post(overview_url)
+                self.assertEqual(response.status_code, 200)
+                project = next(item for item in response.data if item["slug"] == "ozgur")
+                self.assertEqual(project["configuration"]["jira_component"]["value"], "Updated Component")
+                self.assertIsNone(find_project_by_jira_component("OZGUR"))
+                self.assertEqual(find_project_by_jira_component("Updated Component").slug, "ozgur")
+                self.assertEqual(resolve_project_label("EXAMPLE/001"), "Updated Work Package")
+                item = next(item for item in self.client.get("/api/projects/").data if item["slug"] == "ozgur")
+                self.assertIs(item["has_tc_certificate"], True)
+                self.assertEqual(self.client.get(cert_url).content, pdf)
+                self.assertEqual(parse.call_count, 1)
+
+    def test_overview_refresh_requires_session_and_csrf(self):
+        client = APIClient(enforce_csrf_checks=True)
+        url = "/api/projects/overview/"
+        self.assertEqual(client.post(url).status_code, 403)
+        client.force_login(self.user)
+        token = client.get("/api/session/").cookies["csrftoken"].value
+        self.assertEqual(client.post(url).status_code, 403)
+        self.assertEqual(client.post(url, HTTP_X_CSRFTOKEN=token).status_code, 200)
 
     @override_settings(PROJECT_CONFIGURATION_FILE="")
     def test_unavailable_configuration_preserves_project_overview(self):

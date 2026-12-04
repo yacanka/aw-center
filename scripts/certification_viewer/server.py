@@ -13,6 +13,7 @@ from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
+from awcenter.private_json import PrivateConfigurationError, PrivateJsonSnapshot
 from projects.tc_certificates import configured_tc_certificates, has_tc_certificate, read_tc_certificate
 
 from .source import SourceError
@@ -24,6 +25,7 @@ class ViewerServer(ThreadingHTTPServer):
         self.source = source
         self.assets = assets
         self.project_configuration_file = project_configuration_file
+        self.project_configuration = PrivateJsonSnapshot()
         self.origin = f'http://127.0.0.1:{self.server_port}'
         self.ui_path = f'/ui/{secrets.token_hex(8)}/'
         self.cookie = secrets.token_urlsafe(32)
@@ -45,9 +47,15 @@ class ViewerServer(ThreadingHTTPServer):
             self._ticket = ''
             return True
 
+    def _certificates(self):
+        try:
+            return configured_tc_certificates(self.project_configuration.read(self.project_configuration_file))
+        except PrivateConfigurationError:
+            return {}
+
     def source_payload(self, status):
-        certificates = configured_tc_certificates(self.project_configuration_file)
         if 'projects' in status:
+            certificates = self._certificates()
             status['projects'] = [
                 {**project, 'has_tc_certificate': True}
                 if has_tc_certificate(certificates.get(project['slug'])) else project
@@ -58,8 +66,7 @@ class ViewerServer(ThreadingHTTPServer):
     def tc_certificate(self, slug):
         if not any(project['slug'] == slug for project in self.source.status().get('projects', [])):
             return None
-        certificates = configured_tc_certificates(self.project_configuration_file)
-        return read_tc_certificate(certificates.get(slug))
+        return read_tc_certificate(self._certificates().get(slug))
 
 
 def _matches(received, expected):

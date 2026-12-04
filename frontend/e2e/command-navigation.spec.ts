@@ -455,8 +455,11 @@ for (const theme of ['light', 'dark'] as const) {
       await routeShellApi(page, theme)
       let requests = 0
       let catalogRefreshes = 0
+      let refreshCompleted = false
+      let catalogReadBeforeRefresh = false
       await page.route('**/api/projects/', (route) => {
         catalogRefreshes++
+        if (requests > 1 && !refreshCompleted) catalogReadBeforeRefresh = true
         return route.fallback()
       })
       let finishRefresh!: () => void
@@ -471,8 +474,12 @@ for (const theme of ['light', 'dark'] as const) {
         mail_template_name: { status: 'missing' }
       }
       await page.route('**/api/projects/overview/', async (route) => {
-        const refreshing = ++requests > 1
-        if (refreshing) await pendingRefresh
+        requests++
+        const refreshing = route.request().method() === 'POST'
+        if (refreshing) {
+          await pendingRefresh
+          refreshCompleted = true
+        }
         return route.fulfill({
           json: [
             {
@@ -522,6 +529,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(refresh).toBeEnabled()
       expect(requests).toBe(2)
       expect(catalogRefreshes).toBe(previousCatalogRequests + 1)
+      expect(catalogReadBeforeRefresh).toBe(false)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width + 1
       )
