@@ -1,14 +1,5 @@
 <template>
-  <n-alert
-    v-if="error"
-    type="error"
-    :title="
-      summary && keepLastResult
-        ? 'Refresh failed · showing the last successful result'
-        : 'Dashboard could not be loaded'
-    "
-    class="dashboard-alert"
-  >
+  <n-alert v-if="error" type="error" title="Dashboard could not be loaded" class="dashboard-alert">
     {{ error }}
     <n-button v-if="activeProject" size="small" @click="loadProject(activeProject, true)"
       >Retry</n-button
@@ -29,12 +20,7 @@
             >Charts and risk priorities share this scope.</n-text
           >
         </n-flex>
-        <n-flex align="center">
-          <n-text depth="3" class="scope-caption">Updated {{ formattedGeneratedAt }}</n-text>
-          <n-button size="small" :loading="loading" @click="loadProject(activeProject, true)"
-            >Refresh</n-button
-          >
-        </n-flex>
+        <n-text depth="3" class="scope-caption">Updated {{ formattedGeneratedAt }}</n-text>
       </n-flex>
       <n-grid cols="2 m:4" responsive="screen" :x-gap="12" :y-gap="12" class="metrics">
         <n-gi>
@@ -59,14 +45,17 @@
         title="Data quality needs attention"
         class="dashboard-alert"
       >
-        <n-flex
-          ><router-link
+        <n-flex :size="8">
+          <router-link
             v-for="row in qualityRows"
             :key="row.key"
+            class="quality-link"
             :to="sliceRoute({ dashboard_quality: row.key })"
-            >{{ row.count }} {{ row.label }}</router-link
-          ></n-flex
-        >
+          >
+            {{ row.count }} {{ row.label }}
+            <ChevronRight20Regular aria-hidden="true" />
+          </router-link>
+        </n-flex>
       </n-alert>
       <CompDocTimelineDashboard
         class="dashboard-grid"
@@ -130,6 +119,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { ChevronRight20Regular } from '@vicons/fluent'
 import { useThemeVars } from 'naive-ui'
 import type { RouteLocationRaw } from 'vue-router'
 import {
@@ -151,7 +141,6 @@ const props = defineProps<{
   project: string
   loadDashboard: DashboardLoader
   themeName: ThemeName
-  keepLastResult?: boolean
 }>()
 const {
   activeProject,
@@ -165,7 +154,7 @@ const {
   selectedPanel,
   togglePanel,
   clearPanel
-} = useCompdocDashboard(() => props.project, props.loadDashboard, !!props.keepLastResult)
+} = useCompdocDashboard(() => props.project, props.loadDashboard)
 const themeVars = useThemeVars()
 const catRows = computed(() => {
   const colors = themeVars.value
@@ -286,6 +275,33 @@ function sliceRoute(query: Record<string, string>): RouteLocationRaw {
   margin-bottom: 16px;
 }
 
+.quality-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid v-bind('themeVars.borderColor');
+  border-radius: 6px;
+  background: v-bind('themeVars.cardColor');
+  color: v-bind('themeVars.textColor1');
+  text-decoration: none;
+}
+
+.quality-link svg {
+  width: 14px;
+  height: 14px;
+}
+
+.quality-link:is(:hover, :focus-visible) {
+  border-color: v-bind('themeVars.primaryColor');
+}
+
+.quality-link:focus-visible {
+  outline: 2px solid v-bind('themeVars.primaryColor');
+  outline-offset: 2px;
+}
+
 .dashboard-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
@@ -305,9 +321,11 @@ function sliceRoute(query: Record<string, string>): RouteLocationRaw {
 }
 
 .metrics :deep(.n-statistic) {
-  padding: 16px;
+  height: 100%;
+  padding: clamp(12px, 2vw, 18px);
+  border: 1px solid v-bind('themeVars.borderColor');
   border-radius: 10px;
-  background: rgba(100, 116, 139, 0.08);
+  background: v-bind('themeVars.cardColor');
   font-variant-numeric: tabular-nums;
 }
 

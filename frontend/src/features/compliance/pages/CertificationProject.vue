@@ -15,12 +15,6 @@ const selected = computed(() =>
   catalog.complianceProjects.find((item) => item.slug === props.project)
 )
 
-async function loadDashboard(project: string, signal: AbortSignal, refresh: boolean) {
-  if (refresh) await catalog.load(true)
-  signal.throwIfAborted()
-  return fetchCompdocDashboard(project, signal)
-}
-
 function load() {
   void catalog.load().catch(() => undefined) // The store exposes the error and retry state.
 }
@@ -40,7 +34,7 @@ load()
   <ComplianceDashboard
     v-else-if="selected"
     :project="project"
-    :load-dashboard="loadDashboard"
+    :load-dashboard="fetchCompdocDashboard"
     :theme-name="themeName"
   />
   <n-empty v-else description="Bu projeye erişiminiz yok." />

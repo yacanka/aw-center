@@ -17,7 +17,7 @@
 .risk-summary {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px 20px;
+  gap: 8px;
   margin-bottom: 14px;
 }
 

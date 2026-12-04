@@ -41,7 +41,19 @@ for (const theme of ['light', 'dark'] as const) {
               has_tc_certificate: hasCertificate
             }
           ]
-        else if (path.endsWith('/dashboard/tc-certificate/'))
+        else if (path === '/api/projects/overview/') {
+          if (route.request().method() === 'POST') hasCertificate = true
+          body = [
+            {
+              slug: 'ozgur',
+              name: 'OZGUR',
+              enabled: true,
+              capabilities: ['compliance'],
+              roles: { compliance: 'manager', jira: null, organization: null },
+              configuration: {}
+            }
+          ]
+        } else if (path.endsWith('/dashboard/tc-certificate/'))
           return route.fulfill({ contentType: 'application/pdf', body: certificatePdf })
         else if (path.endsWith('/compliance-documents/dashboard/')) {
           const summary = dashboardSummary()
@@ -110,29 +122,34 @@ for (const theme of ['light', 'dark'] as const) {
       })
       await expect(projectCard).toBeVisible()
       await expect(certificateAction).toHaveCount(0)
-      const frameBorder = await projectCard.evaluate((card) =>
-        getComputedStyle(card).getPropertyValue('--frame-border')
-      )
-      hasCertificate = true
-      await page.getByRole('button', { name: 'Yenile', exact: true }).click()
-      const seal = certificateAction.locator('.certificate-seal')
-      await expect(seal).toBeVisible()
-      expect(
-        await seal.evaluate((node) => getComputedStyle(node, '::after').animationDuration)
-      ).toBe('5s')
-      await page.emulateMedia({ reducedMotion: 'reduce' })
-      expect(await seal.evaluate((node) => getComputedStyle(node, '::after').animationName)).toBe(
+      await projectCard.hover()
+      await expect(projectCard.getByText('Özgür', { exact: true })).toHaveCSS(
+        'text-decoration-line',
         'none'
       )
-      await page.emulateMedia({ reducedMotion: 'no-preference' })
-      expect(
-        await projectCard.evaluate((card) =>
-          getComputedStyle(card).getPropertyValue('--frame-border')
-        )
-      ).toBe(frameBorder)
+      const refresh = page.getByRole('button', { name: 'Yenile', exact: true })
+      await expect(refresh).toHaveCount(0)
+      await page.getByRole('button', { name: 'Quick command' }).click()
+      const commands = page.getByRole('combobox', { name: 'Search application commands' })
+      await commands.fill('Projeler')
+      await commands.press('Enter')
+      await expect(page).toHaveURL(/\/app\/projects$/)
+      await refresh.click()
+      await expect(refresh).toBeEnabled()
+      await page.getByRole('menuitem', { name: 'Certification Dashboard', exact: true }).click()
+      await expect(certificateAction).toBeVisible()
+      expect((await certificateAction.boundingBox())!.width).toBeGreaterThanOrEqual(44)
+      expect((await certificateAction.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      expect((await certificateAction.locator('svg').boundingBox())!.width).toBeGreaterThanOrEqual(
+        24
+      )
       await expect(projectCard).toHaveAccessibleDescription('TC sertifikalı proje')
       await expect(projectCard.getByRole('button')).toHaveCount(0)
       await expect(certificateAction).toHaveText('')
+      await page.screenshot({ path: testInfo.outputPath('certification-card.png') })
+      await projectCard.press('Tab')
+      await expect(certificateAction).toBeFocused()
+      await expect(certificateAction).toHaveCSS('outline-width', '2px')
       await certificateAction.click()
       const preview = page.getByRole('dialog', { name: 'Tip sertifikası' })
       const renderedPage = preview.getByRole('img', { name: 'Tip sertifikası sayfa 1' })
@@ -158,6 +175,7 @@ for (const theme of ['light', 'dark'] as const) {
       const card = page.locator('.dashboard-grid + .panel-breakdown')
       const rows = card.locator('tbody tr')
       await expect(rows).toHaveCount(2)
+      await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toHaveCount(0)
       const reviewHeader = card.getByText('Airworthiness Review', { exact: true })
       await expect(reviewHeader).toBeVisible()
       const lineCount = await reviewHeader.evaluate((header) => {
@@ -168,6 +186,9 @@ for (const theme of ['light', 'dark'] as const) {
       expect(lineCount).toBe(2)
       const distributions = page.locator('.dashboard-column .dashboard-card')
       await expect(distributions).toHaveCount(2)
+      const distributionLink = distributions.first().getByRole('link').first()
+      await distributionLink.hover()
+      await expect(distributionLink).toHaveCSS('text-decoration-line', 'none')
       const catCard = distributions.nth(1)
       await expect(catCard).toContainText('Document CAT')
       await expect(distributions.first().locator('.publication-group')).toHaveCount(2)

@@ -12,11 +12,7 @@ export type DashboardLoader = (
 ) => Promise<CompDocDashboardSummary>
 
 /** Load analytics for the authorized project selected by the route. */
-export function useCompdocDashboard(
-  project: () => string,
-  fetchDashboard: DashboardLoader,
-  keepLastResult: boolean
-) {
+export function useCompdocDashboard(project: () => string, fetchDashboard: DashboardLoader) {
   const activeProject = computed(project)
   const summary = ref<CompDocDashboardSummary | null>(null)
   const loading = ref(false)
@@ -54,7 +50,7 @@ export function useCompdocDashboard(
       }
     } catch (requestError) {
       if (controller.signal.aborted || sequence !== requestSequence) return
-      if (!keepLastResult) summary.value = null
+      summary.value = null
       error.value = formatApiError(requestError)
     } finally {
       if (sequence === requestSequence) loading.value = false

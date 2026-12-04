@@ -28,6 +28,7 @@
         <span class="summary-dot" :style="{ background: item.color }" />
         <span>{{ item.label }}</span>
         <strong>{{ item.count }}</strong>
+        <ChevronRight20Regular class="risk-chevron" aria-hidden="true" />
       </router-link>
       <div class="summary-item summary-item--average">
         <span>Average score</span>
@@ -97,6 +98,7 @@
 </template>
 
 <script setup lang="ts">
+import { ChevronRight20Regular } from '@vicons/fluent'
 import { computed, ref } from 'vue'
 import { useRouter, type RouteLocationRaw } from 'vue-router'
 import { useThemeVars } from 'naive-ui'
@@ -164,3 +166,26 @@ function reviewDocument(document: string) {
 </script>
 
 <style scoped src="./CompDocRiskDashboard.css"></style>
+<style scoped>
+a.summary-item {
+  min-height: 36px;
+  padding: 4px 9px;
+  border: 1px solid v-bind('themeVars.borderColor');
+  border-radius: 8px;
+  color: v-bind('themeVars.textColor1');
+  text-decoration: none;
+}
+a.summary-item:is(:hover, :focus-visible) {
+  border-color: v-bind('themeVars.primaryColor');
+  background: color-mix(in srgb, v-bind('themeVars.primaryColor') 8%, transparent);
+}
+a.summary-item:focus-visible {
+  outline: 2px solid v-bind('themeVars.primaryColor');
+  outline-offset: 2px;
+}
+.risk-chevron {
+  width: 14px;
+  height: 14px;
+  color: v-bind('themeVars.textColor3');
+}
+</style>

@@ -39,9 +39,8 @@ documents without a panel. Archived documents contribute to the project archive 
 Double-clicking a panel row, or selecting it with Enter/Space, focuses all charts,
 performance metrics, active counts, quality signals and risk priorities together.
 Repeating the selection or closing the scope tag restores project totals. The panel
-table always shows all project panels. Refresh retains the selected panel if it
-still exists; changing projects resets it. The browser uses one response for all
-these views and never downloads the paginated document register for analytics.
+table always shows all project panels. Changing projects resets the selection.
+All analytics views share one response from the dashboard API.
 
 Status, publication-status and CAT distributions show only positive categories in
 both the chart arcs and the accompanying lists. Empty publication groups retain
@@ -163,7 +162,8 @@ viewer and removes its temporary database copy.
 A local database is opened read-only. For shared drives and UNC paths such as
 `\\fileserver\reports\certification.sqlite3`, publish a **completed, standalone
 SQLite backup** by atomically replacing the shared file after backup finishes.
-Refresh copies and validates the published backup before switching snapshots.
+**Yenile** in the viewer's document list copies and validates the published backup
+before switching snapshots. You can also reopen the source from the native window.
 The timestamp records the successful read. Date-dependent metrics use the current
 Istanbul date. The local dashboard shows all enabled Certification projects
 accessible in the selected file. Windows file and share permissions control
@@ -178,7 +178,7 @@ To display TC certificates in the Windows viewer, set `PROJECT_CONFIGURATION_FIL
 in the Windows user's environment before opening the EXE. Use the same
 `projects.<slug>.tc_certificate` format as in the web app, with absolute PDF
 paths readable from that Windows account. The EXE and the SQLite backup do not
-carry the JSON or the PDFs. The project picker and dashboard show certificates
+carry the JSON or the PDFs. The project picker shows certificates
 for the enabled Compliance projects in the selected SQLite source.
 
 ### Building the download template

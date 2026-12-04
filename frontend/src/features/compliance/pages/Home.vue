@@ -27,8 +27,8 @@ async function downloadDashboardJson() {
   }
 }
 
-function load(refresh = false) {
-  void catalog.load(refresh).catch(() => undefined) // The store renders the failure on this page.
+function load() {
+  void catalog.load(true).catch(() => undefined) // The store renders the failure on this page.
 }
 load()
 </script>
@@ -40,7 +40,7 @@ load()
     route-name="certificationProject"
     :loading="catalog.status === 'loading'"
     :error="catalog.error"
-    @refresh="load(true)"
+    @retry="load"
   />
   <n-flex v-if="cards.length" class="tools" align="center">
     <DashboardExecutableDownload :project="cards[0].members[0].slug" />
@@ -48,8 +48,12 @@ load()
       <template #icon><ArrowDownload24Regular aria-hidden="true" /></template>
       Download dashboard JSON
     </n-button>
-    <router-link :to="{ name: 'docAnalyzer' }">Doc Analyzer</router-link>
-    <router-link :to="{ name: 'coverpagecreator' }">Cover Page Creator</router-link>
+    <router-link :to="{ name: 'docAnalyzer' }" custom v-slot="{ href, navigate }">
+      <n-button tag="a" tertiary :href="href" @click="navigate">Doc Analyzer</n-button>
+    </router-link>
+    <router-link :to="{ name: 'coverpagecreator' }" custom v-slot="{ href, navigate }">
+      <n-button tag="a" tertiary :href="href" @click="navigate">Cover Page Creator</n-button>
+    </router-link>
   </n-flex>
   <n-alert v-if="exportError" type="error" role="alert">{{ exportError }}</n-alert>
 </template>
