@@ -452,6 +452,11 @@ for (const theme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width, height: 850 })
       await routeShellApi(page, theme)
       let requests = 0
+      let catalogRefreshes = 0
+      await page.route('**/api/projects/', (route) => {
+        catalogRefreshes++
+        return route.fallback()
+      })
       let finishRefresh!: () => void
       const pendingRefresh = new Promise<void>((resolve) => {
         finishRefresh = resolve
@@ -495,6 +500,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.getByText('Örnek proje', { exact: true }).click()
       const component = page.getByText('JIRA component', { exact: true })
       const refresh = page.getByRole('button', { name: 'Yenile', exact: true })
+      const previousCatalogRequests = catalogRefreshes
       await refresh.click()
       try {
         await expect(refresh).toBeDisabled()
@@ -502,12 +508,18 @@ for (const theme of ['light', 'dark'] as const) {
       } finally {
         finishRefresh()
       }
-      await expect(page.getByText('Example Component', { exact: true })).toBeVisible()
+      await expect(component.locator('xpath=following-sibling::dd[1]')).toHaveText(
+        'Example Component'
+      )
+      await expect(
+        page.getByText('DCC etiketi', { exact: true }).locator('xpath=following-sibling::dd[1]')
+      ).toHaveText('Tanımlı')
       await expect(page.getByText('Geçersiz', { exact: true })).toBeVisible()
       await expect(fileWarning).toBeHidden()
       await expect(page.getByText('file_not_found', { exact: true })).toBeHidden()
       await expect(refresh).toBeEnabled()
       expect(requests).toBe(2)
+      expect(catalogRefreshes).toBe(previousCatalogRequests + 1)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width + 1
       )

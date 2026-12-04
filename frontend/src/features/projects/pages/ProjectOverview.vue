@@ -19,7 +19,9 @@ import {
   type ProjectOverview
 } from '../api/projectOverview'
 import { formatApiError } from '@/shared/api/apiError'
+import { useProjectCatalogStore } from '../stores/projectCatalog'
 
+const catalog = useProjectCatalogStore()
 const projects = ref<ProjectOverview[]>([])
 const loading = ref(false)
 const error = ref('')
@@ -31,21 +33,23 @@ const configurationError = computed(
   () => projects.value.find((project) => project.configuration_error)?.configuration_error
 )
 
-async function load() {
+async function load(refreshCatalog = false) {
   if (loading.value) return
   loading.value = true
   error.value = ''
+  const catalogRefresh = refreshCatalog ? catalog.load(true).catch(() => undefined) : undefined
   try {
     projects.value = await fetchProjectOverview()
   } catch (cause) {
     projects.value = []
     error.value = formatApiError(cause)
   } finally {
+    await catalogRefresh
     loading.value = false
   }
 }
 
-onMounted(load)
+onMounted(() => load())
 </script>
 
 <template>
@@ -56,7 +60,7 @@ onMounted(load)
         :aria-busy="loading"
         :loading="loading"
         :disabled="loading"
-        @click="load"
+        @click="load(true)"
       >
         Yenile
       </n-button>
@@ -99,7 +103,14 @@ onMounted(load)
               <template v-for="(label, key) in fieldLabels" :key="key">
                 <dt>{{ label }}</dt>
                 <dd v-if="project.configuration[key]">
-                  {{ statusLabels[project.configuration[key]!.status] }}
+                  <template
+                    v-if="
+                      project.configuration[key]!.status !== 'configured' ||
+                      project.configuration[key]!.value === undefined
+                    "
+                  >
+                    {{ statusLabels[project.configuration[key]!.status] }}
+                  </template>
                   <code v-if="project.configuration[key]!.value !== undefined">{{
                     [project.configuration[key]!.value].flat().join(', ')
                   }}</code>
