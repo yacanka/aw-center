@@ -84,10 +84,6 @@ onBeforeUnmount(() => bootstrap.abort())
     <CertificationProjectHeading
       v-if="!selectingProject"
       :project-name="project?.name"
-      :certificate-project="
-        !viewingDocuments && project?.has_tc_certificate ? project.slug : undefined
-      "
-      :load-certificate="readTcCertificate"
       :documents="viewingDocuments"
       :picker="{ name: 'projects', query: viewingDocuments ? { view: 'documents' } : {} }"
       :alternate="{
@@ -99,14 +95,13 @@ onBeforeUnmount(() => bootstrap.abort())
     <CertificationProjectPicker
       v-if="selectingProject"
       :cards="cards"
+      :load-certificate="readTcCertificate"
       :route-name="route.query.view === 'documents' ? 'compdocs' : 'dashboard'"
       :loading="loadingSource"
       :error="sourceError"
       empty-description="Kaynakta görüntülenebilecek proje bulunamadı."
-      @retry="initialize(true)"
-    >
-      <template #empty-actions><n-button @click="initialize(true)">Yenile</n-button></template>
-    </CertificationProjectPicker>
+      @refresh="initialize(true)"
+    />
     <n-spin v-else-if="loadingSource" />
     <template v-else-if="project">
       <ViewerDocuments

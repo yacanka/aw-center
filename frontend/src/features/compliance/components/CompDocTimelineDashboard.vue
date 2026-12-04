@@ -1,6 +1,6 @@
 <template>
-  <div class="timeline-stack">
-    <n-card class="chart-card" :bordered="false">
+  <div>
+    <n-card class="chart-card burndown-card" :bordered="false">
       <template #header>
         <div>
           <div class="card-title">Schedule and delivery burndown</div>
@@ -13,40 +13,44 @@
       </div>
     </n-card>
 
-    <n-card class="metric-card" title="Flow performance" :bordered="false">
-      <div v-for="item in metrics" :key="item.key" class="metric">
-        <n-flex justify="space-between" align="center">
-          <span>{{ item.label }}</span>
-          <strong>{{ item.value.percentage }}%</strong>
-        </n-flex>
-        <n-progress
-          type="line"
-          :percentage="item.value.percentage"
-          :show-indicator="false"
-          :height="10"
-          :border-radius="8"
-          :color="item.color"
-          :rail-color="themeVars.railColor"
-        />
-        <n-text depth="3" class="metric-caption">
-          {{ item.value.filled }} of {{ documentCount }} documents
-          <template v-if="item.key === 'scheduled'"> · Current target due by today</template>
-          <template v-else-if="item.key === 'actual'"> · Delivery date recorded</template>
-        </n-text>
-      </div>
-    </n-card>
+    <slot name="distributions" />
 
-    <n-card v-if="SHOW_PENDING_DAYS" class="chart-card" :bordered="false">
-      <template #header>
-        <div>
-          <div class="card-title">Accumulated pending days</div>
-          <n-text depth="3" class="card-subtitle">Time spent in each workflow ownership</n-text>
+    <div class="timeline-stack">
+      <n-card class="metric-card" title="Flow performance" :bordered="false">
+        <div v-for="item in metrics" :key="item.key" class="metric">
+          <n-flex justify="space-between" align="center">
+            <span>{{ item.label }}</span>
+            <strong>{{ item.value.percentage }}%</strong>
+          </n-flex>
+          <n-progress
+            type="line"
+            :percentage="item.value.percentage"
+            :show-indicator="false"
+            :height="10"
+            :border-radius="8"
+            :color="item.color"
+            :rail-color="themeVars.railColor"
+          />
+          <n-text depth="3" class="metric-caption">
+            {{ item.value.filled }} of {{ documentCount }} documents
+            <template v-if="item.key === 'scheduled'"> · Current target due by today</template>
+            <template v-else-if="item.key === 'actual'"> · Delivery date recorded</template>
+          </n-text>
         </div>
-      </template>
-      <div class="pending-surface">
-        <Bar :data="pendingChartData" :options="pendingChartOptions" />
-      </div>
-    </n-card>
+      </n-card>
+
+      <n-card v-if="SHOW_PENDING_DAYS" class="chart-card" :bordered="false">
+        <template #header>
+          <div>
+            <div class="card-title">Accumulated pending days</div>
+            <n-text depth="3" class="card-subtitle">Time spent in each workflow ownership</n-text>
+          </div>
+        </template>
+        <div class="pending-surface">
+          <Bar :data="pendingChartData" :options="pendingChartOptions" />
+        </div>
+      </n-card>
+    </div>
   </div>
 </template>
 
@@ -124,6 +128,10 @@ const metrics = computed(() => [
 </script>
 
 <style scoped>
+.burndown-card {
+  grid-column: 1 / -1;
+}
+
 .timeline-stack {
   display: grid;
   gap: 16px;

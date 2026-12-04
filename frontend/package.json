@@ -44,6 +44,7 @@
     "markdown-it": "^14.3.3",
     "mermaid": "12.3.0",
     "naive-ui": "^2.41.0",
+    "pdfjs-dist": "6.5.438",
     "pinia": "^3.0.2",
     "vue": "^3.5.45",
     "vue-audio-visual": "^3.0.11",

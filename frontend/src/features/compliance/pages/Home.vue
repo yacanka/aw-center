@@ -4,7 +4,7 @@ import { ArrowDownload24Regular } from '@vicons/fluent'
 import { formatApiError } from '@/shared/api/apiError'
 import { saveBlobAsFile } from '@/shared/services/download'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
-import { exportDashboardJson } from '../api/compdocFiles'
+import { downloadTcCertificate, exportDashboardJson } from '../api/compdocFiles'
 import { certificationCards } from '../models/certificationProjects'
 import CertificationProjectPicker from '../components/CertificationProjectPicker.vue'
 import DashboardExecutableDownload from '../components/DashboardExecutableDownload.vue'
@@ -27,8 +27,8 @@ async function downloadDashboardJson() {
   }
 }
 
-function load() {
-  void catalog.load().catch(() => undefined) // The store renders the failure on this page.
+function load(refresh = false) {
+  void catalog.load(refresh).catch(() => undefined) // The store renders the failure on this page.
 }
 load()
 </script>
@@ -36,10 +36,11 @@ load()
 <template>
   <CertificationProjectPicker
     :cards="cards"
+    :load-certificate="downloadTcCertificate"
     route-name="certificationProject"
     :loading="catalog.status === 'loading'"
     :error="catalog.error"
-    @retry="load"
+    @refresh="load(true)"
   />
   <n-flex v-if="cards.length" class="tools" align="center">
     <DashboardExecutableDownload :project="cards[0].members[0].slug" />

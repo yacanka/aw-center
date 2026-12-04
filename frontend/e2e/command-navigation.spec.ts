@@ -156,11 +156,13 @@ for (const theme of ['light', 'dark'] as const) {
       await page.getByRole('button', { name: 'Özgür', exact: true }).click()
       const dialog = page.getByRole('dialog')
       await expect(dialog).toHaveCSS('opacity', '1')
+      const projectCard = dialog.getByRole('link', { name: 'HYS', exact: true })
+      await expect(projectCard).toHaveClass(/\bn-card\b/)
       await page.screenshot({
         path: testInfo.outputPath('certification-project-picker.png'),
         animations: 'disabled'
       })
-      await dialog.getByRole('link', { name: 'HYS', exact: true }).click()
+      await projectCard.press('Enter')
       await expect(page).toHaveURL(/compdocs\/hys\/dashboard$/)
       const projectSelection = page.getByRole('link', { name: 'Proje seçimi' })
       const projectDocuments = page.getByRole('link', { name: 'Proje dokümanları' })
