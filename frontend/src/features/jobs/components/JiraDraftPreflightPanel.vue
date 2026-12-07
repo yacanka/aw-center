@@ -2,24 +2,31 @@
   <n-card title="JIRA readiness" size="small" embedded>
     <n-space vertical>
       <n-alert v-if="!connected" type="warning" :bordered="false">
-        Connect to JIRA before checking requirements.
-        <template #action>
+        <n-space vertical size="small">
+          <n-text>Connect to JIRA before checking requirements.</n-text>
           <slot name="connection-action" />
-        </template>
+        </n-space>
       </n-alert>
       <n-alert v-if="dirty" type="warning" :bordered="false">
         Save the current draft changes before checking JIRA requirements.
       </n-alert>
-      <n-button secondary :loading="busy" :disabled="!connected || dirty" @click="emit('check')">
-        Check connection and requirements
+      <n-button
+        secondary
+        :loading="busy"
+        :disabled="!connected || dirty || busy"
+        @click="emit('check')"
+      >
+        Check JIRA readiness
       </n-button>
       <template v-if="result">
-        <n-alert :type="result.ready ? 'success' : 'warning'" :bordered="false">
+        <n-alert v-if="!stale" :type="result.ready ? 'success' : 'warning'" :bordered="false">
           <template v-if="result.ready">
             {{ result.project_key }} {{ result.issue_type }} is ready for safe publication.
           </template>
           <template v-else>
-            Complete the supported fields below, save the draft, and run the check again.
+            <slot name="incomplete-guidance">
+              Complete the supported fields below, save the draft, and run the check again.
+            </slot>
           </template>
         </n-alert>
         <n-form v-if="result.fields.length" label-placement="top" :disabled="locked">
@@ -57,7 +64,8 @@ import type {
 defineProps<{
   connected: boolean
   busy: boolean
-  dirty: boolean
+  dirty?: boolean
+  stale?: boolean
   locked: boolean
   result: JiraIssueDraftPreflight | null
   extraFields: Record<string, JiraFieldValue>

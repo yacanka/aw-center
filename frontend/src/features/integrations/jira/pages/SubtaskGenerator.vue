@@ -1,15 +1,26 @@
 <template>
   <n-flex justify="center">
-    <n-card title="JIRA Subtask Generator" style="width: 90%; min-width: 300px">
+    <n-card title="JIRA Subtask Generator" class="app-page-container">
       <n-grid cols="6" x-gap="12" y-gap="18">
         <n-grid-item span="6">
           <div class="subtask-generator-header">
-            <n-input
-              v-model:value="generator.url"
-              type="url"
-              placeholder="Enter Url"
-              @keydown.enter.prevent
-            />
+            <n-form-item
+              label="Parent JIRA issue"
+              :show-feedback="false"
+              :label-props="{ for: 'jira-list-parent-issue' }"
+            >
+              <n-input
+                v-model:value="generator.url"
+                :input-props="{
+                  id: 'jira-list-parent-issue',
+                  name: 'parent-issue',
+                  autocomplete: 'off',
+                  spellcheck: false
+                }"
+                placeholder="e.g. CHN-42…"
+                @keydown.enter.prevent="loadSubtaskFields"
+              />
+            </n-form-item>
             <n-flex class="subtask-generator-actions">
               <n-button
                 type="primary"
@@ -148,6 +159,7 @@ async function createSubtasks(): Promise<void> {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 12px;
+  align-items: end;
 }
 
 .subtask-progress {

@@ -437,6 +437,76 @@ test('a compliance viewer can open import history from the Import menu', async (
   await expect(page.getByText('CompDoc import history', { exact: true })).toBeVisible()
 })
 
+test('ECR reviewers can recheck an edited plan before approving it', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await routeAuthenticatedShell(page)
+  let connected = false
+  await page.route('**/api/integrations/jira/session/', (route) =>
+    json(route, {
+      state: connected ? 'connected' : 'disconnected',
+      expires_at: '2027-01-01T00:00:00Z'
+    })
+  )
+  const original = ecrWorkflow()
+  const workflow = {
+    ...original,
+    status: 'review',
+    publication: { ...original.publication, job_id: null, last_error: null },
+    allowed_actions: { ...original.allowed_actions, approve: true, resume: false }
+  }
+  const checkedProjects: string[] = []
+  await page.route('**/api/workflows/ecr/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/preflight/')) {
+      const { project_key, extra_fields } = route.request().postDataJSON()
+      checkedProjects.push(project_key)
+      if (project_key === 'BWC') expect(extra_fields.customfield_34115).toEqual(['EFFECT-1'])
+      return json(route, {
+        ready: project_key === 'BWC',
+        project_key,
+        issue_type: 'ECR',
+        fields: [],
+        unsupported_fields: [],
+        invalid_fields: [],
+        warnings: [],
+        effectivity_suggestion: { labels: ['All active aircraft'], values: ['EFFECT-1'] }
+      })
+    }
+    if (path === '/api/workflows/ecr/') {
+      return json(route, { count: 1, next: null, previous: null, results: [workflow] })
+    }
+    return json(route, { ...workflow, events: [] })
+  })
+  await page.goto('/app/task/ecr?ecr_workflow=ecr-workflow-1')
+  const check = page.getByRole('button', { name: 'Check JIRA readiness' })
+  const approve = page.getByRole('button', { name: 'Approve publication plan' })
+  await expect(page.getByRole('button', { name: 'Connect in Integration Hub' })).toBeVisible()
+  await expect(check).toBeDisabled()
+  connected = true
+  await page.reload()
+  await check.click()
+  await expect.poll(() => checkedProjects).toEqual(['AWC'])
+  await page.getByRole('button', { name: 'Use suggestion' }).click()
+  const projectKey = page.getByRole('textbox', { name: 'JIRA project key' })
+  await projectKey.fill('BWC')
+  await expect(approve).toBeDisabled()
+  await expect(check).toBeEnabled()
+  await check.click()
+  await expect(approve).toBeEnabled()
+  const approveBox = (await approve.boundingBox())!
+  expect(approveBox.x + approveBox.width).toBeLessThanOrEqual(390)
+  await page.screenshot({
+    path: test.info().outputPath('ecr-readiness-dark-390.png'),
+    fullPage: true
+  })
+  expect(checkedProjects).toEqual(['AWC', 'BWC'])
+  await expect(page.getByText('BWC ECR is ready for safe publication.')).toBeVisible()
+  await projectKey.fill('CWC')
+  await expect(approve).toBeDisabled()
+  await expect(page.getByText('BWC ECR is ready for safe publication.')).toHaveCount(0)
+})
+
 test('reconciled ECR publication resumes with a new idempotent durable attempt', async ({
   page
 }) => {

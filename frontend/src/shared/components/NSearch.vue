@@ -12,6 +12,7 @@
       :value="value"
       :status="currentStatus"
       :placeholder="placeholder"
+      :input-props="inputProps"
       :style="style"
       clearable
       @input="updateValue"
@@ -24,6 +25,7 @@
           v-model:value="currentMode"
           :status="currentStatus"
           :options="modeOptions"
+          aria-label="Person search mode"
           style="width: 82px; transform: translateX(12px)"
           @update:value="setSelectedPersonText"
         />
@@ -33,7 +35,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, type CSSProperties } from 'vue'
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  ref,
+  type CSSProperties,
+  type InputHTMLAttributes
+} from 'vue'
 import type { InputInst } from 'naive-ui'
 import type { IPerson } from '@/features/organization/models/orgs'
 import {
@@ -53,6 +62,7 @@ const props = withDefaults(
   defineProps<{
     value?: string
     placeholder?: string
+    inputProps?: InputHTMLAttributes
     defaultMod?: SearchMode
     style?: CSSProperties
   }>(),

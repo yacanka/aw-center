@@ -78,7 +78,7 @@ test('DCC confirmation UI exposes readiness, warnings, and expiry', async () => 
   assert.match(preview, /warningsAcknowledged/)
   assert.match(preview, /confirmation_expires_at/)
   assert.match(preview, /recovery_hint/)
-  assert.match(preview, /Confirm and queue exact snapshot/)
+  assert.match(preview, /Confirm and queue/)
 
   const service = await readFile(dccServiceUrl, 'utf8')
   assert.match(service, /acknowledged_warning_codes: warningCodes/)
@@ -207,8 +207,8 @@ test('ECR uses the reviewed durable workflow and keeps retired direct actions cl
   ])
 
   assert.match(container, /SubtaskGenerator/)
-  assert.match(container, /name="subtask" tab="Subtask Generator \(List\)"/)
-  assert.match(container, /name="excelSubtask" tab="Subtask Generator \(Excel\)"/)
+  assert.match(container, /name: 'subtask', label: 'Subtask Generator \(List\)'/)
+  assert.match(container, /name: 'excelSubtask', label: 'Subtask Generator \(Excel\)'/)
   assert.match(ecrTask, /api\/ecrWorkflows/)
   assert.match(ecrTask, /allowed_actions/)
   assert.match(ecrTask, /reconciliation_required/)

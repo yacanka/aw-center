@@ -2,9 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
+import IntegrationConnectionPanel from '@/features/integrations/components/IntegrationConnectionPanel.vue'
 import { useJiraStore } from '../stores/jira'
 import JiraConnection from './JiraConnection.vue'
 
+const props = defineProps<{ openRoute?: string | null }>()
 const route = useRoute()
 const router = useRouter()
 const jira = useJiraStore()
@@ -19,6 +21,13 @@ const account = computed(() => {
   if (!user) return ''
   if (!user.display_name || user.display_name === user.username) return user.username
   return user.username ? `${user.display_name} (${user.username})` : user.display_name
+})
+
+const connected = computed(() => !checking.value && jira.isJiraConnected)
+const connectionDetail = computed(() => {
+  if (checking.value) return ''
+  if (connected.value) return account.value
+  return warning.value || 'Personal Access Token or Session ID'
 })
 
 const showForm = computed({
@@ -47,6 +56,10 @@ function finishConnection() {
   savedTokenInvalid.value = false
   if (target) void router.replace(target)
   else clearConnectQuery()
+}
+
+function openJira() {
+  if (props.openRoute && !disconnecting.value) void router.push(props.openRoute)
 }
 
 async function disconnect() {
@@ -79,21 +92,38 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <n-flex align="center" size="small">
-    <n-spin v-if="checking" size="small" aria-label="Checking JIRA connection" />
-    <template v-else-if="jira.isJiraConnected">
-      <n-tag type="success" size="small">Connected</n-tag>
-      <n-text v-if="account" class="app-long-content">{{ account }}</n-text>
-      <n-button size="small" :loading="disconnecting" @click="disconnect">
-        Disconnect from JIRA
+  <IntegrationConnectionPanel
+    name="JIRA"
+    connected-label="Connected to JIRA"
+    :state="checking ? 'checking' : connected ? 'connected' : 'disconnected'"
+    :detail="connectionDetail"
+  >
+    <template #actions>
+      <template v-if="connected">
+        <n-button
+          v-if="openRoute"
+          size="small"
+          type="primary"
+          :disabled="disconnecting"
+          @click="openJira"
+        >
+          Open JIRA
+        </n-button>
+        <n-button
+          size="small"
+          secondary
+          aria-label="Disconnect from JIRA"
+          :loading="disconnecting"
+          @click="disconnect"
+        >
+          Disconnect
+        </n-button>
+      </template>
+      <n-button v-else-if="!checking" size="small" type="primary" @click="showForm = true">
+        Connect to JIRA
       </n-button>
     </template>
-    <template v-else>
-      <n-tag size="small">Disconnected</n-tag>
-      <n-button size="small" @click="showForm = true">Connect to JIRA</n-button>
-    </template>
-  </n-flex>
-  <n-alert v-if="warning && !showForm" type="warning">{{ warning }}</n-alert>
+  </IntegrationConnectionPanel>
   <JiraConnection
     v-if="showForm"
     v-model:show="showForm"

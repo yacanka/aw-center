@@ -1,18 +1,28 @@
 <template>
   <n-flex justify="center">
-    <n-card title="JIRA Subtask Generator from Excel" style="width: 90%">
+    <n-card title="JIRA Subtask Generator from Excel" class="app-page-container" size="small">
       <n-grid cols="6" x-gap="12" y-gap="18">
-        <n-grid-item span="4">
-          <n-input
-            v-model:value="generator.url"
-            placeholder="Enter Jira task URL or key"
-            :disabled="busy"
-            @blur="ensureFieldsLoaded"
-            @keydown.enter.prevent="loadSubtaskFields"
-          />
-        </n-grid-item>
-        <n-grid-item span="2">
-          <n-flex>
+        <n-grid-item span="6" class="excel-generator-header">
+          <n-form-item
+            label="Parent JIRA issue"
+            :show-feedback="false"
+            :label-props="{ for: 'jira-excel-parent-issue' }"
+          >
+            <n-input
+              v-model:value="generator.url"
+              :input-props="{
+                id: 'jira-excel-parent-issue',
+                name: 'parent-issue',
+                autocomplete: 'off',
+                spellcheck: false
+              }"
+              placeholder="e.g. CHN-42…"
+              :disabled="busy"
+              @blur="ensureFieldsLoaded"
+              @keydown.enter.prevent="loadSubtaskFields"
+            />
+          </n-form-item>
+          <n-flex class="excel-generator-actions" :size="8" :wrap="false">
             <n-button
               :loading="fieldLoading"
               :disabled="fieldLoadDisabled"
@@ -26,15 +36,17 @@
           </n-flex>
         </n-grid-item>
         <n-grid-item span="6">
-          <n-text v-if="fieldLoading">Loading fields for this task…</n-text>
-          <n-text v-else-if="fieldError" type="error">{{ fieldError }}</n-text>
-          <n-text v-else-if="fieldsReady">
-            {{ loadedIssue }}: {{ jiraFields.length }} subtask fields loaded. Required fields are
-            marked *.
-          </n-text>
-          <n-text v-else depth="3"
-            >Enter a parent task and load its JIRA fields before mapping columns.</n-text
-          >
+          <div role="status">
+            <n-text v-if="fieldLoading">Loading fields for this task…</n-text>
+            <n-text v-else-if="fieldError" type="error">{{ fieldError }}</n-text>
+            <n-text v-else-if="fieldsReady">
+              {{ loadedIssue }}: {{ jiraFields.length }} subtask fields loaded. Required fields are
+              marked *.
+            </n-text>
+            <n-text v-else depth="3">
+              Enter a parent task and load its JIRA fields before mapping columns.
+            </n-text>
+          </div>
           <n-p v-if="unsupportedRequired.length" style="margin-bottom: 0">
             <n-text type="error"
               >Unsupported required fields:
@@ -76,33 +88,64 @@
             </n-upload-dragger>
           </n-upload>
         </n-grid-item>
-        <n-grid-item v-if="generator.list.length" span="3">
-          <n-h4 style="margin-bottom: -10px">Excel Column Names</n-h4>
+        <n-grid-item v-if="generator.list.length" span="6" class="excel-mapping-row">
+          <n-text strong>Excel Column Names</n-text>
+          <n-text strong>JIRA Field Names</n-text>
         </n-grid-item>
-        <n-grid-item v-if="generator.list.length" span="3">
-          <n-h4 style="margin-bottom: -10px">JIRA Field Names</n-h4>
-        </n-grid-item>
-        <n-grid-item v-for="mapping in generator.list" :key="mapping.excel" span="6">
-          <n-grid cols="6" x-gap="12" y-gap="18">
-            <n-grid-item span="3"><n-input :value="mapping.excel" readonly /></n-grid-item>
-            <n-grid-item span="3">
-              <n-select
-                v-model:value="mapping.jira"
-                :options="optionsFor(mapping.jira)"
-                :disabled="!fieldsReady || busy"
-                :loading="fieldLoading"
-                placeholder="Select Field"
-                filterable
-                clearable
-              />
-              <n-text v-if="mapping.jira" depth="3">{{ fieldHint(mapping.jira) }}</n-text>
-            </n-grid-item>
-          </n-grid>
+        <n-grid-item
+          v-for="mapping in generator.list"
+          :key="mapping.excel"
+          span="6"
+          class="excel-mapping-row"
+        >
+          <n-text class="app-long-content">{{ mapping.excel }}</n-text>
+          <div class="app-long-content">
+            <n-select
+              v-model:value="mapping.jira"
+              :options="optionsFor(mapping.jira)"
+              :disabled="!fieldsReady || busy"
+              :loading="fieldLoading"
+              :input-props="{ 'aria-label': `JIRA field for ${mapping.excel}` }"
+              placeholder="Select Field"
+              filterable
+              clearable
+            />
+            <n-text v-if="mapping.jira" depth="3">{{ fieldHint(mapping.jira) }}</n-text>
+          </div>
         </n-grid-item>
       </n-grid>
     </n-card>
   </n-flex>
 </template>
+
+<style scoped>
+.excel-generator-header,
+.excel-mapping-row {
+  display: grid;
+  gap: 12px;
+}
+
+.excel-generator-header {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+}
+
+.excel-mapping-row {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+}
+
+@media (max-width: 640px) {
+  .excel-generator-header {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .excel-generator-actions > .n-button {
+    flex: 1;
+    padding-inline: 8px;
+  }
+}
+</style>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'

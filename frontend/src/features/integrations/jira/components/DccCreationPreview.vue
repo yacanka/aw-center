@@ -1,5 +1,10 @@
 <template>
-  <n-card v-if="job.status === 'awaiting_confirmation'" title="Review immutable snapshot" embedded>
+  <n-card
+    v-if="job.status === 'awaiting_confirmation'"
+    title="Review immutable snapshot"
+    size="small"
+    embedded
+  >
     <n-space vertical size="large">
       <n-alert type="success" :bordered="false">
         The registered template successfully rendered this exact captured JIRA snapshot.
@@ -11,11 +16,14 @@
             :percentage="readinessScore"
             :status="readinessProgressStatus"
             indicator-placement="inside"
-            processing
           />
           <n-alert :type="readinessAlertType" :bordered="false">
             <template #header>{{ readinessTitle }}</template>
-            Every warning below must be reviewed before this immutable snapshot can be queued.
+            {{
+              requiresAcknowledgement
+                ? 'Review the warnings before queueing this snapshot.'
+                : 'This snapshot is ready to queue.'
+            }}
           </n-alert>
           <n-list bordered>
             <n-list-item v-for="check in readinessChecks" :key="check.code">
@@ -36,7 +44,9 @@
       <n-descriptions :column="isNarrow ? 1 : 2" bordered size="small" label-placement="top">
         <n-descriptions-item label="JIRA task">{{ summary.issue_key }}</n-descriptions-item>
         <n-descriptions-item label="Project">{{ summary.project }}</n-descriptions-item>
-        <n-descriptions-item label="Output">{{ summary.output_name }}</n-descriptions-item>
+        <n-descriptions-item label="Output">
+          <span class="app-long-content">{{ summary.output_name }}</span>
+        </n-descriptions-item>
         <n-descriptions-item label="Panel subtasks">
           {{ summary.panel_count ?? 0 }}
         </n-descriptions-item>
@@ -51,12 +61,9 @@
           {{ expirationLabel }}
         </n-descriptions-item>
       </n-descriptions>
-      <n-alert v-if="requiresAcknowledgement" type="warning" :bordered="false">
-        <n-flex align="center">
-          <n-switch v-model:value="warningsAcknowledged" />
-          <n-text>I reviewed every readiness warning and accept this exact snapshot.</n-text>
-        </n-flex>
-      </n-alert>
+      <n-checkbox v-if="requiresAcknowledgement" v-model:checked="warningsAcknowledged">
+        I reviewed every readiness warning and accept this exact snapshot.
+      </n-checkbox>
       <n-space justify="end">
         <n-button
           type="primary"
@@ -64,7 +71,7 @@
           :disabled="requiresAcknowledgement && !warningsAcknowledged"
           @click="confirmSnapshot"
         >
-          Confirm and queue exact snapshot
+          Confirm and queue
         </n-button>
       </n-space>
     </n-space>

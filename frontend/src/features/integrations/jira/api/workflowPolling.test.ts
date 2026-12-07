@@ -286,7 +286,7 @@ describe('JIRA workflow request lifetimes', () => {
       const initialStatus = action === 'cancel' ? 'running' : 'awaiting_confirmation'
       const initialJob = { ...job('old', initialStatus), can_cancel: true }
       const newJob = { ...job('new', initialStatus), can_cancel: true }
-      const actionLabel = action === 'cancel' ? 'Cancel' : 'Confirm and queue exact snapshot'
+      const actionLabel = action === 'cancel' ? 'Cancel' : 'Confirm and queue'
       let newActions = 0
       apiClient.defaults.adapter = async (config) => {
         let data: Job

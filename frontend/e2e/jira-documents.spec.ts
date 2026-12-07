@@ -121,6 +121,64 @@ test('hides all tools until connected and opens the library without a project ro
   await expect(page.getByRole('button', { name: 'New template' })).toHaveCount(0)
 })
 
+test('keyboard navigation reaches Jira tools and document subtabs', async ({ page }) => {
+  await shell(page, 'dark')
+  await page.route('**/api/projects/', (route) =>
+    route.fulfill({
+      json: [
+        {
+          slug: 'hys',
+          name: 'HYS',
+          capabilities: ['jira'],
+          roles: { jira: 'viewer', compliance: null, organization: null }
+        }
+      ]
+    })
+  )
+  await page.setViewportSize({ width: 320, height: 760 })
+  await page.goto('/app/jira')
+  const tools = page.getByRole('tablist', { name: 'JIRA tools' })
+  const watcher = tools.getByRole('tab', { name: 'Watcher', exact: true })
+  await watcher.focus()
+  await watcher.press('End')
+  const documents = tools.getByRole('tab', { name: 'Documents', exact: true })
+  await expect(documents).toBeFocused()
+  await expect(documents).toHaveAttribute('aria-selected', 'true')
+  await expect(page).toHaveURL(/jira_tab=documents/)
+  const documentTools = page.getByRole('tablist', { name: 'Document tools' })
+  const generate = documentTools.getByRole('tab', { name: 'Generate document' })
+  await generate.focus()
+  await generate.press('ArrowRight')
+  await expect(documentTools.getByRole('tab', { name: 'Template library' })).toBeFocused()
+  await expect(page.getByRole('tabpanel', { name: 'Template library' })).toBeVisible()
+})
+
+test('retrying a failed project catalog restores the role-gated Jira tools', async ({ page }) => {
+  await shell(page, 'light')
+  let available = false
+  await page.route('**/api/projects/', (route) => {
+    if (!available) return route.fulfill({ status: 503, json: { detail: 'Catalog unavailable' } })
+    return route.fulfill({
+      json: [
+        {
+          slug: 'hys',
+          name: 'HYS',
+          capabilities: ['jira'],
+          roles: { jira: 'viewer', compliance: null, organization: null }
+        }
+      ]
+    })
+  })
+  await page.goto('/app/jira')
+  const retry = page.getByRole('button', { name: 'Retry project catalog' })
+  await expect(retry).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Documents', exact: true })).toBeVisible()
+  available = true
+  await retry.click()
+  await expect(page.getByRole('tab', { name: 'Watcher', exact: true })).toBeVisible()
+  await expect(retry).toHaveCount(0)
+})
+
 test('switches between role-gated tools and Documents using one JIRA connection', async ({
   page
 }) => {
@@ -331,6 +389,13 @@ test('publisher creates a searchable mapping and archives the template', async (
   await page.getByText('Template library', { exact: true }).click()
   await page.getByRole('button', { name: 'New template' }).click()
   await page.getByRole('textbox', { name: 'Template name' }).fill('Review memo')
+  const discardPrompt = page.waitForEvent('dialog').then(async (dialog) => {
+    expect(dialog.message()).toContain('Discard unsaved template changes?')
+    await dialog.dismiss()
+  })
+  await page.getByRole('tab', { name: 'Generate document' }).click()
+  await discardPrompt
+  await expect(page.getByRole('textbox', { name: 'Template name' })).toHaveValue('Review memo')
   await page.locator('input[type=file]').setInputFiles({
     name: 'memo.docx',
     mimeType: 'application/octet-stream',
@@ -344,6 +409,10 @@ test('publisher creates a searchable mapping and archives the template', async (
   await expect(page.getByText('Review the test results')).toBeVisible()
   await page.getByRole('button', { name: 'Publish template' }).click()
   await expect(page.getByText('Review memo', { exact: true })).toBeVisible()
+  const search = page.getByRole('textbox', { name: 'Filter templates' })
+  await search.fill('does not match')
+  await expect(page.getByText('No templates match your search.')).toBeVisible()
+  await search.clear()
   await page.getByRole('button', { name: 'Archive', exact: true }).click()
   await page.getByRole('button', { name: 'Confirm' }).click()
   await expect(page.getByText('Archived', { exact: true })).toBeVisible()

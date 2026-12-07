@@ -25,15 +25,19 @@
           v-if="renamingListIndex == index"
           v-model:value="listTitleDraft"
           size="tiny"
+          :input-props="{ 'aria-label': 'List name', name: 'list-name', autocomplete: 'off' }"
           autofocus
-          @blur="commitListTitle"
-          @keyup.enter="commitListTitle"
-          @keyup.esc="cancelListTitleEdit"
+          @blur="commitListTitle()"
+          @keydown.enter.prevent="commitListTitle(true)"
+          @keydown.esc.stop.prevent="cancelListTitleEdit(true)"
           @click.stop
         />
         <span v-else @dblclick.stop="startListTitleEdit(index)">{{ item.title }}</span>
       </template>
       <n-space vertical>
+        <n-button size="small" :disabled="!initialized || saving" @click="renameActiveList">
+          Rename list
+        </n-button>
         <div class="subtask-tools">
           <n-select
             v-model:value="selectedFieldIdentifiers"
@@ -42,10 +46,16 @@
             clearable
             :options="fieldOptions"
             placeholder="Search and add JIRA fields as dynamic columns"
+            :input-props="{ 'aria-label': 'Search and add JIRA fields as dynamic columns' }"
             @update:value="handleFieldSelection"
           />
           <div class="subtask-bulk-fields">
-            <n-input v-model:value="bulkValues.summary" placeholder="Summary" clearable />
+            <n-input
+              v-model:value="bulkValues.summary"
+              :input-props="{ 'aria-label': 'Bulk summary' }"
+              placeholder="Summary"
+              clearable
+            />
             <jira-field-input
               v-for="field in activeFields"
               :key="`bulk-${field.id}`"
@@ -63,7 +73,12 @@
           <template #create-button-default>Add subtask row</template>
           <template #default="{ value }">
             <div class="subtask-row-fields">
-              <n-input v-model:value="value.summary" placeholder="Summary" @change="activateSave" />
+              <n-input
+                v-model:value="value.summary"
+                :input-props="{ 'aria-label': 'Subtask summary' }"
+                placeholder="Summary"
+                @change="activateSave"
+              />
               <jira-field-input
                 v-for="field in activeFields"
                 :key="field.id"
@@ -128,6 +143,7 @@ const selectedFieldIdentifiers = ref<string[]>([])
 const renamingListIndex = ref<number | null>(null)
 const listTitleDraft = ref('')
 let titleEditOwner: number | undefined
+let renameTrigger: HTMLElement | null = null
 const bulkValues = ref<ISubtaskItem>({ fields: {} })
 
 const props = defineProps<{
@@ -215,7 +231,12 @@ function startListTitleEdit(index: number) {
   listTitleDraft.value = subtaskLists.value[index]?.title || ''
 }
 
-function commitListTitle() {
+function renameActiveList(event: MouseEvent) {
+  renameTrigger = event.currentTarget as HTMLElement
+  startListTitleEdit(activeListTab.value)
+}
+
+function commitListTitle(restoreFocus = false) {
   if (titleEditOwner !== session.getUser.id || !initialized.value) {
     cancelListTitleEdit()
     return
@@ -223,13 +244,16 @@ function commitListTitle() {
   if (renamingListIndex.value == null) return
   const title = listTitleDraft.value.trim() || 'New List'
   subtaskLists.value[renamingListIndex.value].title = title
-  cancelListTitleEdit()
+  cancelListTitleEdit(restoreFocus)
   activateSave()
 }
 
-function cancelListTitleEdit() {
+function cancelListTitleEdit(restoreFocus = false) {
+  const trigger = renameTrigger
+  renameTrigger = null
   renamingListIndex.value = null
   listTitleDraft.value = ''
+  if (restoreFocus) trigger?.focus()
 }
 
 function createListItem(index: number) {

@@ -48,8 +48,8 @@ async function shell(page: Page, theme = 'light') {
 }
 
 for (const theme of ['light', 'dark']) {
-  for (const width of [390, 1440]) {
-    test(`PAT login uses equal-width tabs and shows the verified account (${theme}, ${width})`, async ({
+  for (const width of [320, 390, 1440]) {
+    test(`PAT login preserves the connection card size and shows the verified account (${theme}, ${width})`, async ({
       page
     }) => {
       await page.setViewportSize({ width, height: 900 })
@@ -81,7 +81,21 @@ for (const theme of ['light', 'dark']) {
         })
       })
       await page.goto('/app/integrations')
-      await page.getByRole('button', { name: 'Connect to JIRA', exact: true }).click()
+      const openJira = page.getByRole('button', { name: 'Open JIRA', exact: true })
+      const disconnectJira = page.getByRole('button', { name: 'Disconnect from JIRA' })
+      const connectJira = page.getByRole('button', { name: 'Connect to JIRA', exact: true })
+      await expect(connectJira).toBeVisible()
+      const card = page.locator('.integration-card')
+      const status = card.getByRole('status')
+      const disconnectedBounds = (await card.boundingBox())!
+      const disconnectedStatusBounds = (await status.boundingBox())!
+      await expect(openJira).toHaveCount(0)
+      await expect(disconnectJira).toHaveCount(0)
+      await card.screenshot({
+        path: `test-results/jira-disconnected-${theme}-${width}.png`,
+        animations: 'disabled'
+      })
+      await connectJira.click()
       await expect(page.getByRole('dialog', { name: 'Connect to JIRA' })).toBeVisible()
       const sessionTab = page.getByRole('tab', { name: 'Session ID', exact: true })
       const patTab = page.getByRole('tab', { name: 'Personal Access Token', exact: true })
@@ -124,11 +138,23 @@ for (const theme of ['light', 'dark']) {
       await expect.poll(() => postStarted).toBe(true)
       await expect(sessionTab).toHaveAttribute('aria-disabled', 'true')
       await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeDisabled()
+      await expect(openJira).toHaveCount(0)
       release()
       const account = page.getByText(`${user.display_name} (${user.username})`, {
         exact: true
       })
       await expect(account).toBeVisible()
+      await expect(page.getByRole('status').filter({ hasText: 'Connected to JIRA' })).toContainText(
+        `${user.display_name} (${user.username})`
+      )
+      const connectedBounds = (await card.boundingBox())!
+      const connectedStatusBounds = (await status.boundingBox())!
+      expect(connectedBounds.width).toBeCloseTo(disconnectedBounds.width, 0)
+      expect(connectedBounds.height).toBeCloseTo(disconnectedBounds.height, 0)
+      expect(connectedStatusBounds.width).toBeCloseTo(disconnectedStatusBounds.width, 0)
+      expect(connectedStatusBounds.height).toBeCloseTo(disconnectedStatusBounds.height, 0)
+      await expect(openJira).toBeEnabled()
+      await expect(disconnectJira).toBeEnabled()
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true
       )
@@ -139,8 +165,16 @@ for (const theme of ['light', 'dark']) {
       })
       await page.reload()
       await expect(account).toBeVisible()
-      await page.getByRole('button', { name: 'Disconnect from JIRA' }).click()
-      await page.getByRole('button', { name: 'Connect to JIRA', exact: true }).click()
+      await openJira.click()
+      await expect(page).toHaveURL(/\/app\/jira$/)
+      await page.goto('/app/integrations')
+      await disconnectJira.click()
+      await expect(connectJira).toBeVisible()
+      await expect(status).toContainText('Connection required')
+      expect((await card.boundingBox())!.height).toBeCloseTo(disconnectedBounds.height, 0)
+      await expect(openJira).toHaveCount(0)
+      await expect(disconnectJira).toHaveCount(0)
+      await connectJira.click()
       await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeVisible()
       await expect(patTab).toHaveAttribute('aria-selected', 'true')
       await expect(
@@ -181,6 +215,39 @@ test('remembers the last connection tab across reloads and visits without retain
   expect(storage).not.toContain('unsaved-token')
   expect(storage).not.toContain('unsaved-session')
 })
+
+for (const theme of ['light', 'dark']) {
+  for (const width of [320, 1440]) {
+    test(`JIRA connection entry guides users to Integration Hub (${theme}, ${width})`, async ({
+      page
+    }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await shell(page, theme)
+      await page.route('**/api/integrations/jira/session/', (route) =>
+        route.fulfill({ json: { state: 'disconnected', user: null, expires_at: null } })
+      )
+
+      await page.goto('/app/jira?jira_tab=documents')
+      const entry = page.getByRole('region', { name: 'Connect to JIRA' })
+      await expect(entry.getByRole('heading', { name: 'Connect to JIRA', level: 1 })).toBeVisible()
+      await expect(entry).toContainText('Personal Access Token or Session ID')
+      const connect = entry.getByRole('button', { name: 'Connect in Integration Hub' })
+      await expect(connect).toBeInViewport({ ratio: 1 })
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true
+      )
+      await expect(page.getByRole('tablist', { name: 'JIRA tools' })).toHaveCount(0)
+      await page.screenshot({
+        path: `test-results/jira-connection-entry-${theme}-${width}.png`,
+        animations: 'disabled'
+      })
+      await connect.focus()
+      await expect(connect).toBeFocused()
+      await connect.press('Enter')
+      await expect(page.getByRole('dialog', { name: 'Connect to JIRA' })).toBeVisible()
+    })
+  }
+}
 
 test('Session ID login displays its real account and failed PAT attempts clear the field', async ({
   page
@@ -240,7 +307,8 @@ test('Session ID login displays its real account and failed PAT attempts clear t
 test('revalidates a saved token on entry and presents a replacement field after revocation', async ({
   page
 }) => {
-  await shell(page)
+  await page.setViewportSize({ width: 390, height: 900 })
+  await shell(page, 'dark')
   let revoked = false
   let restoreCount = 0
   await page.route('**/api/integrations/jira/session/', async (route) => {
@@ -270,6 +338,10 @@ test('revalidates a saved token on entry and presents a replacement field after 
   await page.reload()
   await expect(page.getByRole('alert').filter({ hasText: 'saved JIRA token' })).toBeVisible()
   await expect(page.getByText('Watcher', { exact: true })).toHaveCount(0)
+  await page.screenshot({
+    path: 'test-results/jira-connection-entry-warning-dark-390.png',
+    animations: 'disabled'
+  })
   await page.getByRole('button', { name: 'Connect in Integration Hub' }).click()
   await expect(
     page.getByLabel('Personal Access Token', { exact: true }).and(page.locator('input'))

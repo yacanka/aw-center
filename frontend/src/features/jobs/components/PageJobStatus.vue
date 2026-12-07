@@ -2,7 +2,7 @@
   <n-card v-if="job" size="small" :title="job.title" embedded>
     <n-space vertical>
       <n-flex justify="space-between" align="center">
-        <n-tag :type="statusType">{{ statusLabel }}</n-tag>
+        <n-tag :type="statusType" role="status">{{ statusLabel }}</n-tag>
         <n-text depth="3">Attempt {{ job.attempt }}/{{ job.max_attempts }}</n-text>
       </n-flex>
       <n-progress
@@ -11,7 +11,9 @@
         :status="progressStatus"
         :processing="active"
       />
-      <n-text>{{ job.message || 'Waiting for a worker.' }}</n-text>
+      <n-text v-if="job.message || job.status === 'queued'">
+        {{ job.message || 'Waiting for a worker.' }}
+      </n-text>
       <n-alert v-if="job.recovery_hint" type="warning" :bordered="false">
         {{ job.recovery_hint }}
       </n-alert>

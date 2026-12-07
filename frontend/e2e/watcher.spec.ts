@@ -22,6 +22,7 @@ async function shell(page: Page, theme: string) {
     jiraTitle: 'Change document',
     issueStatus: 'In Progress',
     issueCompleted: false,
+    hasSubtasks: true,
     preferences: { outstanding_only: false, detail_fields: {} as Record<string, string[]> },
     queries: [] as URLSearchParams[],
     listGate: null as Promise<void> | null,
@@ -88,22 +89,24 @@ async function shell(page: Page, theme: string) {
         ecd_number: 'ECD-1',
         ecd_revision: 'A',
         dcc_number: 'DCC-1',
-        subtasks: [
-          {
-            issue: 'CHN-43',
-            title: 'Safety review',
-            status: 'In Review',
-            completed: false,
-            jira_issue_url: 'https://jira.example.test/browse/CHN-43'
-          },
-          {
-            issue: 'CHN-44',
-            title: 'Software review',
-            status: 'Done',
-            completed: true,
-            jira_issue_url: 'https://jira.example.test/browse/CHN-44'
-          }
-        ]
+        subtasks: state.hasSubtasks
+          ? [
+              {
+                issue: 'CHN-43',
+                title: 'Safety review',
+                status: 'In Review',
+                completed: false,
+                jira_issue_url: 'https://jira.example.test/browse/CHN-43'
+              },
+              {
+                issue: 'CHN-44',
+                title: 'Software review',
+                status: 'Done',
+                completed: true,
+                jira_issue_url: 'https://jira.example.test/browse/CHN-44'
+              }
+            ]
+          : []
       }
     } else if (path === '/api/integrations/jira/records/record-1/') {
       const values = route.request().postDataJSON()
@@ -325,6 +328,20 @@ test('viewers can inspect records without mutation controls', async ({ page }) =
     'aria-disabled',
     'true'
   )
+})
+
+test('an issue with no subtasks has the same empty state with Outstanding only enabled', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 375, height: 900 })
+  const state = await shell(page, 'dark')
+  state.records = [state.seed]
+  state.hasSubtasks = false
+  state.preferences.outstanding_only = true
+  await page.goto('/app/jira')
+  await page.getByRole('button', { name: 'Details', exact: true }).click()
+  await expect(page.getByText('No subtasks on this issue', { exact: true })).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'Outstanding only' })).toHaveCount(0)
 })
 
 test('Escape cannot dismiss an import while it is being saved', async ({ page }) => {

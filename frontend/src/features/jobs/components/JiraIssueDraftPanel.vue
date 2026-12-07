@@ -7,6 +7,7 @@
       </n-alert>
       <n-select
         v-model:value="selectedProjectSlugs"
+        aria-label="Project scope for the JIRA draft"
         :options="projectOptions"
         :loading="projectsLoading"
         multiple
@@ -95,7 +96,7 @@
                   type="textarea"
                   readonly
                   :autosize="{ minRows: 3, maxRows: 12 }"
-                  aria-label="Latest saved explainable findings"
+                  :input-props="{ 'aria-label': 'Latest saved explainable findings' }"
                 />
                 <n-text v-for="(value, field) in draft.extra_fields" :key="field">
                   {{ field }}: {{ value }}
@@ -113,10 +114,23 @@
       </n-alert>
       <n-form label-placement="top" :disabled="locked || !canEdit">
         <n-form-item label="JIRA project key">
-          <n-input v-model:value="form.project_key" maxlength="20" />
+          <n-input
+            v-model:value="form.project_key"
+            maxlength="20"
+            :input-props="{
+              'aria-label': 'JIRA project key',
+              autocomplete: 'off',
+              spellcheck: false
+            }"
+          />
         </n-form-item>
         <n-form-item label="Summary">
-          <n-input v-model:value="form.summary" maxlength="255" show-count />
+          <n-input
+            v-model:value="form.summary"
+            maxlength="255"
+            show-count
+            :input-props="{ 'aria-label': 'Summary' }"
+          />
         </n-form-item>
         <n-form-item label="Explainable findings">
           <n-input
@@ -125,6 +139,7 @@
             maxlength="30000"
             show-count
             :autosize="{ minRows: 8, maxRows: 16 }"
+            :input-props="{ 'aria-label': 'Explainable findings' }"
           />
         </n-form-item>
       </n-form>
@@ -178,12 +193,12 @@
         <n-space v-if="canPublish" vertical>
           <template v-if="requiresReconciliation">
             <n-alert v-if="!isJiraConnected" type="warning" :bordered="false">
-              Connect to JIRA before reconciling publication.
-              <template #action>
+              <n-space vertical size="small">
+                <n-text>Connect to JIRA before reconciling publication.</n-text>
                 <n-button text type="primary" :disabled="dirty" @click="openJiraConnection(job.id)">
                   Connect in Integration Hub
                 </n-button>
-              </template>
+              </n-space>
             </n-alert>
             <n-alert type="info" :bordered="false">
               Check the existing publication marker in JIRA. Reconciliation does not create or

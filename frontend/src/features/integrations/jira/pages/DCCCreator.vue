@@ -1,14 +1,23 @@
 <template>
   <n-flex justify="center">
-    <n-card title="JIRA DCC Creator" class="app-page-container">
+    <n-card title="JIRA DCC Creator" class="app-page-container" size="small">
       <n-space vertical size="large">
         <n-alert type="info" :bordered="false">
           JIRA is read with the account connected from Integration Hub. The captured source and
           generated DOCX remain private in Job Center.
         </n-alert>
         <n-form label-placement="top" @submit.prevent="previewDcc">
-          <n-form-item label="JIRA task URL or issue key">
-            <n-input v-model:value="generator.url" placeholder="DCC-123 or JIRA browse URL" />
+          <n-form-item label="JIRA task URL or issue key" :label-props="{ for: 'dcc-issue' }">
+            <n-input
+              v-model:value="generator.url"
+              :input-props="{
+                id: 'dcc-issue',
+                name: 'issue',
+                autocomplete: 'off',
+                spellcheck: false
+              }"
+              placeholder="e.g. DCC-123…"
+            />
           </n-form-item>
           <n-space justify="end">
             <n-button
@@ -17,7 +26,7 @@
               :loading="submitting"
               :disabled="!canSubmit"
             >
-              Review immutable snapshot
+              Review snapshot
             </n-button>
           </n-space>
         </n-form>

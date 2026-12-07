@@ -88,7 +88,11 @@ onMounted(load)
     <n-flex justify="space-between">
       <n-input
         v-model:value="query"
-        aria-label="Filter templates"
+        :input-props="{
+          'aria-label': 'Filter templates',
+          name: 'template-search',
+          autocomplete: 'off'
+        }"
         placeholder="Search by name, project or issue type"
         clearable
         class="template-search"
@@ -110,6 +114,7 @@ onMounted(load)
       :key="template.id"
       size="small"
       :title="template.name"
+      class="app-long-content"
       embedded
     >
       <n-space vertical>

@@ -9,6 +9,7 @@
       filterable
       clearable
       :placeholder="field.name"
+      :input-props="{ 'aria-label': field.name }"
       @update:value="updateParent"
     />
     <n-select
@@ -18,6 +19,7 @@
       filterable
       clearable
       placeholder="Child option"
+      :input-props="{ 'aria-label': `${field.name} child option` }"
       @update:value="updateChild"
     />
   </n-flex>
@@ -29,11 +31,13 @@
     filterable
     clearable
     :placeholder="field.name"
+    :input-props="{ 'aria-label': field.name }"
     @update:value="updateValue"
   />
   <n-dynamic-tags
     v-else-if="isMultiple"
     :value="modelValueAsArray"
+    :input-props="{ inputProps: { 'aria-label': `Add ${field.name}` } }"
     @update:value="updateArrayValue"
   />
   <n-select
@@ -47,6 +51,7 @@
     ]"
     clearable
     :placeholder="field.name"
+    :input-props="{ 'aria-label': field.name }"
     @update:value="updateBoolean"
   />
   <n-date-picker
@@ -58,12 +63,14 @@
     clearable
     style="width: 100%"
     :placeholder="field.name"
+    :input-props="{ 'aria-label': field.name }"
     @update:formatted-value="updateDateTimeValue"
   />
   <n-search
     v-else-if="inputType == 'person'"
     :value="modelValueAsString"
     :placeholder="field.name"
+    :input-props="{ 'aria-label': field.name }"
     @update:value="updateValue"
     @change="emitChange"
   />
@@ -76,6 +83,7 @@
     clearable
     style="width: 100%"
     :placeholder="field.name"
+    :input-props="{ 'aria-label': field.name }"
     @update:formatted-value="updateDateValue"
   />
   <n-input-number
@@ -84,12 +92,14 @@
     clearable
     style="width: 100%"
     :placeholder="field.name"
+    :input-props="{ 'aria-label': field.name }"
     @update:value="updateValue"
   />
   <n-input
     v-else
     :value="modelValueAsString"
     :placeholder="field.name"
+    :input-props="{ 'aria-label': field.name }"
     @update:value="updateValue"
     @change="emitChange"
   />

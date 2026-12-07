@@ -5,8 +5,7 @@
         <div>
           <n-h2 style="margin: 0">ECR publication workflow</n-h2>
           <n-text depth="3">
-            Review a bounded PDF snapshot, approve the exact JIRA plan, then publish through a
-            fenced durable job.
+            Review an ECR PDF, approve the JIRA publication plan, and track the publication job.
           </n-text>
         </div>
         <n-button :loading="loadingList" @click="loadWorkflows">Refresh</n-button>
@@ -17,10 +16,13 @@
       {{ errorMessage }}
     </n-alert>
     <n-alert v-if="catalog.status === 'error'" type="error" :bordered="false">
-      The project catalog is unavailable, so AW Center cannot safely authorize a new ECR review.
-      <template #action>
+      <n-space vertical size="small">
+        <n-text
+          >The project catalog is unavailable, so AW Center cannot safely authorize a new ECR
+          review.</n-text
+        >
         <n-button text type="primary" @click="loadProjects">Retry</n-button>
-      </template>
+      </n-space>
     </n-alert>
 
     <n-grid cols="1 980:2" x-gap="16" y-gap="16">
@@ -53,6 +55,7 @@
                 :loading="catalog.status === 'loading'"
                 multiple
                 filterable
+                :input-props="{ 'aria-label': 'Governed projects' }"
                 placeholder="Select every project affected by this ECR"
               />
             </n-form-item>
@@ -136,7 +139,9 @@
                 :label="field.label"
                 :span="field.wide && !isNarrow ? 2 : 1"
               >
-                {{ selectedWorkflow.snapshot[field.key] || '—' }}
+                <span class="app-long-content">{{
+                  selectedWorkflow.snapshot[field.key] || '—'
+                }}</span>
               </n-descriptions-item>
             </n-descriptions>
           </n-card>
@@ -167,10 +172,16 @@
 
           <n-card title="Approval plan" size="small">
             <n-form label-placement="top" :disabled="!selectedWorkflow.allowed_actions.approve">
-              <n-form-item label="JIRA project key">
+              <n-form-item label="JIRA project key" :label-props="{ for: 'ecr-jira-project-key' }">
                 <n-input
                   v-model:value="approvalForm.project_key"
                   maxlength="20"
+                  :input-props="{
+                    id: 'ecr-jira-project-key',
+                    name: 'project-key',
+                    autocomplete: 'off',
+                    spellcheck: false
+                  }"
                   placeholder="AWC"
                 />
               </n-form-item>
@@ -191,13 +202,19 @@
                     text
                     type="error"
                     :disabled="!selectedWorkflow.allowed_actions.approve"
+                    :aria-label="`Remove subtask ${index + 1}`"
                     @click="removeSubtask(index)"
                   >
                     Remove
                   </n-button>
                 </template>
                 <n-form-item label="Summary">
-                  <n-input v-model:value="subtask.summary" maxlength="255" show-count />
+                  <n-input
+                    v-model:value="subtask.summary"
+                    maxlength="255"
+                    show-count
+                    :input-props="{ 'aria-label': `Summary for subtask ${index + 1}` }"
+                  />
                 </n-form-item>
                 <n-form-item label="Description">
                   <n-input
@@ -205,14 +222,23 @@
                     type="textarea"
                     maxlength="5000"
                     :autosize="{ minRows: 2, maxRows: 5 }"
+                    :input-props="{ 'aria-label': `Description for subtask ${index + 1}` }"
                   />
                 </n-form-item>
                 <n-grid cols="1 640:3" x-gap="12">
                   <n-form-item-gi label="Assignee">
-                    <n-input v-model:value="subtask.assignee" maxlength="100" />
+                    <n-input
+                      v-model:value="subtask.assignee"
+                      maxlength="100"
+                      :input-props="{ 'aria-label': `Assignee for subtask ${index + 1}` }"
+                    />
                   </n-form-item-gi>
                   <n-form-item-gi label="Priority">
-                    <n-input v-model:value="subtask.priority" maxlength="50" />
+                    <n-input
+                      v-model:value="subtask.priority"
+                      maxlength="50"
+                      :input-props="{ 'aria-label': `Priority for subtask ${index + 1}` }"
+                    />
                   </n-form-item-gi>
                   <n-form-item-gi label="Due date">
                     <n-date-picker
@@ -220,6 +246,7 @@
                       type="date"
                       value-format="yyyy-MM-dd"
                       format="dd.MM.yyyy"
+                      :input-props="{ 'aria-label': `Due date for subtask ${index + 1}` }"
                       clearable
                     />
                   </n-form-item-gi>
@@ -234,17 +261,27 @@
                 Add subtask
               </n-button>
             </n-form>
+            <n-alert
+              v-if="selectedWorkflow.allowed_actions.approve && preflightDirty"
+              type="warning"
+              role="status"
+            >
+              Run the JIRA readiness check again before approving the edited plan.
+            </n-alert>
             <JiraDraftPreflightPanel
               v-if="selectedWorkflow.allowed_actions.approve"
               :connected="jiraStore.isJiraConnected"
               :busy="acting"
-              :dirty="preflightDirty"
+              :stale="preflightDirty"
               :locked="false"
               :result="preflightResult"
               :extra-fields="approvalForm.extra_fields"
               @check="checkEcrPreflight"
               @update-field="updateEcrField"
             >
+              <template #incomplete-guidance>
+                Update the approval plan and check it again.
+              </template>
               <template #connection-action>
                 <n-popconfirm
                   v-if="approvalFingerprint() !== loadedApprovalFingerprint"
@@ -267,8 +304,11 @@
               type="info"
               :bordered="false"
             >
-              Suggested effectivity: {{ preflightResult.effectivity_suggestion.labels.join('; ') }}
-              <template #action>
+              <n-space vertical size="small">
+                <n-text
+                  >Suggested effectivity:
+                  {{ preflightResult.effectivity_suggestion.labels.join('; ') }}</n-text
+                >
                 <n-button
                   size="small"
                   :disabled="acting || preflightDirty"
@@ -281,7 +321,7 @@
                 >
                   Use suggestion
                 </n-button>
-              </template>
+              </n-space>
             </n-alert>
             <template #action>
               <n-space justify="end">
@@ -310,12 +350,12 @@
           <n-card title="Publication" size="small">
             <n-space vertical>
               <n-alert v-if="requiresJiraConnection && !jiraStore.isJiraConnected" type="warning">
-                Connect your short-lived JIRA session before publishing or resuming.
-                <template #action>
+                <n-space vertical size="small">
+                  <n-text>Connect to JIRA before publishing or resuming.</n-text>
                   <n-button text type="primary" @click="openJiraConnection()">
                     Connect in Integration Hub
                   </n-button>
-                </template>
+                </n-space>
               </n-alert>
               <n-progress
                 v-if="selectedWorkflow.status === 'publishing'"

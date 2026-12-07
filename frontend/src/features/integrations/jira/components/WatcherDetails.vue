@@ -62,7 +62,9 @@ const style = computed(() => ({
       </n-flex>
       <n-empty
         v-if="!displayed.length"
-        :description="showOutstanding ? 'All subtasks are complete' : 'No subtasks on this issue'"
+        :description="
+          status.subtasks.length ? 'All subtasks are complete' : 'No subtasks on this issue'
+        "
       />
       <ul v-else class="subtask-list">
         <li v-for="task in displayed" :key="task.issue">

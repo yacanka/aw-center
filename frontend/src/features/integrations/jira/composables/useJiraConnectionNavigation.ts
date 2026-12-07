@@ -3,6 +3,7 @@ import { useJiraStore } from '../stores/jira'
 
 const jiraQueryKeys = [
   'jira_tab',
+  'jira_document_tab',
   'document_job',
   'minutes_job',
   'subtask_job',

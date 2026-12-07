@@ -1,7 +1,7 @@
 <template>
   <n-card title="Meeting actions" size="small">
     <n-space vertical>
-      <n-alert v-if="error" type="error">{{ error }}</n-alert>
+      <n-alert v-if="error" type="error" role="alert">{{ error }}</n-alert>
       <n-space v-if="jobId" vertical>
         <router-link :to="{ name: 'jobs', query: { job: jobId } }">Open subtask job</router-link>
         <n-text>{{ jobStatus }}</n-text>
@@ -25,14 +25,19 @@
             >
             <template v-if="row.enabled">
               <n-form-item label="Summary"
-                ><n-input v-model:value="row.item.summary" maxlength="255"
+                ><n-input
+                  v-model:value="row.item.summary"
+                  maxlength="255"
+                  :input-props="{ 'aria-label': 'Summary' }"
               /></n-form-item>
               <n-form-item
                 :label="
                   'Assignee username' +
                   (row.source.responsible ? ' · ' + row.source.responsible : '')
                 "
-                ><NSearch v-model:value="row.item.assignee"
+                ><NSearch
+                  v-model:value="row.item.assignee"
+                  :input-props="{ 'aria-label': 'Assignee username' }"
               /></n-form-item>
               <n-form-item
                 :label="
@@ -44,6 +49,7 @@
                   v-model:formatted-value="row.item.due_date"
                   value-format="yyyy-MM-dd"
                   format="dd.MM.yyyy"
+                  :input-props="{ 'aria-label': 'Due date' }"
                   clearable
                 />
               </n-form-item>

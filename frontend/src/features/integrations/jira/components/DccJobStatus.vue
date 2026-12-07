@@ -2,7 +2,7 @@
   <n-card v-if="job.status !== 'awaiting_confirmation'" size="small" :title="job.title" embedded>
     <n-space vertical>
       <n-flex justify="space-between" align="center">
-        <n-tag :type="statusType">{{ job.status.replace('_', ' ') }}</n-tag>
+        <n-tag :type="statusType" role="status">{{ job.status.replaceAll('_', ' ') }}</n-tag>
         <n-text depth="3">Attempt {{ job.attempt }}/{{ job.max_attempts }}</n-text>
       </n-flex>
       <n-progress
@@ -11,7 +11,9 @@
         :status="progressStatus"
         :processing="active"
       />
-      <n-text>{{ job.message || 'Waiting for a worker.' }}</n-text>
+      <n-text v-if="job.message || job.status === 'queued'">
+        {{ job.message || 'Waiting for a worker.' }}
+      </n-text>
       <n-alert v-if="job.recovery_hint" type="warning" :bordered="false">
         {{ job.recovery_hint }}
       </n-alert>
@@ -26,7 +28,7 @@
           :loading="downloading"
           @click="$emit('download')"
         >
-          Download verified DOCX
+          Download DOCX
         </n-button>
       </n-space>
     </n-space>

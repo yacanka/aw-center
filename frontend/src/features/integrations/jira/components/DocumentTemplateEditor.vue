@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import type { UploadFileInfo } from 'naive-ui'
 import { selectedUploadFile } from '@/shared/utils/uploads'
 import DocumentIssueLookup from './DocumentIssueLookup.vue'
@@ -29,6 +30,7 @@ const error = ref('')
 let revision = 0
 onBeforeUnmount(() => {
   revision++
+  window.removeEventListener('beforeunload', beforeUnload)
 })
 const currentNames = computed(() => new Set(placeholders.value.map(({ name }) => name)))
 const removed = computed(
@@ -87,6 +89,37 @@ const canSave = computed(
     !missing.value.length &&
     (file.value ? validFile.value : props.template) &&
     (needsIssue.value || name.value.trim() !== props.template?.name)
+)
+const dirty = computed(() =>
+  Boolean(
+    file.value ||
+    changedMapping.value ||
+    newScope.value ||
+    name.value !== (props.template?.name || '')
+  )
+)
+
+function confirmDiscard() {
+  return !saving.value && (!dirty.value || window.confirm('Discard unsaved template changes?'))
+}
+
+function cancel() {
+  if (confirmDiscard()) emit('cancel')
+}
+
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (!dirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+window.addEventListener('beforeunload', beforeUnload)
+onBeforeRouteLeave(confirmDiscard)
+onBeforeRouteUpdate(
+  (to, from) =>
+    (to.query.jira_tab === from.query.jira_tab &&
+      to.query.jira_document_tab === from.query.jira_document_tab) ||
+    confirmDiscard()
 )
 
 async function inspect({ file: upload }: { file: UploadFileInfo }) {
@@ -220,9 +253,9 @@ async function save() {
           </div>
         </n-form-item>
       </div>
-      <n-alert v-if="error" type="error">{{ error }}</n-alert>
+      <n-alert v-if="error" type="error" role="alert">{{ error }}</n-alert>
       <n-flex justify="end">
-        <n-button :disabled="saving" @click="emit('cancel')">Cancel</n-button>
+        <n-button :disabled="saving" @click="cancel">Cancel</n-button>
         <n-button type="primary" :disabled="!canSave" :loading="saving" @click="save">{{
           template ? 'Save changes' : 'Publish template'
         }}</n-button>

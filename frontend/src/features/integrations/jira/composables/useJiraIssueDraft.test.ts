@@ -571,7 +571,7 @@ describe('JIRA draft selection ownership', () => {
     await flushPromises()
     const check = wrapper
       .findAll('button')
-      .find((button) => button.text() === 'Check connection and requirements')!
+      .find((button) => button.text() === 'Check JIRA readiness')!
     await check.trigger('click')
     await flushPromises()
     await wrapper.get('input[placeholder="Review code"]').setValue('invalid')
