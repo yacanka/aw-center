@@ -57,6 +57,14 @@
           :number-source="numberSource"
           @update:number-source="numberSource = $event"
         />
+        <NumaratorConnectionPrompt
+          v-if="
+            numberingConfigured &&
+            !numberingAvailable &&
+            ((popupMode !== 'view' && !originalCompdoc.cover_page_no) || allocationFailed)
+          "
+          @refresh="loadNumberingOptions"
+        />
         <n-form-item v-if="numberSource === 'numarator'" label="Cover page number format">
           <n-select
             v-model:value="numberingFormat"
@@ -167,6 +175,7 @@ import CompDocReferenceFields from '@/features/compliance/components/CompDocRefe
 import CompDocWorkflowFields from '@/features/compliance/components/CompDocWorkflowFields.vue'
 import { useCompDocEditor } from '@/features/compliance/composables/editor'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
+import NumaratorConnectionPrompt from './NumaratorConnectionPrompt.vue'
 
 const props = withDefaults(defineProps<{ canEdit?: boolean }>(), { canEdit: false })
 const {
@@ -179,6 +188,7 @@ const {
   allocationFailed,
   allocationMessage,
   loadHistory,
+  loadNumberingOptions,
   openModal,
   originalCompdoc,
   popupMode,
@@ -187,6 +197,7 @@ const {
   chooseChapter,
   selectedChapter,
   numberingAvailable,
+  numberingConfigured,
   numberingFormats,
   numberingFormat,
   numberSource,

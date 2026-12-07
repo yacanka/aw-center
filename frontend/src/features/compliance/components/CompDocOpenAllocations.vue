@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { ref, watch, onBeforeUnmount } from 'vue'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import {
+  fetchNumberingOptions,
   listOpenAllocations,
   resumeCoverPageAllocation,
   type OpenAllocation
 } from '../api/compdocNumbering'
+import NumaratorConnectionPrompt from './NumaratorConnectionPrompt.vue'
 
 const props = defineProps<{ project: string }>()
 const open = ref(false)
@@ -19,6 +21,7 @@ const count = ref(0)
 const rows = ref<OpenAllocation[]>([])
 const loading = ref(false)
 const resuming = ref(false)
+const connectionRequired = ref(false)
 let sequence = 0
 onBeforeUnmount(() => {
   sequence++
@@ -48,8 +51,20 @@ watch(
 )
 watch([open, status, page], () => {
   if (open.value) void load()
-  else sequence++
+  else {
+    sequence++
+    connectionRequired.value = false
+  }
 })
+async function refreshConnection() {
+  try {
+    const options = await fetchNumberingOptions(props.project)
+    connectionRequired.value = options.configured === true && !options.available
+  } catch (error) {
+    window.$message.error(formatApiError(error))
+  }
+}
+
 async function resume(row: OpenAllocation) {
   if (resuming.value) return
   resuming.value = true
@@ -57,7 +72,12 @@ async function resume(row: OpenAllocation) {
   try {
     await resumeCoverPageAllocation(props.project, row)
   } catch (error) {
-    if (request === sequence) window.$message.error(formatApiError(error))
+    if (request === sequence) {
+      if (getApiErrorCode(error) === 'INTEGRATION_CONNECTION_REQUIRED') {
+        connectionRequired.value = true
+      }
+      window.$message.error(formatApiError(error))
+    }
   } finally {
     resuming.value = false
     if (request === sequence) await load()
@@ -73,6 +93,7 @@ async function resume(row: OpenAllocation) {
     class="app-modal app-modal--large"
   >
     <n-space vertical>
+      <NumaratorConnectionPrompt v-if="connectionRequired" @refresh="refreshConnection" />
       <n-flex
         ><n-select
           v-model:value="status"

@@ -135,7 +135,7 @@ def install():
         connector.jira = LocalJira()
         connector.issue_key = None
 
-    def assess(prompt):
+    def assess(prompt, *, owner):
         snapshot = json.loads(prompt.rsplit("\nBelge verisi:\n", 1)[1])
         return (f"{snapshot['ecr_number']} · {snapshot['title']}\n"
                 "Temsili değerlendirme: Belge dizinindeki güncelleme, yayın sorumlusunun "

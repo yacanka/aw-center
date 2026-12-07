@@ -6,6 +6,7 @@ import stat
 
 from .installation_permissions import require_unlinked
 from .installation_profiles import (
+    RETIRED_JIRA_KEY,
     EnvironmentImportError, _check_inherited, _environment_content, _require_separate, _validate_environment,
     _write_replace, parse_environment, read_profile_environment,
 )
@@ -45,6 +46,7 @@ def read_application_environment(source: Path, *, managed_import=False) -> dict[
         if len(content) > MAX_ENV_BYTES:
             raise EnvironmentImportError('env_file_invalid')
         values = parse_environment(content)
+        values.pop(RETIRED_JIRA_KEY, None)
         forbidden = [key for key in values if key in _CONTROL_KEYS or key.startswith(_CONTROL_PREFIXES)]
         if forbidden and managed_import:
             raise EnvironmentImportError('env_process_setting_forbidden', keys=forbidden)
@@ -56,12 +58,17 @@ def read_application_environment(source: Path, *, managed_import=False) -> dict[
 
 
 def merge_selected_environment(profile, current: dict, selected: dict, *, existing: bool) -> dict:
-    identity_keys = ('SECRET_KEY', 'JIRA_SESSION_ENCRYPTION_KEY')
+    identity_keys = ('SECRET_KEY', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY')
     selected = {key: value for key, value in selected.items() if key not in identity_keys or value.strip()}
-    conflicts = [key for key in identity_keys if existing and key in selected and selected[key] != current[key]]
+    conflicts = [
+        key for key in identity_keys
+        if existing and current.get(key) and key in selected and selected[key] != current[key]
+    ]
     if conflicts:
         raise EnvironmentImportError('env_identity_conflict', keys=conflicts)
     merged = {**current, **selected}
+    if merged.get('INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'):
+        merged.pop(RETIRED_JIRA_KEY, None)
     _validate_environment(profile, merged)
     _require_separate(Path(profile['installation_home']), profile['name'], merged, profile['source_root'])
     _check_inherited(merged, profile['env_file'])

@@ -63,6 +63,12 @@ class DashboardAccessMiddleware:
             return None
         if not is_dashboard_user(request.user):
             return None
+        if (
+            route == "api/integrations/<str:provider>/connection/"
+            and view_kwargs.get("provider") in {"docproof", "numarator"}
+        ):
+            # The resource still requires an owned session and the relevant editor role.
+            return None
         if route in DASHBOARD_JOB_ROUTES:
             if can_access_dashboard_job(
                 request.user, view_kwargs["job_id"], include_doors=route == DASHBOARD_JOB_DETAIL,

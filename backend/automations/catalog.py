@@ -114,6 +114,13 @@ EXECUTOR_CATALOG = (
         timeout_seconds=60,
     ),
     ExecutorMetadata(
+        kind="integrations.validate_numarator_connection",
+        dotted_path="integrations.numarator.connection.validate_numarator_connection",
+        queue=LOCAL_QUEUE,
+        upload_policy=JSON_OPERATION_POLICY,
+        timeout_seconds=90,
+    ),
+    ExecutorMetadata(
         kind="media.convert",
         dotted_path="media_tools.job_executor.execute_media_conversion",
         queue=LOCAL_QUEUE,

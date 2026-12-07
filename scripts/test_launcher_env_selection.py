@@ -43,7 +43,7 @@ class EnvironmentSelectionTests(unittest.TestCase):
 
     def test_fresh_profile_imports_values_keeps_source_and_secures_runtime_copy(self):
         content = self.write(SECRET_KEY='fixture-application-secret',
-                             JIRA_SESSION_ENCRYPTION_KEY=base64.urlsafe_b64encode(b'k' * 32).decode(),
+                             INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=base64.urlsafe_b64encode(b'k' * 32).decode(),
                              EMAIL_HOST='mail.example.invalid')
         profile = provision_profile(self.project, 'dev', self.home, env_file=self.selected)
         values = read_profile_environment(profile)
@@ -60,7 +60,7 @@ class EnvironmentSelectionTests(unittest.TestCase):
         content = self.write(EMAIL_HOST='mail.example.invalid')
         updated = provision_profile(self.project, 'dev', self.home, env_file=self.selected)
         values = read_profile_environment(updated)
-        for key in ('SECRET_KEY', 'JIRA_SESSION_ENCRYPTION_KEY', 'DATABASE_URL'):
+        for key in ('SECRET_KEY', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY', 'DATABASE_URL'):
             self.assertEqual(values[key], initial[key])
         self.assertEqual(database.read_bytes(), b'unchanged-database-fixture')
         self.assertEqual(self.selected.read_bytes(), content)
@@ -121,10 +121,10 @@ class EnvironmentSelectionTests(unittest.TestCase):
         old_env = self.project.backend / '.env'
         old_env.write_text('# original file remains unchanged')
         self.write(SECRET_KEY='fixture-existing-key',
-                   JIRA_SESSION_ENCRYPTION_KEY=base64.urlsafe_b64encode(b'k' * 32).decode())
+                   INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=base64.urlsafe_b64encode(b'k' * 32).decode())
         profile = provision_profile(self.project, 'dev', self.home, env_file=self.selected)
         self.assertEqual(read_profile_environment(profile)['SECRET_KEY'], 'fixture-existing-key')
-        self.assertEqual(read_profile_environment(profile)['JIRA_SESSION_ENCRYPTION_KEY'], base64.urlsafe_b64encode(b'k' * 32).decode())
+        self.assertEqual(read_profile_environment(profile)['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'], base64.urlsafe_b64encode(b'k' * 32).decode())
         self.assertEqual(database.read_bytes(), b'existing-state')
         self.assertEqual(old_env.read_text(), '# original file remains unchanged')
 
@@ -155,8 +155,8 @@ class EnvironmentSelectionTests(unittest.TestCase):
         self.assertEqual(self.selected.read_text(), content)
 
     def test_inline_comment_can_follow_an_empty_value(self):
-        self.assertEqual(parse_environment('JIRA_SESSION_ENCRYPTION_KEY= # generated when absent\n'),
-                         {'JIRA_SESSION_ENCRYPTION_KEY': ''})
+        self.assertEqual(parse_environment('INTEGRATION_CREDENTIAL_ENCRYPTION_KEY= # generated when absent\n'),
+                         {'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY': ''})
 
     def test_quoted_whitespace_and_comment_characters_remain_in_passwords(self):
         self.assertEqual(parse_environment('EMAIL_HOST_PASSWORD="  quoted # password  " # comment\n'),
@@ -187,11 +187,11 @@ class EnvironmentSelectionTests(unittest.TestCase):
         self.assertEqual(parse_environment(content), values)
 
     def test_empty_optional_keys_preserve_generated_keys_on_fresh_profile(self):
-        self.write(SECRET_KEY='', JIRA_SESSION_ENCRYPTION_KEY='   ', EMAIL_HOST='mail.example.invalid')
+        self.write(SECRET_KEY='', INTEGRATION_CREDENTIAL_ENCRYPTION_KEY='   ', EMAIL_HOST='mail.example.invalid')
         profile = provision_profile(self.project, 'dev', self.home, env_file=self.selected)
         values = read_profile_environment(profile)
         self.assertGreaterEqual(len(values['SECRET_KEY']), 80)
-        self.assertEqual(len(base64.urlsafe_b64decode(values['JIRA_SESSION_ENCRYPTION_KEY'])), 32)
+        self.assertEqual(len(base64.urlsafe_b64decode(values['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'])), 32)
         self.assertEqual(values['EMAIL_HOST'], 'mail.example.invalid')
 
     def test_empty_optional_keys_preserve_existing_keys_and_database(self):
@@ -199,11 +199,11 @@ class EnvironmentSelectionTests(unittest.TestCase):
         before = read_profile_environment(profile)
         database = self.project.backend / 'db.sqlite3'
         database.write_bytes(b'existing-state')
-        self.write(SECRET_KEY='', JIRA_SESSION_ENCRYPTION_KEY=' ', EMAIL_HOST='mail.example.invalid')
+        self.write(SECRET_KEY='', INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=' ', EMAIL_HOST='mail.example.invalid')
         updated = provision_profile(self.project, 'dev', self.home, env_file=self.selected)
         values = read_profile_environment(updated)
         self.assertEqual(values['SECRET_KEY'], before['SECRET_KEY'])
-        self.assertEqual(values['JIRA_SESSION_ENCRYPTION_KEY'], before['JIRA_SESSION_ENCRYPTION_KEY'])
+        self.assertEqual(values['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'], before['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'])
         self.assertEqual(database.read_bytes(), b'existing-state')
 
     def test_duplicate_keys_report_only_key_and_line_before_any_write(self):
@@ -267,7 +267,7 @@ class EnvironmentSelectionTests(unittest.TestCase):
     def test_blank_keys_cannot_adopt_an_existing_manual_database(self):
         database = self.project.backend / 'db.sqlite3'
         database.write_bytes(b'existing-state')
-        self.write(SECRET_KEY='', JIRA_SESSION_ENCRYPTION_KEY=' ')
+        self.write(SECRET_KEY='', INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=' ')
         with self.assertRaises(LauncherError):
             provision_profile(self.project, 'dev', self.home, env_file=self.selected)
         self.assertEqual(database.read_bytes(), b'existing-state')

@@ -13,7 +13,7 @@ from integrations.assistant.service import answer_question
 
 AI_SETTINGS = {
     "AI_API_URL": "https://ai.example.test/chat", "AI_API_MODEL_ID": "fixture-model",
-    "AI_API_TOKEN": "fixture", "AI_API_ALLOWED_HOSTS": ("ai.example.test",),
+    "AI_API_ALLOWED_HOSTS": ("ai.example.test",),
     "AI_API_CONNECT_TIMEOUT_SECONDS": 10, "AI_API_READ_TIMEOUT_SECONDS": 60,
     "AI_API_MAX_RESPONSE_BYTES": 1024 * 1024,
 }
@@ -35,6 +35,9 @@ def provider_response(result=None, *, content=None):
 class AssistantServiceTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username="assistant-service")
+        credential = patch("integrations.connections.service.require_credential", return_value=("fixture", 1))
+        credential.start()
+        self.addCleanup(credential.stop)
         self.network = patch("integrations.ai.transport.tls_post")
         self.post = self.network.start()
         self.addCleanup(self.network.stop)

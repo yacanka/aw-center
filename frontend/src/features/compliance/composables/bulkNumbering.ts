@@ -15,7 +15,7 @@ import {
   useNumberingContext
 } from './numberingContext'
 import { resolvedChapters } from '../models/documentPanels'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
 
 interface NumberingRow {
   document: ICompDoc
@@ -42,6 +42,7 @@ export function useBulkNumbering(
   const submitting = ref(false)
   const refreshing = ref(false)
   const started = ref(false)
+  const configured = ref(false)
   const available = ref(false)
   const formats = ref<string[]>([])
   const format = ref('')
@@ -112,11 +113,8 @@ export function useBulkNumbering(
       )
     )
     try {
-      const options = await fetchNumberingOptions(project)
+      await loadConnection()
       if (disposed) return
-      available.value = options.available
-      formats.value = options.formats
-      format.value = options.formats.length === 1 ? options.formats[0] : ''
       rows.value = documents.map((document) => ({
         document,
         operationId: crypto.randomUUID(),
@@ -132,6 +130,25 @@ export function useBulkNumbering(
     }
   }
 
+  async function loadConnection() {
+    const options = await fetchNumberingOptions(project)
+    if (disposed) return
+    configured.value = options.configured === true
+    available.value = options.available
+    formats.value = options.formats
+    if (!started.value && !options.formats.includes(format.value)) {
+      format.value = options.formats.length === 1 ? options.formats[0] : ''
+    }
+  }
+
+  async function refreshConnection() {
+    try {
+      await loadConnection()
+    } catch (cause) {
+      if (!disposed) window.$message.error(formatApiError(cause))
+    }
+  }
+
   async function chooseMore() {
     if (submitting.value || refreshing.value || completed.value !== selected.value.length) return
     started.value = false
@@ -141,6 +158,12 @@ export function useBulkNumbering(
   function accept(row: NumberingRow, allocation: CoverPageAllocation) {
     if (disposed) return
     const wasCompleted = row.allocation?.status === 'completed'
+    if (
+      allocation.job?.id !== row.allocation?.job?.id ||
+      row.allocation?.job?.status !== 'failed'
+    ) {
+      if (allocation.job?.error_code === 'INTEGRATION_CONNECTION_REQUIRED') available.value = false
+    }
     row.allocation = allocation
     row.error = ''
     if (!wasCompleted && allocation.status === 'completed' && allocation.document) {
@@ -184,7 +207,10 @@ export function useBulkNumbering(
         )
       )
     } catch (cause) {
-      if (!disposed) row.error = formatApiError(cause)
+      if (!disposed) {
+        if (getApiErrorCode(cause) === 'INTEGRATION_CONNECTION_REQUIRED') available.value = false
+        row.error = formatApiError(cause)
+      }
     }
   }
 
@@ -196,7 +222,7 @@ export function useBulkNumbering(
     started.value = true
     const pending = [...actionable.value]
     for (const row of pending) {
-      if (disposed || !canEdit.value) break
+      if (disposed || !canEdit.value || !available.value) break
       await submitRow(row)
     }
     submitting.value = false
@@ -259,6 +285,7 @@ export function useBulkNumbering(
     refreshing,
     started,
     available,
+    configured,
     formats,
     format,
     error,
@@ -269,6 +296,7 @@ export function useBulkNumbering(
     actionable,
     open,
     load,
+    refreshConnection,
     chooseMore,
     submit,
     refresh,

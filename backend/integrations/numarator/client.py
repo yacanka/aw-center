@@ -1,6 +1,5 @@
 """Bounded client for Numarator's private v1 API."""
 
-import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -33,6 +32,10 @@ class NumaratorRejectedError(NumaratorError):
     """Numarator rejected a well-formed request."""
 
 
+class NumaratorAuthenticationError(NumaratorRejectedError):
+    """Numarator explicitly rejected the user's API key."""
+
+
 class NumaratorConflictError(NumaratorError):
     """The remote state must be reconciled before continuing."""
 
@@ -44,17 +47,6 @@ class GeneratedNumber:
     format_code: str
     status: str
     request_id: str
-
-
-def credential_fingerprint() -> str:
-    """Identify the configured credential version without persisting its secret."""
-
-    credential_id = str(settings.NUMARATOR_CREDENTIAL_ID or "").strip()
-    return (
-        hashlib.sha256(credential_id.encode("utf-8")).hexdigest()[:16]
-        if credential_id
-        else ""
-    )
 
 
 def project_format_code(project_slug: str) -> str:
@@ -81,15 +73,10 @@ def project_format_codes(project_slug: str) -> list[str]:
     ))
 
 
-def is_configured(project_slug: str, *, require_credential: bool = False) -> bool:
-    """Report whether the requested integration surface has required settings."""
+def is_configured(project_slug: str) -> bool:
+    """Report project configuration independently of a user's connection."""
 
-    configured = bool(
-        settings.NUMARATOR_BASE_URL
-        and settings.NUMARATOR_CREDENTIAL_ID
-        and project_format_codes(project_slug)
-    )
-    return configured and (bool(settings.NUMARATOR_API_KEY) or not require_credential)
+    return bool(settings.NUMARATOR_BASE_URL and project_format_codes(project_slug))
 
 
 def tls_verification() -> bool | str:
@@ -98,12 +85,25 @@ def tls_verification() -> bool | str:
     return str(certificate) if certificate.is_file() else settings.NUMARATOR_VERIFY_SSL
 
 
+class _ApiKeyAuth(requests.auth.AuthBase):
+    """Set the user credential without falling back to ambient netrc authentication."""
+
+    def __init__(self, token):
+        self._token = token
+
+    def __call__(self, request):
+        request.headers["X-API-Key"] = self._token
+        return request
+
+
 class NumaratorClient:
     """Call the allowlisted Numarator endpoints with bounded JSON responses."""
 
-    def __init__(self, session=None):
-        if not settings.NUMARATOR_BASE_URL or not settings.NUMARATOR_API_KEY:
+    def __init__(self, *, token, session=None):
+        if not settings.NUMARATOR_BASE_URL:
             raise NumaratorConfigurationError("Numarator is not configured.")
+        if not isinstance(token, str) or not re.fullmatch(r"[!-~]{1,4096}", token):
+            raise NumaratorConfigurationError("A valid Numarator API key is required.")
         try:
             self.base_url = normalize_outbound_base_url(
                 settings.NUMARATOR_BASE_URL,
@@ -113,12 +113,12 @@ class NumaratorClient:
             raise NumaratorConfigurationError("Numarator URL is invalid.") from error
         self.session = session or requests.Session()
         self.session.verify = tls_verification()
+        self.session.auth = _ApiKeyAuth(token)
         configure_session_tls(self.session, self.session.verify)
         self.session.headers.update(
             {
                 "Accept": "application/json",
                 "Content-Type": "application/json",
-                "X-API-Key": settings.NUMARATOR_API_KEY,
             }
         )
 
@@ -240,9 +240,10 @@ class NumaratorClient:
                 raise NumaratorConflictError("Numarator reported a state conflict.")
             if response.status_code == 429 or response.status_code >= 500:
                 raise NumaratorTemporaryError("Numarator is temporarily unavailable.")
+            if response.status_code == 401:
+                raise NumaratorAuthenticationError("Numarator rejected your API key. Connect again.")
             if response.status_code < 200 or response.status_code >= 300:
                 message = {
-                    401: "Numarator rejected the API key (HTTP 401). Check the worker credential.",
                     403: "Numarator denied permission (HTTP 403). Check API key scopes and format access.",
                     404: "Numarator format or endpoint was not found (HTTP 404). Check the base URL, format code and API key access.",
                 }.get(response.status_code, "Numarator rejected the request.")

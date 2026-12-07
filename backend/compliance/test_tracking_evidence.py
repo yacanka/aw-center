@@ -92,7 +92,7 @@ class TrackingEvidenceMutationTests(TestCase):
         self.profile.docproof_checked_at = None
         self.profile.save()
 
-        def document_changes_during_lookup(_number):
+        def document_changes_during_lookup(_number, *, owner):
             self.patch_document(document_issue="B")
             return "A", None
 

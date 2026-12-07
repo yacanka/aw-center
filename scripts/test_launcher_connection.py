@@ -60,7 +60,7 @@ class ConnectionTests(unittest.TestCase):
         values = profiles.read_profile_environment(after)
         self.assertEqual(values['FRONTEND_RESET_URL'], 'http://127.0.0.1:15173/app/login')
         self.assertIn('http://localhost:18000', values['CSRF_TRUSTED_ORIGINS'])
-        for key in ('SECRET_KEY', 'JIRA_SESSION_ENCRYPTION_KEY', 'DATABASE_URL', 'PRIVATE_MEDIA_ROOT'):
+        for key in ('SECRET_KEY', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY', 'DATABASE_URL', 'PRIVATE_MEDIA_ROOT'):
             self.assertEqual(values[key], original[key])
         self.assertEqual(profiles.load_profile(self.project, 'dev', self.home)['backend_port'], 18000)
 

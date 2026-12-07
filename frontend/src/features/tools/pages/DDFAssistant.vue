@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { formatTurkishDate } from '@/shared/utils/time'
 import { computed, h, ref, onMounted, onUnmounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { NButton, NDataTable, NSpace, NIcon, DataTableColumns, PaginationInfo } from 'naive-ui'
 import { provideDdfController } from '@/features/tools/composables/ddfController'
 import { popupStore } from '@/app/stores/popupStore'
@@ -19,8 +20,11 @@ import {
 import { getDateFilterMenuFunc } from '@/shared/components/table/advancedFilterMenus'
 import { getStringFilterMenuFunc } from '@/shared/components/table/valueFilterMenus'
 import { getDateFilterFunc, getStringFilterFunc } from '@/shared/services/tableFilters'
+import { RequestError } from '@/shared/composables/promise'
 
 const popup = popupStore()
+const router = useRouter()
+const reconnectAi = ref(false)
 const store = provideDdfController()
 const viewPopup = ref()
 const uploadPopup = ref()
@@ -219,10 +223,16 @@ const columns: DataTableColumns<IDdf> = [
                 //renderIcon: () => h(Eye24Regular),
                 onClick: () => {
                   analyzeDisabled.value = true
+                  reconnectAi.value = false
                   store
                     .assessment(row)
                     .then((res) => {
                       popup.open('Result', res, false)
+                    })
+                    .catch((error: unknown) => {
+                      reconnectAi.value =
+                        error instanceof RequestError &&
+                        error.code === 'INTEGRATION_CONNECTION_REQUIRED'
                     })
                     .finally(() => {
                       analyzeDisabled.value = false
@@ -244,6 +254,10 @@ function fetchDdf() {
     page: page.value,
     page_size: pageSize.value
   })
+}
+
+function openAiConnection() {
+  void router.push({ name: 'integrations', query: { connect: 'ai-chat' } })
 }
 
 function handlePageUpdate(newPage: number) {
@@ -305,6 +319,10 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <n-alert v-if="reconnectAi" type="warning" role="alert">
+    Connect AI Chat to run a DDF assessment.
+    <n-button text type="primary" @click="openAiConnection">Connect AI Chat</n-button>
+  </n-alert>
   <n-flex justify="space-between">
     <n-flex>
       <n-button @click="showpUploadForm" :focusable="false">

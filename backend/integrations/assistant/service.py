@@ -3,6 +3,7 @@ import json
 
 from integrations.ai import AIRequestPolicy, AIServiceError, ChatMessage, complete_text
 from integrations.ai.transport import invalid_response, parse_json
+from integrations.connections.ai_chat import owner_configuration
 
 from .access import authorized_guides
 from .context import build_context
@@ -99,7 +100,8 @@ def answer_question(user, *, message: str, history: list[dict[str, str]], curren
     messages = [ChatMessage("system", SYSTEM_PROMPT + context)]
     messages.extend(ChatMessage(row["role"], row["content"]) for row in data["history"])
     messages.append(ChatMessage("user", data["message"]))
-    result = _parse_reply(complete_text(messages, policy=ASSISTANT_POLICY))
+    with owner_configuration(user) as configuration:
+        result = _parse_reply(complete_text(messages, policy=ASSISTANT_POLICY, configuration=configuration))
     _validate_result(result)
     return {
         "answer": result["answer"],

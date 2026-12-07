@@ -266,15 +266,24 @@ class NumberingOptionsView(ProjectComplianceMixin, APIView):
         return Response(JobSerializer(job).data, status=status.HTTP_202_ACCEPTED)
 
     def get(self, request, project_slug):
+        from integrations.connections.service import connection_status
         from integrations.numarator.client import is_configured, project_format_codes
 
+        configured = (
+            is_configured(self.project.slug)
+            and has_project_role(
+                request.user, self.project, ProjectRoleAssignment.Domain.COMPLIANCE,
+                ProjectRoleAssignment.Role.EDITOR,
+            )
+        )
+        available = configured and connection_status(request.user, "numarator")["state"] == "connected"
         return Response(
             {
                 "provider": "numarator",
-                "available": is_configured(self.project.slug),
+                "configured": configured,
+                "available": available,
                 "supports": ["create_document", "assign_existing_document"],
-                "formats": project_format_codes(self.project.slug)
-                if is_configured(self.project.slug) else [],
+                "formats": project_format_codes(self.project.slug) if available else [],
             }
         )
 
@@ -349,6 +358,7 @@ class CoverPageAllocationResumeView(CoverPageAllocationDetailView):
         )
         allocation = resume_allocation(
             allocation=allocation,
+            actor=request.user,
             expected_version=expected_version,
             request_id=getattr(request, "request_id", ""),
         )
@@ -790,6 +800,8 @@ class DocProofRefreshView(ProjectComplianceMixin, APIView):
     minimum_role = ProjectRoleAssignment.Role.EDITOR
 
     def post(self, request, project_slug, document_id):
+        from integrations.connections.service import ConnectionsError
+
         serializer = DocProofRefreshInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
@@ -799,6 +811,8 @@ class DocProofRefreshView(ProjectComplianceMixin, APIView):
                 expected_version=serializer.validated_data["version"],
                 user=request.user,
             )
+        except ConnectionsError as error:
+            return error_response(error.detail, error.code, response_status=error.status)
         except RequestException:
             return error_response(
                 "DocProof could not be reached.",

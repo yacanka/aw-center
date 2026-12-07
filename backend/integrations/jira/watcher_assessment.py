@@ -66,7 +66,7 @@ def assess_watcher_pdf(request):
     upload = validate_request_upload(request, "file", PDF_POLICY)
     try:
         snapshot = parse_ecr_pdf(upload)
-        answer = request_assessment(assessment_prompt(snapshot))
+        answer = request_assessment(assessment_prompt(snapshot), owner=request.user)
     except EcrPdfParseError:
         return error_response("The PDF does not contain a supported ECR document.",
                               "ECR_PDF_INVALID", response_status=400)

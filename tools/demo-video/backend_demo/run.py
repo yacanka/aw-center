@@ -46,7 +46,7 @@ def prepare(reset):
         generation = Path(tempfile.mkdtemp(dir=STATE, prefix='state-'))
         config = Path(tempfile.mkdtemp(prefix='aw-center-video-policy-')).resolve()
         from cryptography.fernet import Fernet
-        private_json(generation / 'keys.json', {'secret': secrets.token_urlsafe(50), 'jira': Fernet.generate_key().decode(), 'policy': str(config)})
+        private_json(generation / 'keys.json', {'secret': secrets.token_urlsafe(50), 'integrations': Fernet.generate_key().decode(), 'policy': str(config)})
     elif active.exists():
         generation = STATE / json.loads(active.read_text())['generation']
     else:
@@ -78,9 +78,12 @@ def prepare(reset):
         'EMAIL_BACKEND': 'django.core.mail.backends.locmem.EmailBackend', 'AWCENTER_MAIL_TRANSPORT': 'disabled',
         'FRONTEND_INVITATION_URL': f'http://127.0.0.1:{PORT}/app/invite', 'FRONTEND_RESET_URL': f'http://127.0.0.1:{PORT}/app/login',
         'JIRA_URL': 'https://jira.example.invalid', 'JIRA_DEFAULT_PROJECT_KEY': 'DEMO',
-        'JIRA_SESSION_ENCRYPTION_KEY': keys['jira'], 'DOORS_DATABASE': 'Atlas Demo',
+        'DOORS_DATABASE': 'Atlas Demo',
+        'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY': keys['integrations'],
         'TEAMCENTER_BASE_URL': 'https://teamcenter.example.invalid',
         'DOCPROOF_URL': 'https://docproof.example.invalid',
+        'AI_API_URL': 'https://assistant.example.invalid/chat', 'AI_API_MODEL_ID': 'atlas-demo',
+        'AI_API_ALLOWED_HOSTS': 'assistant.example.invalid',
         'PROJECT_CONFIGURATION_FILE': str(config / 'projects.json'), 'DDF_ASSESSMENT_POLICY_FILE': str(config / 'ddf.json'),
         'GOKBEY_DCC_POLICY_FILE': str(config / 'dcc.json'), 'AW_DEMO_GENERATION': str(generation),
         'HF_HUB_OFFLINE': '1', 'TRANSFORMERS_OFFLINE': '1', 'TOKENIZERS_PARALLELISM': 'false',

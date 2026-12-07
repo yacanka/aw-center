@@ -16,7 +16,7 @@ import {
   resumeCoverPageAllocation,
   type CoverPageAllocation
 } from '@/features/compliance/api/compdocNumbering'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
 import { isoToTurkishDateTime } from '@/shared/utils/time'
 import { numberingDocument, useNumberingContext } from './numberingContext'
 import { documentPanels, resolvedChapters } from '../models/documentPanels'
@@ -40,6 +40,7 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
   let disposed = false
   let editorRevision = 0
   const popupMode = ref<string | null>(null)
+  const numberingConfigured = ref(false)
   const numberingAvailable = ref(false)
   const numberingFormats = ref<string[]>([])
   const numberingFormat = ref<string | null>(null)
@@ -51,7 +52,9 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
   const numberingContext = useNumberingContext(
     computed(() => compdocStore.getProjectName),
     numberingFormat,
-    computed(() => showModal.value && numberSource.value === 'numarator'),
+    computed(
+      () => showModal.value && numberingAvailable.value && numberSource.value === 'numarator'
+    ),
     computed(() => allocation.value?.context_data),
     computed(() => [numberingIdentity.value])
   )
@@ -127,6 +130,7 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
     allocationSubmitting.value = false
     allocationOperationId.value = crypto.randomUUID()
     numberSource.value = 'manual'
+    numberingConfigured.value = false
     numberingAvailable.value = false
     numberingFormats.value = []
     numberingFormat.value = null
@@ -145,14 +149,11 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
   }
 
   function handleVisibilityChange(visible: boolean): void {
-    if (
-      !visible &&
-      (allocationSubmitting.value || (allocation.value && allocation.value.status !== 'completed'))
-    ) {
-      window.$message.info('Finish or retry the cover page number allocation before closing.')
+    if (!visible && allocationActive.value) {
+      window.$message.info('Wait for the current numbering request to finish before closing.')
       return
     }
-    if (visible || !isDirty.value) {
+    if (visible || allocation.value || !isDirty.value) {
       if (visible) showModal.value = true
       else closeModal()
       return
@@ -193,6 +194,7 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
 
   async function loadNumberingOptions(): Promise<void> {
     const revision = editorRevision
+    if (allocationSubmitting.value) return
     const documentId = popupMode.value !== 'new' && canEdit.value ? compdoc.value.id : undefined
     allocationSubmitting.value = true
     try {
@@ -203,6 +205,7 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
           : Promise.resolve(null)
       ])
       if (!isCurrentEditor(revision)) return
+      numberingConfigured.value = options.configured === true
       numberingAvailable.value = options.available
       numberingFormats.value = options.formats
       numberingFormat.value = options.formats.length === 1 ? options.formats[0] : null
@@ -215,6 +218,8 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
         numberSource.value = 'numarator'
         numberingFormat.value = pending.format_code
         handleAllocationState()
+      } else if (!options.available && !allocation.value) {
+        numberSource.value = 'manual'
       }
     } catch (error) {
       if (!isCurrentEditor(revision)) return
@@ -245,7 +250,12 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
       allocation.value = created
       handleAllocationState()
     } catch (error) {
-      if (isCurrentEditor(revision)) window.$message.error(formatApiError(error))
+      if (!isCurrentEditor(revision)) return
+      if (getApiErrorCode(error) === 'INTEGRATION_CONNECTION_REQUIRED') {
+        numberingAvailable.value = false
+        numberSource.value = 'manual'
+      }
+      window.$message.error(formatApiError(error))
     } finally {
       if (isCurrentEditor(revision)) allocationSubmitting.value = false
     }
@@ -266,6 +276,11 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
       handleAllocationState()
     } catch (error) {
       if (!isCurrentEditor(revision)) return
+      if (getApiErrorCode(error) === 'INTEGRATION_CONNECTION_REQUIRED') {
+        numberingAvailable.value = false
+        window.$message.error(formatApiError(error))
+        return
+      }
       // A lost response may hide a resumed attempt with a newer version.
       allocationPollError.value = formatApiError(error)
       window.$message.error(allocationPollError.value)
@@ -297,6 +312,9 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
       if (!isCurrentEditor(revision)) return
       allocation.value = refreshed
       allocationPollError.value = ''
+      if (refreshed.job?.error_code === 'INTEGRATION_CONNECTION_REQUIRED') {
+        numberingAvailable.value = false
+      }
       handleAllocationState()
     } catch (error) {
       if (!isCurrentEditor(revision)) return
@@ -409,6 +427,7 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
     formReadonly,
     handleVisibilityChange,
     loadHistory,
+    loadNumberingOptions,
     openModal,
     originalCompdoc,
     numberingContext,
@@ -416,6 +435,7 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
     chooseChapter,
     chapters,
     numberingAvailable,
+    numberingConfigured,
     numberingFormats,
     numberingFormat,
     numberSource,

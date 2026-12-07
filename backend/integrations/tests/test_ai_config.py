@@ -9,7 +9,6 @@ from integrations.ai.contracts import AIServiceError
 ABSENT_CONFIGURATION = {
     "AI_API_URL": None,
     "AI_API_MODEL_ID": None,
-    "AI_API_TOKEN": None,
     "AI_API_ALLOWED_HOSTS": None,
     "AI_API_CONNECT_TIMEOUT_SECONDS": None,
     "AI_API_READ_TIMEOUT_SECONDS": None,
@@ -18,7 +17,6 @@ ABSENT_CONFIGURATION = {
 CENTRAL_CONFIGURATION = {
     "AI_API_URL": "https://central.example.test/chat/completions",
     "AI_API_MODEL_ID": "central-model",
-    "AI_API_TOKEN": "synthetic-central-token",
     "AI_API_ALLOWED_HOSTS": "central.example.test",
 }
 
@@ -27,11 +25,11 @@ CENTRAL_CONFIGURATION = {
 class AIConfigurationTests(SimpleTestCase):
     def test_central_configuration_preserves_provider_and_default_limits(self):
         with override_settings(**CENTRAL_CONFIGURATION):
-            selected = config.resolve_configuration()
+            selected = config.resolve_configuration("synthetic-user-token")
             self.assertEqual(config.configuration_status(), "configured")
         self.assertEqual(selected.url, "https://central.example.test/chat/completions")
         self.assertEqual(selected.model, "central-model")
-        self.assertEqual(selected.token, "synthetic-central-token")
+        self.assertEqual(selected.token, "synthetic-user-token")
         self.assertEqual(selected.allowed_hosts, ("central.example.test",))
         self.assertEqual((selected.connect_timeout, selected.read_timeout), (5, 60))
         self.assertEqual(selected.max_response_bytes, 1048576)
@@ -83,7 +81,13 @@ class AIConfigurationTests(SimpleTestCase):
             AI_API_READ_TIMEOUT_SECONDS="15",
             AI_API_MAX_RESPONSE_BYTES="2048",
         ):
-            selected = config.resolve_configuration()
+            selected = config.resolve_configuration("synthetic-user-token")
         self.assertEqual(selected.allowed_hosts, ("other.example.test", "central.example.test"))
         self.assertEqual((selected.connect_timeout, selected.read_timeout), (2.5, 15))
         self.assertEqual(selected.max_response_bytes, 2048)
+
+    def test_server_token_is_ignored_even_when_it_is_still_set(self):
+        with override_settings(**CENTRAL_CONFIGURATION, AI_API_TOKEN="retired-token"):
+            self.assertEqual(config.configuration_status(), "configured")
+            with self.assertRaises(AIServiceError):
+                config.resolve_configuration("")

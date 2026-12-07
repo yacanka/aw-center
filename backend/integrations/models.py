@@ -1,5 +1,6 @@
 """Explicit model discovery for integration-owned persistence."""
 
+from .connections.models import PersonalIntegrationConnection
 from .jira.workflow_models import JiraTrackedIssue, JiraReminderDelivery
 from .jira.credential_models import JiraSavedToken
 from .jira.issue_draft_models import JiraIssueDraft, JiraIssueDraftEvent

@@ -186,13 +186,13 @@ class ManagedWorkflowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             project = create_project(Path(temporary))
             inherited = {"SECRET_KEY": "fixture-sensitive-marker", "EMAIL_HOST_PASSWORD": "fixture-mail-marker",
-                         "AWCENTER_ENV_FILE": "fixture-private-pointer", "JIRA_SESSION_ENCRYPTION_KEY": "fixture-jira-marker"}
+                         "AWCENTER_ENV_FILE": "fixture-private-pointer", "INTEGRATION_CREDENTIAL_ENCRYPTION_KEY": "fixture-integration-marker"}
             with mock.patch.dict(os.environ, inherited), \
                  mock.patch("scripts.launcher.runtime.required_tool", return_value="npm"), \
                  mock.patch("scripts.launcher.runtime.start", side_effect=lambda *_, **kw: environment(kw["extra_env"])):
                 child = start_frontend(project, "127.0.0.1", 8000, 5173, protect_credentials=True)
                 for key in inherited:
-                    self.assertNotIn(key, child)
+                    self.assertFalse(child.get(key), f"Unexpected credential in frontend: {key}")
                     self.assertEqual(os.environ[key], inherited[key])
                 self.assertEqual(child["VITE_API_URL"], "http://127.0.0.1:8000")
 

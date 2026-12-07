@@ -149,7 +149,7 @@ class DashboardRoleTests(TestCase):
         response = self.client.get(url, {"document_no": "VISIBLE"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data, "B")
-        upstream.assert_called_once_with("VISIBLE")
+        upstream.assert_called_once_with("VISIBLE", owner=self.user)
 
     @patch("integrations.doors.api_views.worker_unavailable_response", return_value=None)
     def test_doors_export_uses_only_mapped_project_sources(self, _worker_health):

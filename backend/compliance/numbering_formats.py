@@ -3,11 +3,15 @@
 import json
 
 from django.core.files.base import ContentFile
+from django.db import transaction
 from rest_framework import serializers
 
+from integrations.connections.service import (
+    ConnectionsError, credential_fingerprint, invalidate_credential, require_credential,
+)
 from integrations.numarator.client import (
-    NumaratorClient, NumaratorError, NumaratorTemporaryError,
-    credential_fingerprint, is_configured, project_format_codes,
+    NumaratorAuthenticationError, NumaratorClient, NumaratorError, NumaratorTemporaryError,
+    is_configured, project_format_codes,
 )
 from jobs.artifacts import temporary_output
 from jobs.contracts import JobExecutionFailure, JobExecutionResult
@@ -16,18 +20,21 @@ from jobs.services import create_job
 from orgs.access_policy import has_project_role
 from orgs.models import Project, ProjectRoleAssignment
 
-from .numbering import NumaratorUnavailable
+from .numbering import NumaratorUnavailable, fence_numbering_connection
 
 
+@transaction.atomic
 def create_numbering_format_job(*, project, actor, format_code, operation_id, request_id=""):
     if not is_configured(project.slug):
         raise NumaratorUnavailable()
     if format_code not in project_format_codes(project.slug):
         raise serializers.ValidationError({"format_code": "Select an allowed format."})
+    fingerprint, connection_version = fence_numbering_connection(actor)
     parameters = {
         "project_slug": project.slug,
         "format_code": format_code,
-        "credential_fingerprint": credential_fingerprint(),
+        "credential_fingerprint": fingerprint,
+        "connection_version": connection_version,
     }
     job, _created = create_job(
         owner=actor,
@@ -51,16 +58,27 @@ def execute_numbering_format_description(job):
         raise JobExecutionFailure("Project access is required.", "PROJECT_ROLE_REQUIRED")
     format_code = parameters.get("format_code")
     if (
-        not is_configured(project.slug, require_credential=True)
-        or parameters.get("credential_fingerprint") != credential_fingerprint()
+        not is_configured(project.slug)
         or format_code not in project_format_codes(project.slug)
     ):
         raise JobExecutionFailure("Numarator configuration changed.", "NUMARATOR_NOT_CONFIGURED")
     update_progress(job.id, 10, "Loading number format fields.")
+    try:
+        token, version = require_credential(job.owner, "numarator", with_version=True)
+        if (
+            parameters.get("connection_version") != version
+            or parameters.get("credential_fingerprint") != credential_fingerprint(job.owner, "numarator", token)
+        ):
+            raise JobExecutionFailure("The Numarator key changed.", "NUMARATOR_CREDENTIAL_CHANGED")
+    except ConnectionsError as error:
+        raise JobExecutionFailure(error.detail, error.code) from error
     client = None
     try:
-        client = NumaratorClient()
+        client = NumaratorClient(token=token)
         contract = client.describe_format(format_code)
+    except NumaratorAuthenticationError as error:
+        invalidate_credential(job.owner, "numarator", token, version=version)
+        raise JobExecutionFailure(str(error), "INTEGRATION_CONNECTION_REQUIRED") from error
     except NumaratorError as error:
         raise JobExecutionFailure(
             f"Number format fields could not be loaded from Numarator. {error}",

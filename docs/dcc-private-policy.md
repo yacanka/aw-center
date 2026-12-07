@@ -79,7 +79,20 @@ UID 10001 with owner-only read access. Notification and cleanup workers receive
 neither this path setting nor this mount. Do not mount the policy inside the
 writable private-artifact volume.
 
-## DocProof CA configuration
+## DocProof sessions and CA configuration
+
+Set `DOCPROOF_URL` to the approved service base URL and configure the same
+`INTEGRATION_CREDENTIAL_ENCRYPTION_KEY` used by the other personal integrations.
+Apply the `integrations` migrations before starting the updated app. Each
+authorized Compliance editor connects with their own DocProof `JSESSIONID` in
+Integration Hub or from the dashboard's DocProof panel. AW Center encrypts the
+session, expires it after one hour at most, and clears it on logout, disconnect,
+or provider rejection. Remove the former DocProof service username and password
+from the private environment.
+
+During rollout, verify the protected search route against the configured service
+with a test user's DocProof session. Check that an expired session is rejected
+and that the same route requires authentication for the synthetic search.
 
 There is no institution-specific CA filename default. Leave
 `DOCPROOF_CERTIFICATE_FILE` unset/empty for the existing TLS verification flag and
@@ -93,7 +106,7 @@ DOCPROOF_CERTIFICATE_FILE=/absolute/private/certificates/docproof-ca.pem
 ```
 
 An explicitly configured missing, relative or non-file path now fails safely
-before login, rather than silently falling back. Production `check --deploy`
+before validation. Production `check --deploy`
 reports `awcenter.E039` for these paths. Existing valid bundles are still passed to
 Requests for the live client and anonymous probe. Actual certificate validity and
 service connectivity require a check on the machine that hosts the integration.
@@ -108,7 +121,7 @@ panel's organization assignments/custom responsible selection. Outbox fencing,
 retry behavior, idempotency and notification-worker-only SMTP credentials remain
 unchanged. Historical branches, backups and Git history are separate findings.
 
-Explicit DocProof CA selection is passed to both login and search requests.
+Explicit DocProof CA selection is passed to session validation and search requests.
 `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` cannot replace an explicitly selected
 CA file. Integration HTTPS clients (JIRA, Teamcenter, Numarator, DocProof and AI),
 including anonymous probes and HTTPS proxy connections, use additive trust:

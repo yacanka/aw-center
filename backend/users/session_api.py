@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from integrations.jira.sessions import clear_jira_session
+from integrations.connections.service import clear_ephemeral_connection
 
 from .dashboard_role import is_dashboard_user
 from .login_serializer import LoginSerializer
@@ -67,5 +68,6 @@ class SessionView(APIView):
         if not request.user.is_authenticated:
             return Response({"state": "anonymous", "user": None})
         clear_jira_session(request.user)
+        clear_ephemeral_connection(request.user)
         logout(request)
         return Response(status=204)

@@ -41,8 +41,8 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(values['ALLOW_ALL_DEBUG_HOSTS'], 'False')
         self.assertEqual(values['DATABASE_URL'], 'sqlite:///' + (self.project.backend / 'db.sqlite3').as_posix())
         self.assertGreaterEqual(len(values['SECRET_KEY']), 80)
-        self.assertEqual(len(base64.urlsafe_b64decode(values['JIRA_SESSION_ENCRYPTION_KEY'])), 32)
-        self.assertNotEqual(values['SECRET_KEY'], values['JIRA_SESSION_ENCRYPTION_KEY'])
+        self.assertEqual(len(base64.urlsafe_b64decode(values['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'])), 32)
+        self.assertNotEqual(values['SECRET_KEY'], values['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'])
         document = (self.home / 'config/dev.profile.json').read_text()
         self.assertNotIn(values['SECRET_KEY'], document)
         self.assertFalse(any(key.startswith('AI_API_') for key in values))
@@ -188,9 +188,8 @@ class ProfileTests(unittest.TestCase):
     def test_explicit_asset_rebind_preserves_keys_database_and_private_configuration(self):
         profile = self.provision()
         path = Path(profile['env_file'])
-        with path.open('a') as stream:
-            stream.write('TEAMCENTER_BASE_URL="https://private.example"\n')
-        before = profiles.read_environment(path)
+        before = {**profiles.read_environment(path), 'TEAMCENTER_BASE_URL': 'https://private.example'}
+        profiles._write_replace(path, profiles._environment_content(before))
         updated = profiles.update_asset_set(self.project, profile, 'approved-v2')
         after = profiles.read_environment(path)
         self.assertEqual(updated['asset_set'], 'approved-v2')
@@ -227,7 +226,7 @@ class ProfileTests(unittest.TestCase):
         after = profiles.read_environment(Path(profile['env_file']))
         self.assertEqual(recovered['asset_set'], 'approved-v2')
         self.assertEqual(before['SECRET_KEY'], after['SECRET_KEY'])
-        self.assertEqual(before['JIRA_SESSION_ENCRYPTION_KEY'], after['JIRA_SESSION_ENCRYPTION_KEY'])
+        self.assertEqual(before['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'], after['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'])
         self.assertEqual(before['DATABASE_URL'], after['DATABASE_URL'])
         self.assertFalse((self.home / 'config/dev.pending.json').exists())
 
@@ -259,7 +258,7 @@ class ProfileTests(unittest.TestCase):
         dev_values = profiles.read_environment(Path(dev['env_file']))
         values = profiles.read_environment(Path(prod['env_file']))
         self.assertNotEqual(values['SECRET_KEY'], dev_values['SECRET_KEY'])
-        self.assertNotEqual(values['JIRA_SESSION_ENCRYPTION_KEY'], dev_values['JIRA_SESSION_ENCRYPTION_KEY'])
+        self.assertNotEqual(values['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'], dev_values['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'])
         self.assertIn('/state/production/', values['DATABASE_URL'])
         for name in ('private_media', 'cache', 'staticfiles', 'media'):
             require_private(self.home / 'state/production' / name)

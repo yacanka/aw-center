@@ -18,6 +18,13 @@ from requests.utils import prepend_scheme_if_needed, select_proxy
 from urllib3.util import parse_url
 
 
+class NoTargetAuth(requests.auth.AuthBase):
+    """Keep proxy and CA settings while suppressing implicit netrc authentication."""
+
+    def __call__(self, request):
+        return request
+
+
 class SystemTrustAdapter(HTTPAdapter):
     """Keep isolated, bounded TLS contexts and the caller's HTTP retry policy."""
 
@@ -138,6 +145,7 @@ def tls_post(url, **kwargs):
 def tls_head(url, *, verify=True, **kwargs):
     """Return an already-closed HEAD response; probes only inspect its status."""
     with requests.Session() as session:
+        session.auth = NoTargetAuth()
         configure_session_tls(session, verify)
         response = session.head(url, verify=verify, **kwargs)
         response.close()

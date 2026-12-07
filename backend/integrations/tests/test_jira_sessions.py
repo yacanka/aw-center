@@ -38,7 +38,7 @@ SESSION_URL = "/api/integrations/jira/session/"
 @override_settings(
     DEBUG=True,
     JIRA_URL="https://jira.example.test",
-    JIRA_SESSION_ENCRYPTION_KEY=TEST_FERNET_KEY,
+    INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=TEST_FERNET_KEY,
     JIRA_SESSION_TTL_SECONDS=60,
 )
 class JiraSessionTests(TestCase):
@@ -107,7 +107,7 @@ class JiraSessionTests(TestCase):
         self.assertEqual(response["Pragma"], "no-cache")
         self.assertNotIn(credential, str(response.data))
         self.assertNotIn(credential, cached)
-        decrypted = Fernet(TEST_FERNET_KEY.encode("ascii")).decrypt(cached.encode("ascii"))
+        decrypted = session_cipher().decrypt(cached.encode("ascii"))
         self.assertIn(credential.encode("utf-8"), decrypted)
 
     @patch("integrations.jira.sessions.JiraConnector")
@@ -366,13 +366,13 @@ class JiraSessionTests(TestCase):
         self.assertEqual(legacy_response.status_code, 404)
         connector.assert_not_called()
 
-    @override_settings(DEBUG=False, JIRA_SESSION_ENCRYPTION_KEY="")
-    def test_production_never_derives_an_encryption_key(self):
+    @override_settings(DEBUG=False, INTEGRATION_CREDENTIAL_ENCRYPTION_KEY="")
+    def test_production_requires_an_explicit_master_key(self):
         with self.assertRaises(JiraSessionConfigurationError):
             session_cipher()
 
-    @override_settings(DEBUG=True, JIRA_SESSION_ENCRYPTION_KEY="")
-    def test_development_never_derives_an_encryption_key(self):
+    @override_settings(DEBUG=True, INTEGRATION_CREDENTIAL_ENCRYPTION_KEY="")
+    def test_development_requires_an_explicit_master_key(self):
         with self.assertRaises(JiraSessionConfigurationError):
             session_cipher()
 
@@ -384,7 +384,7 @@ class JiraSessionTests(TestCase):
         with override_settings(SECRET_KEY="synthetic-rotated-django-key"):
             self.assertEqual(get_jira_session(self.user).credential, "synthetic-session-value")
 
-        with override_settings(JIRA_SESSION_ENCRYPTION_KEY=Fernet.generate_key().decode("ascii")):
+        with override_settings(INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=Fernet.generate_key().decode("ascii")):
             self.assertIsNone(get_jira_session(self.user))
             self.assertIsNone(cache.get(owner_cache_key(self.user)))
             connect_jira_session(self.user, "synthetic-reconnected-value")
@@ -493,7 +493,7 @@ config = json.load(sys.stdin)
 django.setup()
 from integrations.jira.sessions import ensure_jira_enabled, get_jira_session, clear_jira_session
 with override_settings(DEBUG=False, AWCENTER_DEPLOYMENT_MODE="windows-native",
-        JIRA_URL="https://jira.example.test", JIRA_SESSION_ENCRYPTION_KEY=config["key"],
+        JIRA_URL="https://jira.example.test", INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=config["key"],
         CACHES={"default": config["cache"]}):
     ensure_jira_enabled()
     record = get_jira_session(config["owner"])

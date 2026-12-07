@@ -38,9 +38,8 @@ outbox contracts instead of restoring retired routes.
 
 JIRA credentials remain in the existing server-side integration session. AI
 uses `AI_API_URL`, `AI_API_ALLOWED_HOSTS`,
-`AI_API_MODEL_ID` and `AI_API_TOKEN`; mail uses the existing
-notification worker and SMTP configuration. No new dependencies or migrations
-are required. Browser-provided filesystem paths and legacy raw credential
+`AI_API_MODEL_ID` and the requester's personal AI Chat connection; mail uses
+the existing notification worker and SMTP configuration. Browser-provided filesystem paths and legacy raw credential
 endpoints remain retired by the current architecture.
 
 Tests use controlled Jira/AI responses and a local SMTP test server, not live

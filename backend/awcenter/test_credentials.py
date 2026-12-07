@@ -30,13 +30,13 @@ class CredentialSettingsTests(SimpleTestCase):
 
     def test_all_integrations_inherit_decoded_defaults(self):
         values = self.load_settings({"AWCENTER_MAIL_TRANSPORT": "django"})
-        for name in ("USERNAME", "DOCPROOF_USERNAME", "DOORS_USERNAME", "TEAMCENTER_USERNAME", "EMAIL_HOST_USER"):
+        for name in ("USERNAME", "DOORS_USERNAME", "TEAMCENTER_USERNAME", "EMAIL_HOST_USER"):
             self.assertEqual(values[name], "örnek-user")
-        for name in ("PASSWORD", "DOCPROOF_PASSWORD", "DOORS_PASSWORD", "TEAMCENTER_PASSWORD", "EMAIL_HOST_PASSWORD"):
+        for name in ("PASSWORD", "DOORS_PASSWORD", "TEAMCENTER_PASSWORD", "EMAIL_HOST_PASSWORD"):
             self.assertEqual(values[name], "example-password")
 
     def test_explicit_overrides_and_empty_fallbacks(self):
-        for prefix in ("DOCPROOF", "DOORS", "TEAMCENTER"):
+        for prefix in ("DOORS", "TEAMCENTER"):
             with self.subTest(prefix=prefix):
                 values = self.load_settings({
                     f"{prefix}_USERNAME": encode("override"),
@@ -79,7 +79,6 @@ class CredentialSettingsTests(SimpleTestCase):
 
     def test_decoded_credentials_reach_integration_clients(self):
         from django.core.mail.backends.smtp import EmailBackend
-        from integrations import docproof
         from integrations.doors.transport import DoorsOleTransport
         from integrations.doors.services import build_client_config as doors_config
         from integrations.teamcenter.services import build_client_config as teamcenter_config
@@ -93,12 +92,11 @@ class CredentialSettingsTests(SimpleTestCase):
                     "AWCENTER_USERNAME": encode(username),
                     "AWCENTER_PASSWORD": encode(password),
                     "AWCENTER_MAIL_TRANSPORT": "django",
-                    "DOCPROOF_URL": "https://docproof.example.test",
                     "TEAMCENTER_BASE_URL": "https://teamcenter.example.test",
                 }
                 if use_overrides:
                     environment.update(AWCENTER_USERNAME="", AWCENTER_PASSWORD="")
-                    for prefix in ("DOCPROOF", "DOORS", "TEAMCENTER"):
+                    for prefix in ("DOORS", "TEAMCENTER"):
                         environment[f"{prefix}_USERNAME"] = encode(username)
                         environment[f"{prefix}_PASSWORD"] = encode(password)
                     environment["EMAIL_HOST_USER"] = encode(username)
@@ -106,15 +104,9 @@ class CredentialSettingsTests(SimpleTestCase):
                 values = self.load_settings(environment)
                 integration_settings = {
                     key: value for key, value in values.items()
-                    if key.startswith(("DOCPROOF_", "DOORS_", "TEAMCENTER_", "EMAIL_"))
+                    if key.startswith(("DOORS_", "TEAMCENTER_", "EMAIL_"))
                 }
                 with override_settings(**integration_settings):
-                    client = Mock()
-                    self.assertTrue(docproof.login(client))
-                    self.assertEqual(client.post.call_args.kwargs["data"], {
-                        "j_username": username, "j_password": password,
-                    })
-                    client.post.return_value.close.assert_called_once()
                     doors = doors_config()
                     self.assertEqual((doors.username, doors.password), (username, password))
                     with patch.object(DoorsOleTransport, "executable", Path("doors.exe")):
@@ -131,7 +123,7 @@ class CredentialSettingsTests(SimpleTestCase):
         names = ["EMAIL_HOST_USER", "EMAIL_HOST_PASSWORD"]
         names.extend(
             f"{prefix}_{suffix}"
-            for prefix in ("DOCPROOF", "DOORS", "TEAMCENTER")
+            for prefix in ("DOORS", "TEAMCENTER")
             for suffix in ("USERNAME", "PASSWORD")
         )
         for name in names:

@@ -14,10 +14,11 @@ from pathlib import Path
 import base64
 import binascii
 import os
-from cryptography.fernet import Fernet
 from corsheaders.defaults import default_headers, default_methods
 from django.core.exceptions import ImproperlyConfigured
 import environ
+
+from integrations.credential_keys import decode_master_key
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -114,8 +115,7 @@ PASSWORD = credential_from_env("AWCENTER_PASSWORD")
 
 DOCPROOF_URL = env.str("DOCPROOF_URL", default="").strip()
 DOCPROOF_VERIFY_SSL = env.bool("DOCPROOF_VERIFY_SSL", default=True)
-DOCPROOF_USERNAME = credential_from_env("DOCPROOF_USERNAME", default=USERNAME)
-DOCPROOF_PASSWORD = credential_from_env("DOCPROOF_PASSWORD", default=PASSWORD)
+INTEGRATION_CREDENTIAL_ENCRYPTION_KEY = env.str("INTEGRATION_CREDENTIAL_ENCRYPTION_KEY", default="").strip()
 DOCPROOF_MAX_RESPONSE_BYTES = env.int(
     "DOCPROOF_MAX_RESPONSE_BYTES",
     default=10 * 1024 * 1024,
@@ -126,8 +126,6 @@ DOCPROOF_CERTIFICATE_FILE = (
 )
 GOKBEY_DCC_POLICY_FILE = env.str("GOKBEY_DCC_POLICY_FILE", default="").strip()
 NUMARATOR_BASE_URL = env.str("NUMARATOR_BASE_URL", default="").strip()
-NUMARATOR_API_KEY = env.str("NUMARATOR_API_KEY", default="")
-NUMARATOR_CREDENTIAL_ID = env.str("NUMARATOR_CREDENTIAL_ID", default="")
 NUMARATOR_VERIFY_SSL = env.bool("NUMARATOR_VERIFY_SSL", default=True)
 NUMARATOR_CERTIFICATE_FILE = Path(
     env.path("NUMARATOR_CERTIFICATE_FILE", default=BASE_DIR / "certificates" / "numarator.crt")
@@ -192,19 +190,17 @@ JIRA_URL = env.str("JIRA_URL", default="").strip()
 JIRA_DEFAULT_PROJECT_KEY = env.str("JIRA_DEFAULT_PROJECT_KEY", default="CHN")
 JIRA_DRAFT_PUBLISH_STALE_SECONDS = env.int("JIRA_DRAFT_PUBLISH_STALE_SECONDS", default=300)
 JIRA_SESSION_TTL_SECONDS = env.int("JIRA_SESSION_TTL_SECONDS", default=3600)
-JIRA_SESSION_ENCRYPTION_KEY = env.str("JIRA_SESSION_ENCRYPTION_KEY", default="").strip()
 if JIRA_URL:
     try:
-        Fernet(JIRA_SESSION_ENCRYPTION_KEY.encode("ascii"))
-    except (TypeError, ValueError, UnicodeError):
+        decode_master_key(INTEGRATION_CREDENTIAL_ENCRYPTION_KEY)
+    except ValueError:
         raise ImproperlyConfigured(
-            "JIRA_SESSION_ENCRYPTION_KEY must be explicitly configured as a valid "
+            "INTEGRATION_CREDENTIAL_ENCRYPTION_KEY must be explicitly configured as a valid "
             "Fernet key when JIRA_URL is set."
         ) from None
 # One provider for assistant and assessment; preserve absence until validation.
 AI_API_URL = os.environ.get("AI_API_URL")
 AI_API_MODEL_ID = os.environ.get("AI_API_MODEL_ID")
-AI_API_TOKEN = os.environ.get("AI_API_TOKEN")
 AI_API_ALLOWED_HOSTS = os.environ.get("AI_API_ALLOWED_HOSTS")
 AI_API_CONNECT_TIMEOUT_SECONDS = os.environ.get("AI_API_CONNECT_TIMEOUT_SECONDS")
 AI_API_READ_TIMEOUT_SECONDS = os.environ.get("AI_API_READ_TIMEOUT_SECONDS")

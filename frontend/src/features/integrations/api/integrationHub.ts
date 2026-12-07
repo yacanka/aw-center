@@ -1,4 +1,5 @@
 import { apiClient as axios } from '@/shared/api/http'
+import type { PersonalConnectionCapability } from './personalConnection'
 
 export type IntegrationStatus = 'ready' | 'attention'
 export type IntegrationHealthStatus =
@@ -19,10 +20,12 @@ export type IntegrationItem = {
   status: IntegrationStatus
   configured: boolean
   description: string
+  details?: string
   capabilities: string[]
   route: string | null
   platform: 'windows' | 'cross-platform'
   health?: IntegrationHealth
+  connection?: PersonalConnectionCapability
 }
 
 /** Returns the non-secret integration capability and readiness catalog. */

@@ -327,7 +327,7 @@ jobs:
           content = (
               "DEBUG=True\nJIRA_URL=https://jira.example.invalid\n"
               "SECRET_KEY=" + secrets.token_urlsafe(64) + "\n"
-              "JIRA_SESSION_ENCRYPTION_KEY=" + Fernet.generate_key().decode("ascii") + "\n"
+              "INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=" + Fernet.generate_key().decode("ascii") + "\n"
           )
           with Path(os.environ["AWCENTER_ENV_FILE"]).open("x", encoding="utf-8") as output:
               output.write(content)
@@ -346,7 +346,7 @@ jobs:
           from awcenter import settings
           assert settings.DEBUG and settings.JIRA_URL == "https://jira.example.invalid"
           assert len(settings.SECRET_KEY) >= 50
-          print(hashlib.sha256((settings.SECRET_KEY + settings.JIRA_SESSION_ENCRYPTION_KEY).encode()).hexdigest())
+          print(hashlib.sha256((settings.SECRET_KEY + settings.INTEGRATION_CREDENTIAL_ENCRYPTION_KEY).encode()).hexdigest())
           '@
             $first = $probe | python -
             if ($LASTEXITCODE -ne 0) { throw 'First private configuration import failed.' }

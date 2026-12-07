@@ -65,6 +65,10 @@ class IntegrationHubTests(TestCase):
         self.assertEqual(len(identifiers), len(set(identifiers)))
         self.assertTrue(all(isinstance(item["capabilities"], list) for item in integrations))
         self.assertIn("document-analysis", local_ai["capabilities"])
+        for item in integrations:
+            with self.subTest(integration=item["id"]):
+                self.assertGreater(len(item["details"]), len(item["description"]))
+                self.assertNotIn(item["description"], item["details"])
 
     @override_settings(**ABSENT_CONFIGURATION)
     def test_ai_chat_catalog_discloses_only_configuration_readiness(self):

@@ -8,18 +8,22 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from integrations.connections.service import (
+    ConnectionsError, credential_fingerprint, invalidate_credential, require_credential,
+)
 from integrations.numarator.client import (
+    NumaratorAuthenticationError,
     NumaratorClient,
     NumaratorConfigurationError,
     NumaratorConflictError,
     NumaratorRejectedError,
     NumaratorTemporaryError,
-    credential_fingerprint,
     is_configured,
+    project_format_codes,
 )
 from jobs.artifacts import temporary_output
-from jobs.contracts import JobExecutionFailure, JobExecutionResult, JobExecutionUncertain
-from jobs.execution import current_execution_lease, lock_active_execution, update_progress
+from jobs.contracts import JobCancelled, JobExecutionFailure, JobExecutionResult, JobExecutionUncertain
+from jobs.execution import cancellation_requested, current_execution_lease, lock_active_execution, update_progress
 from orgs.access_policy import has_project_role
 from orgs.models import Panel, PanelAtaChapter, ProjectRoleAssignment
 
@@ -37,7 +41,11 @@ def execute_cover_page_number_allocation(job):
     """Allocate, bind, and consume one cover page number without duplicate writes."""
 
     allocation = _load_authorized_allocation(job)
-    client = _client_for(allocation)
+    token = _bound_credential(job, allocation)
+    try:
+        client = NumaratorClient(token=token)
+    except NumaratorConfigurationError as error:
+        raise JobExecutionFailure("Numarator is not configured.", "NUMARATOR_NOT_CONFIGURED") from error
     try:
         if allocation.remote_id is None:
             try:
@@ -49,6 +57,7 @@ def execute_cover_page_number_allocation(job):
                 ) from error
             validate_format_context(contract, allocation.context_data)
             update_progress(job.id, 15, "Requesting a cover page number.")
+            _bound_credential(job, allocation)
             generated = client.generate_number(
                 format_code=allocation.format_code,
                 context_data=allocation.context_data,
@@ -67,10 +76,12 @@ def execute_cover_page_number_allocation(job):
             CoverPageNumberAllocation.Status.COMPLETED,
         }:
             update_progress(job.id, 55, "Saving the compliance document.")
+            _bound_credential(job, allocation)
             _bind_document(job, allocation.id)
         allocation.refresh_from_db()
         if allocation.remote_status != "used":
             update_progress(job.id, 80, "Confirming number usage.")
+            _bound_credential(job, allocation)
             used = client.mark_used(allocation.remote_id)
             _complete_allocation(job, allocation.id, used)
         else:
@@ -82,6 +93,10 @@ def execute_cover_page_number_allocation(job):
             "NUMARATOR_TEMPORARY_FAILURE",
             True,
         ) from error
+    except NumaratorAuthenticationError as error:
+        invalidate_credential(allocation.actor, "numarator", token, version=job.parameters["connection_version"])
+        _record_error(job, allocation.id, "INTEGRATION_CONNECTION_REQUIRED", str(error))
+        raise JobExecutionFailure(str(error), "INTEGRATION_CONNECTION_REQUIRED") from error
     except NumaratorRejectedError as error:
         _record_error(job, allocation.id, "NUMARATOR_REQUEST_REJECTED", str(error))
         raise JobExecutionFailure(
@@ -131,7 +146,7 @@ def _load_authorized_allocation(job):
         raise JobExecutionFailure(
             "The cover page allocation input is invalid.", "NUMARATOR_ALLOCATION_INVALID"
         ) from error
-    if allocation.current_job_id != job.id:
+    if allocation.current_job_id != job.id or allocation.actor_id != job.owner_id:
         raise JobExecutionFailure(
             "This cover page allocation attempt is stale.", "NUMARATOR_ALLOCATION_STALE"
         )
@@ -155,21 +170,35 @@ def _actor_can_edit_allocation(allocation):
     )
 
 
-def _client_for(allocation):
+def _bound_credential(job, allocation):
+    if cancellation_requested(job.id):
+        raise JobCancelled()
+    if not _actor_can_edit_allocation(allocation):
+        raise JobExecutionFailure("The requester can no longer edit this project.", "PROJECT_ROLE_REQUIRED")
     if (
-        not is_configured(allocation.project.slug, require_credential=True)
-        or credential_fingerprint() != allocation.credential_fingerprint
+        not is_configured(allocation.project.slug)
+        or allocation.format_code not in project_format_codes(allocation.project.slug)
+        or not allocation.credential_fingerprint.startswith("v2:")
     ):
         raise JobExecutionFailure(
-            "The Numarator credential changed before this allocation completed.",
+            "The Numarator configuration or credential changed. Reconcile this allocation.",
             "NUMARATOR_CREDENTIAL_CHANGED",
         )
     try:
-        return NumaratorClient()
-    except NumaratorConfigurationError as error:
-        raise JobExecutionFailure(
-            "Numarator is not configured.", "NUMARATOR_NOT_CONFIGURED"
-        ) from error
+        token, version = require_credential(allocation.actor, "numarator", with_version=True)
+        if credential_fingerprint(allocation.actor, "numarator", token) != allocation.credential_fingerprint:
+            raise JobExecutionFailure(
+                "Reconnect with the original Numarator key or reconcile this allocation.",
+                "NUMARATOR_CREDENTIAL_CHANGED",
+            )
+        if job.parameters.get("connection_version") != version:
+            raise JobExecutionFailure(
+                "The Numarator connection changed. Resume this allocation to continue.",
+                "NUMARATOR_CONNECTION_CHANGED",
+            )
+    except ConnectionsError as error:
+        raise JobExecutionFailure(error.detail, error.code) from error
+    return token
 
 
 def _lock(job, allocation_id):

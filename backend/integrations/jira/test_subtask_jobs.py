@@ -37,7 +37,7 @@ class JiraSubtaskJobTests(JobTestCase):
             role=ProjectRoleAssignment.Role.OPERATOR,
         )
 
-    @override_settings(DEBUG=True, JIRA_SESSION_ENCRYPTION_KEY=Fernet.generate_key().decode("ascii"))
+    @override_settings(DEBUG=True, INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=Fernet.generate_key().decode("ascii"))
     @patch("integrations.jira.sessions.JiraConnector")
     def test_account_disabled_before_or_during_execution_blocks_provider_writes(self, connector_type):
         for disable_before_claim in (True, False):

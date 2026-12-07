@@ -11,7 +11,7 @@ import requests
 from django.test import SimpleTestCase, override_settings
 
 from integrations.numarator.client import (
-    NumaratorClient, NumaratorConflictError, NumaratorRejectedError,
+    NumaratorClient, NumaratorConfigurationError, NumaratorConflictError, NumaratorRejectedError,
     NumaratorTemporaryError,
 )
 
@@ -49,13 +49,22 @@ class FakeSession:
     DEBUG=False,
     NUMARATOR_BASE_URL="https://numarator.example.test",
     NUMARATOR_API_KEY="dnk_secret",
-    NUMARATOR_CREDENTIAL_ID="test-v1",
     NUMARATOR_VERIFY_SSL=True,
     NUMARATOR_CONNECT_TIMEOUT_SECONDS=3,
     NUMARATOR_READ_TIMEOUT_SECONDS=10,
     NUMARATOR_MAX_RESPONSE_BYTES=1024,
 )
 class NumaratorClientTests(SimpleTestCase):
+    def test_empty_user_token_never_uses_shared_credential(self):
+        with self.assertRaises(NumaratorConfigurationError):
+            NumaratorClient(token="")
+
+    def test_client_sends_only_the_supplied_user_credential(self):
+        session = FakeSession(FakeResponse({}))
+        NumaratorClient(token="dnk_personal", session=session)
+        prepared = requests.Request("GET", "https://numarator.example.test", auth=session.auth).prepare()
+        self.assertEqual(prepared.headers["X-API-Key"], "dnk_personal")
+
     def test_custom_ca_is_not_replaced_by_process_wide_requests_bundle(self):
         with TemporaryDirectory() as directory:
             certificate = Path(directory) / "numarator.pem"
@@ -66,7 +75,7 @@ class NumaratorClientTests(SimpleTestCase):
             with override_settings(NUMARATOR_CERTIFICATE_FILE=certificate), patch.dict(
                 os.environ, {"REQUESTS_CA_BUNDLE": "/different-service-ca.pem"},
             ), requests.Session() as session, patch.object(session, "send", return_value=response) as send:
-                result = NumaratorClient(session=session).describe_format("COVER_PAGE")
+                result = NumaratorClient(token="dnk_secret", session=session).describe_format("COVER_PAGE")
             self.assertEqual(result["fields"], [])
             self.assertEqual(send.call_args.kwargs["verify"], str(certificate))
 
@@ -77,7 +86,7 @@ class NumaratorClientTests(SimpleTestCase):
             with self.subTest(status=status):
                 response = FakeResponse({"detail": "private upstream data"}, status_code=status)
                 with self.assertRaises(NumaratorRejectedError) as raised:
-                    NumaratorClient(session=FakeSession(response)).describe_format("COVER_PAGE")
+                    NumaratorClient(token="dnk_secret", session=FakeSession(response)).describe_format("COVER_PAGE")
                 self.assertIn(expected, str(raised.exception))
                 self.assertNotIn("private upstream data", str(raised.exception))
                 self.assertTrue(response.closed)
@@ -87,7 +96,7 @@ class NumaratorClientTests(SimpleTestCase):
             session, "request", side_effect=requests.exceptions.SSLError("private host and path"),
         ):
             with self.assertRaises(NumaratorTemporaryError) as raised:
-                NumaratorClient(session=session).describe_format("COVER_PAGE")
+                NumaratorClient(token="dnk_secret", session=session).describe_format("COVER_PAGE")
         self.assertIn("TLS", str(raised.exception))
         self.assertNotIn("private host", str(raised.exception))
 
@@ -105,7 +114,7 @@ class NumaratorClientTests(SimpleTestCase):
             headers={"X-Request-ID": "remote-request"},
         )
         session = FakeSession(response)
-        client = NumaratorClient(session=session)
+        client = NumaratorClient(token="dnk_secret", session=session)
 
         result = client.generate_number(
             format_code="COVER_PAGE",
@@ -130,7 +139,7 @@ class NumaratorClientTests(SimpleTestCase):
         session = FakeSession(response)
 
         with self.assertRaises(NumaratorConflictError):
-            NumaratorClient(session=session).mark_used(1)
+            NumaratorClient(token="dnk_secret", session=session).mark_used(1)
 
         self.assertTrue(response.closed)
 
@@ -140,7 +149,7 @@ class NumaratorClientTests(SimpleTestCase):
             "required_context": [{"key": "department", "required": False, "default": "GEN", "max_length": 10}],
         }})
         session = FakeSession(response)
-        result = NumaratorClient(session=session).describe_format("COVER_PAGE")
+        result = NumaratorClient(token="dnk_secret", session=session).describe_format("COVER_PAGE")
         self.assertEqual(result, {"code": "COVER_PAGE", "fields": [
             {"key": "department", "required": False, "default": "GEN", "max_length": 10},
         ]})
@@ -151,4 +160,4 @@ class NumaratorClientTests(SimpleTestCase):
     def test_format_contract_rejects_missing_fields_instead_of_assuming_no_input(self):
         response = FakeResponse({"success": True, "data": {"code": "COVER_PAGE"}})
         with self.assertRaises(NumaratorConflictError):
-            NumaratorClient(session=FakeSession(response)).describe_format("COVER_PAGE")
+            NumaratorClient(token="dnk_secret", session=FakeSession(response)).describe_format("COVER_PAGE")

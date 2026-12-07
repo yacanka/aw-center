@@ -197,15 +197,15 @@ sözleşmesine çevrilir; upstream mesajları doğrudan yansıtılmaz.
 
 ## Yapılandırma ve Numarator tarafındaki önkoşullar
 
-- Ortam başına sabit Numarator instance kimliği, HTTPS origin, secret referansı
-  ve credential sürümü. Başlangıç HTTP connect/read timeout'ları 3/10 saniye;
+- Ortam başına sabit Numarator instance kimliği ve HTTPS origin. Kişisel
+  anahtarlar Integration Hub'da kurulur. Başlangıç HTTP connect/read timeout'ları 3/10 saniye;
   redirect kapalı, TLS doğrulaması açık, yanıt boyutu sınırlı.
 - Proje slug → cover page format kodu ve izinli context eşlemesi backend'de
   doğrulanan deployment ayarıdır. İş verisi/rol registry'ye taşınmaz. Formatın
   gerçek kodu, format UUID'si ve gerekli alanları kurulum sırasında okunur;
   örnek bir format adı production'da var kabul edilmez.
   `NUMARATOR_PROJECT_FORMATS` değerleri tek kod veya kod listesi olabilir:
-  `{"ozgur":["COVER_PAGE","COVER_PAGE_YEAR"]}`. Seçenekler bu sunucu allowlist'inden
+  `{"hys":["COVER_PAGE","COVER_PAGE_YEAR"]}`. Seçenekler bu sunucu allowlist'inden
   arayüze verilir. Birden fazla format varsa kullanıcı seçim yapmalıdır;
   tek kodlu eski yapılandırma varsayılanını korur. İstemcinin `format_code` alanı
   aynı allowlist'e karşı doğrulanır ve idempotency snapshot'ına kaydedilir.
@@ -216,10 +216,11 @@ sözleşmesine çevrilir; upstream mesajları doğrudan yansıtılmaz.
 - İlk sürümde AW Center ortamına ayrılmış formatlar ve bu UUID'lerle sınırlı API
   anahtarı kullanılır. Boş `allowed_formats` tüm formatları açtığı için kullanılmaz.
   Gerekli scope'lar `formats:read`, `numbers:generate`, `numbers:read`, `numbers:status`.
-- İlk sürümde credential rotasyonu kontrollüdür: eski credential'a bağlı açık
-  işlemler bitmeden eski anahtar iptal edilmez. Yeni işler yeni credential'ı,
-  eski işler kayıtlı credential sürümünü kullanır. Acil iptalde eski anahtarlı
-  belirsiz üretimler durdurulur; yeni anahtarla POST tekrarlanmaz. Tam eşleşen ref,
+- Açık tahsis varsa Disconnect önce kullanıcıdan onay alır. Bağlantı
+  kesildiğinde açık işlemler için aynı anahtarla yeniden bağlanmak veya
+  mutabakat yapmak gerekir. Yeni anahtarla POST tekrarlanmaz. Dağıtım öncesi
+  eski ortak anahtara bağlı açık tahsisleri tamamlayın veya mutabakata alın.
+  Tam eşleşen ref,
   format/context/metadata ile tek kayıt doğrulanırsa mutabakat yapılabilir;
   sıfır sonuç, eski istek halen çalışıyor olabileceğinden yeni üretime izin vermez.
 - Uzun vadede Numarator'da kalıcı integration-client kimliği altında credential
@@ -233,7 +234,8 @@ sözleşmesine çevrilir; upstream mesajları doğrudan yansıtılmaz.
   yönetim işlemleriyle iptal edilmesini API atomik olarak engellemez. Ayrılmış
   formatların yönetim prosedürü bu tahsisleri değiştirmemeli; tespit edilen çakışma
   mutabakata gitmelidir. Sistemler arası atomiklik iddiasında bulunulmaz.
-- Üretim/status credential'ı yalnız local worker'a verilir. Web süreci seçenekleri
+- Web süreci Connect isteğindeki anahtarı şifreli saklar. Numarator doğrulama, üretim
+  ve durum güncellemesi çağrılarını yerel worker yapar. Web süreci seçenekleri
   yerel doğrulanmış eşlemeden sunar; gerekiyorsa format keşfi de local job üzerinden
   yapılır. Notification/cleanup worker ve DOORS worker bu credential'ı almaz.
   Numarator kesintisi AW Center liveness'ını veya mevcut belge okumalarını bozmaz.

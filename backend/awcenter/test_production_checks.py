@@ -38,25 +38,24 @@ class ProductionConfigurationCheckTests(SimpleTestCase):
     @override_settings(
         DEBUG=False,
         JIRA_URL="https://jira.example.test",
-        JIRA_SESSION_ENCRYPTION_KEY="not-a-fernet-key",
+        INTEGRATION_CREDENTIAL_ENCRYPTION_KEY="not-a-fernet-key",
     )
     def test_jira_encryption_key_is_validated(self):
-        self.assertIn("awcenter.E018", self.error_ids())
+        self.assertIn("awcenter.E041", self.error_ids())
 
     @override_settings(
         DEBUG=False,
         DOCPROOF_URL="https://docproof.example.test",
-        DOCPROOF_USERNAME="",
-        DOCPROOF_PASSWORD="",
+        INTEGRATION_CREDENTIAL_ENCRYPTION_KEY="",
         DOCPROOF_VERIFY_SSL=False,
     )
-    def test_docproof_credentials_and_tls_are_required(self):
+    def test_docproof_personal_credential_encryption_and_tls_are_required(self):
         with TemporaryDirectory() as directory:
             with override_settings(
                 DOCPROOF_CERTIFICATE_FILE=Path(directory) / "missing-ca.pem"
             ):
                 identifiers = self.error_ids()
-        self.assertIn("awcenter.E019", identifiers)
+        self.assertIn("awcenter.E041", identifiers)
         self.assertIn("awcenter.E020", identifiers)
 
     @override_settings(DEBUG=False, DOCPROOF_URL="https://docproof.example.test", DOCPROOF_VERIFY_SSL=True,
@@ -74,7 +73,6 @@ class ProductionConfigurationCheckTests(SimpleTestCase):
     @override_settings(
         DEBUG=False,
         NUMARATOR_BASE_URL="http://numarator.example.test",
-        NUMARATOR_CREDENTIAL_ID="",
         NUMARATOR_PROJECT_FORMATS={},
         NUMARATOR_VERIFY_SSL=False,
     )
@@ -237,9 +235,8 @@ class AssessmentConfigurationChecksTests(SimpleTestCase):
         AI_API_URL="https://assessment.example.test/api/chat/completions",
         AI_API_ALLOWED_HOSTS=["assessment.example.test"],
         AI_API_MODEL_ID="",
-        AI_API_TOKEN="",
     )
-    def test_chat_configuration_requires_model_and_token(self):
+    def test_chat_configuration_requires_model(self):
         from django.core.checks import run_checks
 
         errors = run_checks(include_deployment_checks=True)

@@ -3,7 +3,6 @@ from contextlib import closing
 import os
 from pathlib import Path
 import re
-import secrets
 import sqlite3
 
 FORMAT = "ATL-KAPAK"
@@ -20,10 +19,7 @@ def install():
         raise RuntimeError("The numbering adapter requires the isolated database.")
     database = generation / "numarator.sqlite3"
     settings.NUMARATOR_BASE_URL = "https://numarator.example.invalid"
-    settings.NUMARATOR_CREDENTIAL_ID = "video-local"
     settings.NUMARATOR_PROJECT_FORMATS = {"gokbey": [FORMAT]}
-    # Purely local, ephemeral transport placeholder. No upstream key exists.
-    settings.NUMARATOR_API_KEY = secrets.token_urlsafe(24)
     with closing(sqlite3.connect(database)) as connection, connection:
         connection.execute("""CREATE TABLE IF NOT EXISTS numbers(
             id INTEGER PRIMARY KEY, external_reference TEXT UNIQUE NOT NULL,

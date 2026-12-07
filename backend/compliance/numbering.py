@@ -7,10 +7,11 @@ from datetime import date
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
 from rest_framework import serializers, status
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, PermissionDenied
 
+from integrations.connections.service import ConnectionsError, credential_fingerprint, fence_credential
 from integrations.numarator.client import (
-    credential_fingerprint, is_configured, project_format_code, project_format_codes,
+    is_configured, project_format_code, project_format_codes,
 )
 from jobs.models import JobStatus
 from jobs.serializers import JobSerializer
@@ -34,6 +35,31 @@ class AllocationConflict(APIException):
     status_code = status.HTTP_409_CONFLICT
     default_code = "NUMARATOR_ALLOCATION_CONFLICT"
     default_detail = "This allocation request was already used with different input."
+
+
+class NumaratorCredentialChanged(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_code = "NUMARATOR_CREDENTIAL_CHANGED"
+    default_detail = "Reconnect with the original Numarator key or reconcile this allocation."
+
+
+def fence_numbering_connection(actor):
+    """Serialize admission of numbering work with user disconnect on both databases."""
+    try:
+        credential, version = fence_credential(actor, "numarator", with_version=True)
+        return credential_fingerprint(actor, "numarator", credential), version
+    except ConnectionsError as error:
+        exception = APIException(error.detail, code=error.code)
+        exception.status_code = error.status
+        raise exception from error
+
+
+def _check_allocation_credential(allocation, fingerprint):
+    if (
+        allocation.status != CoverPageNumberAllocation.Status.COMPLETED
+        and allocation.credential_fingerprint != fingerprint
+    ):
+        raise NumaratorCredentialChanged()
 
 
 class CoverPageAllocationRequestSerializer(serializers.Serializer):
@@ -149,6 +175,7 @@ def create_allocation(
 
     if not is_configured(project.slug):
         raise NumaratorUnavailable()
+    fingerprint, connection_version = fence_numbering_connection(actor)
     format_code = format_code or project_format_code(project.slug)
     if format_code not in project_format_codes(project.slug):
         raise serializers.ValidationError({"format_code": "Select an allowed format."})
@@ -183,7 +210,7 @@ def create_allocation(
                 context_data=_document_numbering_context(
                     context_data, snapshot, project, existing_document, ata_chapter=ata_chapter,
                 ),
-                credential_fingerprint=credential_fingerprint(),
+                credential_fingerprint=fingerprint,
                 document=existing_document,
                 cover_page=existing_document.cover_page if existing_document else None,
             )
@@ -203,7 +230,8 @@ def create_allocation(
                 canonical_request, document, request_document,
             ):
                 raise AllocationConflict()
-    ensure_allocation_job(allocation, request_id=request_id)
+    _check_allocation_credential(allocation, fingerprint)
+    ensure_allocation_job(allocation, connection_version=connection_version, request_id=request_id)
     allocation.refresh_from_db()
     return allocation
 
@@ -256,15 +284,19 @@ def _document_numbering_context(values, snapshot, project, existing_document, *,
 
 
 @reset_sensitive_write
-def resume_allocation(*, allocation, expected_version, request_id=""):
+def resume_allocation(*, allocation, actor, expected_version, request_id=""):
     """Queue another attempt for a failed allocation without changing remote identity."""
 
     with transaction.atomic():
+        if allocation.actor_id != actor.pk:
+            raise PermissionDenied("Only the requester can resume this Numarator allocation.")
+        fingerprint, connection_version = fence_numbering_connection(actor)
         locked = CoverPageNumberAllocation.objects.select_for_update().get(pk=allocation.pk)
         if locked.version != expected_version:
             raise VersionConflict("The allocation changed after you opened it.")
         if locked.status == CoverPageNumberAllocation.Status.COMPLETED:
             return locked
+        _check_allocation_credential(locked, fingerprint)
         if locked.current_job_id and locked.current_job.status in {
             JobStatus.QUEUED,
             JobStatus.RUNNING,
@@ -278,13 +310,13 @@ def resume_allocation(*, allocation, expected_version, request_id=""):
         locked.save(
             update_fields=["version", "current_job", "error_code", "error_detail", "updated_at"]
         )
-        ensure_allocation_job(locked, request_id=request_id)
+        ensure_allocation_job(locked, connection_version=connection_version, request_id=request_id)
     locked.refresh_from_db()
     return locked
 
 
 @reset_sensitive_write
-def ensure_allocation_job(allocation, *, request_id=""):
+def ensure_allocation_job(allocation, *, connection_version, request_id=""):
     """Create the allocation's current durable job if one is not already linked."""
 
     with transaction.atomic():
@@ -302,7 +334,7 @@ def ensure_allocation_job(allocation, *, request_id=""):
             owner=locked.actor,
             kind="compliance.allocate_cover_page_number",
             title=f"Create cover page number · {locked.project.slug}"[:160],
-            parameters={"allocation_id": str(locked.id)},
+            parameters={"allocation_id": str(locked.id), "connection_version": connection_version},
             uploaded_file=ContentFile(payload, name="cover-page-number.json"),
             idempotency_key=f"numarator:{locked.id}:v{locked.version}",
             request_id=request_id,

@@ -1,9 +1,16 @@
 # Özel geliştirme ortamı ve anahtar geçişi
 
-`DEBUG=True` olsa da açık `SECRET_KEY` zorunludur. JIRA etkinse bağımsız bir
-`JIRA_SESSION_ENCRYPTION_KEY` gerekir. Eksik/geçersiz anahtar başlangıcı durdurur;
-ortak geliştirme anahtarı veya Django anahtarından türetilen JIRA anahtarı yoktur.
-`launcher.py setup` yalnız bağımlılıkları kurar; hiçbir başlangıç akışı anahtar yazmaz.
+`DEBUG=True` olsa da açık `SECRET_KEY` zorunludur. Kişisel entegrasyonlar için
+bağımsız `INTEGRATION_CREDENTIAL_ENCRYPTION_KEY` tanımlayın. AW Center bu ana
+sırdan Jira, AI Chat, Numarator ve DocProof için ayrı Fernet anahtarları türetir.
+Aynı profilin web süreci ile yerel worker aynı ana sırrı kullanır. Local ve Prod
+ayrı değerlerle yapılandırılır. JIRA etkinse eksik veya geçersiz entegrasyon
+anahtarı başlangıcı durdurur. `launcher.py setup` yalnız bağımlılıkları kurar.
+
+Yayın öncesi geçişte mevcut `SECRET_KEY` değerini koruyun. Özel ortam dosyasında
+`INTEGRATION_CREDENTIAL_ENCRYPTION_KEY` zaten varsa onu kullanın. Yoksa ilgili
+profil için yeni bir Fernet anahtarı oluşturun. Eski `JIRA_SESSION_ENCRYPTION_KEY`
+ayarını kaldırın ve mevcut entegrasyonları **Connect** ile yeniden bağlayın.
 
 ## Yeni kurulum
 
@@ -95,10 +102,10 @@ if pointer.exists() or pointer.is_symlink():
     raise SystemExit("Existing setup: follow the migration procedure below.")
 source = (root / "backend/.env.example").read_text(encoding="utf-8")
 lines = [line for line in source.splitlines() if not line.startswith(
-    ("SECRET_KEY=", "JIRA_SESSION_ENCRYPTION_KEY=", "AWCENTER_ENV_FILE=")
+    ("SECRET_KEY=", "INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=", "AWCENTER_ENV_FILE=")
 )]
 lines += ["SECRET_KEY=" + secrets.token_urlsafe(64),
-          "JIRA_SESSION_ENCRYPTION_KEY=" + Fernet.generate_key().decode("ascii")]
+          "INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=" + Fernet.generate_key().decode("ascii")]
 with os.fdopen(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600),
                "w", encoding="utf-8") as output:
     output.write("\n".join(lines) + "\n")

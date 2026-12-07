@@ -164,7 +164,7 @@ class TlsRecoveryTests(unittest.TestCase):
     def test_tls_replacement_does_not_bypass_invalid_existing_environment(self):
         replacement = self.move_certificate()
         original = self.environment_path.read_bytes()
-        for field, value in (('SECRET_KEY', ''), ('JIRA_SESSION_ENCRYPTION_KEY', ''),
+        for field, value in (('SECRET_KEY', ''), ('INTEGRATION_CREDENTIAL_ENCRYPTION_KEY', ''),
                              ('PRIVATE_MEDIA_ROOT', str(self.root / 'other-private-media'))):
             with self.subTest(field=field):
                 self.environment_path.write_bytes(original)

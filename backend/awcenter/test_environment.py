@@ -107,7 +107,7 @@ except ImproperlyConfigured as error:
     raise SystemExit(1)
 print(json.dumps({
     'secret_digest': hashlib.sha256(settings.SECRET_KEY.encode()).hexdigest(),
-    'jira_digest': hashlib.sha256(settings.JIRA_SESSION_ENCRYPTION_KEY.encode()).hexdigest(),
+    'integration_key_digest': hashlib.sha256(settings.INTEGRATION_CREDENTIAL_ENCRYPTION_KEY.encode()).hexdigest(),
     'docproof_ca': str(settings.DOCPROOF_CERTIFICATE_FILE) if settings.DOCPROOF_CERTIFICATE_FILE else None,
     'dcc_policy': settings.GOKBEY_DCC_POLICY_FILE,
     'project_configuration': settings.PROJECT_CONFIGURATION_FILE,
@@ -173,10 +173,10 @@ print(json.dumps({
                 with self.subTest(debug=debug, key=key):
                     result = self.load_settings(
                         f"DEBUG={debug}\nSECRET_KEY=synthetic-startup-secret\n"
-                        f"JIRA_URL=https://jira.example.test\nJIRA_SESSION_ENCRYPTION_KEY={key}\n"
+                        f"JIRA_URL=https://jira.example.test\nINTEGRATION_CREDENTIAL_ENCRYPTION_KEY={key}\n"
                     )
                     self.assertEqual(result.returncode, 1)
-                    self.assertIn("JIRA_SESSION_ENCRYPTION_KEY", result.stdout)
+                    self.assertIn("INTEGRATION_CREDENTIAL_ENCRYPTION_KEY", result.stdout)
                     if key:
                         self.assertNotIn(key, result.stdout + result.stderr)
                     self.assertEqual(result.stderr, "")
@@ -187,11 +187,21 @@ print(json.dumps({
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_retired_jira_key_does_not_enable_jira(self):
+        key = Fernet.generate_key().decode("ascii")
+        result = self.load_settings(
+            "DEBUG=True\nSECRET_KEY=synthetic-startup-secret\nJIRA_URL=https://jira.example.test\n"
+            f"JIRA_SESSION_ENCRYPTION_KEY={key}\n"
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("INTEGRATION_CREDENTIAL_ENCRYPTION_KEY", result.stdout)
+        self.assertNotIn(key, result.stdout + result.stderr)
+
     def test_private_configuration_is_stable_and_keeps_data_paths(self):
         key = Fernet.generate_key().decode("ascii")
         values = (
             "DEBUG=True\nSECRET_KEY=synthetic-startup-secret\nJIRA_URL=https://jira.example.test\n"
-            f"JIRA_SESSION_ENCRYPTION_KEY={key}\n"
+            f"INTEGRATION_CREDENTIAL_ENCRYPTION_KEY={key}\n"
             "DATABASE_URL=sqlite:///unchanged.sqlite3\nPRIVATE_MEDIA_ROOT=unchanged-private\n"
         )
         first = self.load_settings(values)
@@ -248,7 +258,7 @@ class DevelopmentEnvironmentTemplateTests(SimpleTestCase):
         for credential in (
             "DOCPROOF_USERNAME",
             "DOCPROOF_PASSWORD",
-            "JIRA_SESSION_ENCRYPTION_KEY",
+            "INTEGRATION_CREDENTIAL_ENCRYPTION_KEY",
             "NUMARATOR_API_KEY",
             "TEAMCENTER_USERNAME",
             "TEAMCENTER_PASSWORD",

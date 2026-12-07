@@ -57,8 +57,6 @@ def probe_docproof() -> ProbeOutcome:
 
     if not settings.DOCPROOF_URL:
         return ProbeOutcome("not_configured", "The DocProof URL is not configured.")
-    if not settings.DOCPROOF_USERNAME or not settings.DOCPROOF_PASSWORD:
-        return ProbeOutcome("not_configured", "Server credentials are not configured.")
     try:
         verification = docproof_tls_verification()
     except requests.RequestException:

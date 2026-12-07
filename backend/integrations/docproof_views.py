@@ -9,6 +9,7 @@ from rest_framework.response import Response
 
 from awcenter.api_errors import error_response
 from compliance.dashboard_access import dashboard_can_search_document
+from integrations.connections.service import ConnectionsError
 from integrations.docproof import (
     REQUEST_TIMEOUT_SECONDS,
     base_url,
@@ -39,13 +40,15 @@ def search(request):
             code="PROJECT_ROLE_REQUIRED",
             response_status=403,
         )
-    return search_response(normalized)
+    return search_response(normalized, owner=request.user)
 
 
-def search_response(document_number: str) -> Response:
+def search_response(document_number: str, *, owner) -> Response:
     """Build the existing DocProof search API response."""
     try:
-        issue_number, failure_reason = _search_with_refresh(document_number)
+        issue_number, failure_reason = search_document_issue(document_number, owner=owner)
+    except ConnectionsError as error:
+        return error_response(error.detail, error.code, response_status=error.status)
     except RequestException as exception:
         LOGGER.warning("DocProof request failed: %s", exception.__class__.__name__)
         return error_response(
@@ -58,10 +61,6 @@ def search_response(document_number: str) -> Response:
         code = "DOCPROOF_UNPUBLISHED" if failure_reason == "unpublished" else "DOCPROOF_NOT_FOUND"
         return error_response(message, code, response_status=400)
     return Response(issue_number, status=200)
-
-
-def _search_with_refresh(document_number):
-    return search_document_issue(document_number)
 
 
 def missing_document_message(document_number: str, failure_reason: str | None) -> str:

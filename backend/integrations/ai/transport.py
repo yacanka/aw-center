@@ -101,6 +101,8 @@ def request_text(payload: dict[str, Any], *, policy: AIRequestPolicy, configurat
             timeout=timeout, stream=True, allow_redirects=False,
             auth=_BearerAuth(configuration.token),
         ) as response:
+            if response.status_code in {401, 403}:
+                raise AIServiceError("The AI service rejected the token.", "AI_AUTH_REJECTED", 502)
             if response.status_code != 200:
                 raise AIServiceError(
                     "The AI service rejected the request.", "AI_UPSTREAM_REJECTED", 502,

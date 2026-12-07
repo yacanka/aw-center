@@ -1,0 +1,313 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
+import {
+  connectPersonalProvider,
+  disconnectPersonalProvider,
+  fetchPersonalConnection,
+  getOpenAllocationsWarning,
+  type OpenAllocationsWarning,
+  type PersonalConnectionCapability,
+  type PersonalConnectionStatus,
+  type PersonalProvider
+} from '../api/personalConnection'
+import IntegrationConnectionPanel from './IntegrationConnectionPanel.vue'
+
+const props = defineProps<{
+  provider: PersonalProvider
+  name: string
+  configured: boolean
+  connection: PersonalConnectionCapability
+}>()
+const emit = defineEmits<{ change: [status: PersonalConnectionStatus] }>()
+
+const route = useRoute()
+const router = useRouter()
+const status = ref<PersonalConnectionStatus>(props.connection)
+const formVisible = ref(false)
+const credential = ref('')
+const formError = ref('')
+const operationError = ref('')
+const saving = ref(false)
+const disconnecting = ref(false)
+const confirmation = ref<OpenAllocationsWarning | null>(null)
+const pollPaused = ref(false)
+const polling = ref(false)
+const pollLimit = 60
+let pollAttempts = 0
+let pollTimer: ReturnType<typeof setTimeout> | undefined
+let pollController: AbortController | undefined
+let disposed = false
+
+const credentialLabel = computed(
+  () =>
+    ({ 'ai-chat': 'Bearer token', numarator: 'API token', docproof: 'JSESSIONID' })[props.provider]
+)
+const canConnect = computed(() => props.configured && props.connection.can_connect)
+const formTitle = computed(() => `Connect to ${props.name}`)
+const disconnectTitle = computed(() => `Disconnect from ${props.name}`)
+const connectionDetail = computed(() => {
+  if (operationError.value) return operationError.value
+  if (status.value.state === 'connected') return ''
+  if (status.value.state === 'checking')
+    return pollPaused.value
+      ? 'Check status to see whether validation finished.'
+      : 'Validating credentials.'
+  if (!props.configured) return 'The server configuration is incomplete.'
+  if (!props.connection.can_connect) return 'Your account needs permission to connect.'
+  return credentialLabel.value
+})
+
+watch(
+  () => props.connection,
+  (value) => {
+    if (value.version > status.value.version || status.value.state === 'checking')
+      updateStatus(value)
+  }
+)
+watch(
+  [() => route.query.connect, canConnect, () => status.value.state],
+  ([provider, allowed, state]) => {
+    if (provider !== props.provider) return
+    if (allowed && state === 'disconnected') openForm()
+    if (state === 'connected' && !formVisible.value) clearConnectQuery()
+  },
+  { immediate: true }
+)
+watch(
+  () => status.value.state,
+  (state) => {
+    if (pollTimer !== undefined) clearTimeout(pollTimer)
+    pollTimer = undefined
+    pollAttempts = 0
+    pollPaused.value = false
+    if (state === 'checking') schedulePoll()
+  },
+  { immediate: true }
+)
+onBeforeUnmount(() => {
+  disposed = true
+  if (pollTimer !== undefined) clearTimeout(pollTimer)
+  pollController?.abort()
+})
+
+function updateStatus(value: PersonalConnectionStatus) {
+  if (disposed || value.version < status.value.version) return
+  const changed = value.version !== status.value.version || value.state !== status.value.state
+  status.value = value
+  if (changed) emit('change', value)
+}
+
+function schedulePoll() {
+  if (disposed || status.value.state !== 'checking' || pollPaused.value || pollTimer !== undefined)
+    return
+  pollTimer = setTimeout(() => {
+    pollTimer = undefined
+    void readStatus()
+  }, 1_000)
+}
+
+async function readStatus() {
+  if (disposed || polling.value) return
+  const controller = new AbortController()
+  pollController = controller
+  polling.value = true
+  try {
+    const result = await fetchPersonalConnection(props.provider, controller.signal)
+    if (disposed || result.version < status.value.version) return
+    if (status.value.state === 'checking' && result.state === 'disconnected')
+      operationError.value = 'The credential could not be verified. Connect again to retry.'
+    updateStatus(result)
+  } catch (cause) {
+    if (!disposed) {
+      operationError.value = formatApiError(cause)
+      pollPaused.value = true
+    }
+  } finally {
+    polling.value = false
+    pollController = undefined
+    if (++pollAttempts >= pollLimit) pollPaused.value = true
+    schedulePoll()
+  }
+}
+
+function checkAgain() {
+  operationError.value = ''
+  pollAttempts = 0
+  pollPaused.value = false
+  void readStatus()
+}
+
+function openForm() {
+  if (formVisible.value || !canConnect.value) return
+  credential.value = ''
+  formError.value = ''
+  formVisible.value = true
+}
+
+function closeForm() {
+  credential.value = ''
+  formVisible.value = false
+  clearConnectQuery()
+}
+
+function clearConnectQuery() {
+  if (route.query.connect === props.provider)
+    void router.replace({ query: { ...route.query, connect: undefined } })
+}
+
+async function refreshAssistantAvailability() {
+  if (props.provider !== 'ai-chat') return
+  const { useAssistantStore } = await import('@/features/assistant/stores/assistant')
+  const assistant = useAssistantStore()
+  if (assistant.catalog || assistant.catalogPending) await assistant.loadCatalog(true)
+}
+
+async function connect() {
+  const value = credential.value.trim()
+  if (saving.value || !value || !canConnect.value) return
+  saving.value = true
+  credential.value = ''
+  formError.value = ''
+  operationError.value = ''
+  try {
+    updateStatus(await connectPersonalProvider(props.provider, value))
+    if (!disposed) closeForm()
+    void refreshAssistantAvailability()
+  } catch (cause) {
+    if (!disposed) {
+      formError.value = formatApiError(cause)
+      if (getApiErrorCode(cause) === 'INTEGRATION_CONNECTION_CHANGED') {
+        await readStatus()
+        if (!disposed && status.value.state !== 'disconnected') closeForm()
+      }
+    }
+  } finally {
+    saving.value = false
+  }
+}
+
+async function disconnect(version?: number) {
+  if (disconnecting.value) return
+  disconnecting.value = true
+  operationError.value = ''
+  const expectedVersion = version ?? status.value.version
+  try {
+    await disconnectPersonalProvider(props.provider, expectedVersion, version !== undefined)
+    updateStatus({ state: 'disconnected', version: expectedVersion + 1 })
+    confirmation.value = null
+    void refreshAssistantAvailability()
+  } catch (cause) {
+    if (disposed) return
+    const warning = getOpenAllocationsWarning(cause)
+    if (warning && props.provider === 'numarator') confirmation.value = warning
+    else {
+      operationError.value = formatApiError(cause)
+      if (getApiErrorCode(cause) === 'INTEGRATION_CONNECTION_CHANGED') {
+        confirmation.value = null
+        await readStatus()
+      }
+    }
+  } finally {
+    disconnecting.value = false
+  }
+}
+</script>
+
+<template>
+  <IntegrationConnectionPanel :name="name" :state="status.state" :detail="connectionDetail">
+    <template #actions>
+      <n-button
+        v-if="status.state === 'connected'"
+        size="small"
+        secondary
+        :aria-label="disconnectTitle"
+        :loading="disconnecting"
+        @click="disconnect()"
+      >
+        Disconnect
+      </n-button>
+      <n-button
+        v-else-if="status.state === 'checking' && pollPaused"
+        size="small"
+        secondary
+        @click="checkAgain"
+      >
+        Check status
+      </n-button>
+      <n-button
+        v-else-if="status.state === 'disconnected' && canConnect"
+        size="small"
+        type="primary"
+        @click="openForm"
+      >
+        {{ formTitle }}
+      </n-button>
+    </template>
+  </IntegrationConnectionPanel>
+
+  <n-modal
+    :show="formVisible"
+    preset="card"
+    :title="formTitle"
+    :aria-label="formTitle"
+    class="app-modal app-modal--small"
+    :closable="!saving"
+    :mask-closable="!saving"
+    :close-on-esc="!saving"
+    @update:show="!$event && closeForm()"
+  >
+    <form :aria-busy="saving" @submit.prevent="connect">
+      <n-alert v-if="formError" type="error" class="app-long-content" role="alert">
+        {{ formError }}
+      </n-alert>
+      <n-form-item :label="credentialLabel" :label-props="{ for: `${provider}-credential` }">
+        <n-input
+          v-model:value="credential"
+          type="password"
+          :disabled="saving"
+          :input-props="{ id: `${provider}-credential`, autocomplete: 'one-time-code' }"
+        />
+      </n-form-item>
+      <n-flex justify="end">
+        <n-button
+          attr-type="submit"
+          type="primary"
+          :loading="saving"
+          :disabled="!credential.trim() || !canConnect"
+        >
+          Connect
+        </n-button>
+      </n-flex>
+    </form>
+  </n-modal>
+
+  <n-modal
+    :show="confirmation !== null"
+    preset="card"
+    :title="`${disconnectTitle}?`"
+    :aria-label="`${disconnectTitle}?`"
+    class="app-modal app-modal--small"
+    :closable="!disconnecting"
+    :mask-closable="!disconnecting"
+    :close-on-esc="!disconnecting"
+    @update:show="!$event && (confirmation = null)"
+  >
+    <n-space v-if="confirmation" vertical>
+      <n-alert type="warning" role="alert">
+        {{ confirmation.count }} open {{ confirmation.count === 1 ? 'allocation' : 'allocations' }}.
+        Pending work may need the original token or manual reconciliation after disconnection.
+      </n-alert>
+      <n-alert v-if="operationError" type="error" class="app-long-content" role="alert">
+        {{ operationError }}
+      </n-alert>
+      <n-flex justify="end">
+        <n-button :disabled="disconnecting" @click="confirmation = null">Cancel</n-button>
+        <n-button type="error" :loading="disconnecting" @click="disconnect(confirmation.version)">
+          Disconnect
+        </n-button>
+      </n-flex>
+    </n-space>
+  </n-modal>
+</template>

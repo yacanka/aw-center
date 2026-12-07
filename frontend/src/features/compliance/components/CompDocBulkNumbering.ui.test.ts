@@ -32,7 +32,7 @@ const Modal = {
 const wrappers: ReturnType<typeof mount>[] = []
 beforeEach(() => {
   vi.resetAllMocks()
-  mocks.options.mockResolvedValue({ available: true, formats: ['CP', 'ALT'] })
+  mocks.options.mockResolvedValue({ configured: true, available: true, formats: ['CP', 'ALT'] })
   mocks.format.mockResolvedValue({ code: 'CP', fields: [] })
   mocks.existing.mockResolvedValue(null)
 })

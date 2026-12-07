@@ -71,12 +71,12 @@ class LocalConfigurationTests(unittest.TestCase):
         self.write(DATABASE_URL='sqlite:///second.sqlite3')
         second = self.apply_without_port_probe(profile=legacy)
         records = [profiles.read_environment(path) for path in (self.home / 'config/local-keys').iterdir()]
-        expected = {key: original[key] for key in ('SECRET_KEY', 'JIRA_SESSION_ENCRYPTION_KEY')}
+        expected = {key: original[key] for key in ('SECRET_KEY', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY')}
         self.assertTrue(any(record == expected for record in records), 'Previous database keys were not retained')
         self.write(DATABASE_URL='sqlite:///db.sqlite3')
         restored = self.apply_without_port_probe(profile=second)
         values = profiles.read_profile_environment(restored)
-        for key in ('SECRET_KEY', 'JIRA_SESSION_ENCRYPTION_KEY'):
+        for key in ('SECRET_KEY', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'):
             self.assertTrue(values[key] == original[key], key + ' changed after returning to the original database')
 
     def test_failed_legacy_key_preservation_does_not_replace_current_environment(self):
@@ -109,7 +109,7 @@ class LocalConfigurationTests(unittest.TestCase):
         self.write(DATABASE_URL='sqlite:///db.sqlite3')
         restored = self.apply_without_port_probe(profile=recovered)
         values = profiles.read_profile_environment(restored)
-        for key in ('SECRET_KEY', 'JIRA_SESSION_ENCRYPTION_KEY'):
+        for key in ('SECRET_KEY', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'):
             self.assertTrue(values[key] == original[key], key + ' changed after recovery')
 
     def test_old_pending_switch_preserves_readable_legacy_keys_before_recovery(self):
@@ -132,7 +132,7 @@ class LocalConfigurationTests(unittest.TestCase):
         self.write(DATABASE_URL='sqlite:///db.sqlite3')
         restored = self.apply_without_port_probe(profile=recovered)
         values = profiles.read_profile_environment(restored)
-        for key in ('SECRET_KEY', 'JIRA_SESSION_ENCRYPTION_KEY'):
+        for key in ('SECRET_KEY', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'):
             self.assertTrue(values[key] == original[key], key + ' changed during legacy journal recovery')
 
     def test_state_path_history_keeps_legacy_and_new_outputs_across_return(self):
@@ -242,7 +242,7 @@ class LocalConfigurationTests(unittest.TestCase):
         after = profiles.read_profile_environment(updated)
         self.assertNotIn('EMAIL_HOST', after)
         self.assertEqual(after['SECRET_KEY'], before['SECRET_KEY'])
-        self.assertEqual(after['JIRA_SESSION_ENCRYPTION_KEY'], before['JIRA_SESSION_ENCRYPTION_KEY'])
+        self.assertEqual(after['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'], before['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'])
 
     def test_preparation_reports_environment_only_update_without_promoting_raw_inputs(self):
         from scripts.manager.ensure import prepare_connection
@@ -319,14 +319,14 @@ class LocalConfigurationTests(unittest.TestCase):
         second = self.apply(profile=first)
         second_values = profiles.read_profile_environment(second)
         self.assertNotEqual(first_values['SECRET_KEY'], second_values['SECRET_KEY'])
-        self.assertNotEqual(first_values['JIRA_SESSION_ENCRYPTION_KEY'], second_values['JIRA_SESSION_ENCRYPTION_KEY'])
+        self.assertNotEqual(first_values['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'], second_values['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'])
         self.write(DATABASE_URL='sqlite:///first.sqlite3')
         restored = self.apply(profile=second)
         restored_values = profiles.read_profile_environment(restored)
         self.assertEqual(first_values['SECRET_KEY'], restored_values['SECRET_KEY'])
-        self.assertEqual(first_values['JIRA_SESSION_ENCRYPTION_KEY'], restored_values['JIRA_SESSION_ENCRYPTION_KEY'])
+        self.assertEqual(first_values['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'], restored_values['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'])
         self.write(DATABASE_URL='sqlite:///first.sqlite3', SECRET_KEY='synthetic-source-key',
-                   JIRA_SESSION_ENCRYPTION_KEY=base64.urlsafe_b64encode(b'x' * 32).decode())
+                   INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=base64.urlsafe_b64encode(b'x' * 32).decode())
         updated = self.apply(profile=restored)
         self.assertEqual(profiles.read_profile_environment(updated)['SECRET_KEY'], 'synthetic-source-key')
         for path in (self.home / 'config/local-keys').iterdir():
@@ -578,7 +578,7 @@ class LocalConfigurationTests(unittest.TestCase):
         values = profiles.read_profile_environment(recovered)
         self.assertTrue(values == expected, 'Recovered environment differs from the recorded candidate')
         records = [profiles.read_environment(path) for path in (self.home / 'config/local-keys').iterdir()]
-        keys = {key: expected[key] for key in ('SECRET_KEY', 'JIRA_SESSION_ENCRYPTION_KEY')}
+        keys = {key: expected[key] for key in ('SECRET_KEY', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY')}
         self.assertTrue(any(record == keys for record in records), 'Recorded database keys were not retained')
         if missing_source:
             self.assertFalse(self.selected.exists())

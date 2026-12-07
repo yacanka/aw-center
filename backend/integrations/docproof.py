@@ -1,8 +1,11 @@
 """Bounded DocProof adapter and response parsing."""
 
-import logging
 import json
+import re
+from http.cookiejar import eff_request_host
 from typing import Any
+from urllib.parse import urlsplit
+from urllib.request import Request
 
 import requests
 from django.conf import settings
@@ -10,85 +13,112 @@ from requests import Session
 from requests.exceptions import RequestException
 
 from awcenter.outbound_urls import normalize_outbound_base_url
-from integrations.tls import configure_session_tls
+from integrations.tls import NoTargetAuth, configure_session_tls
 
-LOGGER = logging.getLogger(__name__)
 REQUEST_TIMEOUT_SECONDS = 10
-LOGIN_TIMEOUT_SECONDS = 5
+VALIDATION_TIMEOUT_SECONDS = 4
+SEARCH_PATH = "/realtime-queries/dprf_search_proof_readin"
+SESSION_PROBE_NUMBER = "AWCENTER-SESSION-CHECK-NO-DOCUMENT"
+SESSION_ID_PATTERN = re.compile(r"[A-Za-z0-9._~+%:=/-]{1,512}", re.ASCII)
 
 
-def get_credentials() -> tuple[str, str] | None:
-    """Return credentials already Base64-decoded by the settings boundary."""
+class DocProofSessionRejected(RequestException):
+    """DocProof rejected or redirected the JSESSIONID."""
 
-    if not settings.DOCPROOF_USERNAME or not settings.DOCPROOF_PASSWORD:
-        return None
-    return settings.DOCPROOF_USERNAME, settings.DOCPROOF_PASSWORD
+class DocProofAccessDenied(RequestException):
+    """DocProof refused access to the requested resource."""
 
 
-def login(client: Session) -> bool:
-    """Authenticate one request-local DocProof session without logging secrets."""
-
-    credentials = get_credentials()
-    if not credentials:
-        LOGGER.warning("DocProof credentials are not configured.")
-        return False
-    payload = {"j_username": credentials[0], "j_password": credentials[1]}
-    try:
-        response = client.post(
-            login_url(),
-            data=payload,
-            timeout=LOGIN_TIMEOUT_SECONDS,
-            verify=client.verify,
-            allow_redirects=False,
+def configure_client(client: Session, credential: str | None) -> None:
+    """Bind a validated cookie only to the server-selected DocProof origin."""
+    origin_url = base_url()
+    origin = urlsplit(origin_url)
+    client.auth = NoTargetAuth()
+    client.verify = tls_verification()
+    configure_session_tls(client, client.verify)
+    if credential is not None:
+        if not isinstance(credential, str) or not SESSION_ID_PATTERN.fullmatch(credential):
+            raise DocProofSessionRejected("DocProof session format is invalid.")
+        client.cookies.set(
+            "JSESSIONID", credential, domain=eff_request_host(Request(origin_url))[1],
+            path=origin.path or "/", secure=origin.scheme == "https",
         )
-        response.raise_for_status()
-    except RequestException as error:
-        LOGGER.warning("DocProof login failed: %s", type(error).__name__)
-        return False
-    finally:
-        if "response" in locals():
-            response.close()
-    return True
 
 
-def login_url() -> str:
-    """Return the DocProof login endpoint URL."""
+def validate_connection(credential: str) -> None:
+    """Verify the cookie against a protected read without a real document number."""
+    from integrations.connections.service import ConnectionsError
 
-    return f"{base_url()}/j_spring_security_check"
+    try:
+        with requests.Session() as client:
+            configure_client(client, credential)
+            _search_payload(client, SESSION_PROBE_NUMBER, timeout=VALIDATION_TIMEOUT_SECONDS)
+    except (DocProofSessionRejected, DocProofAccessDenied):
+        raise ConnectionsError(
+            "DocProof rejected the session.", "INTEGRATION_CREDENTIAL_INVALID", 400,
+        ) from None
+    except RequestException:
+        raise ConnectionsError("DocProof could not be reached.", "DOCPROOF_UNAVAILABLE", 503) from None
+
+    try:
+        # A successful read only proves authentication if an anonymous read is refused.
+        with requests.Session() as client:
+            configure_client(client, None)
+            _search_payload(client, SESSION_PROBE_NUMBER, timeout=VALIDATION_TIMEOUT_SECONDS)
+    except (DocProofSessionRejected, DocProofAccessDenied):
+        return
+    except RequestException:
+        raise ConnectionsError("DocProof could not be reached.", "DOCPROOF_UNAVAILABLE", 503) from None
+    raise ConnectionsError(
+        "DocProof did not require authentication for the connection check.", "DOCPROOF_UNAVAILABLE", 503,
+    )
 
 
-def get_json(client: Session, path: str, params: dict[str, Any]) -> dict[str, Any]:
+def get_json(client: Session, path: str, params: dict[str, Any], *, timeout=REQUEST_TIMEOUT_SECONDS) -> dict[str, Any]:
     """Fetch one bounded JSON object with TLS verification enabled by policy."""
 
     response = client.get(
         f"{base_url()}{path}",
         params=params,
-        timeout=REQUEST_TIMEOUT_SECONDS,
+        timeout=timeout,
         verify=client.verify,
         stream=True,
         allow_redirects=False,
     )
     try:
-        response.raise_for_status()
+        if response.status_code == 401 or 300 <= response.status_code < 400:
+            raise DocProofSessionRejected("DocProof rejected the session.")
+        if response.status_code == 403:
+            raise DocProofAccessDenied("DocProof refused access to the request.")
+        if response.status_code != 200:
+            raise RequestException("DocProof rejected the request.")
+        content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if content_type == "text/html":
+            raise DocProofSessionRejected("DocProof did not return protected data.")
         payload = json.loads(read_bounded_response(response).decode("utf-8"))
     except (UnicodeError, json.JSONDecodeError) as error:
         raise RequestException("DocProof returned an invalid response.") from error
     finally:
         response.close()
-    return payload if isinstance(payload, dict) else {}
+    if not isinstance(payload, dict):
+        raise RequestException("DocProof returned an invalid response.")
+    return payload
 
 
-def search_document_issue(document_number: str) -> tuple[int | None, str | None]:
+def search_document_issue(document_number: str, *, owner) -> tuple[int | None, str | None]:
     """Authenticate and search inside one isolated HTTP session."""
+    from integrations.connections.service import (
+        ConnectionsError, invalidate_credential, require_credential,
+    )
 
-    if not settings.DOCPROOF_URL:
-        raise RequestException("DocProof is not configured.")
-    with requests.Session() as client:
-        client.verify = tls_verification()
-        configure_session_tls(client, client.verify)
-        if not login(client):
-            raise RequestException("DocProof authentication failed.")
-        return search_issue_number(document_number, client)
+    credential, version = require_credential(owner, "docproof", with_version=True)
+    try:
+        with requests.Session() as client:
+            configure_client(client, credential)
+            return search_issue_number(document_number, client)
+    except DocProofSessionRejected:
+        invalidate_credential(owner, "docproof", credential, version=version)
+        raise ConnectionsError("Reconnect DocProof to continue.", "INTEGRATION_CONNECTION_REQUIRED", 409) from None
 
 
 def read_bounded_response(response) -> bytes:
@@ -163,13 +193,8 @@ def search_issue_number(
 ) -> tuple[int | None, str | None]:
     """Return the published DocProof issue number and optional failure reason."""
 
-    search_result = get_json(
-        client,
-        "/realtime-queries/dprf_search_proof_readin",
-        search_params(document_number),
-    )
-    entries = search_result.get("entries", [])
-    if _safe_number(search_result.get("total")) <= 0 or not isinstance(entries, list):
+    total, entries = _search_payload(client, document_number)
+    if total <= 0:
         return None, "missing"
     object_id = find_latest_edms_object_id(entries)
     if not object_id:
@@ -177,6 +202,15 @@ def search_issue_number(
     result = get_json(client, f"/folders/dprf_proof_reading/{object_id}/objects", {"inline": "true"})
     objects = result.get("entries", [])
     return find_document_issue(objects if isinstance(objects, list) else []), None
+
+
+def _search_payload(client, document_number, *, timeout=REQUEST_TIMEOUT_SECONDS):
+    result = get_json(client, SEARCH_PATH, search_params(document_number), timeout=timeout)
+    entries = result.get("entries")
+    total = result.get("total")
+    if not isinstance(entries, list) or not re.fullmatch(r"[0-9]{1,20}", str(total)):
+        raise RequestException("DocProof returned an invalid search response.")
+    return int(total), entries
 
 
 def search_params(document_number: str) -> dict[str, str]:

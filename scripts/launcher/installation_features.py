@@ -234,11 +234,11 @@ def _com_row(label: str, progid: str) -> dict:
 
 def _remote_rows(values: dict) -> list[dict]:
     definitions = (
-        ('JIRA', ('JIRA_URL', 'JIRA_SESSION_ENCRYPTION_KEY')),
+        ('JIRA', ('JIRA_URL', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY')),
         ('Teamcenter', ('TEAMCENTER_BASE_URL',)),
-        ('DocProof', ('DOCPROOF_URL',)),
-        ('Numarator', ('NUMARATOR_BASE_URL', 'NUMARATOR_API_KEY')),
-        ('AI API', ('AI_API_URL', 'AI_API_MODEL_ID', 'AI_API_TOKEN', 'AI_API_ALLOWED_HOSTS')),
+        ('DocProof', ('DOCPROOF_URL', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY')),
+        ('Numarator', ('NUMARATOR_BASE_URL', 'NUMARATOR_PROJECT_FORMATS', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY')),
+        ('AI API', ('AI_API_URL', 'AI_API_MODEL_ID', 'AI_API_ALLOWED_HOSTS', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY')),
     )
     rows = []
     for name, required in definitions:

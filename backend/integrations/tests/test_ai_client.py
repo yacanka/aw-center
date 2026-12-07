@@ -231,12 +231,13 @@ class AIClientTests(SimpleTestCase):
 
     @patch("integrations.ai.transport.tls_post")
     def test_redirects_and_http_errors_are_rejected_without_reading_body(self, post):
-        for status in (302, 401, 500):
+        for status in (302, 401, 403, 500):
             context = self.response(status=status, body=b"private upstream")
             post.return_value = context
             with self.subTest(status=status), self.assertRaises(AIServiceError) as raised:
                 self.call()
-            self.assertEqual(raised.exception.code, "AI_UPSTREAM_REJECTED")
+            expected = "AI_AUTH_REJECTED" if status in (401, 403) else "AI_UPSTREAM_REJECTED"
+            self.assertEqual(raised.exception.code, expected)
             self.assertEqual(raised.exception.response_status, 502)
             context.__enter__.return_value.iter_content.assert_not_called()
             context.__exit__.assert_called_once()

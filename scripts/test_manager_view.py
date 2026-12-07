@@ -170,7 +170,7 @@ class StateTests(unittest.TestCase):
 
     def test_report_redacts_environment_secrets_and_authorization(self):
         state = ManagerState()
-        for message in ("SECRET_KEY=private-secret", "JIRA_SESSION_ENCRYPTION_KEY=private-encryption", "DATABASE_URL=postgres://user:private-db@host/db", "Authorization: Bearer private-bearer"):
+        for message in ("SECRET_KEY=private-secret", "INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=private-encryption", "DATABASE_URL=postgres://user:private-db@host/db", "Authorization: Bearer private-bearer"):
             state.handle_event({"type": "error", "message": message})
         for value in ("private-secret", "private-encryption", "private-db", "private-bearer"):
             self.assertNotIn(value, state.report())

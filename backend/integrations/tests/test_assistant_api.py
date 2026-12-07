@@ -29,6 +29,9 @@ class AssistantAPITests(TestCase):
         self.user = get_user_model().objects.create_user(username="assistant-api")
         self.client = APIClient()
         self.client.force_login(self.user)
+        credential = patch("integrations.connections.service.require_credential", return_value=("fixture", 1))
+        self.credential = credential.start()
+        self.addCleanup(credential.stop)
         network = patch("integrations.ai.transport.tls_post")
         self.post = network.start()
         self.addCleanup(network.stop)
@@ -50,6 +53,23 @@ class AssistantAPITests(TestCase):
         self.assertEqual(response.data, {
             "answer": "Merhaba, nasıl yardımcı olabilirim?", "applications": [], "sources": [],
         })
+
+    def test_missing_credential_requires_connection_without_a_provider_request(self):
+        from integrations.connections.service import ConnectionsError
+
+        self.credential.side_effect = ConnectionsError("Connect AI Chat.", "INTEGRATION_CONNECTION_REQUIRED")
+        response = self.send()
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["code"], "INTEGRATION_CONNECTION_REQUIRED")
+        self.post.assert_not_called()
+
+    @patch("integrations.connections.service.invalidate_credential")
+    def test_rejected_token_requires_reconnect_for_its_owner(self, invalidate):
+        self.post.return_value.__enter__.return_value.status_code = 401
+        response = self.send()
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["code"], "INTEGRATION_CONNECTION_REQUIRED")
+        invalidate.assert_called_once_with(self.user, "ai-chat", "fixture", version=1)
 
     def test_real_session_requires_csrf_for_chat(self):
         client = APIClient(enforce_csrf_checks=True)
@@ -169,8 +189,9 @@ class AssistantAPITests(TestCase):
         self.assertNotIn("private-provider-detail", str(response.data))
 
     def test_catalog_status_and_fields_do_not_disclose_provider(self):
-        for expected in ("configured", "unconfigured", "invalid"):
-            with patch("integrations.assistant.views.configuration_status", return_value=expected):
+        for configured, expected in (("configured", "disconnected"), ("unconfigured", "unconfigured"),
+                                     ("invalid", "invalid")):
+            with patch("integrations.assistant.views.configuration_status", return_value=configured):
                 response = self.client.get(CATALOG)
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.data["status"], expected)

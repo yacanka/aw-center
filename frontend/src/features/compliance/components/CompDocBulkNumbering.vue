@@ -4,6 +4,7 @@ import { NCheckbox, NSelect, NText, type DataTableColumns } from 'naive-ui'
 import { resolvedChapters } from '../models/documentPanels'
 import type { ICompDoc } from '../models/compdocs'
 import NumberingContextFields from './NumberingContextFields.vue'
+import NumaratorConnectionPrompt from './NumaratorConnectionPrompt.vue'
 import { useBulkNumbering } from '../composables/bulkNumbering'
 
 const props = defineProps<{ project: string; canEdit: boolean; documents: ICompDoc[] }>()
@@ -20,6 +21,7 @@ const {
   submitting,
   refreshing,
   started,
+  configured,
   available,
   formats,
   format,
@@ -164,7 +166,11 @@ defineExpose({ open: state.open })
           @update:values="state.context.values.value = $event"
           @retry="state.context.load"
         />
-        <n-alert v-if="!available" type="info" :bordered="false" role="status">
+        <NumaratorConnectionPrompt
+          v-if="configured && !available"
+          @refresh="state.refreshConnection"
+        />
+        <n-alert v-else-if="!available" type="info" :bordered="false" role="status">
           Numarator is not configured for this project.
         </n-alert>
         <n-empty

@@ -4,6 +4,7 @@ import type { CompDocCreatePayload } from '@/features/compliance/api/compdocPayl
 import type { Job } from '@/features/jobs/api/jobs'
 export interface NumberingOptions {
   provider: 'numarator'
+  configured: boolean
   available: boolean
   supports: string[]
   formats: string[]
@@ -114,7 +115,7 @@ export interface NumberingFormat {
   fields: NumberingContextField[]
 }
 
-/** Discover format inputs through the worker; credentials never enter the web process. */
+/** Discover format inputs through the worker using the owner's server-side connection. */
 export async function fetchNumberingFormat(
   project: string,
   code: string,

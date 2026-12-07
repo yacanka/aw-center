@@ -7,13 +7,17 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from awcenter.job_executors import resolve_job_executor
-from integrations.numarator.client import GeneratedNumber
+from integrations.connections.models import PersonalIntegrationConnection
+from integrations.connections.service import seal_credential
+from integrations.connections.workflows import disconnect
+from integrations.numarator.client import GeneratedNumber, NumaratorAuthenticationError
 from jobs.models import Job, JobStatus
 from jobs.worker import claim_next_job, execute_claimed_job
 from orgs.models import Panel, PanelAtaChapter, Project, ProjectRoleAssignment
@@ -23,10 +27,10 @@ from .models import ComplianceDocument, CoverPage, CoverPageNumberAllocation, Re
 
 NUMARATOR_SETTINGS = {
     "NUMARATOR_BASE_URL": "https://numarator.example.test",
-    "NUMARATOR_API_KEY": "dnk_test_secret",
-    "NUMARATOR_CREDENTIAL_ID": "test-v1",
-    "NUMARATOR_PROJECT_FORMATS": {"ozgur": "COVER_PAGE"},
+    "INTEGRATION_CREDENTIAL_ENCRYPTION_KEY": Fernet.generate_key().decode("ascii"),
+    "NUMARATOR_PROJECT_FORMATS": {"hys": "COVER_PAGE"},
 }
+TOKEN = "dnk_test_secret"
 
 
 @override_settings(**NUMARATOR_SETTINGS)
@@ -58,7 +62,18 @@ class CoverPageNumberingTests(TestCase):
             )
         self.client = APIClient()
         self.client.force_authenticate(self.editor)
-        self.url = "/api/projects/ozgur/compliance-documents/number-allocations/"
+        self.url = "/api/projects/hys/compliance-documents/number-allocations/"
+        self.connection_url = "/api/integrations/numarator/connection/"
+        self.connect_numbering(TOKEN)
+
+    def connect_numbering(self, token):
+        connection, _ = PersonalIntegrationConnection.objects.get_or_create(
+            owner=self.editor, provider="numarator",
+        )
+        connection.state = PersonalIntegrationConnection.State.CONNECTED
+        connection.version += 1
+        connection.ciphertext = seal_credential(self.editor, "numarator", token)
+        connection.save()
 
     def tearDown(self):
         self.private_media_override.disable()
@@ -97,6 +112,141 @@ class CoverPageNumberingTests(TestCase):
         self.assertEqual(CoverPageNumberAllocation.objects.count(), 1)
         self.assertEqual(Job.objects.count(), 1)
 
+    def test_confirmed_disconnect_cancels_unsent_work_and_requires_the_original_key(self):
+        created = self.client.post(self.url, self.payload(), format="json")
+        allocation = CoverPageNumberAllocation.objects.get(pk=created.data["id"])
+        warning = self.client.delete(self.connection_url)
+        self.assertEqual(warning.status_code, 409, warning.data)
+        self.assertEqual(warning.data["code"], "NUMARATOR_OPEN_ALLOCATIONS")
+        self.assertEqual(warning.data["open_allocations"], 1)
+        self.assertEqual(allocation.current_job.status, JobStatus.QUEUED)
+
+        disconnected = self.client.delete(self.connection_url, {
+            "confirm_open_allocations": True,
+            "connection_version": warning.data["connection_version"],
+        }, format="json")
+        self.assertEqual(disconnected.status_code, 204)
+        allocation.current_job.refresh_from_db()
+        self.assertEqual(allocation.current_job.status, JobStatus.CANCELLED)
+        options_url = self.url.replace("number-allocations", "numbering-options")
+        options = self.client.get(options_url).data
+        self.assertTrue(options["configured"])
+        self.assertFalse(options["available"])
+        self.assertEqual(options["formats"], [])
+        self.assertEqual(self.client.post(self.url, self.payload(), format="json").status_code, 409)
+
+        resume_url = f"{self.url}{allocation.id}/resume/"
+        self.connect_numbering("dnk_different_key")
+        denied = self.client.post(resume_url, {"version": allocation.version}, format="json")
+        self.assertEqual(denied.data["code"], "NUMARATOR_CREDENTIAL_CHANGED")
+        self.assertEqual(Job.objects.count(), 1)
+        self.connect_numbering(TOKEN)
+        resumed = self.client.post(resume_url, {"version": allocation.version}, format="json")
+        self.assertEqual(resumed.status_code, 202, resumed.data)
+        self.assertEqual(Job.objects.count(), 2)
+
+    @patch("integrations.numarator.connection.NumaratorClient")
+    def test_connect_verifies_worker_format_without_putting_key_in_job(self, client_class):
+        disconnect(self.editor, "numarator")
+        result = self.client.post(self.connection_url, {"token": TOKEN}, format="json")
+        self.assertEqual(result.status_code, 202, result.data)
+        self.assertEqual(result.data["state"], "checking")
+        self.assertNotIn(TOKEN, str(result.data))
+        client_class.assert_not_called()
+
+        job = Job.objects.get(kind="integrations.validate_numarator_connection", owner=self.editor)
+        self.assertEqual(set(job.parameters), {"connection_version"})
+        with job.input_file.open("rb") as artifact:
+            self.assertNotIn(TOKEN.encode(), artifact.read())
+        execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
+        self.assertEqual(self.client.get(self.connection_url).data["state"], "connected")
+        client_class.assert_called_once_with(token=TOKEN)
+        client_class.return_value.describe_format.assert_called_once_with("COVER_PAGE")
+        client_class.return_value.generate_number.assert_not_called()
+
+    @patch("integrations.numarator.connection.NumaratorClient")
+    def test_key_without_any_permitted_format_never_becomes_connected(self, client_class):
+        from integrations.numarator.client import NumaratorRejectedError
+
+        disconnect(self.editor, "numarator")
+        client_class.return_value.describe_format.side_effect = NumaratorRejectedError("Denied")
+        self.assertEqual(self.client.post(self.connection_url, {"token": TOKEN}, format="json").status_code, 202)
+        execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
+        self.assertEqual(self.client.get(self.connection_url).data["state"], "disconnected")
+        self.assertEqual(Job.objects.get().error_code, "NUMARATOR_FORMAT_ACCESS_REQUIRED")
+        client_class.return_value.generate_number.assert_not_called()
+
+    @patch("compliance.numbering_executor.NumaratorClient")
+    def test_disconnect_while_format_is_read_prevents_number_generation(self, client_class):
+        response = self.client.post(self.url, self.payload(), format="json")
+        allocation = CoverPageNumberAllocation.objects.get(pk=response.data["id"])
+        connection = PersonalIntegrationConnection.objects.get(owner=self.editor, provider="numarator")
+
+        def read_format(_format):
+            disconnect(self.editor, "numarator", confirm=True, version=connection.version)
+            return {"fields": []}
+
+        client_class.return_value.describe_format.side_effect = read_format
+        execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
+        allocation.current_job.refresh_from_db()
+        self.assertEqual(allocation.current_job.error_code, "INTEGRATION_CONNECTION_REQUIRED")
+        client_class.return_value.generate_number.assert_not_called()
+        client_class.assert_called_once_with(token=TOKEN)
+
+    @patch("compliance.numbering_executor.NumaratorClient")
+    def test_reconnecting_the_same_key_does_not_restart_a_running_attempt(self, client_class):
+        response = self.client.post(self.url, self.payload(), format="json")
+        allocation = CoverPageNumberAllocation.objects.get(pk=response.data["id"])
+        connection = PersonalIntegrationConnection.objects.get(owner=self.editor, provider="numarator")
+
+        def read_format(_format):
+            disconnect(self.editor, "numarator", confirm=True, version=connection.version)
+            self.connect_numbering(TOKEN)
+            return {"fields": []}
+
+        client_class.return_value.describe_format.side_effect = read_format
+        execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
+        allocation.current_job.refresh_from_db()
+        self.assertEqual(allocation.current_job.error_code, "NUMARATOR_CONNECTION_CHANGED")
+        client_class.return_value.generate_number.assert_not_called()
+
+        resumed = self.client.post(f"{self.url}{allocation.id}/resume/", {
+            "version": allocation.version,
+        }, format="json")
+        self.assertEqual(resumed.status_code, 202, resumed.data)
+        new_job = Job.objects.get(pk=resumed.data["job"]["id"])
+        self.assertNotEqual(new_job.id, allocation.current_job_id)
+        self.assertEqual(new_job.parameters["connection_version"], connection.version + 2)
+
+    @patch("compliance.numbering_executor.NumaratorClient")
+    def test_failed_old_request_does_not_disconnect_new_same_key_connection(self, client_class):
+        self.client.post(self.url, self.payload(), format="json")
+        connection = PersonalIntegrationConnection.objects.get(owner=self.editor, provider="numarator")
+
+        def read_format(_format):
+            disconnect(self.editor, "numarator", confirm=True, version=connection.version)
+            self.connect_numbering(TOKEN)
+            raise NumaratorAuthenticationError("Numarator rejected this key.")
+
+        client_class.return_value.describe_format.side_effect = read_format
+        execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
+        connection.refresh_from_db()
+        self.assertEqual(connection.state, PersonalIntegrationConnection.State.CONNECTED)
+        self.assertEqual(connection.version, 3)
+        client_class.return_value.generate_number.assert_not_called()
+
+    @patch("compliance.numbering_executor.NumaratorClient")
+    def test_legacy_allocation_never_executes_with_personal_key(self, client_class):
+        response = self.client.post(self.url, self.payload(), format="json")
+        allocation = CoverPageNumberAllocation.objects.get(pk=response.data["id"])
+        CoverPageNumberAllocation.objects.filter(pk=allocation.pk).update(
+            credential_fingerprint="abcd1234abcd1234",
+        )
+        execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
+        allocation.current_job.refresh_from_db()
+        self.assertEqual(allocation.current_job.error_code, "NUMARATOR_CREDENTIAL_CHANGED")
+        client_class.assert_not_called()
+
     def test_unattached_allocation_is_listed_by_status_and_current_owner(self):
         pending = self.client.post(self.url, self.payload(), format="json")
         self.assertEqual(pending.status_code, 202)
@@ -110,6 +260,21 @@ class CoverPageNumberingTests(TestCase):
         ProjectRoleAssignment.objects.create(project=self.project, user=other, domain="compliance", role="editor")
         self.client.force_authenticate(other)
         self.assertEqual(self.client.get(self.url).data["count"], 0)
+
+    def test_project_manager_can_review_another_users_allocation_but_cannot_resume_it(self):
+        response = self.client.post(self.url, self.payload(), format="json")
+        manager = get_user_model().objects.create_user("number-manager")
+        ProjectRoleAssignment.objects.create(
+            project=self.project, user=manager, domain="compliance", role="manager",
+        )
+        detail_url = f'{self.url}{response.data["id"]}/'
+        self.client.force_authenticate(manager)
+        self.assertEqual(self.client.get(detail_url).status_code, 200)
+
+        resumed = self.client.post(f"{detail_url}resume/", {"version": 1}, format="json")
+
+        self.assertEqual(resumed.status_code, 403)
+        self.assertEqual(Job.objects.count(), 1)
 
     def test_same_operation_with_different_document_is_rejected(self):
         operation_id = uuid4()
@@ -336,7 +501,7 @@ class CoverPageNumberingTests(TestCase):
 
     def test_manual_document_accepts_a_blank_number_without_enqueuing_an_allocation(self):
         response = self.client.post(
-            "/api/projects/ozgur/compliance-documents/",
+            "/api/projects/hys/compliance-documents/",
             {
                 "panel": self.panel.pk,
                 "cover_page": {"number": "", "issue": "A"},
@@ -387,9 +552,9 @@ class CoverPageNumberingTests(TestCase):
         client.generate_number.assert_called_once()
         self.assertEqual(client.mark_used.call_count, 2)
 
-    def test_options_expose_no_configuration_or_secret_values(self):
+    def test_options_expose_readiness_without_secret_values(self):
         response = self.client.get(
-            "/api/projects/ozgur/compliance-documents/numbering-options/"
+            "/api/projects/hys/compliance-documents/numbering-options/"
         )
 
         self.assertEqual(response.status_code, 200)
@@ -397,14 +562,16 @@ class CoverPageNumberingTests(TestCase):
             response.data,
             {
                 "provider": "numarator",
+                "configured": True,
                 "available": True,
                 "supports": ["create_document", "assign_existing_document"],
                 "formats": ["COVER_PAGE"],
             },
         )
         self.assertNotIn("dnk_", response.content.decode("utf-8"))
+        self.assertNotIn("numarator.example.test", response.content.decode("utf-8"))
 
-    @override_settings(NUMARATOR_PROJECT_FORMATS={"ozgur": ["COVER_PAGE", "CP_ALT"]})
+    @override_settings(NUMARATOR_PROJECT_FORMATS={"hys": ["COVER_PAGE", "CP_ALT"]})
     def test_format_selection_is_required_allowlisted_and_idempotent(self):
         options = self.client.get(self.url.replace("number-allocations", "numbering-options"))
         self.assertEqual(options.data["formats"], ["COVER_PAGE", "CP_ALT"])
@@ -539,9 +706,8 @@ class CoverPageNumberingTests(TestCase):
         }
         url = self.url.replace("number-allocations", "numbering-options")
         payload = {"client_operation_id": str(uuid4()), "format_code": "COVER_PAGE"}
-        with self.settings(NUMARATOR_API_KEY=""):
-            response = self.client.post(url, payload, format="json")
-            replay = self.client.post(url, payload, format="json")
+        response = self.client.post(url, payload, format="json")
+        replay = self.client.post(url, payload, format="json")
         self.assertEqual(response.status_code, 202)
         self.assertEqual(response.data["id"], replay.data["id"])
         client_class.assert_not_called()
@@ -574,7 +740,7 @@ class CoverPageNumberingTests(TestCase):
         from integrations.tests.test_numarator_client import FakeResponse, FakeSession
 
         remote = FakeResponse({"detail": "private upstream data"}, status_code=401)
-        client = NumaratorClient(session=FakeSession(remote))
+        client = NumaratorClient(token=TOKEN, session=FakeSession(remote))
         url = self.url.replace("number-allocations", "numbering-options")
         response = self.client.post(url, {
             "client_operation_id": str(uuid4()), "format_code": "COVER_PAGE",
@@ -584,7 +750,7 @@ class CoverPageNumberingTests(TestCase):
             execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
         job = Job.objects.get(pk=response.data["id"])
         self.assertEqual(job.status, JobStatus.FAILED)
-        self.assertEqual(job.error_code, "NUMARATOR_FORMAT_UNAVAILABLE")
+        self.assertEqual(job.error_code, "INTEGRATION_CONNECTION_REQUIRED")
         self.assertIn("API key", job.message)
         self.assertNotIn("private upstream data", job.message)
 

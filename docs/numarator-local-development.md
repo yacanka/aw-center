@@ -5,7 +5,7 @@ mevcut local job worker'ından Numarator özel API'sine gider.
 
 | Servis | Adres |
 | --- | --- |
-| AW Center arayüzü | `http://127.0.0.1:5173/app/compdocs/ozgur` |
+| AW Center arayüzü | `http://127.0.0.1:5173/app/compdocs/hys` |
 | AW Center backend | `http://127.0.0.1:8000` |
 | Numarator arayüzü | `http://127.0.0.1:5174` |
 | Numarator backend | `http://127.0.0.1:8100` |
@@ -16,7 +16,7 @@ mevcut local job worker'ından Numarator özel API'sine gider.
    Cover page çıktısı en fazla 32 karakter olmalıdır. Formattaki dinamik
    `context` alanları AW Center üzerinde de gösterilir. Varsayılan değerler
    ipucu olarak görünür; varsayılanı olmayan alanlar kullanıcıdan istenir.
-2. Numarator'de AW Center için ayrı API anahtarı oluştur. `allowed_formats`
+2. Numarator'de her yetkili kullanıcı için ayrı API anahtarı oluştur. `allowed_formats`
    yalnız bu formatların UUID'lerini içersin. Gerekli scope'lar:
    `formats:read`, `numbers:generate`, `numbers:read`, `numbers:status`.
 3. AW Center'ın git dışındaki yerel environment dosyasında entegrasyonu aç.
@@ -24,15 +24,15 @@ mevcut local job worker'ından Numarator özel API'sine gider.
 
 ```dotenv
 NUMARATOR_BASE_URL=http://127.0.0.1:8100
-NUMARATOR_CREDENTIAL_ID=aw-center-local-v1
 NUMARATOR_VERIFY_SSL=True
-NUMARATOR_PROJECT_FORMATS={"ozgur":["COVER_PAGE","COVER_PAGE_YEAR"]}
+NUMARATOR_PROJECT_FORMATS={"hys":["COVER_PAGE","COVER_PAGE_YEAR"]}
+INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=<ayrı-Fernet-anahtarı>
 ```
 
-API anahtarını aynı git dışı dosyada `NUMARATOR_API_KEY` olarak sakla. Dosya
-erişimini mevcut kullanıcıyla sınırla; anahtarı tarayıcıya veya komut argümanına
-koyma. Development launcher web, frontend, notification ve cleanup süreçlerinde
-bu credential'ı boş process override ile maskeler; local job worker okuyabilir.
+Her kullanıcı Integration Hub'da **Numarator → Connect** ile kendi API
+anahtarını girer. Yerel worker izinli bir formatı okuyarak bağlantıyı doğrular
+ve sonraki işlemlerde kullanıcının şifreli bağlantısını çözer. Anahtar .env,
+tarayıcı depolaması veya job payload'ına yazılmaz.
 
 Format listesi proje bazında yönetici tarafından izin verilen kodlardan oluşur.
 Bir kod verilirse eski tek-format sözleşmesi korunur; birden fazla kod verilirse
@@ -76,7 +76,7 @@ Django development CSRF/CORS ayarlarına iletir. Development cookie adları
 **Assign missing numbers** yalnız tablonun o an gösterdiği sayfadaki eksik
 numaralı aktif belgelere uygulanır. Format alanlarına girilen değerler seçilen
 belgelerin tümünde kullanılır. Format alanlarını okumak için de local worker
-çalışmalıdır; API anahtarı web sürecine aktarılmaz.
+çalışmalıdır. Numarator'a giden tahsis ve format çağrılarını local worker yapar.
 
 Kaydetme belge snapshot'ını ve seçilen formatı kalıcı tahsis kaydına yazar.
 Mevcut belgede form değişiklikleri, cover page numarası, sürüm ve history aynı

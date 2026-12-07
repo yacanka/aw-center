@@ -49,10 +49,15 @@ class AssistantCatalogView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        from integrations.connections.service import connection_status
+
+        status = configuration_status()
+        if status == "configured" and connection_status(request.user, "ai-chat")["state"] != "connected":
+            status = "disconnected"
         return Response({
-            "status": configuration_status(),
+            "status": status,
             "applications": [application_card(guide) for guide in authorized_guides(request.user)],
-        })
+        }, headers={"Cache-Control": "no-store"})
 
 
 class AssistantChatView(APIView):

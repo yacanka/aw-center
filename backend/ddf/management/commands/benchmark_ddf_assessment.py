@@ -1,7 +1,9 @@
 """Measure the configured assessment provider with synthetic comments only."""
 
+from getpass import GetPassWarning, getpass
 from statistics import median
 from time import perf_counter
+from warnings import catch_warnings, simplefilter
 
 from django.core.management.base import BaseCommand, CommandError
 
@@ -17,6 +19,14 @@ class Command(BaseCommand):
         parser.add_argument("--runs", type=int, choices=range(1, 11), default=3)
 
     def handle(self, *args, **options):
+        try:
+            with catch_warnings():
+                simplefilter("error", GetPassWarning)
+                token = getpass("AI Chat token: ").strip()
+        except (EOFError, GetPassWarning):
+            raise CommandError("Run the benchmark from a terminal with hidden input.") from None
+        if not token:
+            raise CommandError("An AI Chat token is required.")
         failures = 0
         for label, size in (("typical", 5), ("long", 100)):
             elapsed = []
@@ -30,7 +40,7 @@ class Command(BaseCommand):
                     raise CommandError(error.default_code) from None
                 start = perf_counter()
                 try:
-                    result = [part.strip() for part in request_assessment(prompt).split(",")]
+                    result = [part.strip() for part in request_assessment(prompt, token=token).split(",")]
                     if len(result) == size and all(part in REVIEW_TYPES for part in result):
                         successful += 1
                     else:

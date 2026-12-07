@@ -6,7 +6,7 @@ from typing import Any
 
 from requests.compat import json as request_json
 
-from .config import resolve_configuration, validate_configuration, validated_timeout
+from .config import validate_configuration, validated_timeout
 from .contracts import AIConfiguration, AIRequestPolicy, AIServiceError, ChatMessage
 from .transport import invalid_response, parse_json, request_text
 
@@ -48,7 +48,7 @@ def _copied_messages(messages: Sequence[ChatMessage]) -> list[dict[str, str]]:
 
 
 def complete_text(messages: Sequence[ChatMessage], *, policy: AIRequestPolicy,
-                  configuration: AIConfiguration | None = None) -> str:
+                  configuration: AIConfiguration) -> str:
     """Return completed text from one request with caller-owned immutable limits.
 
     Invalid input/configuration fails before network access. Only model/messages/
@@ -56,9 +56,7 @@ def complete_text(messages: Sequence[ChatMessage], *, policy: AIRequestPolicy,
     """
     policy = _validated_policy(policy)
     copied_messages = _copied_messages(messages)
-    configuration = validate_configuration(
-        resolve_configuration() if configuration is None else configuration,
-    )
+    configuration = validate_configuration(configuration)
     payload = {"model": configuration.model, "messages": copied_messages, "stream": False}
     # Match requests' json= encoding exactly (including default ASCII escaping).
     encoded_payload = request_json.dumps(payload, allow_nan=False).encode("utf-8")
@@ -68,7 +66,7 @@ def complete_text(messages: Sequence[ChatMessage], *, policy: AIRequestPolicy,
 
 
 def complete_json(messages: Sequence[ChatMessage], *, policy: AIRequestPolicy,
-                  configuration: AIConfiguration | None = None) -> dict[str, Any]:
+                  configuration: AIConfiguration) -> dict[str, Any]:
     """Parse one bounded text completion as a strict JSON object without retries.
 
     Domain schema validation belongs to the caller. Arrays, null, duplicate keys

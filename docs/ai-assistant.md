@@ -1,9 +1,11 @@
 # Merkezi AI servisi
 
 Uzak AI erişimi backend'in `integrations.ai` modülünde çözülür. URL, model,
-credential ve limitler sunucu ayarlarıdır; browser'a veya Integration Hub
+ve limitler sunucu ayarlarıdır; browser'a veya Integration Hub
 cevabına aktarılmaz. Yerel Word çeviri ve analiz modellerini gösteren mevcut
 `Local AI Toolkit` (`ai`) bu uzak servis yapılandırmasından bağımsızdır.
+Kullanıcı Bearer token'ını Integration Hub'da **AI Chat Service → Connect** ile
+girerek Assistant, DDF ve Jira PDF değerlendirmelerine bağlanır.
 
 ## Kurulum doğrulaması
 
@@ -17,7 +19,7 @@ seçili model yapılandırmasının özetidir.
 
 DDF sınıflandırma gecikmesini ölçmek için özel DDF politikası ve assessment
 servisi yapılandırılmış ortamda `python manage.py benchmark_ddf_assessment --runs 3`
-çalıştırın. Her turda 5 ve 100 sentetik görüş gönderilir. Çıktı geçerli yanıt
+çalıştırın ve istendiğinde kendi token'ınızı gizli girişe yazın. Her turda 5 ve 100 sentetik görüş gönderilir. Çıktı geçerli yanıt
 sayısını, medyanı, en yüksek süreyi ve hata kodlarını gösterir. DDF kaydı oluşturulmaz.
 
 ## Yapılandırma ve öncelik
@@ -26,22 +28,23 @@ sayısını, medyanı, en yüksek süreyi ve hata kodlarını gösterir. DDF kay
 | --- | --- |
 | `AI_API_URL` | Tam HTTPS chat-completions endpoint'i; zorunlu |
 | `AI_API_MODEL_ID` | Sağlayıcı model kimliği; zorunlu |
-| `AI_API_TOKEN` | Ham Bearer token; zorunlu, private environment'tan sağlanır |
+| `INTEGRATION_CREDENTIAL_ENCRYPTION_KEY` | Her sağlayıcının ayrı şifreleme anahtarının türetildiği ortam sırrı |
 | `AI_API_ALLOWED_HOSTS` | Virgülle ayrılmış tam hostname allowlist'i; zorunlu |
 | `AI_API_CONNECT_TIMEOUT_SECONDS` | 5 saniye; pozitif, en fazla 60 |
 | `AI_API_READ_TIMEOUT_SECONDS` | 60 saniye; pozitif, en fazla 300 |
 | `AI_API_MAX_RESPONSE_BYTES` | 1.048.576 byte; 1.024–10.485.760 aralığında |
 
 Asistan ve ECD/ECR assessment yalnız bu tek yapılandırmayı kullanır. Herhangi bir
-`AI_API_*` ayarı verilirse URL/model/token/allowlist tam olmalıdır. Açık boş veya
+`AI_API_*` ayarı verilirse URL, model ve allowlist tam olmalıdır. Açık boş veya
 kısmi yapılandırma geçersizdir; başka sağlayıcıdan alan tamamlanmaz. Tüm anahtarlar
 unset ise durum `unconfigured` olur; AI çağrısı ağ erişiminden önce güvenli hata
-verir. Süre ve boyut varsayılanları yalnız alan hiç verilmediğinde uygulanır.
+verir. Connect, iş verisi içermeyen sabit bir doğrulama isteği gönderir.
+Süre ve boyut varsayılanları yalnız alan hiç verilmediğinde uygulanır.
 HTTPS hostname'i allowlist ile tam eşleşmelidir. URL credential, query, fragment
 ve redirect kullanamaz; TLS doğrulaması korunur.
 
 Compose merkezi anahtarları boş-string varsayılanı olmadan backend'e geçirir;
-verilmemiş anahtarlar unset kalır. AI provider ayarları ve credentials job worker,
+verilmemiş anahtarlar unset kalır. AI sağlayıcı ayarları job worker,
 notification worker ve cleanup worker environment'larına aktarılmaz. Windows
 production'da launcher'ın private environment dosyasını kullanın; gerçek env
 dosyasını commit etmeyin. Production kontrolleri ortak yapılandırmayı `awcenter.E038` ile denetler; hata
@@ -53,15 +56,13 @@ Geçiş gerçek servisin çalıştığı makinedeki özel env dosyasında yapıl
 repository'deki örnekler gerçek kurum endpoint/model/token değerlerini içermez.
 Çalışan kurum içi servisin değerlerini terminale, sohbete veya Git'e yazdırmayın.
 
-- Tam ve geçerli `AI_API_*` değerleri zaten varsa bunları değiştirmeyin.
-- Yalnız eski `ASSESSMENT_API_*` ailesi varsa URL, MODEL_ID, TOKEN, ALLOWED_HOSTS
-  ve kullanılan CONNECT_TIMEOUT_SECONDS, READ_TIMEOUT_SECONDS, MAX_RESPONSE_BYTES
-  değerlerini aynı suffix'li `AI_API_*` anahtarlarına özel dosya içinde taşıyın.
-  Artık iki özellik de bu tek servis/modeli kullanır.
-- Kısmi merkezi değerleri eski aileden otomatik tamamlamayın; doğru onaylı servis
-  yapılandırmasını açıkça tamamlayın. Sonra eski ailenin değişkenlerini env
-  dosyasından ve process/service environment'ından kaldırın. Eski ayarlar artık
-  okunmaz; runtime fallback veya alias yoktur.
+- Onaylı URL, model, allowlist ve sınır ayarlarını koruyun.
+- `AI_API_TOKEN` ve varsa eski `ASSESSMENT_API_TOKEN` değerlerini env ve
+  process/service yapılandırmasından çıkarın. Kullanıcılar yeni bağlantıyı
+  Integration Hub'da kendi token'larıyla kurar.
+- Veritabanı yedeğinin yanında `INTEGRATION_CREDENTIAL_ENCRYPTION_KEY`
+  değerini de güvenli şekilde saklayın. Aynı veritabanını kullanan web ve yerel
+  worker aynı anahtara ihtiyaç duyar.
 - Yapılandırmayı doğrulayıp backend'i kontrollü yeniden başlatın. Integration Hub
   durumu canlı erişim kanıtı değildir; asistanı ve assessment'ı ayrı ayrı, yalnız
   sentetik içerikle sınayın. Testi yapamıyorsanız canlı doğrulama yapılmış saymayın.
@@ -81,8 +82,8 @@ sınırları sağlayıcı limitlerini yalnız daraltabilir. Yanıt bounded strea
 okunur. Retry veya redirect yapılmaz. Ayar ve upstream hataları güvenli sabit
 `AI_*` kodlarıyla bildirilir; upstream payload veya secret gösterilmez.
 
-Integration Hub'daki `AI Chat Service` (`ai-chat`) girdisi yalnız
-Configured/Needs configuration durumunu gösterir; mevcut API sözleşmesindeki
+Integration Hub'daki `AI Chat Service` (`ai-chat`) girdisi sunucu
+yapılandırmasını ve kullanıcının bağlantısını ayrı gösterir. Mevcut API sözleşmesindeki
 `ready`/`attention` ve `configured` boolean alanları korunur. Route veya canlı
 health değeri üretmez. Hub refresh, AI endpoint'ine POST/probe göndermez ve bu girdi için
 probe cache/circuit state oluşturmaz. `configured`, sağlayıcının erişilebilirliği,

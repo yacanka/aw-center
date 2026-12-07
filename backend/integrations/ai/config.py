@@ -12,7 +12,6 @@ from .contracts import AIConfiguration, AIServiceError
 _DEFAULTS = {
     "URL": "",
     "MODEL_ID": "",
-    "TOKEN": "",
     "ALLOWED_HOSTS": (),
     "CONNECT_TIMEOUT_SECONDS": 5.0,
     "READ_TIMEOUT_SECONDS": 60.0,
@@ -26,8 +25,8 @@ def configuration_error() -> AIServiceError:
     )
 
 
-def resolve_configuration() -> AIConfiguration:
-    """Validate the sole AI_API provider without network access or fallbacks."""
+def _server_configuration() -> AIConfiguration:
+    """Resolve only server-owned settings, independently of any user's token."""
     values = {
         suffix: getattr(settings, f"AI_API_{suffix}", None)
         for suffix in _DEFAULTS
@@ -45,8 +44,8 @@ def resolve_configuration() -> AIConfiguration:
         maximum = values["MAX_RESPONSE_BYTES"]
         if isinstance(maximum, str):
             maximum = int(maximum)
-        return validate_configuration(AIConfiguration(
-            url=values["URL"], model=values["MODEL_ID"], token=values["TOKEN"],
+        return _validate_configuration(AIConfiguration(
+            url=values["URL"], model=values["MODEL_ID"], token="",
             allowed_hosts=hosts,
             connect_timeout=values["CONNECT_TIMEOUT_SECONDS"],
             read_timeout=values["READ_TIMEOUT_SECONDS"],
@@ -56,12 +55,17 @@ def resolve_configuration() -> AIConfiguration:
         raise configuration_error() from None
 
 
+def resolve_configuration(token: str = "") -> AIConfiguration:
+    """Bind a caller-provided Bearer token to the validated provider settings."""
+    return validate_configuration(replace(_server_configuration(), token=token))
+
+
 def configuration_status() -> Literal["configured", "unconfigured", "invalid"]:
     """Return safe configuration readiness; never probe or disclose provider data."""
     if all(getattr(settings, f"AI_API_{suffix}", None) is None for suffix in _DEFAULTS):
         return "unconfigured"
     try:
-        resolve_configuration()
+        _server_configuration()
     except AIServiceError:
         return "invalid"
     return "configured"
@@ -69,13 +73,23 @@ def configuration_status() -> Literal["configured", "unconfigured", "invalid"]:
 
 def validate_configuration(configuration: AIConfiguration) -> AIConfiguration:
     """Reject unsafe endpoints and limits before opening a network connection."""
+    configuration = _validate_configuration(configuration)
+    try:
+        token = validated_text(configuration.token)
+        token.encode("ascii")
+        if any(character.isspace() for character in token):
+            raise ValueError("Invalid Bearer token")
+    except (TypeError, ValueError):
+        raise configuration_error() from None
+    return replace(configuration, token=token)
+
+
+def _validate_configuration(configuration: AIConfiguration) -> AIConfiguration:
     if not isinstance(configuration, AIConfiguration):
         raise configuration_error()
     try:
         url = validated_url(configuration.url, configuration.allowed_hosts)
         model = validated_text(configuration.model)
-        token = validated_text(configuration.token)
-        token.encode("ascii")  # Bearer credentials must be safe HTTP header text.
         connect = validated_timeout(configuration.connect_timeout, 60)
         read = validated_timeout(configuration.read_timeout, 300)
         maximum = configuration.max_response_bytes
@@ -83,7 +97,7 @@ def validate_configuration(configuration: AIConfiguration) -> AIConfiguration:
             raise ValueError("Invalid response limit")
     except (TypeError, ValueError, OverflowError):
         raise configuration_error() from None
-    return replace(configuration, url=url, model=model, token=token,
+    return replace(configuration, url=url, model=model,
                    connect_timeout=connect, read_timeout=read)
 
 

@@ -143,7 +143,7 @@ class Teamcenter:
                 save(db,'teamcenter',model.uid,current['props'])
 
 
-def docproof(value):
+def docproof(value, *, owner):
     from compliance.models import ComplianceDocument
     row = ComplianceDocument.objects.filter(document_no__iexact=value).first()
     return (1 + int(row.document_issue == 'B'),None) if row else (None,'missing')
@@ -218,7 +218,7 @@ def install():
     if os.environ.get('AW_VIDEO_DEMO') != '1' or not os.environ.get('AW_DEMO_GENERATION') or not settings.DEBUG:
         raise RuntimeError('The isolated recording profile is required.')
     from integrations import catalog, docproof_views
-    from integrations.assistant import service as chat, views as chat_views
+    from integrations.assistant import service as chat
     from integrations.doors import api_views as door_views, services as door_services, worker_tasks
     from integrations.teamcenter import views as tc_views, job_executor as tc_jobs
     from compliance import services as compliance
@@ -230,8 +230,7 @@ def install():
     tc_views.integration_status = catalog.teamcenter_status = lambda: {'configured':True,'auth_mode':'password','service_root':'RestServices','tls_verification_enabled':True}
     compliance.search_document_issue = docproof_views.search_document_issue = docproof
     chat.complete_text = assistant
-    chat_views.configuration_status = catalog.configuration_status = lambda: 'configured'
-    ddf.request_assessment = lambda prompt: ', '.join('Editöryel Görüş' if 'tarih' in line.casefold() else 'Teknik Görüş' for line in ast.literal_eval(prompt.split('\n',1)[1]))
+    ddf.request_assessment = lambda prompt, *, owner: ', '.join('Editöryel Görüş' if 'tarih' in line.casefold() else 'Teknik Görüş' for line in ast.literal_eval(prompt.split('\n',1)[1]))
     pptx.render_pptx_to_images = slides
 
 

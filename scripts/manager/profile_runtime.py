@@ -88,6 +88,7 @@ def _settings(project, values, connection, selected):
     name = values['profile']
     legacy = home / 'config' / (name + '.env')
     stored = profiles.read_environment(legacy) if legacy.is_file() else {}
+    stored.pop(profiles.RETIRED_JIRA_KEY, None)
     profile = {**connection, 'name': name, 'source_root': str(project.root),
                'installation_home': str(home), 'asset_set': 'default'}
     base = profiles._configuration(profile)
@@ -125,35 +126,28 @@ def _settings(project, values, connection, selected):
 
 
 def _identity(project, home, database, settings, stored):
+    if all(settings.get(key) for key in IDENTITY_KEYS):
+        return
     identity = _database_identity(database)
-    missing = [key for key in IDENTITY_KEYS if not settings.get(key)]
-    if not missing:
-        return
-    known = _read_keys(home, identity)
-    if stored.get('DATABASE_URL') and _sqlite_path(project.backend, stored['DATABASE_URL']) == database:
-        known.update({key: stored[key] for key in IDENTITY_KEYS if stored.get(key)})
-    for key in missing:
-        if known.get(key):
-            settings[key] = known[key]
-    missing = [key for key in missing if not settings.get(key)]
-    if not missing:
-        return
-    if database.exists():
-        if 'SECRET_KEY' in missing or settings.get('JIRA_URL', '').strip():
-            raise LauncherError('Mevcut veritabanının kimlik anahtarlarını içeren .env dosyasını seçin.')
-        return
-    for key in missing:
-        settings[key] = (secrets.token_urlsafe(64) if key == 'SECRET_KEY' else
-                         base64.urlsafe_b64encode(secrets.token_bytes(32)).decode('ascii'))
-    path = _identity_file(home, identity)
-    private_directory(path.parent)
-    try:
-        profiles._write_new(path, profiles._environment_content({key: settings[key] for key in IDENTITY_KEYS}))
-    except FileExistsError:
-        # Another profile may have selected this new database at the same time.
+    with installation_lock(home):
         known = _read_keys(home, identity)
+        if stored.get('DATABASE_URL') and _sqlite_path(project.backend, stored['DATABASE_URL']) == database:
+            known.update({key: stored[key] for key in IDENTITY_KEYS if stored.get(key)})
+        for key in IDENTITY_KEYS:
+            if not settings.get(key) and known.get(key):
+                settings[key] = known[key]
+        missing = [key for key in IDENTITY_KEYS if not settings.get(key)]
+        if not missing:
+            return
+        if 'SECRET_KEY' in missing and database.exists():
+            raise LauncherError('Mevcut veritabanının SECRET_KEY değerini içeren .env dosyasını seçin.')
         for key in missing:
-            settings[key] = known[key]
+            settings[key] = (secrets.token_urlsafe(64) if key == 'SECRET_KEY' else
+                             base64.urlsafe_b64encode(secrets.token_bytes(32)).decode('ascii'))
+        path = _identity_file(home, identity)
+        private_directory(path.parent)
+        write = profiles._write_replace if path.exists() else profiles._write_new
+        write(path, profiles._environment_content({key: settings[key] for key in IDENTITY_KEYS}))
 
 
 def _command(command, cwd, settings, label, *, payload=None, timeout=180, failure=None, safe_boundary=False):
@@ -168,14 +162,14 @@ def _command(command, cwd, settings, label, *, payload=None, timeout=180, failur
 
 def _django(project, settings, args, *, timeout=180):
     from .profile_diagnostics import django_failure
-    role = {**process.non_notification_environment(), 'NUMARATOR_API_KEY': ''}
+    role = process.non_notification_environment()
     if args == ['check', '--deploy']:
         # The transport and TLS flags are validatable without the SMTP login.
         role.pop('AWCENTER_MAIL_TRANSPORT')
         for name in ('USERNAME', 'PASSWORD'):
             shared = 'AWCENTER_' + name
             role[shared] = ''
-            for provider in ('DOCPROOF', 'DOORS', 'TEAMCENTER'):
+            for provider in ('DOORS', 'TEAMCENTER'):
                 key = provider + '_' + name
                 role[key] = settings.get(key) or settings.get(shared, '')
     env = {**settings, **role}
@@ -221,7 +215,7 @@ def _first_database(project, database, settings, ask, notify):
                 return ''
             return ADMIN_INPUT_ERRORS.get(code, ('', 'Kullanıcı adı ve parolayı kontrol edin.'))[1]
         _command([project.python, '-m', 'scripts.launcher.installation_probe', 'initial-admin-json'],
-                 project.root, {**env, **process.non_notification_environment(), 'NUMARATOR_API_KEY': ''},
+                 project.root, {**env, **process.non_notification_environment()},
                  'İlk yönetici oluşturulamadı.', failure=rejection,
                  payload=json.dumps({'username': credentials[0], 'password': credentials[1]}))
         process.check_cancelled()
@@ -235,7 +229,7 @@ def _migrate_existing_database(project, profile, database, settings, notify):
     from scripts.launcher.installation import backend_inspection
 
     media = (project.backend / settings['PRIVATE_MEDIA_ROOT']).resolve()
-    inspection_env = {**settings, **process.non_notification_environment(), 'NUMARATOR_API_KEY': ''}
+    inspection_env = {**settings, **process.non_notification_environment()}
 
     def cancelled():
         process.check_cancelled()
@@ -309,7 +303,7 @@ def _serve(project, values, connection, settings, notify):
     frontend = runtime.public_url(host, frontend_port) if local else None
     certificate = None if local else connection['tls_cert_file']
     origin = runtime.public_url(host, port) if local else runtime.production_url(browser_host, port)
-    web = {**settings, **process.non_notification_environment(), 'NUMARATOR_API_KEY': ''}
+    web = {**settings, **process.non_notification_environment()}
     web['AWCENTER_VITE_DEV_SERVER'] = '1' if local else '0'
     node = node_environment() if local else {}
     vite = project.frontend / 'node_modules' / 'vite' / 'bin' / 'vite.js'

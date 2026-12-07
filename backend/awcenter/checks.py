@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlparse, urlsplit
 
-from cryptography.fernet import Fernet
+from integrations.credential_keys import decode_master_key
 from django.conf import settings
 from django.core.checks import Error, Tags, register
 from django.http.request import validate_host
@@ -254,23 +254,6 @@ def _integration_checks():
             normalize_outbound_base_url(value, require_https=True)
         except ValueError:
             checks.append(Error(f"{url_name} must be an HTTPS URL.", id=code))
-    if settings.JIRA_URL and not settings.JIRA_SESSION_ENCRYPTION_KEY:
-        checks.append(
-            Error(
-                "JIRA_SESSION_ENCRYPTION_KEY is required when JIRA_URL is set.",
-                id="awcenter.E013",
-            )
-        )
-    elif settings.JIRA_URL:
-        try:
-            Fernet(settings.JIRA_SESSION_ENCRYPTION_KEY.encode("ascii"))
-        except (TypeError, ValueError, UnicodeError):
-            checks.append(
-                Error(
-                    "JIRA_SESSION_ENCRYPTION_KEY must be a valid Fernet key.",
-                    id="awcenter.E018",
-                )
-            )
     if settings.DOCPROOF_URL:
         certificate = settings.DOCPROOF_CERTIFICATE_FILE
         if certificate is not None and (
@@ -279,13 +262,6 @@ def _integration_checks():
             checks.append(
                 Error("The configured DocProof CA file must be an available absolute path.",
                       id="awcenter.E039")
-            )
-        if not settings.DOCPROOF_USERNAME or not settings.DOCPROOF_PASSWORD:
-            checks.append(
-                Error(
-                    "DocProof credentials are required when DOCPROOF_URL is set.",
-                    id="awcenter.E019",
-                )
             )
         if (
             not settings.DOCPROOF_VERIFY_SSL
@@ -315,10 +291,10 @@ def _integration_checks():
             )
         )
     if settings.NUMARATOR_BASE_URL:
-        if not settings.NUMARATOR_CREDENTIAL_ID or not settings.NUMARATOR_PROJECT_FORMATS:
+        if not settings.NUMARATOR_PROJECT_FORMATS:
             checks.append(
                 Error(
-                    "Numarator requires a credential identifier and project format mapping.",
+                    "Numarator requires a project format mapping.",
                     id="awcenter.E028",
                 )
             )
@@ -334,6 +310,14 @@ def _integration_checks():
             )
     if has_doors_target() and sys.platform != "win32":
         checks.append(Error("DOORS worker execution requires Windows.", id="awcenter.E034"))
+    if settings.JIRA_URL or settings.DOCPROOF_URL or settings.NUMARATOR_BASE_URL or settings.AI_API_URL:
+        try:
+            decode_master_key(settings.INTEGRATION_CREDENTIAL_ENCRYPTION_KEY)
+        except ValueError:
+            checks.append(Error(
+                "Personal integrations require a valid INTEGRATION_CREDENTIAL_ENCRYPTION_KEY.",
+                id="awcenter.E041",
+            ))
     if configuration_status() == "invalid":
         checks.append(
             Error(

@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import InvalidToken
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -15,6 +15,7 @@ from django.utils import timezone
 from jira import JIRAError
 
 from awcenter.cache_policy import production_cache_is_valid
+from integrations.credential_keys import credential_cipher
 
 from .credential_models import JiraSavedToken
 from .client import (
@@ -301,13 +302,10 @@ def session_ttl_seconds():
 
 
 def session_cipher():
-    """Require an explicit, independent Fernet key in every environment."""
-
-    configured = str(settings.JIRA_SESSION_ENCRYPTION_KEY or "").strip()
     try:
-        return Fernet(configured.encode("ascii"))
-    except (TypeError, ValueError, UnicodeError) as error:
-        raise JiraSessionConfigurationError() from error
+        return credential_cipher("jira")
+    except ValueError:
+        raise JiraSessionConfigurationError() from None
 
 
 def ensure_jira_enabled():

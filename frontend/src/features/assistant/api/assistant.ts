@@ -4,7 +4,7 @@ export type AssistantHistoryMessage = { role: 'user' | 'assistant'; content: str
 export type AssistantApplication = { id: string; title: string; path: string; description: string }
 export type AssistantSource = { id: string; title: string; path: string }
 export type AssistantCatalog = {
-  status: 'configured' | 'unconfigured' | 'invalid'
+  status: 'configured' | 'unconfigured' | 'invalid' | 'disconnected'
   applications: AssistantApplication[]
 }
 export type AssistantRequest = {

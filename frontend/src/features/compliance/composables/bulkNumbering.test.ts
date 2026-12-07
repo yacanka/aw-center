@@ -34,7 +34,7 @@ describe('bulk cover page numbering', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     vi.useFakeTimers()
-    mocks.options.mockResolvedValue({ available: true, formats: ['CP'] })
+    mocks.options.mockResolvedValue({ configured: true, available: true, formats: ['CP'] })
     mocks.format.mockImplementation(async (_project, code) => ({
       code,
       fields: [],
@@ -149,7 +149,7 @@ describe('bulk cover page numbering', () => {
     expect(mocks.fetch).toHaveBeenCalledTimes(1)
   })
   it('requires a format and editor permission and handles unavailable configuration', async () => {
-    mocks.options.mockResolvedValue({ available: true, formats: ['CP', 'ALT'] })
+    mocks.options.mockResolvedValue({ configured: true, available: true, formats: ['CP', 'ALT'] })
     const state = await setup()
     await state.submit()
     expect(mocks.create).not.toHaveBeenCalled()
@@ -160,7 +160,7 @@ describe('bulk cover page numbering', () => {
     viewer.format.value = 'CP'
     await viewer.submit()
     expect(mocks.create).not.toHaveBeenCalled()
-    mocks.options.mockResolvedValue({ available: false, formats: [] })
+    mocks.options.mockResolvedValue({ configured: false, available: false, formats: [] })
     const unavailable = await setup()
     expect(unavailable.canSubmit.value).toBe(false)
   })

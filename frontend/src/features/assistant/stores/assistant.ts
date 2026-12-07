@@ -34,7 +34,8 @@ export const useAssistantStore = defineStore('assistant', () => {
   let catalogController: AbortController | null = null
 
   async function loadCatalog(force = false): Promise<void> {
-    if (catalogPending.value || (catalog.value && !force)) return
+    if (!force && (catalogPending.value || catalog.value)) return
+    catalogController?.abort()
     const generation = ++catalogGeneration
     const controller = new AbortController()
     catalogController = controller
@@ -95,6 +96,9 @@ export const useAssistantStore = defineStore('assistant', () => {
       if (generation !== chatGeneration || controller.signal.aborted) return
       error.value = formatApiError(cause)
       errorCode.value = getApiErrorCode(cause) || ''
+      if (errorCode.value === 'INTEGRATION_CONNECTION_REQUIRED' && catalog.value) {
+        catalog.value = { ...catalog.value, status: 'disconnected' }
+      }
       failedRequest.value = request
     } finally {
       if (generation === chatGeneration) {

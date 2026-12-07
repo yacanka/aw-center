@@ -1,24 +1,28 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import type { UploadFileInfo } from 'naive-ui'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import { hasProjectJiraRole } from '@/features/projects/models/projectRegistry'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
 import { assessWatcherPdf } from '../api/watcher'
 
 const catalog = useProjectCatalogStore()
+const router = useRouter()
 const visible = ref(false)
 const busy = ref(false)
 const selectedProjects = ref<string[]>([])
 const files = ref<UploadFileInfo[]>([])
 const answer = ref('')
 const error = ref('')
+const reconnect = ref(false)
 const assessedFile = ref('')
 watch(
   [selectedProjects, files],
   () => {
     answer.value = ''
     error.value = ''
+    reconnect.value = false
     assessedFile.value = ''
   },
   { deep: true }
@@ -33,6 +37,7 @@ function open(): void {
   files.value = []
   answer.value = ''
   error.value = ''
+  reconnect.value = false
   visible.value = true
 }
 async function submit(): Promise<void> {
@@ -40,15 +45,21 @@ async function submit(): Promise<void> {
   if (!file || !selectedProjects.value.length || busy.value) return
   busy.value = true
   error.value = ''
+  reconnect.value = false
   answer.value = ''
   try {
     answer.value = (await assessWatcherPdf(file, selectedProjects.value)).assessment
     assessedFile.value = file.name
   } catch (reason) {
     error.value = formatApiError(reason)
+    reconnect.value = getApiErrorCode(reason) === 'INTEGRATION_CONNECTION_REQUIRED'
   } finally {
     busy.value = false
   }
+}
+function openAiConnection() {
+  visible.value = false
+  void router.push({ name: 'integrations', query: { connect: 'ai-chat' } })
 }
 async function copyAssessment(): Promise<void> {
   try {
@@ -107,7 +118,12 @@ defineExpose({ open })
           </n-upload-dragger>
         </n-upload>
       </n-form-item>
-      <n-alert v-if="error" type="error" role="alert">{{ error }}</n-alert>
+      <n-alert v-if="error" type="error" role="alert">
+        {{ error }}
+        <n-button v-if="reconnect" text type="primary" @click="openAiConnection">
+          Connect AI Chat
+        </n-button>
+      </n-alert>
       <n-button
         type="primary"
         :loading="busy"

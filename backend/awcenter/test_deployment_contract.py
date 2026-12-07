@@ -14,7 +14,7 @@ COMPOSE_COMMAND = (
     [shutil.which("docker-compose")] if shutil.which("docker-compose") else None
 )
 AI_SETTING_NAMES = (
-    "URL", "MODEL_ID", "TOKEN", "ALLOWED_HOSTS", "CONNECT_TIMEOUT_SECONDS",
+    "URL", "MODEL_ID", "ALLOWED_HOSTS", "CONNECT_TIMEOUT_SECONDS",
     "READ_TIMEOUT_SECONDS", "MAX_RESPONSE_BYTES",
 )
 
@@ -45,7 +45,7 @@ class DeploymentContractTests(SimpleTestCase):
                 with self.subTest(explicit_empty=explicit_empty):
                     fixture = {**environment}
                     if explicit_empty:
-                        fixture["AI_API_TOKEN"] = ""
+                        fixture["AI_API_URL"] = ""
                     result = subprocess.run(
                         [*COMPOSE_COMMAND, "--env-file", str(env_file), "-f",
                          str(REPOSITORY_ROOT / "docker-compose.yml"), "config", "--format", "json"],
@@ -55,7 +55,7 @@ class DeploymentContractTests(SimpleTestCase):
                     backend_environment = services["backend"]["environment"]
                     for suffix in AI_SETTING_NAMES:
                         name = f"AI_API_{suffix}"
-                        if explicit_empty and suffix == "TOKEN":
+                        if explicit_empty and suffix == "URL":
                             self.assertEqual(backend_environment[name], "")
                         else:
                             # Compose retains unresolved passthrough keys as null;
@@ -184,10 +184,6 @@ class DeploymentContractTests(SimpleTestCase):
         self.assertIn("--heartbeat-file", services["notification-worker"]["command"])
         self.assertEqual(services["notification-worker"]["volumes"], [])
         self.assertNotIn(
-            "JIRA_SESSION_ENCRYPTION_KEY",
-            services["notification-worker"]["environment"],
-        )
-        self.assertNotIn(
             "TEAMCENTER_PASSWORD",
             services["cleanup-worker"]["environment"],
         )
@@ -200,9 +196,14 @@ class DeploymentContractTests(SimpleTestCase):
             services["backend"]["environment"],
         )
         self.assertNotIn("NUMARATOR_API_KEY", services["backend"]["environment"])
-        self.assertIn("NUMARATOR_API_KEY", services["worker"]["environment"])
+        self.assertNotIn("NUMARATOR_API_KEY", services["worker"]["environment"])
+        self.assertIn("INTEGRATION_CREDENTIAL_ENCRYPTION_KEY", services["backend"]["environment"])
+        self.assertIn("INTEGRATION_CREDENTIAL_ENCRYPTION_KEY", services["worker"]["environment"])
+        for role in ("notification-worker", "cleanup-worker"):
+            self.assertNotIn("INTEGRATION_CREDENTIAL_ENCRYPTION_KEY", services[role]["environment"])
         for service_name in ("backend", "worker"):
             service = services[service_name]
+            self.assertNotIn("JIRA_SESSION_ENCRYPTION_KEY", service["environment"])
             volumes = " ".join(service["volumes"])
             self.assertIn("/app/ai-models:ro", volumes)
             self.assertIn("/app/document-templates:ro", volumes)

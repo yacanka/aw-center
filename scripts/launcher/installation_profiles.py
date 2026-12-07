@@ -57,7 +57,7 @@ class EnvironmentImportError(LauncherError):
             'Yerel akış için SQLite kullanın; kaynak .env dosyası değiştirilmez.'),
         'env_local_identity_required': (
             'Mevcut SQLite veritabanı için gerekli anahtarlar bulunamadı.',
-            'Bu veritabanının mevcut SECRET_KEY ve JIRA_SESSION_ENCRYPTION_KEY değerlerini '
+            'Bu veritabanının mevcut SECRET_KEY değerini '
             'içeren .env dosyasını seçin. Yeni anahtar oluşturulmadı; veritabanı değiştirilmedi.'),
         'env_file_invalid': (
             'Seçilen .env okunamadı veya biçimi geçersiz.',
@@ -102,6 +102,7 @@ INSTALLER_ENVIRONMENT_KEYS = {
     'AWCENTER_MANAGED_PYTHON', 'AWCENTER_MANAGED_NODE', 'AWCENTER_MANAGED_NPM_CLI',
     'AWCENTER_PACKAGE_REPOSITORY', 'AWCENTER_OFFLINE_DIR',
 }
+RETIRED_JIRA_KEY = 'JIRA_SESSION_ENCRYPTION_KEY'
 RELEVANT_PREFIXES = (
     'AWCENTER_', 'DATABASE_', 'SQLITE_', 'PRIVATE_', 'CACHE_', 'JIRA_',
     'DOORS_', 'DOCPROOF_', 'NUMARATOR_', 'TEAMCENTER_', 'AI_API_', 'WORD_',
@@ -110,6 +111,7 @@ RELEVANT_PREFIXES = (
 )
 RELEVANT_KEYS = {
     'SECRET_KEY', 'DEBUG', 'ALLOWED_HOSTS', 'ALLOW_ALL_DEBUG_HOSTS',
+    'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY',
     'IPV4_ADDRESS', 'PORT', 'STATIC_ROOT', 'MEDIA_ROOT', 'TRUSTED_PROXY_COUNT',
     'DJANGO_SETTINGS_MODULE', 'DB_OLD_URL',
 }
@@ -349,11 +351,16 @@ def _validate_environment(profile, values):
 def _validate_identity_keys(values):
     if not values.get('SECRET_KEY', '').strip():
         raise LauncherError('Profile requires an explicit SECRET_KEY')
+    integration_key = values.get('INTEGRATION_CREDENTIAL_ENCRYPTION_KEY')
+    if integration_key is None and values.get(RETIRED_JIRA_KEY):
+        # A profile created before the shared key can still be loaded for reconfiguration.
+        return
     try:
-        if len(base64.b64decode(values.get('JIRA_SESSION_ENCRYPTION_KEY', ''), altchars=b'-_', validate=True)) != 32:
+        decoded = base64.urlsafe_b64decode(integration_key or '')
+        if len(decoded) != 32 or base64.urlsafe_b64encode(decoded).decode('ascii') != integration_key:
             raise ValueError
     except ValueError:
-        raise LauncherError('Profile requires a separately generated valid JIRA encryption key') from None
+        raise LauncherError('Profile requires a valid INTEGRATION_CREDENTIAL_ENCRYPTION_KEY') from None
 
 
 def _require_separate(home, name, values, source_root):
@@ -372,7 +379,7 @@ def _require_separate(home, name, values, source_root):
             raise LauncherError('The other installation profile is invalid') from None
         if not isinstance(other_data, dict) or other_data.get('source_root') == source_root:
             raise LauncherError('Development and production must use separate source roots and virtual environments')
-    for key in ('SECRET_KEY', 'JIRA_SESSION_ENCRYPTION_KEY'):
+    for key in ('SECRET_KEY', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'):
         if values.get(key) and values.get(key) == other_values.get(key):
             raise LauncherError('Development and production must not share secrets or state')
 
@@ -621,8 +628,8 @@ def provision_profile(project, name, home=None, **options) -> dict:
     require_new_environment(env)
     if selected is None:
         _reject_existing_manual_configuration(project)
-    elif (project.backend / 'db.sqlite3').exists() and not all(selected.get(key, '').strip() for key in ('SECRET_KEY', 'JIRA_SESSION_ENCRYPTION_KEY')):
-        raise LauncherError('Mevcut veritabanının .env dosyası her iki mevcut anahtarı da içermelidir; yeni anahtar üretilmedi.')
+    elif (project.backend / 'db.sqlite3').exists() and not selected.get('SECRET_KEY', '').strip():
+        raise LauncherError('Mevcut veritabanının .env dosyası mevcut SECRET_KEY değerini içermelidir.')
     profile = recovered or {
         'version': PROFILE_VERSION, 'name': name, 'source_root': str(project.root.resolve()),
         'installation_home': str(home), 'env_file': str(env),
@@ -639,7 +646,9 @@ def provision_profile(project, name, home=None, **options) -> dict:
     _validate_options(profile)
     values = _configuration(profile)
     values['SECRET_KEY'] = secrets.token_urlsafe(64)
-    values['JIRA_SESSION_ENCRYPTION_KEY'] = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode('ascii')
+    values['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'] = base64.urlsafe_b64encode(
+        secrets.token_bytes(32)
+    ).decode('ascii')
     if selected is not None:
         from .installation_env import merge_selected_environment
         values = merge_selected_environment(profile, values, selected, existing=False)
@@ -727,7 +736,7 @@ def update_asset_set(project, profile, asset_set) -> dict:
 
 def _check_inherited(values, env_file):
     for key, value in os.environ.items():
-        if key in INSTALLER_ENVIRONMENT_KEYS:
+        if key in INSTALLER_ENVIRONMENT_KEYS or key == RETIRED_JIRA_KEY:
             continue
         if key == 'AWCENTER_ENV_FILE':
             expected = env_file
@@ -747,6 +756,7 @@ def profile_environment(profile) -> dict[str, str]:
     _validate_environment(profile, values)
     _require_separate(Path(profile['installation_home']), profile['name'], values, profile['source_root'])
     _check_inherited(values, profile['env_file'])
+    values.pop(RETIRED_JIRA_KEY, None)
     return {**values, 'AWCENTER_ENV_FILE': profile['env_file'], 'DJANGO_SETTINGS_MODULE': 'awcenter.settings'}
 
 

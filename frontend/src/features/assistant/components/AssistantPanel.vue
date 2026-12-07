@@ -56,6 +56,16 @@
           >AI service configuration needs attention. You can still open the available applications
           below.</n-alert
         >
+        <n-alert
+          v-else-if="store.catalog?.status === 'disconnected'"
+          type="info"
+          class="panel-alert"
+        >
+          Connect AI Chat in Integration Hub to send messages.
+          <n-button text type="primary" class="touch-control" @click="openAiConnection">
+            Connect AI Chat
+          </n-button>
+        </n-alert>
         <div v-if="showFallback" class="guide-search">
           <n-input
             v-model:value="guideQuery"
@@ -108,7 +118,7 @@
         <n-alert v-if="store.error" type="warning" class="panel-alert" role="alert"
           ><span class="plain-error">{{ store.error }}</span>
           <p v-if="store.errorCode === 'THROTTLED'">Wait a minute before trying again.</p>
-          <n-button v-if="store.canRetry" class="touch-control" @click="store.retry"
+          <n-button v-if="store.canRetry && configured" class="touch-control" @click="store.retry"
             >Try again</n-button
           ></n-alert
         >
@@ -149,7 +159,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { NDrawer, NDrawerContent, useThemeVars, type InputInst } from 'naive-ui'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAssistantStore } from '@/features/assistant/stores/assistant'
 import { assistantCharacterCount } from '@/features/assistant/api/assistant'
 import AssistantMessage from './AssistantMessage.vue'
@@ -158,6 +168,7 @@ const props = defineProps<{ show: boolean }>()
 const emit = defineEmits<{ 'update:show': [value: boolean] }>()
 const store = useAssistantStore()
 const route = useRoute()
+const router = useRouter()
 const themeVars = useThemeVars()
 const draft = ref('')
 const input = ref<InputInst | null>(null)
@@ -213,7 +224,7 @@ watch(
   async (show) => {
     if (!show) return
     returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    await store.loadCatalog()
+    await store.loadCatalog(store.catalog?.status === 'disconnected')
     if (props.show) await focusInput()
   },
   { immediate: true }
@@ -233,6 +244,10 @@ async function focusInput(): Promise<void> {
 }
 function restoreFocus(): void {
   returnFocus?.focus()
+}
+function openAiConnection() {
+  emit('update:show', false)
+  void router.push({ name: 'integrations', query: { connect: 'ai-chat' } })
 }
 async function newConversation(): Promise<void> {
   scrollToLatest()

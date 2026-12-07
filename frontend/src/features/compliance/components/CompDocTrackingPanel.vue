@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
+import InlinePersonalIntegrationConnection from '@/features/integrations/components/InlinePersonalIntegrationConnection.vue'
+import type { PersonalConnectionStatus } from '@/features/integrations/api/personalConnection'
+import { useSessionStore } from '@/features/session/stores/session'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
 import {
   type CompDocTracking,
@@ -21,9 +25,12 @@ const props = defineProps<{
   canEdit: boolean
 }>()
 const tracking = ref<CompDocTracking | null>(null)
+const router = useRouter()
+const session = useSessionStore()
 const loading = ref(false)
 const actionLoading = ref(false)
 const error = ref('')
+const reconnectDocProof = ref(false)
 const dirty = ref(false)
 let loadSequence = 0
 onBeforeUnmount(() => {
@@ -38,6 +45,7 @@ watch(
     loading.value = false
     actionLoading.value = false
     error.value = ''
+    reconnectDocProof.value = false
     if (props.show) void load()
   },
   { immediate: true }
@@ -113,14 +121,27 @@ async function refreshDocProof() {
     window.$message.success('DocProof evidence refreshed.')
   })
 }
+function openDocProofConnection() {
+  void router.push({ name: 'integrations', query: { connect: 'docproof' } })
+}
+function handleDocProofConnection(status: PersonalConnectionStatus) {
+  if (status.state === 'connected' && reconnectDocProof.value) {
+    error.value = ''
+    reconnectDocProof.value = false
+  }
+}
 async function runAction(action: () => Promise<void>) {
   const sequence = loadSequence
   actionLoading.value = true
   error.value = ''
+  reconnectDocProof.value = false
   try {
     await action()
   } catch (cause) {
-    if (sequence === loadSequence) error.value = formatApiError(cause)
+    if (sequence === loadSequence) {
+      error.value = formatApiError(cause)
+      reconnectDocProof.value = getApiErrorCode(cause) === 'INTEGRATION_CONNECTION_REQUIRED'
+    }
   } finally {
     if (sequence === loadSequence) actionLoading.value = false
   }
@@ -155,7 +176,17 @@ defineExpose({ confirmLeave })
   <section class="workspace-section">
     <n-spin :show="loading || actionLoading">
       <n-space v-if="tracking" vertical class="tracking-stack">
-        <n-alert v-if="error" type="error" :bordered="false">{{ error }}</n-alert>
+        <n-alert v-if="error" type="error" :bordered="false">
+          {{ error }}
+          <n-button
+            v-if="reconnectDocProof && !session.getUser.dashboard_only"
+            text
+            type="primary"
+            @click="openDocProofConnection"
+          >
+            Connect DocProof
+          </n-button>
+        </n-alert>
         <n-card title="DocProof revision" size="small">
           <n-flex justify="space-between" align="center" class="tracking-docproof-row">
             <n-flex align="center">
@@ -171,6 +202,12 @@ defineExpose({ confirmLeave })
           <n-text depth="3">
             Last checked {{ formatTrackingTimestamp(tracking.docproof_checked_at) }}
           </n-text>
+          <InlinePersonalIntegrationConnection
+            v-if="show && canEdit && session.getUser.dashboard_only"
+            provider="docproof"
+            name="DocProof"
+            @change="handleDocProofConnection"
+          />
         </n-card>
         <CompDocTrackingPreferences
           :tracking="tracking"

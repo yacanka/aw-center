@@ -317,12 +317,12 @@ test('Integration Hub configuration is separate from live availability', async (
   await page.goto('/app/integrations')
   const card = page.locator('.integration-card').filter({ hasText: 'AI Chat Service' })
   await expect(card.getByText('Configured', { exact: true })).toBeVisible()
-  await expect(card.getByText('available', { exact: true })).toHaveCount(0)
+  await expect(card.getByText(/^available$/i)).toHaveCount(0)
   await expect(card.getByRole('button', { name: 'Open', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Run live checks' }).click()
   await expect.poll(() => queries.length).toBe(2)
-  await expect(card.getByText('available', { exact: true })).toHaveCount(0)
-  await expect(page.getByText(/\d+ \/ \d+ live/)).toHaveCount(0)
+  await expect(card.getByText(/^available$/i)).toHaveCount(0)
+  await expect(page.getByText(/\d+ \/ \d+ (?:live|available)/i)).toHaveCount(0)
 })
 
 for (const theme of ['light', 'dark'] as const) {

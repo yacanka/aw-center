@@ -5,15 +5,18 @@ from unittest.mock import ANY, Mock, patch
 import requests
 from django.test import SimpleTestCase, override_settings
 
-from integrations.assessment import AssessmentServiceError, request_assessment
+from integrations.assessment import AssessmentServiceError, request_assessment as assess_document
 from integrations.ai import client as ai_client
 from integrations.ai.contracts import AIServiceError
+
+
+def request_assessment(prompt, *, token="test-only-token"):
+    return assess_document(prompt, token=token)
 
 
 @override_settings(
     AI_API_URL="https://assessment.internal.example/api/chat/completions",
     AI_API_MODEL_ID="test-model",
-    AI_API_TOKEN="test-only-token",
     AI_API_ALLOWED_HOSTS=["assessment.internal.example"],
     AI_API_CONNECT_TIMEOUT_SECONDS=3,
     AI_API_READ_TIMEOUT_SECONDS=20,
@@ -31,7 +34,8 @@ class AssessmentClientTests(SimpleTestCase):
         response.iter_content.return_value = [b'{"choices":[{"message":{"content":"Shared answer"}}]}']
         post.return_value.__enter__.return_value = response
         self.assertEqual(request_assessment("Synthetic document"), "Shared answer")
-        self.assertEqual(answer_question(object(), message="Synthetic question", history=[])["answer"], "Shared answer")
+        with patch("integrations.connections.service.require_credential", return_value=("test-only-token", 1)):
+            self.assertEqual(answer_question(object(), message="Synthetic question", history=[])["answer"], "Shared answer")
 
         self.assertEqual(post.call_count, 2)
         for call in post.call_args_list:
@@ -126,11 +130,12 @@ class AssessmentClientTests(SimpleTestCase):
 
     @patch("integrations.ai.transport.tls_post")
     def test_missing_credentials_and_model_fail_before_network(self, post):
-        for setting in ("AI_API_TOKEN", "AI_API_MODEL_ID"):
-            with self.subTest(setting=setting), override_settings(**{setting: ""}):
-                with self.assertRaises(AssessmentServiceError) as raised:
-                    request_assessment("safe")
-                self.assertEqual(raised.exception.code, "ASSESSMENT_CONFIGURATION_ERROR")
+        with self.assertRaises(AssessmentServiceError) as raised:
+            request_assessment("safe", token="")
+        self.assertEqual(raised.exception.code, "ASSESSMENT_CONFIGURATION_ERROR")
+        with override_settings(AI_API_MODEL_ID=""), self.assertRaises(AssessmentServiceError) as raised:
+            request_assessment("safe")
+        self.assertEqual(raised.exception.code, "ASSESSMENT_CONFIGURATION_ERROR")
         post.assert_not_called()
 
     @patch("integrations.ai.transport.tls_post")
@@ -158,7 +163,7 @@ class AssessmentClientTests(SimpleTestCase):
 
     @override_settings(
         AI_API_URL="https://central.internal.example/chat", AI_API_MODEL_ID="central-model",
-        AI_API_TOKEN="central-test-only-token", AI_API_ALLOWED_HOSTS=["central.internal.example"],
+        AI_API_ALLOWED_HOSTS=["central.internal.example"],
     )
     @patch("integrations.ai.transport.tls_post")
     def test_assessment_delegates_to_central_client(self, post):
@@ -167,7 +172,7 @@ class AssessmentClientTests(SimpleTestCase):
         post.return_value.__enter__.return_value = response
         prompt = "  Değerlendirme\noriginal prompt  "
         with patch("integrations.ai.client.complete_text", wraps=ai_client.complete_text) as complete:
-            self.assertEqual(request_assessment(prompt), "assessment")
+            self.assertEqual(request_assessment(prompt, token="central-test-only-token"), "assessment")
         complete.assert_called_once()
         messages = complete.call_args.args[0]
         self.assertEqual([(message.role, message.content) for message in messages], [("user", prompt)])
@@ -214,7 +219,7 @@ class AssessmentClientTests(SimpleTestCase):
 
     @override_settings(
         AI_API_URL="https://central.internal.example/chat", AI_API_MODEL_ID="central-model",
-        AI_API_TOKEN="central-test-only-token", AI_API_ALLOWED_HOSTS=["central.internal.example"],
+        AI_API_ALLOWED_HOSTS=["central.internal.example"],
         AI_API_CONNECT_TIMEOUT_SECONDS=7, AI_API_READ_TIMEOUT_SECONDS=80,
         AI_API_MAX_RESPONSE_BYTES=8192,
     )
@@ -223,7 +228,7 @@ class AssessmentClientTests(SimpleTestCase):
         response = Mock(status_code=200, headers={"Content-Type": "application/json"})
         response.iter_content.return_value = [b'{"choices":[{"message":{"content":"assessment"}}]}']
         post.return_value.__enter__.return_value = response
-        self.assertEqual(request_assessment("safe"), "assessment")
+        self.assertEqual(request_assessment("safe", token="central-test-only-token"), "assessment")
         self.assertEqual(post.call_args.args, ("https://central.internal.example/chat",))
         self.assertEqual(post.call_args.kwargs["timeout"], (7.0, 80.0))
         self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer central-test-only-token")

@@ -61,7 +61,7 @@ class AssessmentSecurityTests(TestCase):
     @patch('ddf.views.request_assessment')
     def test_source_changed_during_ai_request_is_not_overwritten(self, upstream):
         changed = [['1', 'Section', 'Updated review']]
-        def respond(_prompt):
+        def respond(_prompt, *, owner):
             DDF.objects.filter(pk=self.record.pk).update(comments=changed)
             return 'Teknik Görüş'
         upstream.side_effect = respond
@@ -72,7 +72,7 @@ class AssessmentSecurityTests(TestCase):
 
     @patch('ddf.views.request_assessment')
     def test_newer_classification_is_not_overwritten(self, upstream):
-        def respond(_prompt):
+        def respond(_prompt, *, owner):
             DDF.objects.filter(pk=self.record.pk).update(comment_types=['Editöryel Görüş'])
             return 'Teknik Görüş'
         upstream.side_effect = respond
@@ -96,7 +96,7 @@ class AssessmentSecurityTests(TestCase):
     @patch('ddf.views.request_assessment')
     def test_deleted_record_is_not_recreated_by_late_response(self, upstream):
         record_id = self.record.pk
-        def respond(_prompt):
+        def respond(_prompt, *, owner):
             DDF.objects.filter(pk=record_id).delete()
             return 'Teknik Görüş'
         upstream.side_effect = respond

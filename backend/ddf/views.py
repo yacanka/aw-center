@@ -133,7 +133,7 @@ def ddf_assessment(request):
     try:
         prompt = assessment_prompt(authority_comments)
 
-        answer = request_assessment(prompt)
+        answer = request_assessment(prompt, owner=request.user)
         review_types = [review_type.strip() for review_type in answer.split(",")]
         if len(review_types) != len(comments) or any(
             review not in REVIEW_TYPES for review in review_types

@@ -22,7 +22,7 @@ from .installation_permissions import require_private, require_unlinked
 from .model import LauncherError
 
 
-IDENTITY_KEYS = ('SECRET_KEY', 'JIRA_SESSION_ENCRYPTION_KEY')
+IDENTITY_KEYS = ('SECRET_KEY', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY')
 ASSET_PATH_KEYS = frozenset({
     'MODEL_RUNTIME_DIR', 'CUSTOM_TEMPLATE_DIR', 'WORD_TRANSLATION_TR_EN_MODEL',
     'WORD_TRANSLATION_EN_TR_MODEL', 'WORD_ANALYZER_BI_MODEL',
@@ -235,6 +235,8 @@ def _read_keys(home, identity):
     if path.stat().st_size > 16 * 1024:
         raise LauncherError('Local database key record is invalid; values have been withheld')
     values = profiles.read_environment(path)
+    if set(values) == {'SECRET_KEY', profiles.RETIRED_JIRA_KEY}:
+        return {'SECRET_KEY': values['SECRET_KEY']}
     if set(values) != set(IDENTITY_KEYS):
         raise LauncherError('Local database key record is invalid; values have been withheld')
     return values
@@ -246,10 +248,10 @@ def _keys(project, profile, values, database, home):
     if profile:
         previous = profiles.read_profile_environment(profile)
         if database_path(project, previous) == database:
-            known = {**known, **{key: previous[key] for key in IDENTITY_KEYS}}
+            known.update({key: previous[key] for key in IDENTITY_KEYS if previous.get(key)})
     missing = [key for key in IDENTITY_KEYS if not values.get(key, '').strip()]
-    if any(key not in known for key in missing) and database.exists() and database.stat().st_size:
-        raise profiles.EnvironmentImportError('env_local_identity_required', keys=missing)
+    if 'SECRET_KEY' in missing and not known.get('SECRET_KEY') and database.exists() and database.stat().st_size:
+        raise profiles.EnvironmentImportError('env_local_identity_required', keys=('SECRET_KEY',))
     for key in missing:
         if key in known:
             values[key] = known[key]
@@ -432,7 +434,8 @@ def _preserve_profile_keys(project, profile):
     # publishing another database's runtime copy, including on journal recovery.
     values = profiles.read_profile_environment(profile)
     profiles._validate_environment(profile, values)
-    identity = _database_identity(database_path(project, values))
+    database = database_path(project, values)
+    identity = _keys(project, profile, values, database, profile['installation_home'])
     _save_keys(profile, values, identity=identity)
 
 

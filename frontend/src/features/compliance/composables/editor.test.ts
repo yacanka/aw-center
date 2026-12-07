@@ -43,7 +43,11 @@ describe('cover page numbering in the document editor', () => {
     mocks.fetch.mockReset()
     mocks.resume.mockReset()
     mocks.controller.updateCompdoc.mockResolvedValue(undefined)
-    mocks.options.mockResolvedValue({ available: true, formats: ['COVER_PAGE', 'CP_ALT'] })
+    mocks.options.mockResolvedValue({
+      configured: true,
+      available: true,
+      formats: ['COVER_PAGE', 'CP_ALT']
+    })
     mocks.format.mockImplementation(async (_project, code) => ({ code, fields: [] }))
     mocks.existing.mockResolvedValue(null)
     mocks.create.mockResolvedValue({
@@ -92,6 +96,36 @@ describe('cover page numbering in the document editor', () => {
     await flushPromises()
     return state
   }
+
+  it('refreshes after connecting without dropping the document draft', async () => {
+    mocks.options.mockResolvedValueOnce({ configured: true, available: false, formats: [] })
+    const state = await editor('new')
+    state.compdoc.value.document_name = 'Unsaved draft'
+    expect(state.numberingConfigured.value).toBe(true)
+    expect(state.numberingAvailable.value).toBe(false)
+    expect(state.numberSource.value).toBe('manual')
+
+    await state.loadNumberingOptions()
+
+    expect(state.numberingAvailable.value).toBe(true)
+    expect(state.compdoc.value.document_name).toBe('Unsaved draft')
+  })
+
+  it('closes the editor while a durable allocation waits for its original key', async () => {
+    mocks.options.mockResolvedValueOnce({ configured: true, available: false, formats: [] })
+    mocks.existing.mockResolvedValueOnce({
+      status: 'requested',
+      format_code: 'COVER_PAGE',
+      job: { status: 'failed', error_code: 'INTEGRATION_CONNECTION_REQUIRED' }
+    })
+    const state = await editor()
+    expect(state.allocationFailed.value).toBe(true)
+
+    state.handleVisibilityChange(false)
+
+    expect(state.showModal.value).toBe(false)
+    expect(window.$dialog.warning).not.toHaveBeenCalled()
+  })
 
   it('requires a document name and accepts blank manual or generated covers', async () => {
     const state = await editor('new')

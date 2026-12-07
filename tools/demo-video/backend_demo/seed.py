@@ -1,15 +1,19 @@
 from datetime import datetime, time, timedelta
 import json
+import secrets
 from uuid import NAMESPACE_DNS, uuid5
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import Group, User
 from django.core.files.base import ContentFile
 from django.db import transaction
+from django.utils import timezone
 
 from compliance.models import ComplianceDocument, CoverPage, DocumentStatus, ReviewTask
 from compliance.services import request_review, set_archive_state, transition_document
 from ddf.models import DDF
+from integrations.connections.models import PersonalIntegrationConnection
+from integrations.connections.service import seal_credential
 from orgs.models import Project, ProjectRoleAssignment, Panel, Person, ResponsibleAssignment
 from releases.models import ReleaseNote, ReleaseNoteItem, ReleaseNoteSeen
 from examples import REFERENCE, source_title, write_examples
@@ -65,7 +69,22 @@ def seed(state):
         ReleaseNoteItem.objects.create(release_note=note,item_type='feature',heading='Doküman kaydı',body_md='Atlas örnek dokümanlarını ve kontrol listelerini proje alanından inceleyebilirsiniz.')
         ReleaseNoteSeen.objects.create(release_note=note,user=admin)
         jira_demo.seed(admin, editor, main, samples)
+        seed_user_connections(admin, editor)
     seed_jobs(admin, samples)
+
+
+def seed_user_connections(*owners):
+    """Populate the recording's isolated adapters with synthetic owner credentials."""
+    for owner in owners:
+        for provider in ("numarator", "ai-chat", "docproof"):
+            PersonalIntegrationConnection.objects.create(
+                owner=owner,
+                provider=provider,
+                state=PersonalIntegrationConnection.State.CONNECTED,
+                version=1,
+                ciphertext=seal_credential(owner, provider, secrets.token_urlsafe(24)),
+                expires_at=timezone.now() + timedelta(hours=1) if provider == "docproof" else None,
+            )
 
 
 def make_docs(project, panels, admin, editor):

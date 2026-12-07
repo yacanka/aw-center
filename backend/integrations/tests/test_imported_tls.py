@@ -18,7 +18,7 @@ class ImportedTlsTests(SimpleTestCase):
                 DEBUG=False, NUMARATOR_BASE_URL="https://num.example.invalid",
                 NUMARATOR_CERTIFICATE_FILE=certificate, NUMARATOR_VERIFY_SSL=False, NUMARATOR_API_KEY="fixture",
                 JIRA_URL="https://jira.example.invalid", TEAMCENTER_BASE_URL="https://tc.example.invalid",
-                DOCPROOF_URL="https://doc.example.invalid", DOCPROOF_USERNAME="fixture", DOCPROOF_PASSWORD="fixture",
+                DOCPROOF_URL="https://doc.example.invalid",
                 JIRA_CERTIFICATE_FILE=certificate, TEAMCENTER_CERTIFICATE_FILE=certificate, DOCPROOF_CERTIFICATE_FILE=certificate,
             ), patch("integrations.probe_adapters.tls_head", return_value=Mock(status_code=200)) as head:
                 for probe in (probe_jira, probe_teamcenter, probe_docproof, probe_numarator):
@@ -28,7 +28,7 @@ class ImportedTlsTests(SimpleTestCase):
                 self.assertEqual(teamcenter_tls(), str(certificate))
                 from integrations.numarator.client import NumaratorClient
                 from awcenter.checks import production_runtime_checks
-                client = NumaratorClient()
+                client = NumaratorClient(token="dnk_secret")
                 self.addCleanup(client.session.close)
                 self.assertEqual(client.session.verify, str(certificate))
                 self.assertNotIn("awcenter.E029", {error.id for error in production_runtime_checks(None)})
@@ -54,7 +54,7 @@ class ImportedTlsTests(SimpleTestCase):
 
         for verify in (True, False):
             with self.subTest(verify=verify), override_settings(NUMARATOR_VERIFY_SSL=verify):
-                client = NumaratorClient()
+                client = NumaratorClient(token="dnk_secret")
                 self.addCleanup(client.session.close)
                 self.assertIs(client.session.verify, verify)
 
@@ -69,16 +69,15 @@ class DocProofExplicitCaTests(SimpleTestCase):
     def test_missing_explicit_ca_fails_before_authentication(self):
         from integrations.docproof import search_document_issue
         from requests.exceptions import RequestException
-        with override_settings(DOCPROOF_URL="https://doc.example.invalid"), patch('integrations.docproof.login') as login, patch(
-            'requests.Session.send', side_effect=RequestException('Synthetic upstream failure')
-        ):
+        with override_settings(DOCPROOF_URL="https://doc.example.invalid"), patch(
+            'integrations.connections.service.require_credential', return_value=('owner-session', 1),
+        ), patch('requests.Session.send') as send:
             with self.assertRaises(RequestException) as raised:
-                search_document_issue('SYNTHETIC-1')
+                search_document_issue('SYNTHETIC-1', owner=object())
             self.assertNotIn('missing-explicit-ca', str(raised.exception))
-        login.assert_not_called()
+        send.assert_not_called()
 
     @override_settings(DOCPROOF_URL="https://doc.example.invalid",
-                       DOCPROOF_USERNAME="fixture", DOCPROOF_PASSWORD="fixture",
                        DOCPROOF_CERTIFICATE_FILE=Path("/missing-explicit-ca.pem"))
     def test_invalid_ca_probe_is_sanitized_without_network(self):
         with patch("integrations.probe_adapters.tls_head") as head:
@@ -87,7 +86,7 @@ class DocProofExplicitCaTests(SimpleTestCase):
         self.assertNotIn("missing-explicit-ca", outcome.detail)
         head.assert_not_called()
 
-    def test_explicit_ca_wins_over_ambient_ca_for_login_and_search(self):
+    def test_explicit_ca_wins_over_ambient_ca_for_search(self):
         import os
         import requests
         from integrations.docproof import search_document_issue
@@ -97,16 +96,18 @@ class DocProofExplicitCaTests(SimpleTestCase):
             observed = []
             def send(session, request, **kwargs):
                 observed.append(kwargs['verify'])
+                self.assertEqual(request.headers['Cookie'], 'JSESSIONID=owner-session')
                 response = requests.Response()
                 response.status_code = 200
                 response._content = b'{"total": 0, "entries": []}'
                 response._content_consumed = True
                 return response
             with override_settings(DOCPROOF_URL='https://doc.example.invalid',
-                                   DOCPROOF_USERNAME='fixture', DOCPROOF_PASSWORD='fixture',
                                    DOCPROOF_CERTIFICATE_FILE=certificate), patch.dict(
                 os.environ, {'REQUESTS_CA_BUNDLE': '/synthetic/ambient.pem',
                              'CURL_CA_BUNDLE': '/synthetic/other.pem'}
-            ), patch.object(requests.Session, 'send', send):
-                self.assertEqual(search_document_issue('EXAMPLE-1'), (None, 'missing'))
-            self.assertEqual(observed, [str(certificate), str(certificate)])
+            ), patch.object(requests.Session, 'send', send), patch(
+                'integrations.connections.service.require_credential', return_value=('owner-session', 1),
+            ):
+                self.assertEqual(search_document_issue('EXAMPLE-1', owner=object()), (None, 'missing'))
+            self.assertEqual(observed, [str(certificate)])

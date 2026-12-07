@@ -302,10 +302,17 @@ class ProfileRuntimeTests(unittest.TestCase):
         runner.profiles._write_new(home / 'dev.env', runner.profiles._environment_content(legacy))
         path = self.project.backend / 'previous.sqlite3'
         path.touch()
-        settings, database, stored = runner._settings(self.project, self.values, runner.effective_connection(self.values), {})
+        connection = runner.effective_connection(self.values)
+        settings, database, stored = runner._settings(self.project, self.values, connection, {})
         runner._identity(self.project, self.home, database, settings, stored)
         self.assertEqual(path, database)
         self.assertEqual(settings['SECRET_KEY'], 'previous-db-key')
+        self.assertNotIn('JIRA_SESSION_ENCRYPTION_KEY', settings)
+        key = settings['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY']
+        runner.profiles._validate_identity_keys(settings)
+        restarted, _, stored = runner._settings(self.project, self.values, connection, {})
+        runner._identity(self.project, self.home, database, restarted, stored)
+        self.assertEqual(restarted['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'], key)
         prod = {**self.values, 'profile': 'prod'}
         _, prod_db, _ = runner._settings(self.project, prod, runner.effective_connection(prod), {})
         self.assertEqual(prod_db, self.home / 'state' / 'production' / 'db.sqlite3')
@@ -333,7 +340,7 @@ class ProfileRuntimeTests(unittest.TestCase):
             'DOORS_DATABASE': '36677@doors.example.test',
         }
         config = {**targets, 'AWCENTER_MAIL_TRANSPORT': 'django', 'AWCENTER_PASSWORD': 'shared-fixture',
-                  'TEAMCENTER_PASSWORD': 'vendor-fixture', 'JIRA_SESSION_ENCRYPTION_KEY': 'jira-fixture'}
+                  'TEAMCENTER_PASSWORD': 'vendor-fixture', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY': 'jira-fixture'}
         with patch('scripts.launcher.job_worker.start') as start:
             runner.start_job_workers(self.project, config, protect_credentials=True, isolate_integrations=True)
         job, notification, cleanup = [call.kwargs['extra_env'] for call in start.call_args_list]
@@ -343,7 +350,7 @@ class ProfileRuntimeTests(unittest.TestCase):
         for env in (notification, cleanup):
             self.assertEqual(env['AWCENTER_PASSWORD'], '')
             self.assertEqual(env['TEAMCENTER_PASSWORD'], '')
-            self.assertEqual(env['JIRA_SESSION_ENCRYPTION_KEY'], '')
+            self.assertEqual(env['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'], '')
             self.assertEqual({key: env[key] for key in targets}, dict.fromkeys(targets, ''))
         self.assertEqual({key: job[key] for key in targets}, targets)
 

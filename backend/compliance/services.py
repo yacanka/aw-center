@@ -320,7 +320,7 @@ def refresh_docproof_tracking(*, project, document_id, expected_version, user):
     document_number = normalize_document_number(document.document_no or "")
     if not document_number:
         raise ValidationError({"document_no": "A technical document number is required."})
-    issue, failure_reason = search_document_issue(document_number)
+    issue, failure_reason = search_document_issue(document_number, owner=user)
     checked_at = timezone.now()
     remote_issue = "" if issue is None else str(issue)
     if failure_reason:

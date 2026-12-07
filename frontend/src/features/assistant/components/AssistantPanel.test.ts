@@ -36,10 +36,17 @@ async function panel() {
   setActivePinia(pinia)
   const router = createRouter({
     history: createMemoryHistory('/app/'),
-    routes: ['/home', '/compare'].map((path) => ({
-      path,
-      component: defineComponent({ template: '<div />' })
-    }))
+    routes: [
+      ...['/home', '/compare'].map((path) => ({
+        path,
+        component: defineComponent({ template: '<div />' })
+      })),
+      {
+        path: '/integrations',
+        name: 'integrations',
+        component: defineComponent({ template: '<div />' })
+      }
+    ]
   })
   await router.push('/home?filter=private#fragment')
   await router.isReady()
@@ -193,6 +200,24 @@ describe('assistant panel interactions', () => {
     await nextTick()
     expect(button('Open Compare')).toBeTruthy()
     expect(api.sendAssistantMessage).not.toHaveBeenCalled()
+  })
+
+  it('routes a rejected personal AI session to Integration Hub without losing guide access', async () => {
+    vi.mocked(api.sendAssistantMessage).mockRejectedValueOnce({
+      response: {
+        data: { code: 'INTEGRATION_CONNECTION_REQUIRED', detail: 'Reconnect AI Chat.' }
+      }
+    })
+    const { wrapper, router, store } = await panel()
+    await store.send('Help', '/home')
+    await flushPromises()
+
+    expect(document.querySelector<HTMLTextAreaElement>('textarea')?.disabled).toBe(true)
+    expect(button('Open Compare')).toBeTruthy()
+    button('Connect AI Chat').click()
+    await flushPromises()
+    expect(wrapper.emitted('update:show')?.at(-1)).toEqual([false])
+    expect(router.currentRoute.value.fullPath).toBe('/integrations?connect=ai-chat')
   })
 
   it('preserves the reading position until the new reply is requested', async () => {
