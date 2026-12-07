@@ -172,6 +172,40 @@ describe('compliance dashboard scope', () => {
     expect(timeline.props('pendingDays')).toEqual({ authority: 0, ubm: 20, aw: 0 })
   })
 
+  it('shows the time difference on the burndown and updates it when a panel is focused', async () => {
+    const summary = dashboardSummary()
+    summary.timeline.today = [{ x: '22.07.2026', y: 1 }]
+    summary.timeline.actual = summary.timeline.today
+    summary.timeline.revised_scheduled = [{ x: '10.07.2026', y: 0 }]
+    const panel = summary.panels[0].analytics.timeline
+    panel.today = [{ x: '22.07.2026', y: 0 }]
+    panel.actual = panel.today
+    panel.revised_scheduled = [{ x: '27.07.2026', y: 0 }]
+    mocks.fetch.mockResolvedValueOnce(summary)
+    const wrapper = await dashboard()
+    const timeline = wrapper.findComponent(CompDocTimelineDashboard)
+    const chart = timeline.findComponent({ name: 'LineChart' })
+    expect(timeline.text()).toContain('12 days late')
+    expect(timeline.text()).toContain('10.07.2026')
+    expect(chart.props('options').plugins.annotation.annotations.revisedScheduleGap).toMatchObject({
+      type: 'line',
+      xMin: '2026-07-10',
+      xMax: '2026-07-22',
+      yMin: 1,
+      yMax: 1
+    })
+
+    await wrapper.findAll('tr')[0].trigger('dblclick')
+    expect(timeline.text()).toContain('5 days ahead')
+    expect(timeline.text()).toContain('27.07.2026')
+    expect(chart.props('options').plugins.annotation.annotations.revisedScheduleGap).toMatchObject({
+      xMin: '2026-07-22',
+      xMax: '2026-07-27',
+      yMin: 0,
+      yMax: 0
+    })
+  })
+
   it('panel focus updates every chart and risk scope, and switching modes clears focus', async () => {
     const summary = dashboardSummary()
     summary.total = 10

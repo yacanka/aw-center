@@ -150,6 +150,40 @@ export function createTimelineChartData(
   return { datasets }
 }
 
+export interface RevisedScheduleComparison {
+  todayDate: string
+  targetDate: string
+  remaining: number
+  days: number
+}
+
+/** Compare today's remaining count with the date the revised plan reaches that level. */
+export function compareRevisedSchedule(
+  timeline: DashboardTimeline,
+  total: number
+): RevisedScheduleComparison | null {
+  const today = timeline.today[0]
+  if (!today || today.y >= total || !timeline.revised_scheduled?.length) return null
+  const todayDate = toIsoDate(today.x)
+  if (!todayDate) return null
+
+  const revised = timeline.revised_scheduled
+    .flatMap(({ x, y }) => {
+      const date = toIsoDate(x)
+      return date ? [{ date, y }] : []
+    })
+    .sort((left, right) => left.date.localeCompare(right.date))
+  const reached = revised.find((point) => point.y <= today.y)
+  if (!reached) return null
+
+  // When the two series agree today, the current date is a match on the plateau.
+  const plannedToday = revised.findLast((point) => point.date <= todayDate)
+  const targetDate = plannedToday?.y === today.y ? todayDate : reached.date
+  // Date-only ISO values parse at UTC midnight, independent of local DST changes.
+  const days = (Date.parse(todayDate) - Date.parse(targetDate)) / 86_400_000
+  return Number.isFinite(days) ? { todayDate, targetDate, remaining: today.y, days } : null
+}
+
 /** Build the three unchanged pending-day categories as a horizontal bar dataset. */
 export function createPendingChartData(
   pendingDays: Record<'authority' | 'ubm' | 'aw', number>

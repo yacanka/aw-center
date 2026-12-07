@@ -1,13 +1,17 @@
 import type { ChartOptions } from 'chart.js'
 import type { ThemeName } from '@/app/services/theme'
-import { toIsoDate } from '@/features/compliance/api/compdocChartData'
+import {
+  toIsoDate,
+  type RevisedScheduleComparison
+} from '@/features/compliance/api/compdocChartData'
 import { getCompdocChartColors } from '@/features/compliance/api/compdocChartTheme'
 
 /** Return readable time-axis options for stepped scheduled/actual burndown lines. */
 export function createTimelineChartOptions(
   theme: ThemeName,
   today: string | undefined,
-  documentCount: number
+  documentCount: number,
+  comparison?: RevisedScheduleComparison & { color: string }
 ): ChartOptions<'line'> {
   const colors = getCompdocChartColors(theme)
   return {
@@ -17,7 +21,7 @@ export function createTimelineChartOptions(
     color: colors.text,
     interaction: { mode: 'index', intersect: false, axis: 'x' },
     animation: { duration: 450 },
-    plugins: timelinePlugins(colors, today),
+    plugins: timelinePlugins(colors, today, comparison),
     scales: timelineScales(colors, documentCount)
   }
 }
@@ -37,12 +41,16 @@ export function createPendingChartOptions(theme: ThemeName): ChartOptions<'bar'>
 
 type ChartColors = ReturnType<typeof getCompdocChartColors>
 
-function timelinePlugins(colors: ChartColors, today: string | undefined) {
+function timelinePlugins(
+  colors: ChartColors,
+  today: string | undefined,
+  comparison?: RevisedScheduleComparison & { color: string }
+) {
   const annotationDate = today ? toIsoDate(today) : null
   return {
     legend: { position: 'top' as const, align: 'end' as const, labels: legendLabels() },
     tooltip: { backgroundColor: colors.tooltip, padding: 12 },
-    annotation: annotationDate ? todayAnnotation(annotationDate) : undefined
+    annotation: annotationDate ? timelineAnnotations(annotationDate, comparison) : undefined
   }
 }
 
@@ -102,9 +110,13 @@ function legendLabels() {
   return { usePointStyle: true, boxWidth: 8 }
 }
 
-function todayAnnotation(date: string) {
+function timelineAnnotations(
+  date: string,
+  comparison?: RevisedScheduleComparison & { color: string }
+) {
   return {
     annotations: {
+      ...(comparison?.days && { revisedScheduleGap: revisedScheduleGap(comparison) }),
       today: {
         type: 'line' as const,
         xMin: date,
@@ -115,6 +127,21 @@ function todayAnnotation(date: string) {
         label: todayLabel()
       }
     }
+  }
+}
+
+function revisedScheduleGap(comparison: RevisedScheduleComparison & { color: string }) {
+  const { days, todayDate, targetDate, remaining, color } = comparison
+  return {
+    type: 'line' as const,
+    xMin: days > 0 ? targetDate : todayDate,
+    xMax: days > 0 ? todayDate : targetDate,
+    yMin: remaining,
+    yMax: remaining,
+    adjustScaleRange: false,
+    borderColor: color,
+    borderWidth: 2,
+    borderDash: [4, 3]
   }
 }
 

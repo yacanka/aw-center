@@ -2,12 +2,55 @@ import { describe, expect, it } from 'vitest'
 import {
   createStatusChartData,
   createStatusChartRows,
+  compareRevisedSchedule,
   createTimelineChartData
 } from './compdocChartData'
 import { createTimelineChartOptions } from './compdocChartAxisOptions'
 import { dashboardAnalytics } from '../models/compdocDashboard.fixtures'
 
 const stamp = (day: string) => new Date(`${day}T00:00:00`).getTime()
+
+describe('revised schedule comparison', () => {
+  const timeline = {
+    ...dashboardAnalytics().timeline,
+    today: [{ x: '27.10.2026', y: 4 }],
+    revised_scheduled: [
+      { x: '22.10.2026', y: 6 },
+      { x: '24.10.2026', y: 3 },
+      { x: '29.10.2026', y: 1 }
+    ]
+  }
+
+  it('uses the first target day at or below the actual level and counts calendar days', () => {
+    expect(compareRevisedSchedule(timeline, 8)).toEqual({
+      todayDate: '2026-10-27',
+      targetDate: '2026-10-24',
+      remaining: 4,
+      days: 3
+    })
+  })
+
+  it.each([
+    [6, '2026-10-22', 5],
+    [3, '2026-10-27', 0],
+    [1, '2026-10-29', -2]
+  ])('compares the actual remaining count %i to the plan', (remaining, targetDate, days) => {
+    expect(
+      compareRevisedSchedule({ ...timeline, today: [{ x: '2026-10-27', y: remaining }] }, 8)
+    ).toMatchObject({ targetDate, remaining, days })
+  })
+
+  it('reports no comparison without a usable target for the actual progress', () => {
+    expect(compareRevisedSchedule({ ...timeline, revised_scheduled: [] }, 8)).toBeNull()
+    expect(compareRevisedSchedule({ ...timeline, today: [] }, 8)).toBeNull()
+    expect(
+      compareRevisedSchedule({ ...timeline, today: [{ x: '27.10.2026', y: 8 }] }, 8)
+    ).toBeNull()
+    expect(
+      compareRevisedSchedule({ ...timeline, today: [{ x: '27.10.2026', y: 0 }] }, 8)
+    ).toBeNull()
+  })
+})
 
 describe('daily burndown comparison', () => {
   it('holds the previous value on every intermediate day and aligns all series', () => {

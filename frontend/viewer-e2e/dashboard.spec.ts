@@ -52,6 +52,9 @@ for (const [width, theme] of [
     )
     const certificatePdf = await page.pdf()
     const summary = dashboardSummary()
+    summary.timeline.revised_scheduled = [{ x: '10.07.2026', y: 0 }]
+    summary.timeline.today = [{ x: '22.07.2026', y: 1 }]
+    summary.timeline.actual = [{ x: '15.07.2026', y: 1 }, ...summary.timeline.today]
     summary.panels[0].panel_id = '21'
     summary.panels[1].panel_id = '21'
     summary.data_quality.issue_count = 1
@@ -223,19 +226,27 @@ for (const [width, theme] of [
     await expect(certificateActions).toHaveCount(0)
     await expect(preview).toBeHidden()
     await expect(page.getByText('Active documents', { exact: true })).toBeVisible()
+    await expect(page.getByText('12 days late', { exact: true })).toBeVisible()
+    await expect(page.getByText('Revised plan · 10.07.2026', { exact: true })).toBeVisible()
     await expect(page.locator('.dashboard-grid + .panel-breakdown')).toBeVisible()
     const graphBox = (await page.locator('.dashboard-grid').boundingBox())!
     const burndownBox = (await page
       .locator('.dashboard-grid .chart-card')
       .filter({ hasText: 'Schedule and delivery burndown' })
       .boundingBox())!
-    const statusBox = (await page
-      .locator('.dashboard-column .dashboard-card')
-      .first()
-      .boundingBox())!
+    const distributions = page.locator('.dashboard-column .dashboard-card')
+    const statusBox = (await distributions.first().boundingBox())!
+    const catBox = (await distributions.last().boundingBox())!
     const flowBox = (await page.locator('.dashboard-grid .metric-card').boundingBox())!
-    expect(burndownBox.y + burndownBox.height).toBeLessThanOrEqual(Math.min(statusBox.y, flowBox.y))
-    expect(burndownBox.width).toBeCloseTo(graphBox.width, 0)
+    if (width === 390) {
+      expect(burndownBox.y).toBeGreaterThanOrEqual(catBox.y + catBox.height)
+      expect(burndownBox.width).toBeCloseTo(graphBox.width, 0)
+    } else {
+      expect(burndownBox.y).toBeCloseTo(statusBox.y, 0)
+      expect(burndownBox.x).toBeGreaterThan(statusBox.x + statusBox.width)
+    }
+    expect(flowBox.y).toBeGreaterThanOrEqual(burndownBox.y + burndownBox.height)
+    expect(flowBox.x).toBeCloseTo(burndownBox.x, 0)
     await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toHaveCount(0)
     await page.getByRole('tab', { name: 'ATA based' }).click()
     await page.getByRole('row', { name: 'Focus Systems · 27', exact: true }).press('Enter')

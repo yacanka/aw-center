@@ -1,56 +1,66 @@
 <template>
-  <div>
-    <n-card class="chart-card burndown-card" :bordered="false">
+  <div class="timeline-stack">
+    <n-card class="chart-card" :bordered="false">
       <template #header>
         <div>
           <div class="card-title">Schedule and delivery burndown</div>
           <n-text depth="3" class="card-subtitle">Remaining documents over time</n-text>
         </div>
       </template>
+      <n-flex v-if="scheduleComparison" align="center" :size="[8, 4]" class="schedule-comparison">
+        <n-tag size="small" :type="comparisonType">{{ comparisonLabel }}</n-tag>
+        <n-text depth="3" class="card-subtitle">
+          Revised plan · {{ formatTurkishDate(scheduleComparison.targetDate) }}
+        </n-text>
+      </n-flex>
+      <n-text
+        v-else-if="timeline.revised_scheduled?.length"
+        tag="div"
+        depth="3"
+        class="schedule-comparison card-subtitle"
+      >
+        No matching revised target date
+      </n-text>
       <div class="timeline-surface">
         <Line v-if="hasTimeline" :data="chartData" :options="chartOptions" />
         <n-empty v-else description="No schedule or delivery events" size="small" />
       </div>
     </n-card>
 
-    <slot name="distributions" />
+    <n-card class="metric-card" title="Flow performance" :bordered="false">
+      <div v-for="item in metrics" :key="item.key" class="metric">
+        <n-flex justify="space-between" align="center">
+          <span>{{ item.label }}</span>
+          <strong>{{ item.value.percentage }}%</strong>
+        </n-flex>
+        <n-progress
+          type="line"
+          :percentage="item.value.percentage"
+          :show-indicator="false"
+          :height="10"
+          :border-radius="8"
+          :color="item.color"
+          :rail-color="themeVars.railColor"
+        />
+        <n-text depth="3" class="metric-caption">
+          {{ item.value.filled }} of {{ documentCount }} documents
+          <template v-if="item.key === 'scheduled'"> · Current target due by today</template>
+          <template v-else-if="item.key === 'actual'"> · Delivery date recorded</template>
+        </n-text>
+      </div>
+    </n-card>
 
-    <div class="timeline-stack">
-      <n-card class="metric-card" title="Flow performance" :bordered="false">
-        <div v-for="item in metrics" :key="item.key" class="metric">
-          <n-flex justify="space-between" align="center">
-            <span>{{ item.label }}</span>
-            <strong>{{ item.value.percentage }}%</strong>
-          </n-flex>
-          <n-progress
-            type="line"
-            :percentage="item.value.percentage"
-            :show-indicator="false"
-            :height="10"
-            :border-radius="8"
-            :color="item.color"
-            :rail-color="themeVars.railColor"
-          />
-          <n-text depth="3" class="metric-caption">
-            {{ item.value.filled }} of {{ documentCount }} documents
-            <template v-if="item.key === 'scheduled'"> · Current target due by today</template>
-            <template v-else-if="item.key === 'actual'"> · Delivery date recorded</template>
-          </n-text>
+    <n-card v-if="SHOW_PENDING_DAYS" class="chart-card" :bordered="false">
+      <template #header>
+        <div>
+          <div class="card-title">Accumulated pending days</div>
+          <n-text depth="3" class="card-subtitle">Time spent in each workflow ownership</n-text>
         </div>
-      </n-card>
-
-      <n-card v-if="SHOW_PENDING_DAYS" class="chart-card" :bordered="false">
-        <template #header>
-          <div>
-            <div class="card-title">Accumulated pending days</div>
-            <n-text depth="3" class="card-subtitle">Time spent in each workflow ownership</n-text>
-          </div>
-        </template>
-        <div class="pending-surface">
-          <Bar :data="pendingChartData" :options="pendingChartOptions" />
-        </div>
-      </n-card>
-    </div>
+      </template>
+      <div class="pending-surface">
+        <Bar :data="pendingChartData" :options="pendingChartOptions" />
+      </div>
+    </n-card>
   </div>
 </template>
 
@@ -64,6 +74,7 @@ import type {
 } from '@/features/compliance/models/compdocDashboard'
 import type { ThemeName } from '@/app/services/theme'
 import {
+  compareRevisedSchedule,
   createPendingChartData,
   createTimelineChartData
 } from '@/features/compliance/api/compdocChartData'
@@ -72,6 +83,7 @@ import {
   createPendingChartOptions,
   createTimelineChartOptions
 } from '@/features/compliance/api/compdocChartAxisOptions'
+import { formatTurkishDate } from '@/shared/utils/time'
 
 // #126: temporarily hidden; retain the chart, helpers and pending_days API for restoration.
 const SHOW_PENDING_DAYS = false
@@ -100,9 +112,36 @@ const chartData = computed(() =>
     revised: themeVars.value.warningColor
   })
 )
-const chartOptions = computed(() =>
-  createTimelineChartOptions(props.themeName, props.timeline.today[0]?.x, props.documentCount)
+const scheduleComparison = computed(() =>
+  compareRevisedSchedule(props.timeline, props.documentCount)
 )
+const comparisonType = computed(() =>
+  !scheduleComparison.value?.days
+    ? 'default'
+    : scheduleComparison.value.days > 0
+      ? 'error'
+      : 'success'
+)
+const comparisonLabel = computed(() => {
+  const days = scheduleComparison.value?.days
+  if (!days) return '0 days late'
+  const count = Math.abs(days)
+  return `${count} ${count === 1 ? 'day' : 'days'} ${days > 0 ? 'late' : 'ahead'}`
+})
+const chartOptions = computed(() => {
+  const comparison = scheduleComparison.value
+  return createTimelineChartOptions(
+    props.themeName,
+    props.timeline.today[0]?.x,
+    props.documentCount,
+    comparison
+      ? {
+          ...comparison,
+          color: comparison.days > 0 ? themeVars.value.errorColor : themeVars.value.successColor
+        }
+      : undefined
+  )
+})
 const pendingChartData = computed(() => createPendingChartData(props.pendingDays))
 const pendingChartOptions = computed(() => createPendingChartOptions(props.themeName))
 const metrics = computed(() => [
@@ -128,10 +167,6 @@ const metrics = computed(() => [
 </script>
 
 <style scoped>
-.burndown-card {
-  grid-column: 1 / -1;
-}
-
 .timeline-stack {
   display: grid;
   gap: 16px;
@@ -152,6 +187,10 @@ const metrics = computed(() => [
 .card-subtitle,
 .metric-caption {
   font-size: 12px;
+}
+
+.schedule-comparison {
+  margin-bottom: 8px;
 }
 
 .timeline-surface {

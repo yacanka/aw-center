@@ -76,6 +76,8 @@ for (const theme of ['light', 'dark'] as const) {
           }
           const overview = dashboardAnalytics(7, 27)
           overview.timeline.revised_scheduled = [{ x: '10.07.2026', y: 0 }]
+          overview.timeline.today = [{ x: '22.07.2026', y: 2 }]
+          overview.timeline.actual = [{ x: '15.07.2026', y: 2 }, ...overview.timeline.today]
           overview.cat_counts.B = 0
           overview.publication.issued.status_counts.authority_review = 0
           overview.publication.not_issued.status_counts.expected = 0
@@ -224,6 +226,8 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(catCard.locator('.moc-row')).toHaveCount(1)
       await expect(page.getByText('Accumulated pending days', { exact: true })).toHaveCount(0)
       await expect(page.getByText('Flow performance', { exact: true })).toBeVisible()
+      await expect(page.getByText('12 days late', { exact: true })).toBeVisible()
+      await expect(page.getByText('Revised plan · 10.07.2026', { exact: true })).toBeVisible()
       const riskCard = page.locator('.risk-card')
       await expect(riskCard.locator('.summary-item').nth(0)).toContainText('Very high1')
       await expect(riskCard.locator('.summary-item').nth(3)).toContainText('Low4')
@@ -255,11 +259,16 @@ for (const theme of ['light', 'dark'] as const) {
         .boundingBox()
       const flowBox = await page.locator('.dashboard-grid .metric-card').boundingBox()
       const riskBox = await page.locator('.risk-card').boundingBox()
-      expect(burndownBox!.y + burndownBox!.height).toBeLessThanOrEqual(
-        Math.min(statusBox!.y, flowBox!.y)
-      )
-      expect(burndownBox!.width).toBeCloseTo(graphBox!.width, 0)
       expect(catBox!.y).toBeGreaterThanOrEqual(statusBox!.y + statusBox!.height)
+      if (width === 390) {
+        expect(burndownBox!.y).toBeGreaterThanOrEqual(catBox!.y + catBox!.height)
+        expect(burndownBox!.width).toBeCloseTo(graphBox!.width, 0)
+      } else {
+        expect(burndownBox!.y).toBeCloseTo(statusBox!.y, 0)
+        expect(burndownBox!.x).toBeGreaterThan(statusBox!.x + statusBox!.width)
+      }
+      expect(flowBox!.y).toBeGreaterThanOrEqual(burndownBox!.y + burndownBox!.height)
+      expect(flowBox!.x).toBeCloseTo(burndownBox!.x, 0)
       expect(riskBox!.y).toBeGreaterThanOrEqual(graphBox!.y + graphBox!.height)
       expect(riskBox!.width).toBeCloseTo(graphBox!.width, 0)
       await expect(card).toHaveCSS(
@@ -329,6 +338,7 @@ for (const theme of ['light', 'dark'] as const) {
       await rows.first().dblclick()
       await expect(rows.first()).toHaveAttribute('aria-selected', 'true')
       await expect(page.locator('.summary-meta')).toContainText('Systems · 27, 28')
+      await expect(page.getByText('12 days late', { exact: true })).toHaveCount(0)
       await expect(page.locator('.metrics .n-statistic').first()).toContainText('3')
       await expect(catCard.locator('.status-row')).toContainText('A3100%')
       await expect(catCard.locator('.moc-distribution')).toContainText('Unspecified3100%')
