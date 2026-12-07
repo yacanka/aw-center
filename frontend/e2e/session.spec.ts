@@ -126,14 +126,15 @@ for (const [theme, width] of [
         case '/api/projects/':
           return json(route, [
             {
-              slug: 'ozgur',
-              name: 'Özgür',
+              slug: 'mmu',
+              name: 'MMU',
+              selection: { order: 16, label: 'MMU', group: null },
               capabilities: ['compliance'],
               roles: { compliance: 'viewer', organization: null, jira: null }
             }
           ])
-        case '/api/projects/ozgur/compliance-documents/dashboard/':
-          return json(route, dashboardSummary('ozgur'))
+        case '/api/projects/mmu/compliance-documents/dashboard/':
+          return json(route, dashboardSummary('mmu'))
         case '/api/tools/word/analysis-checks/':
           return json(route, [])
         case '/api/jobs/dashboard-analysis/':
@@ -171,8 +172,8 @@ for (const [theme, width] of [
         () => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1
       )
     ).toBe(true)
-    await page.getByRole('button', { name: 'Özgür', exact: true }).click()
-    await expect(page).toHaveURL('/app/compdocs/ozgur/dashboard')
+    await page.getByRole('button', { name: 'MMU', exact: true }).click()
+    await expect(page).toHaveURL('/app/compdocs/mmu/dashboard')
     await expect(page.getByText('Panel breakdown', { exact: true })).toBeVisible()
 
     await page.goto('/app/compdocs/docAnalyzer?analysis_job=dashboard-analysis')

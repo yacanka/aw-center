@@ -18,14 +18,14 @@ TODAY = date(2026, 7, 22)
 
 class DashboardTests(TestCase):
     def setUp(self):
-        self.project = Project.objects.get(slug="ozgur")
+        self.project = Project.objects.get(slug="hys")
         self.other_project = Project.objects.get(slug="aesa")
         self.panel = Panel.objects.create(project=self.project, name="Systems", ata="27")
         self.other_panel = Panel.objects.create(project=self.project, name="Avionics", ata="28")
         self.cover = CoverPage.objects.create(project=self.project, number="CP-DASHBOARD")
         self.user = get_user_model().objects.create_user("dashboard-viewer")
         self.client = APIClient()
-        self.url = "/api/projects/ozgur/compliance-documents/dashboard/"
+        self.url = "/api/projects/hys/compliance-documents/dashboard/"
 
     def document(self, name="Document", events=(), **values):
         document = ComplianceDocument.objects.create(
@@ -421,5 +421,5 @@ class DashboardTests(TestCase):
         for private_field in ("notes", "path", "actor_username", "document_no", "workflow_events"):
             self.assertNotIn(f'"{private_field}"', response.content.decode())
         self.assertEqual(
-            self.client.get(self.url.replace("ozgur", "aesa")).status_code, 403,
+            self.client.get(self.url.replace("hys", "aesa")).status_code, 403,
         )

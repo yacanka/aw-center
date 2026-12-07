@@ -145,7 +145,7 @@ def create_partial_audit():
     """Create one recent import audit requiring review."""
 
     return ImportAudit.objects.create(
-        project=Project.objects.get(slug="ozgur"),
+        project=Project.objects.get(slug="hys"),
         source_filename="compdocs.xlsx",
         source_size=1024,
         source_sha256="b" * 64,
@@ -175,7 +175,7 @@ def create_jira_draft(owner, source_job, status):
         description="Private findings", status=status, marker_label=f"aw-center-{source_job.pk.hex}",
         approved_at=timezone.now(), last_error_code="JIRA_DRAFT_PUBLISH_FAILED",
     )
-    draft.projects.add(Project.objects.get(slug="ozgur"))
+    draft.projects.add(Project.objects.get(slug="hys"))
     return draft
 
 

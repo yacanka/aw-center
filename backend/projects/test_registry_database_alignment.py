@@ -20,14 +20,15 @@ class ProjectRegistryDatabaseAlignmentTests(TestCase):
             "havasoj_stc1": "Havasoj STC1",
             "havasoj_stc2": "Havasoj STC2",
             "hyeu": "HYEU",
-            "hurkus_aviyonik": "Hürkuş Aviyonik",
+            "hurkus_2_tc": "Hürkuş-2 TC",
             "hjt": "HJT",
             "hsp": "HSP",
             "navy": "Navy",
             "bkm": "BKM",
             "mmu": "MMU",
-            "aksungur": "AKSUNGUR",
-            "iha": "İHA",
+            "gokbey_jandarma_mc_tei": "Gökbey Jandarma MC TEI",
+            "gokbey_sivil_mc_hems": "Gökbey Sivil MC HEMS",
+            "ogm_sah_10_ton_gmh": "OGM SAH / 10 TON GMH",
         }
         for slug, name in expected.items():
             with self.subTest(slug=slug):
@@ -39,11 +40,11 @@ class ProjectRegistryDatabaseAlignmentTests(TestCase):
                     "Unknown",
                 )
 
-    def test_hurjet_is_seeded_with_its_business_name(self):
+    def test_retired_hurjet_record_retains_its_name(self):
         project = Project.objects.get(slug="hurjet")
 
         self.assertEqual(project.name, "Hürjet")
-        self.assertTrue(project.enabled)
+        self.assertFalse(project.enabled)
 
     def test_missing_catalog_project_fails(self):
         Project.objects.filter(slug="ozgur").delete()
@@ -56,7 +57,8 @@ class ProjectRegistryDatabaseAlignmentTests(TestCase):
         call_command("check_project_registry", stderr=stderr)
         self.assertIn("unknown", stderr.getvalue())
 
-    def test_new_dcc_projects_are_seeded_without_replacing_gokbey(self):
-        for slug in ("gokbey", "gokbey_jandarma", "gokbey_sivil", "hurkus"):
-            self.assertTrue(Project.objects.get(slug=slug).enabled)
-        self.assertEqual(Project.objects.get(slug="ozgur").name, "Özgür")
+    def test_gokbey_variants_keep_their_slugs_and_are_the_tc_branches(self):
+        for slug, name in (("gokbey_jandarma", "Gökbey Jandarma TC"), ("gokbey_sivil", "Gökbey Sivil TC")):
+            project = Project.objects.get(slug=slug)
+            self.assertTrue(project.enabled)
+            self.assertEqual(project.name, name)

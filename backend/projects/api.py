@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from awcenter.private_configuration import private_path_allowed
 from orgs.access_policy import accessible_projects, authorized_project_ids, catalog_roles
 from orgs.models import Project, ProjectRoleAssignment
+from orgs.project_catalog import PROJECT_SELECTION
 from users.dashboard_role import is_dashboard_user
 
 from .configuration import inspect_project_fields, load_tc_certificate_configuration
@@ -28,6 +29,7 @@ def serialize_project(project, roles, capabilities) -> dict:
     return {
         "slug": project.slug,
         "name": project.name,
+        "selection": PROJECT_SELECTION[project.slug],
         "capabilities": list(capabilities),
         "roles": {
             domain: (
@@ -54,7 +56,7 @@ def project_catalog(request):
     if dashboard_only and capability and capability != ProjectRoleAssignment.Domain.COMPLIANCE:
         return Response([])
     projects = accessible_projects(request.user).filter(
-        slug__in=PROJECT_DEFINITIONS
+        slug__in=PROJECT_SELECTION
     ).order_by("name", "slug")
     if dashboard_only:
         capability = ProjectRoleAssignment.Domain.COMPLIANCE
@@ -88,7 +90,7 @@ def project_overview(request):
         raise PermissionDenied()
     admin = request.user.is_superuser
     projects = Project.objects.all() if admin else accessible_projects(request.user)
-    projects = projects.filter(slug__in=PROJECT_DEFINITIONS).order_by("name", "slug")
+    projects = projects.filter(slug__in=PROJECT_SELECTION).order_by("name", "slug")
     items = []
     roles = catalog_roles(request.user, list(projects))
     for project in projects:

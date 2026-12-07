@@ -15,7 +15,7 @@ from .serializers import PanelSerializer, PersonSerializer, ResponsibleAssignmen
 class OrganizationWriteConcurrencyTests(TransactionTestCase):
     def setUp(self):
         self.project, _ = Project.objects.get_or_create(
-            slug="ozgur", defaults={"name": "Ozgur"},
+            slug="hys", defaults={"name": "Ozgur"},
         )
 
     def overlapping_patches(self, instance, serializer_class, first_data, second_data):

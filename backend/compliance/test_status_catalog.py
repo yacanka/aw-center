@@ -15,14 +15,14 @@ from .models import ComplianceDocument, CoverPage, WorkflowEvent
 
 class StatusCatalogTests(TestCase):
     def setUp(self):
-        self.project = Project.objects.get(slug="ozgur")
+        self.project = Project.objects.get(slug="hys")
         self.user = get_user_model().objects.create_user("status-manager")
         self.role = ProjectRoleAssignment.objects.create(
             project=self.project, user=self.user, domain="compliance", role="manager",
         )
         self.client = APIClient()
         self.client.force_authenticate(self.user)
-        self.base = "/api/projects/ozgur/compliance-documents/"
+        self.base = "/api/projects/hys/compliance-documents/"
 
     def add(self, label):
         return self.client.post(self.base + "statuses/", {"label": label}, format="json")

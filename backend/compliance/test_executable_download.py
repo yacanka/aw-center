@@ -75,7 +75,7 @@ class DashboardLocatorTests(UnitTestCase):
 
 
 class DashboardExecutableApiTests(TestCase):
-    url = "/api/projects/ozgur/compliance-documents/dashboard/executable/"
+    url = "/api/projects/hys/compliance-documents/dashboard/executable/"
 
     def setUp(self):
         self.user = get_user_model().objects.create_user("reader")
@@ -90,7 +90,7 @@ class DashboardExecutableApiTests(TestCase):
 
     def grant_role(self):
         ProjectRoleAssignment.objects.create(
-            project=Project.objects.get(slug="ozgur"), user=self.user, domain="compliance", role="viewer"
+            project=Project.objects.get(slug="hys"), user=self.user, domain="compliance", role="viewer"
         )
 
     def post(self, path):
@@ -106,7 +106,7 @@ class DashboardExecutableApiTests(TestCase):
         enforcing.force_login(self.user)
         self.assertEqual(enforcing.post(self.url, body, format="json").status_code, 403)
         self.assertEqual(self.client.get(self.url).status_code, 405)
-        self.assertEqual(self.client.post(self.url.replace("ozgur", "missing"), body, format="json").status_code, 404)
+        self.assertEqual(self.client.post(self.url.replace("hys", "missing"), body, format="json").status_code, 404)
 
     def test_request_local_attachment_has_no_database_bytes_and_unc_requires_consent_unless_listed(self):
         self.grant_role()

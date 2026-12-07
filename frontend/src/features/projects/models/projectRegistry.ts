@@ -10,12 +10,19 @@ export type ProjectRole = 'viewer' | 'editor' | 'manager' | 'operator' | 'publis
 export type ProjectManagementRole = 'viewer' | 'editor' | 'manager'
 export type ProjectJiraRole = 'viewer' | 'operator' | 'publisher'
 
+export interface ProjectSelection {
+  order: number
+  label: string
+  group: { key: string; label: string } | null
+}
+
 export interface ProjectRegistryItem {
   slug: string
   name: string
   capabilities: ProjectCapability[]
   roles: Record<ProjectCapability, ProjectRole | null>
   has_tc_certificate?: boolean
+  selection?: ProjectSelection
 }
 
 const MANAGEMENT_ROLE_RANK: Record<ProjectManagementRole, number> = {

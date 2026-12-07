@@ -37,7 +37,7 @@ class CoverPageNumberingTests(TestCase):
             PRIVATE_MEDIA_ROOT=self.media_directory / "private"
         )
         self.private_media_override.enable()
-        self.project = Project.objects.get(slug="ozgur")
+        self.project = Project.objects.get(slug="hys")
         self.panel = Panel.objects.create(
             project=self.project,
             name="Flight",

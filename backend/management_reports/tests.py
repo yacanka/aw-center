@@ -20,15 +20,15 @@ class ManagementReportTests(TestCase):
         self.user = get_user_model().objects.create_user("report-owner")
         self.client = APIClient()
         self.client.force_authenticate(self.user)
-        self.project = Project.objects.get(slug="ozgur")
-        self.grant(self.user, "ozgur")
+        self.project = Project.objects.get(slug="hys")
+        self.grant(self.user, "hys")
 
     def grant(self, user, slug):
         return ProjectRoleAssignment.objects.create(
             user=user, project=Project.objects.get(slug=slug), domain="compliance", role="viewer",
         )
 
-    def document(self, project_slug="ozgur", cover_page_no="CP-TEST", status_flow=(), **values):
+    def document(self, project_slug="hys", cover_page_no="CP-TEST", status_flow=(), **values):
         from datetime import date
 
         project = Project.objects.get(slug=project_slug)
@@ -47,14 +47,14 @@ class ManagementReportTests(TestCase):
         return document
 
     def create_report(self, **overrides):
-        data = {"project_slugs": ["ozgur"], "title": "Weekly", "management_note": "Decision request"}
+        data = {"project_slugs": ["hys"], "title": "Weekly", "management_note": "Decision request"}
         data.update(overrides)
         return self.client.post("/api/management-reports/reports/", data, format="json")
 
     def test_lost_response_reuses_one_capture_but_new_operation_is_distinct(self):
         from uuid import uuid4
         route = "/api/management-reports/reports/"
-        data = {"project_slugs": ["ozgur"], "title": "Weekly"}
+        data = {"project_slugs": ["hys"], "title": "Weekly"}
         key = str(uuid4())
         def submit(key, body):
             return self.client.post(route, body, format="json", HTTP_IDEMPOTENCY_KEY=key)
@@ -69,31 +69,31 @@ class ManagementReportTests(TestCase):
         self.assertIn(self.client.get("/api/management-reports/options/").status_code, (401, 403))
         self.client.force_authenticate(self.user)
         projects = self.client.get("/api/management-reports/options/").data["projects"]
-        self.assertEqual([item["slug"] for item in projects], ["ozgur"])
+        self.assertEqual([item["slug"] for item in projects], ["hys"])
         self.assertEqual(set(projects[0]), {"slug", "display_name"})
 
     def test_validates_scope_and_rejects_server_controlled_fields(self):
-        for scope in ([], ["ozgur", "ozgur"], ["unknown"], ["hurkus"], ["ozgur"] * 100):
+        for scope in ([], ["hys", "hys"], ["unknown"], ["hurkus"], ["hys"] * 100):
             self.assertEqual(self.create_report(project_slugs=scope).status_code, 400)
-        self.assertEqual(self.create_report(project_slugs=["piku"]).status_code, 403)
+        self.assertEqual(self.create_report(project_slugs=["mmu"]).status_code, 403)
         for field in ("payload", "captured_at", "owner", "totals", "schema_version"):
             self.assertEqual(self.create_report(**{field: "injected"}).status_code, 400)
         self.assertEqual(self.create_report(title="x" * 121).status_code, 400)
         self.assertEqual(self.create_report(management_note="x" * 2001).status_code, 400)
 
     def test_weighted_totals_snapshot_immutability_and_priority_context(self):
-        self.grant(self.user, "piku")
+        self.grant(self.user, "mmu")
         self.document(document_name="Approved", cover_page_no="CP-1", status_flow=[
             {"status": "to_be_issued", "date": "2020-01-01"},
             {"status": "authority_approved", "date": "2020-01-02"},
         ])
         for index in range(3):
-            self.document(project_slug="piku", document_name=f"Pending {index}", cover_page_no=f"CP-P-{index}",
+            self.document(project_slug="mmu", document_name=f"Pending {index}", cover_page_no=f"CP-P-{index}",
                 status_flow=[{"status": "to_be_issued", "date": "2020-01-01"}], owner=self.user)
-        response = self.create_report(project_slugs=["piku", "ozgur"])
+        response = self.create_report(project_slugs=["mmu", "hys"])
         self.assertEqual(response.status_code, 201, response.data)
         report = response.data["report"]
-        self.assertEqual(report["project_slugs"], ["ozgur", "piku"])
+        self.assertEqual(report["project_slugs"], ["hys", "mmu"])
         self.assertEqual(report["totals"]["document_count"], 4)
         self.assertEqual(report["totals"]["approval_percentage"], 25.0)
         self.assertEqual(report["totals"]["issued_count"], 1)
@@ -109,7 +109,7 @@ class ManagementReportTests(TestCase):
         self.assertEqual(self.client.patch(f'/api/management-reports/reports/{report["id"]}/', {}, format="json").status_code, 405)
 
     def test_empty_overview_and_missing_baseline(self):
-        response = self.client.get("/api/management-reports/overview/", {"projects": "ozgur"})
+        response = self.client.get("/api/management-reports/overview/", {"projects": "hys"})
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(response.data["report"]["id"])
         self.assertEqual(response.data["report"]["totals"]["approval_percentage"], 0)
@@ -148,7 +148,7 @@ class ManagementReportTests(TestCase):
     def test_owner_isolation_and_revoked_permissions_for_every_read(self):
         report_id = self.create_report().data["report"]["id"]
         other = get_user_model().objects.create_user("another-owner")
-        self.grant(other, "ozgur")
+        self.grant(other, "hys")
         self.client.force_authenticate(other)
         for suffix in ("", "pdf/"):
             self.assertEqual(self.client.get(f"/api/management-reports/reports/{report_id}/{suffix}").status_code, 404)
@@ -188,7 +188,7 @@ class ManagementReportTests(TestCase):
         self.assertEqual(listing.data["count"], 21)
         self.assertEqual(len(listing.data["results"]), 20)
         self.assertIsNotNone(listing.data["next"])
-        self.assertEqual(self.client.get("/api/management-reports/reports/", {"projects": "piku"}).status_code, 403)
+        self.assertEqual(self.client.get("/api/management-reports/reports/", {"projects": "mmu"}).status_code, 403)
         pdf_module = ModuleType("management_reports.pdf")
         builder = pdf_module.build_report_pdf = Mock(return_value=b"%PDF-example")
         with patch.dict("sys.modules", {"management_reports.pdf": pdf_module}):
@@ -209,7 +209,7 @@ class ManagementReportTests(TestCase):
             self.assertEqual([item["id"] for item in page.data["results"]], [old["id"]])
         comparison = self.client.get(route + current["id"] + "/", {"baseline": old["id"]})
         self.assertEqual(comparison.data["comparison"]["project_deltas"][0]["document_count"], 0)
-        schedule = self.client.get("/api/management-reports/overview/", {"projects": "ozgur"})
+        schedule = self.client.get("/api/management-reports/overview/", {"projects": "hys"})
         self.assertIsNotNone(schedule.data["capture_schedule"]["latest"])
 
     def test_evidence_packet_uses_captured_decision_reference_only(self):
@@ -244,8 +244,8 @@ class ManagementReportTests(TestCase):
         self.assertEqual(report["report"]["week_start"], "2026-10-26")
 
     def test_baseline_scope_ownership_and_revoked_scope_are_rejected(self):
-        self.grant(self.user, "piku")
-        baseline = self.create_report(project_slugs=["ozgur", "piku"]).data["report"]
+        self.grant(self.user, "mmu")
+        baseline = self.create_report(project_slugs=["hys", "mmu"]).data["report"]
         current = self.create_report().data["report"]
         url = f'/api/management-reports/reports/{current["id"]}/'
         self.assertEqual(self.client.get(url, {"baseline": baseline["id"]}).status_code, 400)
@@ -253,7 +253,7 @@ class ManagementReportTests(TestCase):
         ReportSnapshot.objects.filter(pk=baseline["id"]).update(owner=other)
         self.assertEqual(self.client.get(url, {"baseline": baseline["id"]}).status_code, 404)
         ReportSnapshot.objects.filter(pk=baseline["id"]).update(owner=self.user)
-        ProjectRoleAssignment.objects.filter(user=self.user, project__slug="piku").delete()
+        ProjectRoleAssignment.objects.filter(user=self.user, project__slug="mmu").delete()
         self.client.force_authenticate(get_user_model().objects.get(pk=self.user.pk))
         self.assertEqual(self.client.get(url, {"baseline": baseline["id"]}).status_code, 403)
         self.assertEqual(self.client.get("/api/management-reports/reports/").data["count"], 1)
@@ -273,7 +273,7 @@ class ManagementReportTests(TestCase):
         self.assertIn("detail", response.data)
         self.assertIn("request_id", response.data)
         self.assertEqual(ReportSnapshot.objects.count(), 0)
-        for query in ({}, {"projects": "ozgur,"}, {"projects": "ozgur,ozgur"}):
+        for query in ({}, {"projects": "hys,"}, {"projects": "hys,hys"}):
             self.assertEqual(self.client.get("/api/management-reports/overview/", query).status_code, 400)
 
     def test_real_pdf_download_has_report_content_and_access_is_rechecked(self):
@@ -290,7 +290,7 @@ class ManagementReportTests(TestCase):
         self.assertIn("Yönetim Özeti", text)
         self.assertIn("Türkçe karar isteği", text)
         other = get_user_model().objects.create_user("pdf-other-owner")
-        self.grant(other, "ozgur")
+        self.grant(other, "hys")
         self.client.force_authenticate(other)
         self.assertEqual(self.client.get(url).status_code, 404)
         ProjectRoleAssignment.objects.filter(user=self.user).delete()
@@ -305,7 +305,7 @@ class ManagementReportTests(TestCase):
         dashboard = build_dashboard(self.project)
         document.delete()
         with patch("management_reports.services.build_dashboard", return_value=dashboard):
-            response = self.client.get("/api/management-reports/overview/", {"projects": "ozgur"})
+            response = self.client.get("/api/management-reports/overview/", {"projects": "hys"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["report"]["priorities"], [])
 
@@ -320,13 +320,13 @@ class ManagementReportTests(TestCase):
     def test_group_roles_enabled_projects_and_business_names(self):
         group = Group.objects.create(name="report-viewers")
         self.user.groups.add(group)
-        project = Project.objects.get(slug="piku")
+        project = Project.objects.get(slug="mmu")
         project.name = "Portfolio display name"
         project.save(update_fields=["name"])
         ProjectRoleAssignment.objects.create(group=group, project=project, domain="compliance", role="viewer")
         options = self.client.get("/api/management-reports/options/").data["projects"]
-        self.assertIn({"slug": "piku", "display_name": "Portfolio display name"}, options)
-        report_id = self.create_report(project_slugs=["ozgur", "piku"]).data["report"]["id"]
+        self.assertIn({"slug": "mmu", "display_name": "Portfolio display name"}, options)
+        report_id = self.create_report(project_slugs=["hys", "mmu"]).data["report"]["id"]
         project.enabled = False
         project.save(update_fields=["enabled"])
         self.assertEqual(self.client.get(f"/api/management-reports/reports/{report_id}/").status_code, 400)
@@ -354,12 +354,12 @@ class ManagementReportTests(TestCase):
         active = self.document(document_name="Active", next_action_due_date=today - timedelta(days=1))
         self.document(document_name="Soon", next_action_due_date=today + timedelta(days=7), owner=self.user)
         archived = self.document(document_name="Archived", is_archived=True)
-        other = self.document(project_slug="piku", document_name="Other")
+        other = self.document(project_slug="mmu", document_name="Other")
         for document in (active, archived, other):
             ReviewTask.objects.create(document=document, kind="review", assignee=self.user,
                 assignee_username=self.user.username, requested_by=self.user,
                 requested_by_username=self.user.username, source_version=1, request_note="Review")
-        overview = self.client.get("/api/management-reports/overview/", {"projects": "ozgur"})
+        overview = self.client.get("/api/management-reports/overview/", {"projects": "hys"})
         totals = overview.data["report"]["totals"]
         self.assertEqual(totals["document_count"], 2)
         self.assertEqual(totals["action_overdue_count"], 1)
@@ -370,7 +370,7 @@ class ManagementReportTests(TestCase):
     def test_session_capture_requires_csrf_and_has_no_legacy_route(self):
         client = APIClient(enforce_csrf_checks=True)
         client.force_login(self.user)
-        data = {"project_slugs": ["ozgur"], "title": "Weekly"}
+        data = {"project_slugs": ["hys"], "title": "Weekly"}
         self.assertEqual(client.post("/api/management-reports/reports/", data, format="json").status_code, 403)
         client.cookies["csrftoken"] = "a" * 32
         response = client.post("/api/management-reports/reports/", data, format="json", HTTP_X_CSRFTOKEN="a" * 32)

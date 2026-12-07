@@ -22,8 +22,8 @@ class DashboardRoleTests(TestCase):
     def setUp(self):
         self.group = Group.objects.filter(name="Dashboard User").first()
         self.user = get_user_model().objects.create_user(username="d12345", password="StrongPass!123")
-        self.project = Project.objects.get(slug="ozgur")
-        self.other_project = Project.objects.get(slug="hurjet")
+        self.project = Project.objects.get(slug="hys")
+        self.other_project = Project.objects.get(slug="hjt")
         self.client = APIClient(enforce_csrf_checks=True)
 
     def login(self, *, dashboard_only=True):
@@ -72,13 +72,14 @@ class DashboardRoleTests(TestCase):
 
         response = self.client.get("/api/projects/")
         self.assertEqual(response.data, [{
-            "slug": "ozgur", "name": "Özgür", "capabilities": ["compliance"],
+            "slug": "hys", "name": "HYS", "capabilities": ["compliance"],
+            "selection": {"order": 2, "label": "HYS", "group": {"key": "ozgur", "label": "Özgür"}},
             "roles": {"compliance": "viewer", "organization": None, "jira": None},
         }])
         self.assertEqual(self.client.get("/api/projects/?capability=jira").data, [])
         for suffix in ("", "dashboard/"):
-            self.assertEqual(self.client.get(f"/api/projects/ozgur/compliance-documents/{suffix}").status_code, 200)
-            denied = self.client.get(f"/api/projects/hurjet/compliance-documents/{suffix}")
+            self.assertEqual(self.client.get(f"/api/projects/hys/compliance-documents/{suffix}").status_code, 200)
+            denied = self.client.get(f"/api/projects/hjt/compliance-documents/{suffix}")
             self.assertEqual(denied.status_code, 403)
             self.assertEqual(denied.data["code"], "PROJECT_ROLE_REQUIRED")
 
@@ -90,7 +91,7 @@ class DashboardRoleTests(TestCase):
 
         for url in (
             "/api/projects/overview/", "/api/attention/", "/api/integrations/", "/api/users/", "/api/users/groups/",
-            "/api/projects/ozgur/organization/panels/", "/api/jobs/", "/api/jobs/system/",
+            "/api/projects/hys/organization/panels/", "/api/jobs/", "/api/jobs/system/",
             "/api/management-reports/reports/", "/api/tools/word/jobs/translate/",
         ):
             with self.subTest(url=url):

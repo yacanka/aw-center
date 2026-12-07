@@ -203,7 +203,7 @@ class ComplianceWorkbookSearchTests(SimpleTestCase):
 
 class ComplianceImportTests(TestCase):
     def setUp(self):
-        self.project = Project.objects.get(slug="ozgur")
+        self.project = Project.objects.get(slug="hys")
         self.user = get_user_model().objects.create_user("import-editor")
         ProjectRoleAssignment.objects.create(
             project=self.project,
@@ -269,14 +269,14 @@ class ComplianceImportTests(TestCase):
 
     def preview(self, content):
         return self.client.post(
-            "/api/projects/ozgur/compliance-documents/imports/preview/",
+            "/api/projects/hys/compliance-documents/imports/preview/",
             {"file": self.upload(content)},
             format="multipart",
         )
 
     def confirm(self, content, token):
         return self.client.post(
-            "/api/projects/ozgur/compliance-documents/imports/confirm/",
+            "/api/projects/hys/compliance-documents/imports/confirm/",
             {"file": self.upload(content), "confirmation_token": token},
             format="multipart",
         )
@@ -287,7 +287,7 @@ class ComplianceImportTests(TestCase):
         if token is not None:
             data["confirmation_token"] = token
         return self.client.post(
-            f"/api/projects/ozgur/compliance-documents/imports/{action}/",
+            f"/api/projects/hys/compliance-documents/imports/{action}/",
             data,
             format="multipart",
         )
@@ -390,7 +390,7 @@ class ComplianceImportTests(TestCase):
         confirmed = self.confirm(content, preview.data["confirmation_token"])
         self.assertEqual(confirmed.status_code, 201)
 
-        response = self.client.get("/api/projects/ozgur/compliance-documents/dashboard/")
+        response = self.client.get("/api/projects/hys/compliance-documents/dashboard/")
         self.assertEqual(response.status_code, 200)
         summary = response.json()
         self.assertEqual(len(summary["panel_groups"]), 1)
@@ -447,7 +447,7 @@ class ComplianceImportTests(TestCase):
         ambiguous = ComplianceDocument.objects.get(document_name="Ambiguous")
         self.assertEqual(ambiguous.panel_links.count(), 2)
         self.assertIsNone(ambiguous.ata_links.get(ata="26-00").panel_chapter_id)
-        exported = self.client.get("/api/projects/ozgur/compliance-documents/export/")
+        exported = self.client.get("/api/projects/hys/compliance-documents/export/")
         roundtrip = self.preview(exported.content)
         self.assertEqual(roundtrip.data["unchanged_count"], 4, roundtrip.data)
 
@@ -1459,7 +1459,7 @@ class ComplianceImportTests(TestCase):
 
     def test_compliance_import_permission_does_not_grant_direct_organization_writes(self):
         denied = self.client.patch(
-            f"/api/projects/ozgur/organization/panels/{self.panel.pk}/",
+            f"/api/projects/hys/organization/panels/{self.panel.pk}/",
             {"name": "Direct rename"}, format="json",
         )
         self.assertEqual(denied.status_code, 403)

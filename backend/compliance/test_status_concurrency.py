@@ -17,7 +17,7 @@ from .status_catalog import create_status, delete_status
 @override_settings(DEBUG=False)
 class StatusConcurrencyTests(TransactionTestCase):
     def setUp(self):
-        self.project, _ = Project.objects.get_or_create(slug="ozgur", defaults={"name": "Ozgur"})
+        self.project, _ = Project.objects.get_or_create(slug="hys", defaults={"name": "Ozgur"})
         self.user = get_user_model().objects.create_user("concurrent-status-user")
 
     def race(self, operations):
@@ -74,7 +74,7 @@ class StatusConcurrencyTests(TransactionTestCase):
         def upload():
             return SimpleUploadedFile("statuses.xlsx", output.getvalue(),
                 content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-        base = "/api/projects/ozgur/compliance-documents/"
+        base = "/api/projects/hys/compliance-documents/"
         client = APIClient()
         client.force_authenticate(self.user)
         preview = client.post(base + "imports/preview/", {"file": upload()}, format="multipart")

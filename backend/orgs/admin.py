@@ -1,6 +1,7 @@
 from django import forms
 from django.contrib import admin
 from django.db import transaction
+from django.db.models import Q
 
 from .models import (
     Panel,
@@ -12,6 +13,7 @@ from .models import (
     normalize_panel_name,
     pending_numbering_uses,
 )
+from .project_catalog import PROJECT_SELECTION
 
 
 class GlobalProjectRoleAdminMixin:
@@ -44,15 +46,42 @@ class GlobalProjectRoleAdminMixin:
         return self._can_manage(request)
 
 
+class ProjectForm(forms.ModelForm):
+    class Meta:
+        model = Project
+        fields = "__all__"
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("enabled") and cleaned.get("slug") not in PROJECT_SELECTION:
+            self.add_error("enabled", "Only current catalog projects can be enabled.")
+        return cleaned
+
+
 @admin.register(Project)
 class ProjectAdmin(GlobalProjectRoleAdminMixin, admin.ModelAdmin):
+    form = ProjectForm
     list_display = ("name", "slug", "enabled")
     list_filter = ("enabled",)
     search_fields = ("name", "slug")
 
 
+class ProjectRoleAssignmentForm(forms.ModelForm):
+    class Meta:
+        model = ProjectRoleAssignment
+        fields = "__all__"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        choices = Q(enabled=True, slug__in=PROJECT_SELECTION)
+        if self.instance.pk:
+            choices |= Q(pk=self.instance.project_id)
+        self.fields["project"].queryset = Project.objects.filter(choices)
+
+
 @admin.register(ProjectRoleAssignment)
 class ProjectRoleAssignmentAdmin(GlobalProjectRoleAdminMixin, admin.ModelAdmin):
+    form = ProjectRoleAssignmentForm
     list_display = ("project", "domain", "role", "user", "group")
     list_filter = ("project", "domain", "role")
     autocomplete_fields = ("user", "group")

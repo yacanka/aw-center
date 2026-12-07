@@ -33,7 +33,7 @@ from .notifications import (
 )
 class ComplianceNotificationTests(TestCase):
     def setUp(self):
-        project = Project.objects.get(slug="ozgur")
+        project = Project.objects.get(slug="hys")
         self.project = project
         panel = Panel.objects.create(
             project=project,
@@ -161,7 +161,7 @@ class ComplianceNotificationTests(TestCase):
         self.assertIn("<td>REV-3</td>", html)
 
     def test_project_scan_does_not_claim_another_projects_notification(self):
-        other_project = Project.objects.get(slug="piku")
+        other_project = Project.objects.get(slug="aesa")
         other_panel = Panel.objects.create(
             project=other_project,
             name="Other Flight",

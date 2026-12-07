@@ -57,7 +57,7 @@ class CanonicalImportFieldTests(SimpleTestCase):
 class CanonicalDocumentApiTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.project = Project.objects.get(slug="ozgur")
+        cls.project = Project.objects.get(slug="hys")
         cls.user = get_user_model().objects.create_user("field-editor")
         ProjectRoleAssignment.objects.create(
             project=cls.project, user=cls.user, domain="compliance", role="editor",
@@ -66,7 +66,7 @@ class CanonicalDocumentApiTests(TestCase):
     def setUp(self):
         self.client = APIClient()
         self.client.force_authenticate(self.user)
-        self.url = "/api/projects/ozgur/compliance-documents/"
+        self.url = "/api/projects/hys/compliance-documents/"
 
     def test_canonical_fields_round_trip_with_distinct_cover_page_fields(self):
         payload = {

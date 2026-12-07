@@ -1,26 +1,23 @@
 <script setup lang="ts">
 import { Document24Regular } from '@vicons/fluent'
-import aksungur from '../assets/aircraft/aksungur.webp'
 import bkm from '../assets/aircraft/bkm.webp'
 import gokbey from '../assets/aircraft/gokbey.webp'
 import kaan from '../assets/aircraft/kaan.webp'
 import hurkus from '../assets/aircraft/hurkus.webp'
 import hurjet from '../assets/aircraft/hurjet.webp'
 import stc1 from '../assets/aircraft/stc1.webp'
-import stc2 from '../assets/aircraft/stc2.webp'
 import ozgur from '../assets/aircraft/ozgur.webp'
 
 defineProps<{ family: string }>()
 
 const aircraft = new Map([
-  ['aksungur', aksungur],
   ['bkm', bkm],
-  ['gokbey', gokbey],
-  ['kaan', kaan],
+  ['gokbey_jandarma', gokbey],
+  ['gokbey_sivil', gokbey],
+  ['mmu', kaan],
   ['hurkus', hurkus],
   ['hurjet', hurjet],
-  ['stc1', stc1],
-  ['stc2', stc2],
+  ['havasoj', stc1],
   ['ozgur', ozgur]
 ])
 </script>

@@ -54,10 +54,10 @@ class ViewerSchemaTests(unittest.TestCase):
                 clock.now.side_effect = now.astimezone
                 current_reader = DashboardReader(current)
                 legacy_reader = DashboardReader(legacy)
-                documents = current_reader.documents('ozgur')
-                self.assertEqual(legacy_reader.documents('ozgur'), documents)
-                dashboard = current_reader.dashboard('ozgur')
-                self.assertEqual(legacy_reader.dashboard('ozgur'), dashboard)
+                documents = current_reader.documents('hys')
+                self.assertEqual(legacy_reader.documents('hys'), documents)
+                dashboard = current_reader.dashboard('hys')
+                self.assertEqual(legacy_reader.dashboard('hys'), dashboard)
 
         self.assertEqual(dashboard['risk']['priorities'][0]['document_name'], 'Test document 1')
 
@@ -81,7 +81,7 @@ class ViewerSchemaTests(unittest.TestCase):
                     ALTER TABLE compliance_compliancedocument ADD COLUMN issue TEXT DEFAULT 'old issue';
                 """)
             reader = DashboardReader(path)
-            document, = reader.documents('ozgur')
+            document, = reader.documents('hys')
             self.assertEqual(document['document_name'], 'Test document 1')
             with closing(sqlite3.connect(path)) as db, db:
                 db.executescript("""
@@ -294,7 +294,7 @@ class WindowsFileSelectionTests(unittest.TestCase):
                     app.open()
                     wait_for(lambda: handoff.called)
                     self.assertEqual(remembered_source(app.preference), str(alternate))
-                    self.assertEqual(app.server.source.read('dashboard', 'ozgur')['total'], 1)
+                    self.assertEqual(app.server.source.read('dashboard', 'hys')['total'], 1)
                 finally:
                     app.close()
                     root.mainloop()

@@ -39,6 +39,7 @@ function isProjectRegistryItem(item: unknown): item is ProjectRegistryItem {
     !item.name.trim() ||
     item.name.length > 200 ||
     (item.has_tc_certificate !== undefined && typeof item.has_tc_certificate !== 'boolean') ||
+    (item.selection !== undefined && !isProjectSelection(item.selection)) ||
     !isProjectCapabilityArray(capabilities) ||
     !isProjectRoles(roles)
   ) {
@@ -47,6 +48,24 @@ function isProjectRegistryItem(item: unknown): item is ProjectRegistryItem {
 
   return PROJECT_CAPABILITIES.every(
     (capability) => roles[capability] === null || capabilities.includes(capability)
+  )
+}
+
+function isProjectSelection(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  const { order, label, group } = value
+  return (
+    typeof order === 'number' &&
+    Number.isSafeInteger(order) &&
+    order >= 0 &&
+    typeof label === 'string' &&
+    !!label.trim() &&
+    (group === null ||
+      (isRecord(group) &&
+        typeof group.key === 'string' &&
+        !!group.key.trim() &&
+        typeof group.label === 'string' &&
+        !!group.label.trim()))
   )
 }
 

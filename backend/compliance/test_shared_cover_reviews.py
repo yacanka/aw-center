@@ -21,7 +21,7 @@ from .services import update_document
 
 class SharedCoverReviewTests(TestCase):
     def setUp(self):
-        self.project = Project.objects.get(slug="ozgur")
+        self.project = Project.objects.get(slug="hys")
         self.user = get_user_model().objects.create_superuser("a10001")
         self.cover = CoverPage.objects.create(project=self.project, number="CP-SHARED", issue="A")
         self.documents = [ComplianceDocument.objects.create(
@@ -35,7 +35,7 @@ class SharedCoverReviewTests(TestCase):
         ) for document in self.documents]
         self.client = APIClient()
         self.client.force_authenticate(self.user)
-        self.base = "/api/projects/ozgur/compliance-documents/"
+        self.base = "/api/projects/hys/compliance-documents/"
 
     def test_shared_revision_invalidates_other_document_review_and_records_history(self):
         changed = self.client.patch(self.base + f"{self.documents[0].pk}/", {
@@ -106,7 +106,7 @@ class SharedCoverReviewTests(TestCase):
 @override_settings(DEBUG=False)
 class SharedCoverConcurrencyTests(TransactionTestCase):
     def test_updates_of_different_documents_sharing_a_cover_have_one_winner(self):
-        project, _ = Project.objects.get_or_create(slug="ozgur", defaults={"name": "Ozgur"})
+        project, _ = Project.objects.get_or_create(slug="hys", defaults={"name": "Ozgur"})
         user = get_user_model().objects.create_superuser("a10001")
         cover = CoverPage.objects.create(project=project, number="CP-RACE", issue="A")
         documents = [ComplianceDocument.objects.create(

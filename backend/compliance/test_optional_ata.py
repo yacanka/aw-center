@@ -155,7 +155,7 @@ class OptionalAtaTests(TestCase):
         self.assertIn("name", duplicate.errors)
 
     def test_named_empty_selection_save_and_clear_preserve_catalog_chapters(self):
-        base = "/api/projects/ozgur/compliance-documents/"
+        base = "/api/projects/hys/compliance-documents/"
         created = self.client.post(base, {
             "document_name": "A", "cover_page": {"number": "CP"},
             "panel": None, "panel_name": self.panel.name, "ata": None,
@@ -180,7 +180,7 @@ class OptionalAtaTests(TestCase):
 
     def test_export_preserves_empty_panel_name_and_ata(self):
         self.import_rows([{"name": "A", "cover_page_no": "CP", "panel": "New"}])
-        response = self.client.get("/api/projects/ozgur/compliance-documents/export/")
+        response = self.client.get("/api/projects/hys/compliance-documents/export/")
         self.assertEqual(response.status_code, 200)
         frame = pd.read_excel(BytesIO(response.content)).fillna("")
         self.assertEqual(frame.iloc[0]["panel"], "New")
@@ -191,7 +191,7 @@ class OptionalAtaTests(TestCase):
             {"name": "A", "cover_page_no": "CP", "panel": self.panel.name, "ata": 27},
             {"name": "B", "cover_page_no": "CP", "panel": "New", "ata": None},
         ])
-        response = self.client.get("/api/projects/ozgur/compliance-documents/export/")
+        response = self.client.get("/api/projects/hys/compliance-documents/export/")
         preview = self.preview(response.content)
         self.assertEqual(preview.status_code, 200, preview.data)
         self.assertEqual(preview.data["panel_changes"], [])
@@ -207,14 +207,14 @@ class OptionalAtaTests(TestCase):
         for panel in (first, second):
             ResponsibleAssignment.objects.create(panel=panel, person=person, responsibility_role="AS")
         response = self.client.get(
-            "/api/projects/ozgur/organization/responsible-assignments/", {"panel_id": first.pk},
+            "/api/projects/hys/organization/responsible-assignments/", {"panel_id": first.pk},
         )
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["count"], 1)
         self.assertEqual(response.data["results"][0]["panel"], first.pk)
 
     def test_invalid_or_stale_named_panel_edits_do_not_create_catalog_entries(self):
-        base = "/api/projects/ozgur/compliance-documents/"
+        base = "/api/projects/hys/compliance-documents/"
         created = self.client.post(base, {
             "document_name": "A", "cover_page": {"number": "CP"},
         }, format="json")

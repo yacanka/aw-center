@@ -164,12 +164,12 @@ class UploadEndpointSecurityTests(TestCase):
             ("/api/tools/presentations/presentations/upload/", "payload.pptx", "application/zip"),
             ("/api/tools/ddf/upload/", "payload.docx", "application/zip"),
             (
-                "/api/projects/ozgur/compliance-documents/imports/preview/",
+                "/api/projects/hys/compliance-documents/imports/preview/",
                 "payload.xlsx",
                 "application/zip",
             ),
             (
-                "/api/projects/ozgur/organization/people/import/",
+                "/api/projects/hys/organization/people/import/",
                 "payload.xlsx",
                 "application/zip",
             ),

@@ -29,7 +29,10 @@ PROJECT_DEFINITIONS = MappingProxyType({
     "iha": _definition("iha", capabilities=("compliance",)),
     **{
         slug: _definition(slug, capabilities=("compliance", "organization"))
-        for slug in ("havasoj_stc1", "havasoj_stc2", "hyeu", "hurkus_aviyonik", "hjt", "hsp", "navy", "bkm", "mmu")
+        for slug in (
+            "havasoj_stc1", "havasoj_stc2", "hyeu", "hurkus_aviyonik", "hjt", "hsp", "navy", "bkm", "mmu",
+            "gokbey_jandarma_mc_tei", "gokbey_sivil_mc_hems", "hurkus_2_tc", "ogm_sah_10_ton_gmh",
+        )
     },
 })
 

@@ -34,10 +34,11 @@ for (const theme of ['light', 'dark'] as const) {
         else if (path === '/api/projects/')
           body = [
             {
-              slug: 'ozgur',
-              name: 'OZGUR',
+              slug: 'mmu',
+              name: 'MMU',
               capabilities: ['compliance'],
               roles: { compliance: 'manager', jira: null, organization: null },
+              selection: { order: 16, label: 'MMU', group: null },
               has_tc_certificate: hasCertificate
             }
           ]
@@ -45,8 +46,8 @@ for (const theme of ['light', 'dark'] as const) {
           if (route.request().method() === 'POST') hasCertificate = true
           body = [
             {
-              slug: 'ozgur',
-              name: 'OZGUR',
+              slug: 'mmu',
+              name: 'MMU',
               enabled: true,
               capabilities: ['compliance'],
               roles: { compliance: 'manager', jira: null, organization: null },
@@ -56,7 +57,7 @@ for (const theme of ['light', 'dark'] as const) {
         } else if (path.endsWith('/dashboard/tc-certificate/'))
           return route.fulfill({ contentType: 'application/pdf', body: certificatePdf })
         else if (path.endsWith('/compliance-documents/dashboard/')) {
-          const summary = dashboardSummary()
+          const summary = dashboardSummary('mmu')
           summary.statuses = [{ value: 'airworthiness_review', label: 'Airworthiness Review' }]
           summary.panels[0].panel_id = '21'
           summary.panels[0].analytics.cat_counts = { '': 1 }
@@ -100,7 +101,7 @@ for (const theme of ['light', 'dark'] as const) {
             panel_groups: [...summary.panel_groups, { ...structures, id: 'panel:Structures' }]
           }
         } else if (path.endsWith('/compliance-documents/fields/')) {
-          body = { schema_version: 5, project: 'ozgur', fields: [] }
+          body = { schema_version: 5, project: 'mmu', fields: [] }
         } else if (path.endsWith('/compliance-documents/options/')) {
           body = {
             count: 1,
@@ -115,15 +116,15 @@ for (const theme of ['light', 'dark'] as const) {
       })
 
       await page.goto('/app/compdocs/home')
-      const projectCard = page.getByRole('button', { name: 'Özgür', exact: true })
+      const projectCard = page.getByRole('button', { name: 'MMU', exact: true })
       const certificateAction = page.getByRole('button', {
-        name: 'Tip sertifikasını önizle: OZGUR',
+        name: 'Tip sertifikasını önizle: MMU',
         exact: true
       })
       await expect(projectCard).toBeVisible()
       await expect(certificateAction).toHaveCount(0)
       await projectCard.hover()
-      await expect(projectCard.getByText('Özgür', { exact: true })).toHaveCSS(
+      await expect(projectCard.getByText('MMU', { exact: true })).toHaveCSS(
         'text-decoration-line',
         'none'
       )
@@ -164,12 +165,12 @@ for (const theme of ['light', 'dark'] as const) {
       await preview.screenshot({ path: testInfo.outputPath('certificate-preview.png') })
       const certificateDownload = page.waitForEvent('download')
       await preview.getByRole('button', { name: 'İndir', exact: true }).click()
-      expect((await certificateDownload).suggestedFilename()).toBe('ozgur-tc-certificate.pdf')
+      expect((await certificateDownload).suggestedFilename()).toBe('mmu-tc-certificate.pdf')
       await page.keyboard.press('Escape')
       await expect(preview).toBeHidden()
       await expect(certificateAction).toBeFocused()
       await projectCard.click()
-      await expect(page).toHaveURL(/\/app\/compdocs\/ozgur\/dashboard$/)
+      await expect(page).toHaveURL(/\/app\/compdocs\/mmu\/dashboard$/)
       await expect(page.getByRole('button', { name: /^Tip sertifikasını önizle/ })).toHaveCount(0)
       await expect(preview).toBeHidden()
       const card = page.locator('.dashboard-grid + .panel-breakdown')
@@ -339,7 +340,7 @@ for (const theme of ['light', 'dark'] as const) {
       await statusCanvas.scrollIntoViewIfNeeded()
       const { width: chartWidth, height: chartHeight } = (await statusCanvas.boundingBox())!
       await statusCanvas.click({ position: { x: chartWidth / 2, y: chartHeight / 2 } })
-      await expect(page).toHaveURL(/\/app\/compdocs\/ozgur\/dashboard$/)
+      await expect(page).toHaveURL(/\/app\/compdocs\/mmu\/dashboard$/)
       const arc = {
         x: chartWidth / 2,
         y: chartHeight / 2 - Math.min(chartWidth, chartHeight) * 0.4
@@ -347,7 +348,7 @@ for (const theme of ['light', 'dark'] as const) {
       await statusCanvas.hover({ position: arc })
       await expect(statusCanvas).toHaveCSS('cursor', 'pointer')
       await statusCanvas.click({ position: arc })
-      await expect(page).toHaveURL(/\/app\/compdocs\/ozgur\?/)
+      await expect(page).toHaveURL(/\/app\/compdocs\/mmu\?/)
       const deliveryFilter = page.getByText('Not issued · Delayed · Systems · ATA 27', {
         exact: true
       })
@@ -363,7 +364,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect.poll(() => listQueries.length).toBeGreaterThan(requestsBeforeReload)
       expect(listQueries[requestsBeforeReload].get('dashboard_delivery')).toBe('delayed')
       await page.goBack()
-      await expect(page).toHaveURL(/\/app\/compdocs\/ozgur\/dashboard$/)
+      await expect(page).toHaveURL(/\/app\/compdocs\/mmu\/dashboard$/)
       await tabs.getByRole('tab', { name: 'ATA based' }).click()
       await expect(rows).toHaveCount(3)
       await rows.first().dblclick()
@@ -376,7 +377,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect.poll(() => listQueries.at(-1)?.get('dashboard_cat')).toBe('')
       expect(listQueries.at(-1)?.get('dashboard_panel_id')).toBe('21')
       await page.getByRole('button', { name: 'Clear dashboard filter' }).click()
-      await expect(page).toHaveURL(/\/app\/compdocs\/ozgur$/)
+      await expect(page).toHaveURL(/\/app\/compdocs\/mmu$/)
       await expect.poll(() => listQueries.at(-1)?.has('dashboard_cat')).toBe(false)
       expect(listQueries.at(-1)?.has('dashboard_panel_id')).toBe(false)
     })

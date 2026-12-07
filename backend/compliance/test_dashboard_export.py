@@ -21,7 +21,7 @@ REPORT_DAY = date(2026, 11, 30)
 class DashboardExportTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user("snapshot-viewer")
-        self.project = Project.objects.get(slug="ozgur")
+        self.project = Project.objects.get(slug="hys")
 
     def grant(self, project, **assignee):
         ProjectRoleAssignment.objects.create(project=project, domain="compliance", role="viewer", **assignee)
@@ -137,7 +137,7 @@ class DashboardExportTests(TestCase):
         def digest(namespace, value, **kwargs):
             if namespace != "compliance.dashboard.export.project":
                 return salted_hmac(namespace, value, **kwargs)
-            return Mock(digest=lambda: {"ozgur": b"a", "aesa": b"z"}[value])
+            return Mock(digest=lambda: {"hys": b"a", "aesa": b"z"}[value])
 
         with patch("compliance.dashboard_export.salted_hmac", side_effect=digest):
             response = self.client.get(EXPORT_URL)

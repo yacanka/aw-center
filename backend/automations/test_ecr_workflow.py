@@ -243,7 +243,7 @@ class EcrWorkflowApiTests(JobTestCase):
         connector_for.return_value.create_issue.assert_not_called()
 
     def test_multi_project_publish_requires_publisher_on_every_project(self):
-        second_project = Project.objects.get(slug="piku")
+        second_project = Project.objects.get(slug="aesa")
         second_assignment = ProjectRoleAssignment.objects.create(
             user=self.user,
             project=second_project,

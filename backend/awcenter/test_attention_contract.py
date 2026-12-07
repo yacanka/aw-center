@@ -107,7 +107,7 @@ class AttentionContractTests(TestCase):
             self.review_task(doc, "review", -2)
         role.delete()
         payload = self.client.get("/api/attention/", {"first_task": "true"}).json()
-        self.assertIn("ozgur", payload["first_task"]["path"])
+        self.assertIn("hys", payload["first_task"]["path"])
         self.assertIn(f"compliance-owner:{self.doc.pk}", [row["id"] for row in payload["items"]])
         self.assertIn(f"compliance-review:{self.review.pk}", [row["id"] for row in payload["items"]])
         self.assertNotIn("/compdocs/aesa", json.dumps(payload))
@@ -120,7 +120,7 @@ class AttentionContractTests(TestCase):
     def test_dashboard_only_search_uses_live_scope_and_attention_is_restricted(self):
         self.user.groups.add(Group.objects.get_or_create(name=DASHBOARD_USER_GROUP)[0])
         self.assertEqual(self.client.get("/api/attention/").status_code, 403)
-        url = "/api/projects/ozgur/compliance-documents/"
+        url = "/api/projects/hys/compliance-documents/"
         for search in ("COVER-1", "DOC-1"):
             response = self.client.get(url, {"search": search, "page_size": 6})
             self.assertEqual([row["id"] for row in response.json()["results"]], [str(self.doc.pk)])
@@ -132,4 +132,4 @@ class AttentionContractTests(TestCase):
         self.doc.next_action_due_date = None
         self.doc.save()
         first = self.client.get("/api/attention/", {"first_task": "true"}).json()["first_task"]
-        self.assertEqual(first["path"], f"/compdocs/ozgur?document={self.doc.pk}&workspace=ownership")
+        self.assertEqual(first["path"], f"/compdocs/hys?document={self.doc.pk}&workspace=ownership")

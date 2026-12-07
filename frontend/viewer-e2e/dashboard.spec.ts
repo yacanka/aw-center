@@ -26,8 +26,17 @@ for (const [width, theme] of [
     })
     const source = {
       projects: [
-        { slug: 'ozgur', name: 'OZGUR', has_tc_certificate: true },
-        { slug: 'aesa', name: 'AESA' }
+        {
+          slug: 'blok30',
+          name: 'Blok 30',
+          has_tc_certificate: true,
+          selection: { order: 0, label: 'Blok 30', group: { key: 'ozgur', label: 'Özgür' } }
+        },
+        {
+          slug: 'aesa',
+          name: 'AESA',
+          selection: { order: 3, label: 'AESA', group: { key: 'ozgur', label: 'Özgür' } }
+        }
       ],
       source_kind: 'backup',
       read_at: '2026-11-25T09:00:00Z',
@@ -123,7 +132,7 @@ for (const [width, theme] of [
               : route.fulfill({ json: { ...source, read_at: refreshedAt } })
           if (pathname.endsWith('/dashboard'))
             return route.fulfill({ json: { ...summary, project: pathname.split('/')[3] } })
-          if (pathname === '/viewer/projects/ozgur/tc-certificate')
+          if (pathname === '/viewer/projects/blok30/tc-certificate')
             return route.fulfill({ contentType: 'application/pdf', body: certificatePdf })
           if (pathname === '/viewer/projects/aesa/documents') {
             await aesaRowsReady
@@ -155,12 +164,12 @@ for (const [width, theme] of [
     await family.press('Enter')
     const picker = page.getByRole('dialog', { name: 'Özgür' })
     await expect(
-      picker.getByRole('link', { name: 'OZGUR', exact: true })
+      picker.getByRole('link', { name: 'Blok 30', exact: true })
     ).toHaveAccessibleDescription('TC sertifikalı proje')
     await expect(
       picker.getByRole('link', { name: 'AESA', exact: true })
     ).toHaveAccessibleDescription('')
-    const projectCard = picker.getByRole('link', { name: 'OZGUR', exact: true })
+    const projectCard = picker.getByRole('link', { name: 'Blok 30', exact: true })
     await expect(projectCard).toHaveClass(/\bn-card\b/)
     const bounds = (await projectCard.boundingBox())!
     const aesaBounds = (await picker
@@ -168,20 +177,20 @@ for (const [width, theme] of [
       .boundingBox())!
     if (width === 390) {
       expect(bounds.x).toBe(aesaBounds.x)
-      expect(bounds.y).toBeGreaterThan(aesaBounds.y)
+      expect(bounds.y).toBeLessThan(aesaBounds.y)
     } else {
       expect(bounds.y).toBe(aesaBounds.y)
-      expect(bounds.x).toBeGreaterThan(aesaBounds.x)
+      expect(bounds.x).toBeLessThan(aesaBounds.x)
     }
     const certificateActions = page.getByRole('button', { name: /^Tip sertifikasını önizle/ })
     const certificateAction = picker.getByRole('button', {
-      name: 'Tip sertifikasını önizle: OZGUR',
+      name: 'Tip sertifikasını önizle: Blok 30',
       exact: true
     })
     await expect(certificateActions).toHaveCount(1)
     await expect(projectCard.getByRole('button')).toHaveCount(0)
     await projectCard.hover()
-    await expect(projectCard.getByText('OZGUR', { exact: true })).toHaveCSS(
+    await expect(projectCard.getByText('Blok 30', { exact: true })).toHaveCSS(
       'text-decoration-line',
       'none'
     )
@@ -189,19 +198,19 @@ for (const [width, theme] of [
     await certificateAction.press('Enter')
     const preview = page.getByRole('dialog', { name: 'Tip sertifikası' })
     await expect(preview.getByRole('img', { name: 'Tip sertifikası sayfa 1' })).toBeVisible()
-    expect(queries.slice(-1)).toEqual(['GET /viewer/projects/ozgur/tc-certificate'])
+    expect(queries.slice(-1)).toEqual(['GET /viewer/projects/blok30/tc-certificate'])
     await preview.getByRole('button', { name: 'Sonraki sayfa' }).click()
     await expect(preview.getByRole('img', { name: 'Tip sertifikası sayfa 2' })).toBeVisible()
     const certificateDownload = page.waitForEvent('download')
     await preview.getByRole('button', { name: 'İndir', exact: true }).click()
-    expect((await certificateDownload).suggestedFilename()).toBe('ozgur-tc-certificate.pdf')
+    expect((await certificateDownload).suggestedFilename()).toBe('blok30-tc-certificate.pdf')
     await page.keyboard.press('Escape')
     await expect(preview).toBeHidden()
     await expect(picker).toBeVisible()
     await expect(certificateAction).toBeFocused()
     await projectCard.click({ position: { x: bounds.width - 10, y: bounds.height - 10 } })
     await expect(
-      page.getByRole('heading', { name: 'OZGUR · Certification Dashboard' })
+      page.getByRole('heading', { name: 'Blok 30 · Certification Dashboard' })
     ).toBeVisible()
     await expect(certificateActions).toHaveCount(0)
     await expect(preview).toBeHidden()
@@ -263,7 +272,7 @@ for (const [width, theme] of [
     await page.getByRole('button', { name: 'Yenile' }).click()
     await expect
       .poll(() => queries.slice(-2))
-      .toEqual(['POST /viewer/refresh', 'GET /viewer/projects/ozgur/documents'])
+      .toEqual(['POST /viewer/refresh', 'GET /viewer/projects/blok30/documents'])
     await expect(page.getByText('Son okuma', { exact: false })).toContainText('12:20:00')
     await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
     await page.getByRole('link', { name: 'A', exact: true }).click()

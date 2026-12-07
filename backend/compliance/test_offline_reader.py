@@ -40,7 +40,7 @@ class SourceSelectionTests(UnitTestCase):
 @skipUnless(connection.vendor == "sqlite", "The desktop source format is a migrated SQLite database.")
 class OfflineParityTests(TestCase):
     def setUp(self):
-        self.project = Project.objects.get(slug="ozgur")
+        self.project = Project.objects.get(slug="hys")
         self.other = Project.objects.get(slug="aesa")
         self.cover = CoverPage.objects.create(project=self.project, number="CP-TEST", issue="2")
         panel = Panel.objects.create(project=self.project, name="Systems", ata="27")
@@ -78,7 +78,8 @@ class OfflineParityTests(TestCase):
         )
         other_cover = CoverPage.objects.create(project=self.other, number="CP-OTHER")
         ComplianceDocument.objects.create(project=self.other, document_name="Other", cover_page=other_cover)
-        Project.objects.filter(slug="iha").update(enabled=False)
+        Project.objects.filter(slug="mmu").update(enabled=False)
+        Project.objects.filter(slug="ozgur").update(enabled=True)
         Project.objects.create(slug="unknown-local-project", name="Out of catalog")
 
         directory = TemporaryDirectory()
@@ -143,12 +144,23 @@ class OfflineParityTests(TestCase):
 
     def test_project_list_and_direct_lookups_use_same_enabled_capability_scope(self):
         projects = self.reader.projects()
-        self.assertIn({"name": self.project.name, "slug": self.project.slug}, projects)
-        for slug in ("iha", "hurkus", "unknown-local-project", self.project.slug + "'"):
+        self.assertEqual(next(row for row in projects if row["slug"] == self.project.slug)["selection"], {
+            "order": 2, "label": "HYS", "group": {"key": "ozgur", "label": "Özgür"},
+        })
+        for slug in ("mmu", "ozgur", "hurkus", "unknown-local-project", self.project.slug + "'"):
             self.assertNotIn(slug, [project["slug"] for project in projects])
             for operation in (self.reader.dashboard, self.reader.documents):
                 with self.subTest(slug=slug, operation=operation), self.assertRaises(ProjectNotFound):
                     operation(slug)
+
+    def test_legacy_gokbey_label_uses_the_tc_name_and_keeps_custom_names(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE orgs_project SET name = 'Gökbey Jandarma' WHERE slug = 'gokbey_jandarma'")
+            db.execute("UPDATE orgs_project SET name = 'Local title' WHERE slug = 'gokbey_sivil'")
+
+        projects = {row["slug"]: row for row in self.reader.projects()}
+        self.assertEqual(projects["gokbey_jandarma"]["name"], "Gökbey Jandarma TC")
+        self.assertEqual(projects["gokbey_sivil"]["name"], "Local title")
 
     def test_real_changes_visible_at_next_read_and_source_is_query_only(self):
         with self.reader._snapshot() as (db, _):
@@ -166,15 +178,15 @@ class OfflineParityTests(TestCase):
             writer.execute("UPDATE orgs_project SET name = 'First' WHERE slug = ?", (self.project.slug,))
             writer.commit()
             writer.execute("UPDATE orgs_project SET name = 'Second' WHERE slug = ?", (self.project.slug,))
-            self.assertIn({"slug": self.project.slug, "name": "First"}, self.reader.projects())
+            self.assertEqual(next(row["name"] for row in self.reader.projects() if row["slug"] == self.project.slug), "First")
             writer.commit()
-            self.assertIn({"slug": self.project.slug, "name": "Second"}, self.reader.projects())
+            self.assertEqual(next(row["name"] for row in self.reader.projects() if row["slug"] == self.project.slug), "Second")
 
     def test_finalized_backup_is_checked_before_use_and_needs_no_sidecars(self):
         with closing(sqlite3.connect(self.path)) as writer:
             writer.execute("PRAGMA journal_mode=WAL")
         reader = DashboardReader(self.path, immutable=True)
-        self.assertIn({"slug": self.project.slug, "name": self.project.name}, reader.projects())
+        self.assertIn(self.project.slug, [row["slug"] for row in reader.projects()])
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
         with closing(sqlite3.connect(self.path)) as db:
             page_size = db.execute("PRAGMA page_size").fetchone()[0]

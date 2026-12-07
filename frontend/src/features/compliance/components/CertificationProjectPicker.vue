@@ -36,7 +36,7 @@ const certifiedCards = computed(
 const destination = (project: string) => ({ name: props.routeName, params: { project } })
 
 function choose(card: CertificationCard) {
-  if (card.members.length === 1) {
+  if (!card.grouped) {
     void router.push(destination(card.members[0].slug))
   } else {
     openFamily.value = card.key
@@ -58,19 +58,19 @@ function choose(card: CertificationCard) {
         :key="card.key"
         class="project-card-shell"
         :class="{
-          'project-card-shell--certified': card.members.length === 1 && certifiedCards.has(card.key)
+          'project-card-shell--certified': !card.grouped && certifiedCards.has(card.key)
         }"
       >
         <n-button
           class="project-card"
           text
           block
-          :aria-haspopup="card.members.length > 1 ? 'dialog' : undefined"
+          :aria-haspopup="card.grouped ? 'dialog' : undefined"
           :aria-description="
             certifiedCards.has(card.key)
-              ? card.members.length === 1
-                ? 'TC sertifikalı proje'
-                : 'Tüm projeler TC sertifikalı'
+              ? card.grouped
+                ? 'Görüntülenebilen tüm projeler TC sertifikalı'
+                : 'TC sertifikalı proje'
               : undefined
           "
           @click="choose(card)"
@@ -84,7 +84,7 @@ function choose(card: CertificationCard) {
           </span>
         </n-button>
         <n-button
-          v-if="card.members.length === 1 && certifiedCards.has(card.key)"
+          v-if="!card.grouped && certifiedCards.has(card.key)"
           text
           class="certificate-preview-trigger"
           aria-haspopup="dialog"
@@ -132,7 +132,7 @@ function choose(card: CertificationCard) {
             class="project-option"
             @click="navigate"
           >
-            <span class="project-option-name">{{ item.name }}</span>
+            <span class="project-option-name">{{ item.selection?.label ?? item.name }}</span>
             <ChevronRight20Regular class="project-chevron" aria-hidden="true" />
           </n-card>
           <n-button

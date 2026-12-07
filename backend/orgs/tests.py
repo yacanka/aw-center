@@ -26,7 +26,7 @@ from .models import (
 class ProjectRolePolicyTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user("role-user")
-        self.project = Project.objects.get(slug="ozgur")
+        self.project = Project.objects.get(slug="blok30")
 
     def test_highest_direct_or_group_role_is_effective(self):
         group = Group.objects.create(name="Managers")
@@ -90,7 +90,7 @@ class ProjectRolePolicyTests(TestCase):
             assignment.full_clean()
 
     def test_multi_project_role_requires_every_related_project(self):
-        second = Project.objects.get(slug="piku")
+        second = Project.objects.get(slug="aesa")
         ProjectRoleAssignment.objects.create(
             project=self.project,
             domain=ProjectRoleAssignment.Domain.JIRA,
@@ -110,7 +110,7 @@ class ProjectRolePolicyTests(TestCase):
 
 class OrganizationApiTests(TestCase):
     def setUp(self):
-        self.project = Project.objects.get(slug="ozgur")
+        self.project = Project.objects.get(slug="blok30")
         self.viewer = get_user_model().objects.create_user("org-viewer")
         self.manager = get_user_model().objects.create_user("org-manager")
         ProjectRoleAssignment.objects.create(
@@ -142,7 +142,7 @@ class OrganizationApiTests(TestCase):
 
     @property
     def root(self):
-        return "/api/projects/ozgur/organization/"
+        return "/api/projects/blok30/organization/"
 
     def test_panel_chapters_preserve_scope_and_block_removal_in_use(self):
         self.client.force_authenticate(self.manager)
@@ -320,7 +320,7 @@ class PanelImportApiTests(TestCase):
     """Protect panel workbook mapping, uniqueness, scope, and confirmation."""
 
     def setUp(self):
-        self.project = Project.objects.get(slug="ozgur")
+        self.project = Project.objects.get(slug="blok30")
         self.manager = get_user_model().objects.create_user("panel-import-manager")
         self.viewer = get_user_model().objects.create_user("panel-import-viewer")
         for user, role in (
@@ -344,11 +344,11 @@ class PanelImportApiTests(TestCase):
 
     @property
     def preview_url(self):
-        return "/api/projects/ozgur/organization/panels/imports/preview/"
+        return "/api/projects/blok30/organization/panels/imports/preview/"
 
     @property
     def confirm_url(self):
-        return "/api/projects/ozgur/organization/panels/imports/confirm/"
+        return "/api/projects/blok30/organization/panels/imports/confirm/"
 
     @staticmethod
     def workbook(rows, headers=("Panel Name", "ATA Chapter", "Ignored"), title_rows=2):
@@ -442,7 +442,7 @@ class PanelImportApiTests(TestCase):
         )
         content = self.workbook([("Replacement", "27", "")])
         self.assertEqual(self.preview(content).data["rejected_count"], 1)
-        panel_url = f"/api/projects/ozgur/organization/panels/{self.existing.pk}/"
+        panel_url = f"/api/projects/blok30/organization/panels/{self.existing.pk}/"
         self.assertEqual(self.client.patch(panel_url, {"ata_chapters": []}, format="json").status_code, 409)
         self.assertEqual(self.client.delete(panel_url).status_code, 409)
         allocation.status = CoverPageNumberAllocation.Status.COMPLETED

@@ -47,6 +47,10 @@ class ProjectRegistryTests(TestCase):
                 "mmu",
                 "aksungur",
                 "iha",
+                "gokbey_jandarma_mc_tei",
+                "gokbey_sivil_mc_hems",
+                "hurkus_2_tc",
+                "ogm_sah_10_ton_gmh",
             },
         )
         self.assertIsInstance(PROJECT_DEFINITIONS, MappingProxyType)

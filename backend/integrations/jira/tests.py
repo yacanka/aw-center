@@ -17,7 +17,7 @@ class JiraTrackedIssueApiTests(TestCase):
         self.assignee = user_model.objects.create_user("dcc-assignee")
         self.outsider = user_model.objects.create_user("dcc-outsider")
         self.first = Project.objects.get(slug="hys")
-        self.second = Project.objects.get(slug="gokbey")
+        self.second = Project.objects.get(slug="gokbey_jandarma")
         self.client = APIClient()
         self.client.force_authenticate(self.owner)
 

@@ -18,7 +18,7 @@ class JiraIssueDraftApiTests(JobTestCase):
         super().setUp()
         self.source_job = create_analysis_job(self.user)
         self.first = Project.objects.get(slug="hys")
-        self.second = Project.objects.get(slug="gokbey")
+        self.second = Project.objects.get(slug="gokbey_jandarma")
 
     def grant(self, user, project, role):
         return ProjectRoleAssignment.objects.create(

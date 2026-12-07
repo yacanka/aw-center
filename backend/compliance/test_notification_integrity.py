@@ -31,7 +31,7 @@ from .notifications import (
 )
 class NotificationConcurrencyTests(TransactionTestCase):
     def setUp(self):
-        project, _ = Project.objects.get_or_create(slug="ozgur", defaults={"name": "Ozgur"})
+        project, _ = Project.objects.get_or_create(slug="hys", defaults={"name": "Ozgur"})
         panel = Panel.objects.create(project=project, name="Panel", discipline="Systems", ata="27")
         person = Person.objects.create(person_id="notification-race", name="Engineer", email="engineer@example.invalid")
         ResponsibleAssignment.objects.create(panel=panel, person=person, responsibility_role="AS")
@@ -137,7 +137,7 @@ class NotificationIdentityMigrationTests(TransactionTestCase):
         MigrationRecorder(connection).record_unapplied(*new_target[0])
         old_apps = executor.loader.project_state(old_target).apps
         projects = old_apps.get_model("orgs", "Project")
-        project, _ = projects.objects.get_or_create(slug="ozgur", defaults={"name": "Ozgur"})
+        project, _ = projects.objects.get_or_create(slug="hys", defaults={"name": "Ozgur"})
         cover = old_apps.get_model("compliance", "CoverPage").objects.create(project_id=project.pk, number="CP-UPGRADE")
         documents = old_apps.get_model("compliance", "ComplianceDocument")
         profiles = old_apps.get_model("compliance", "TrackingProfile")

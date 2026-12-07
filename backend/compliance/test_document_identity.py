@@ -15,13 +15,13 @@ from .models import ComplianceDocument, CoverPage
 
 class DocumentIdentityTests(TestCase):
     def setUp(self):
-        self.project = Project.objects.get(slug="ozgur")
+        self.project = Project.objects.get(slug="hys")
         self.user = get_user_model().objects.create_user("identity-editor")
         ProjectRoleAssignment.objects.create(project=self.project, user=self.user,
                                             domain="compliance", role="editor")
         self.client = APIClient()
         self.client.force_authenticate(self.user)
-        self.base = "/api/projects/ozgur/compliance-documents/"
+        self.base = "/api/projects/hys/compliance-documents/"
 
     def create(self, name="Document", cover="CP-1", **extra):
         return self.client.post(self.base, {

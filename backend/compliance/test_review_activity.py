@@ -15,7 +15,7 @@ from .models import ComplianceDocument, CoverPage, ReviewTask
 
 class ReviewActivityTests(TestCase):
     def setUp(self):
-        self.project = Project.objects.get(slug="ozgur")
+        self.project = Project.objects.get(slug="hys")
         self.requester = get_user_model().objects.create_superuser("a10001")
         self.reviewer = get_user_model().objects.create_superuser("a10002")
         cover = CoverPage.objects.create(project=self.project, number="CP-REVIEW")
@@ -27,7 +27,7 @@ class ReviewActivityTests(TestCase):
         ReviewTask.objects.filter(pk=self.task.pk).update(created_at=self.requested_at)
         self.client = APIClient()
         self.client.force_authenticate(self.reviewer)
-        self.url = f"/api/projects/ozgur/compliance-documents/{self.document.pk}/"
+        self.url = f"/api/projects/hys/compliance-documents/{self.document.pk}/"
 
     def review_activity(self):
         response = self.client.get(self.url + "activity/")

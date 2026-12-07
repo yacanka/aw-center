@@ -15,15 +15,15 @@ from orgs.models import Project, ProjectRoleAssignment
 from projects.registry import find_project_by_jira_component
 
 
-SAFE_KEYS = {"slug", "name", "capabilities", "roles"}
+SAFE_KEYS = {"slug", "name", "capabilities", "roles", "selection"}
 
 
 class ProjectRegistryApiTests(TestCase):
     def setUp(self):
         self.client = APIClient()
         self.user = get_user_model().objects.create_user("registry-user")
-        self.ozgur = Project.objects.get(slug="ozgur")
-        self.hurjet = Project.objects.get(slug="hurjet")
+        self.hys = Project.objects.get(slug="hys")
+        self.hjt = Project.objects.get(slug="hjt")
 
     def test_catalog_requires_authentication_and_has_no_static_fallback(self):
         anonymous = self.client.get("/api/projects/")
@@ -37,7 +37,7 @@ class ProjectRegistryApiTests(TestCase):
     @override_settings(PROJECT_CONFIGURATION_FILE="")
     def test_catalog_joins_enabled_business_record_roles_and_capabilities(self):
         ProjectRoleAssignment.objects.create(
-            project=self.ozgur,
+            project=self.hys,
             domain=ProjectRoleAssignment.Domain.COMPLIANCE,
             role=ProjectRoleAssignment.Role.EDITOR,
             user=self.user,
@@ -50,20 +50,20 @@ class ProjectRegistryApiTests(TestCase):
         self.assertEqual(len(response.data), 1)
         project = response.data[0]
         self.assertEqual(set(project), SAFE_KEYS)
-        self.assertEqual(project["slug"], "ozgur")
+        self.assertEqual(project["slug"], "hys")
         self.assertEqual(project["roles"]["compliance"], "editor")
         self.assertIsNone(project["roles"]["jira"])
         self.assertNotIn("jira_component", project)
 
     def test_disabled_or_unknown_projects_are_hidden(self):
         ProjectRoleAssignment.objects.create(
-            project=self.ozgur,
+            project=self.hys,
             domain=ProjectRoleAssignment.Domain.COMPLIANCE,
             role=ProjectRoleAssignment.Role.VIEWER,
             user=self.user,
         )
-        self.ozgur.enabled = False
-        self.ozgur.save(update_fields=["enabled"])
+        self.hys.enabled = False
+        self.hys.save(update_fields=["enabled"])
         unknown = Project.objects.create(slug="unknown", name="Unknown", enabled=True)
         ProjectRoleAssignment.objects.create(
             project=unknown,
@@ -77,9 +77,9 @@ class ProjectRegistryApiTests(TestCase):
 
     def test_tc_certificate_is_advertised_and_downloaded_only_with_compliance_access(self):
         self.client.force_authenticate(self.user)
-        cert_url = "/api/projects/ozgur/compliance-documents/dashboard/tc-certificate/"
+        cert_url = "/api/projects/hys/compliance-documents/dashboard/tc-certificate/"
         ProjectRoleAssignment.objects.create(
-            project=self.ozgur, user=self.user, domain="jira", role="viewer",
+            project=self.hys, user=self.user, domain="jira", role="viewer",
         )
         with private_workflow_configuration() as configuration:
             config = Path(configuration["PROJECT_CONFIGURATION_FILE"])
@@ -87,13 +87,13 @@ class ProjectRegistryApiTests(TestCase):
             pdf = b"%PDF-1.4\n%%EOF\n"
             certificate.write_bytes(pdf)
             data = json.loads(config.read_text(encoding="utf-8"))
-            data["projects"]["ozgur"]["tc_certificate"] = str(certificate)
+            data["projects"]["hys"]["tc_certificate"] = str(certificate)
             config.write_text(json.dumps(data), encoding="utf-8")
 
             self.assertNotIn("has_tc_certificate", self.client.get("/api/projects/").data[0])
             self.assertEqual(self.client.get(cert_url).status_code, 403)
             ProjectRoleAssignment.objects.create(
-                project=self.ozgur, user=self.user, domain="compliance", role="viewer",
+                project=self.hys, user=self.user, domain="compliance", role="viewer",
             )
 
             item = self.client.get("/api/projects/").data[0]
@@ -102,7 +102,7 @@ class ProjectRegistryApiTests(TestCase):
             response = self.client.get(cert_url)
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response["Content-Type"], "application/pdf")
-            self.assertEqual(response["Content-Disposition"], 'attachment; filename="ozgur-tc-certificate.pdf"')
+            self.assertEqual(response["Content-Disposition"], 'attachment; filename="hys-tc-certificate.pdf"')
             self.assertIn("no-store", response["Cache-Control"])
             self.assertEqual(response.content, pdf)
 
@@ -120,7 +120,7 @@ class ProjectRegistryApiTests(TestCase):
             private_media.mkdir()
             protected = private_media / "protected.pdf"
             protected.write_bytes(pdf)
-            data["projects"]["ozgur"]["tc_certificate"] = str(protected)
+            data["projects"]["hys"]["tc_certificate"] = str(protected)
             config.write_text(json.dumps(data), encoding="utf-8")
             with override_settings(PRIVATE_MEDIA_ROOT=private_media):
                 self.assertNotIn("has_tc_certificate", self.client.get("/api/projects/").data[0])
@@ -129,7 +129,8 @@ class ProjectRegistryApiTests(TestCase):
     def test_new_compliance_projects_require_individual_roles_and_use_shared_api(self):
         self.client.force_authenticate(self.user)
         for slug in (
-            "havasoj_stc1", "havasoj_stc2", "hyeu", "hurkus_aviyonik",
+            "havasoj_stc1", "havasoj_stc2", "hyeu", "hurkus_2_tc",
+            "gokbey_jandarma_mc_tei", "gokbey_sivil_mc_hems", "ogm_sah_10_ton_gmh",
             "hjt", "hsp", "navy", "bkm", "mmu",
         ):
             with self.subTest(slug=slug):
@@ -153,65 +154,27 @@ class ProjectRegistryApiTests(TestCase):
                 self.assertEqual([item["value"] for item in statuses.data], ["unknown"])
                 assignment.delete()
 
-    def test_aksungur_and_iha_use_their_own_compliance_role_for_documents_and_dashboard(self):
-        self.client.force_authenticate(self.user)
-        for slug in ("aksungur", "iha"):
-            with self.subTest(slug=slug):
-                documents_url = f"/api/projects/{slug}/compliance-documents/"
-                dashboard_url = f"{documents_url}dashboard/"
-                self.assertEqual(self.client.get(documents_url).status_code, 403)
-                self.assertEqual(self.client.get(dashboard_url).status_code, 403)
-
-                ProjectRoleAssignment.objects.create(
-                    project=Project.objects.get(slug=slug),
-                    domain=ProjectRoleAssignment.Domain.COMPLIANCE,
-                    role=ProjectRoleAssignment.Role.VIEWER,
-                    user=self.user,
-                )
-
-                self.assertEqual(self.client.get(documents_url).status_code, 200)
-                dashboard = self.client.get(dashboard_url)
-                self.assertEqual(dashboard.status_code, 200)
-                self.assertEqual(dashboard.data["project"], slug)
-                self.assertEqual(dashboard.data["total"], 0)
-
-        catalog = {item["slug"]: item for item in self.client.get("/api/projects/").data}
-        self.assertEqual(set(catalog), {"aksungur", "iha"})
-        for item in catalog.values():
-            self.assertEqual(item["capabilities"], ["compliance"])
-            self.assertEqual(item["roles"], {"compliance": "viewer", "organization": None, "jira": None})
-
-    def test_hurjet_is_exposed_through_the_dynamic_project_catalog(self):
+    def test_hjt_is_exposed_through_the_dynamic_project_catalog(self):
         ProjectRoleAssignment.objects.create(
-            project=self.hurjet,
-            domain=ProjectRoleAssignment.Domain.ORGANIZATION,
-            role=ProjectRoleAssignment.Role.VIEWER,
-            user=self.user,
+            project=self.hjt, domain=ProjectRoleAssignment.Domain.ORGANIZATION,
+            role=ProjectRoleAssignment.Role.VIEWER, user=self.user,
         )
         self.client.force_authenticate(self.user)
 
         response = self.client.get("/api/projects/")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data[0]["slug"], "hurjet")
-        self.assertEqual(response.data[0]["name"], "Hürjet")
-        self.assertEqual(
-            set(response.data[0]["capabilities"]),
-            {"jira", "compliance", "organization"},
-        )
+        self.assertEqual([item["slug"] for item in response.data], ["hjt"])
+        self.assertEqual(response.data[0]["name"], "HJT")
+        self.assertEqual(response.data[0]["selection"]["group"], {"key": "hurjet", "label": "Hürjet"})
 
-    def test_hurkus_exposes_only_dcc_and_requires_its_own_role(self):
+    def test_retired_jira_project_is_hidden_even_with_an_existing_role(self):
         ProjectRoleAssignment.objects.create(
-            project=Project.objects.get(slug="hurkus"),
-            domain=ProjectRoleAssignment.Domain.JIRA,
-            role=ProjectRoleAssignment.Role.OPERATOR,
-            user=self.user,
+            project=Project.objects.get(slug="hurkus"), domain=ProjectRoleAssignment.Domain.JIRA,
+            role=ProjectRoleAssignment.Role.OPERATOR, user=self.user,
         )
         self.client.force_authenticate(self.user)
-        response = self.client.get("/api/projects/")
-        self.assertEqual([item["slug"] for item in response.data], ["hurkus"])
-        self.assertEqual(response.data[0]["capabilities"], ["jira"])
-        self.assertEqual(set(response.data[0]), SAFE_KEYS)
+        self.assertEqual(self.client.get("/api/projects/").data, [])
 
     def test_superuser_catalog_roles_match_supported_capabilities(self):
         self.user.is_superuser = True
@@ -225,11 +188,11 @@ class ProjectRegistryApiTests(TestCase):
         self.assertIn("gokbey_jandarma", projects)
         self.assertIn("gokbey_sivil", projects)
         self.assertEqual(
-            projects["hurkus"]["roles"],
-            {"compliance": None, "organization": None, "jira": "publisher"},
+            projects["hurkus_2_tc"]["roles"],
+            {"compliance": "manager", "organization": "manager", "jira": None},
         )
         self.assertEqual(
-            projects["ozgur"]["roles"],
+            projects["hys"]["roles"],
             {"compliance": "manager", "organization": "manager", "jira": "publisher"},
         )
         for project in projects.values():
@@ -244,9 +207,9 @@ class ProjectRegistryApiTests(TestCase):
         self.user.save(update_fields=["is_staff"])
         self.client.force_authenticate(self.user)
         self.assertEqual(self.client.get(url).data, [])
-        ProjectRoleAssignment.objects.create(project=self.ozgur, user=self.user, domain="jira", role="viewer")
+        ProjectRoleAssignment.objects.create(project=self.hys, user=self.user, domain="jira", role="viewer")
         response = self.client.get(url, {"include_values": "true"})
-        self.assertEqual([item["slug"] for item in response.data], ["ozgur"])
+        self.assertEqual([item["slug"] for item in response.data], ["hys"])
         details = response.data[0]["configuration"]
         self.assertEqual(details["jira_component"], {"status": "configured"})
         self.assertTrue(all(set(field) == {"status"} for field in details.values()))
@@ -255,24 +218,24 @@ class ProjectRegistryApiTests(TestCase):
     def test_overview_admin_sees_disabled_project_and_valid_values_only(self):
         self.user.is_superuser = True
         self.client.force_authenticate(self.user)
-        self.ozgur.enabled = False
-        self.ozgur.save(update_fields=["enabled"])
+        self.hys.enabled = False
+        self.hys.save(update_fields=["enabled"])
         with private_workflow_configuration() as settings:
             path = Path(settings["PROJECT_CONFIGURATION_FILE"])
             data = json.loads(path.read_text())
-            data["projects"] = {"ozgur": {"jira_component": "Example", "aliases": ["Alias", None],
+            data["projects"] = {"hys": {"jira_component": "Example", "aliases": ["Alias", None],
                                          "dcc_template_name": "../invalid.docx"}}
             path.write_text(json.dumps(data))
             response = self.client.get("/api/projects/overview/")
         items = {item["slug"]: item for item in response.data}
-        self.assertFalse(items["ozgur"]["enabled"])
-        details = items["ozgur"]["configuration"]
+        self.assertFalse(items["hys"]["enabled"])
+        details = items["hys"]["configuration"]
         self.assertEqual(details["jira_component"], {"status": "configured", "value": "Example"})
         self.assertEqual(details["aliases"], {"status": "partial", "value": ["Alias"]})
         self.assertEqual(details["dcc_template_name"], {"status": "invalid"})
         self.assertEqual(details["mail_template_name"], {"status": "missing"})
-        self.assertEqual(items["hys"]["configuration"]["jira_component"], {"status": "missing"})
-        self.assertEqual(items["aksungur"]["configuration"], {})
+        self.assertEqual(items["aesa"]["configuration"]["jira_component"], {"status": "missing"})
+        self.assertEqual(items["hurkus_2_tc"]["configuration"], {})
 
     def test_overview_rereads_project_configuration_at_the_same_path(self):
         self.user.is_superuser = True
@@ -282,7 +245,7 @@ class ProjectRegistryApiTests(TestCase):
             response = self.client.get("/api/projects/overview/")
             self.assertEqual(response.status_code, 200)
             self.assertIn("no-store", response["Cache-Control"])
-            return next(item for item in response.data if item["slug"] == "ozgur")
+            return next(item for item in response.data if item["slug"] == "hys")
 
         with private_workflow_configuration() as configuration:
             path = Path(configuration["PROJECT_CONFIGURATION_FILE"])
@@ -300,7 +263,7 @@ class ProjectRegistryApiTests(TestCase):
                     self.assertEqual(project["configuration"]["jira_component"], {"status": "unavailable"})
                     self.assertEqual(project["configuration_error"], reason)
 
-            original["projects"]["ozgur"]["jira_component"] = "Updated Component"
+            original["projects"]["hys"]["jira_component"] = "Updated Component"
             path.write_text(json.dumps(original), encoding="utf-8")
             project = project_detail()
             self.assertEqual(
@@ -313,28 +276,28 @@ class ProjectRegistryApiTests(TestCase):
         self.user.is_superuser = True
         self.client.force_authenticate(self.user)
         overview_url = "/api/projects/overview/"
-        cert_url = "/api/projects/ozgur/compliance-documents/dashboard/tc-certificate/"
+        cert_url = "/api/projects/hys/compliance-documents/dashboard/tc-certificate/"
         with private_workflow_configuration() as configuration:
             path = Path(configuration["PROJECT_CONFIGURATION_FILE"])
             data = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(self.client.get(overview_url).status_code, 200)
-            self.assertEqual(find_project_by_jira_component("OZGUR").slug, "ozgur")
+            self.assertEqual(find_project_by_jira_component("HYS").slug, "hys")
 
             certificate = path.with_name("private-certificate.pdf")
             pdf = b"%PDF-1.4\n%%EOF\n"
             certificate.write_bytes(pdf)
-            data["projects"]["ozgur"].update(jira_component="Updated Component", tc_certificate=str(certificate))
+            data["projects"]["hys"].update(jira_component="Updated Component", tc_certificate=str(certificate))
             data["cover_pages"]["match_label"] = "Updated Work Package"
             path.write_text(json.dumps(data), encoding="utf-8")
             with patch.object(private_json, "_parse_private_json", wraps=private_json._parse_private_json) as parse:
                 response = self.client.post(overview_url)
                 self.assertEqual(response.status_code, 200)
-                project = next(item for item in response.data if item["slug"] == "ozgur")
+                project = next(item for item in response.data if item["slug"] == "hys")
                 self.assertEqual(project["configuration"]["jira_component"]["value"], "Updated Component")
-                self.assertIsNone(find_project_by_jira_component("OZGUR"))
-                self.assertEqual(find_project_by_jira_component("Updated Component").slug, "ozgur")
+                self.assertIsNone(find_project_by_jira_component("HYS"))
+                self.assertEqual(find_project_by_jira_component("Updated Component").slug, "hys")
                 self.assertEqual(resolve_project_label("EXAMPLE/001"), "Updated Work Package")
-                item = next(item for item in self.client.get("/api/projects/").data if item["slug"] == "ozgur")
+                item = next(item for item in self.client.get("/api/projects/").data if item["slug"] == "hys")
                 self.assertIs(item["has_tc_certificate"], True)
                 self.assertEqual(self.client.get(cert_url).content, pdf)
                 self.assertEqual(parse.call_count, 1)
@@ -354,15 +317,15 @@ class ProjectRegistryApiTests(TestCase):
         self.client.force_authenticate(self.user)
         response = self.client.get("/api/projects/overview/")
         items = {item["slug"]: item for item in response.data}
-        self.assertEqual(items["ozgur"]["configuration"]["jira_component"], {"status": "unavailable"})
-        self.assertEqual(items["ozgur"]["configuration_error"], "not_configured")
-        self.assertNotIn("configuration_error", items["aksungur"])
+        self.assertEqual(items["hys"]["configuration"]["jira_component"], {"status": "unavailable"})
+        self.assertEqual(items["hys"]["configuration_error"], "not_configured")
+        self.assertNotIn("configuration_error", items["hurkus_2_tc"])
 
     def test_configuration_diagnostics_are_sanitized_and_superuser_only(self):
         self.user.is_staff = True
         self.user.save(update_fields=["is_staff"])
         self.client.force_authenticate(self.user)
-        ProjectRoleAssignment.objects.create(project=self.ozgur, user=self.user, domain="jira", role="viewer")
+        ProjectRoleAssignment.objects.create(project=self.hys, user=self.user, domain="jira", role="viewer")
         url = "/api/projects/overview/"
         with private_workflow_configuration() as configuration:
             path = Path(configuration["PROJECT_CONFIGURATION_FILE"])
@@ -374,6 +337,6 @@ class ProjectRegistryApiTests(TestCase):
 
                 self.user.is_superuser = True
                 response = self.client.get(url)
-                project = next(item for item in response.data if item["slug"] == "ozgur")
+                project = next(item for item in response.data if item["slug"] == "hys")
                 self.assertEqual(project["configuration_error"], "file_not_found")
                 self.assertNotIn(str(missing_file), response.content.decode())

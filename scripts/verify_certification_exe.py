@@ -34,7 +34,7 @@ def seed(path, count, *, legacy=False):
                 id TEXT PRIMARY KEY, project_id INTEGER, panel_id INTEGER, cover_page_id INTEGER, name TEXT,
                 number TEXT, issue TEXT, status TEXT, cat TEXT, moc TEXT, target_date TEXT, revised_target_date TEXT,
                 release_date TEXT, next_action_due_date TEXT, is_archived INTEGER, created_at TEXT, path TEXT);
-            INSERT INTO orgs_project VALUES (1, 'ozgur', 'Test project', 1);
+            INSERT INTO orgs_project VALUES (1, 'hys', 'Test project', 1);
             INSERT INTO orgs_panel VALUES (1, 1, 'Test panel', '27');
             INSERT INTO compliance_coverpage VALUES (1, 1, 'T-1', '1');
             INSERT INTO compliance_documentstatus VALUES (1, 'to_be_issued', 'To be issued');
@@ -89,7 +89,7 @@ def run(directory, count, share=None, *, legacy=False):
     pdf = b'%PDF-1.4\n%%EOF\n'
     certificate.write_bytes(pdf)
     configuration.write_text(json.dumps({'schema_version': 1, 'projects': {
-        'ozgur': {'tc_certificate': str(certificate)},
+        'hys': {'tc_certificate': str(certificate)},
     }}), encoding='utf-8')
     # Intercept the default browser for automation. Production uses the same local HTML handoff.
     env = {**os.environ, 'TEMP': str(directory), 'TMP': str(directory), 'LOCALAPPDATA': str(directory),
@@ -128,20 +128,24 @@ def run(directory, count, share=None, *, legacy=False):
 
         initial = query('projects')
         assert initial['source_kind'] == ('backup' if share else 'local')
-        assert initial['projects'] == [{'slug': 'ozgur', 'name': 'Test project', 'has_tc_certificate': True}]
-        download = Request(origin + '/viewer/projects/ozgur/tc-certificate', headers={
+        project = {
+            'slug': 'hys', 'name': 'Test project',
+            'selection': {'order': 2, 'label': 'HYS', 'group': {'key': 'ozgur', 'label': 'Özgür'}},
+        }
+        assert initial['projects'] == [{**project, 'has_tc_certificate': True}]
+        download = Request(origin + '/viewer/projects/hys/tc-certificate', headers={
             'X-Dashboard-Session': page.session,
         })
         with opener.open(download, timeout=10) as response:
             assert response.headers.get_content_type() == 'application/pdf'
             assert response.read() == pdf
         certificate.unlink()
-        assert query('projects')['projects'] == [{'slug': 'ozgur', 'name': 'Test project'}]
-        dashboard = query('projects/ozgur/dashboard')
+        assert query('projects')['projects'] == [project]
+        dashboard = query('projects/hys/dashboard')
         assert dashboard['total'] == count
         assert dashboard['risk']['priorities'][0]['document_name'] == 'Test document 1'
         first_read = monotonic() - start
-        documents = query('projects/ozgur/documents')
+        documents = query('projects/hys/documents')
         assert len(documents) == count
         document = next(item for item in documents if item['document_no'] == '1')
         assert document['document_name'] == 'Test document 1' and document['document_issue'] == '2'
@@ -160,11 +164,11 @@ def run(directory, count, share=None, *, legacy=False):
             else:
                 raise AssertionError('The damaged backup was accepted.')
             assert query('projects')['read_at'] == initial['read_at']
-            assert query('projects/ozgur/dashboard')['total'] == count
+            assert query('projects/hys/dashboard')['total'] == count
             publish_backup(db, selected)
         refresh = monotonic()
         query('refresh', 'POST')
-        latest = query('projects/ozgur/dashboard')
+        latest = query('projects/hys/dashboard')
         assert latest['total'] == count - 1 and latest['archived'] == 1
         schema = 'legacy' if legacy else 'canonical'
         print(f'EXE {exe.stat().st_size:,} bytes; {schema} schema; {count} documents; '

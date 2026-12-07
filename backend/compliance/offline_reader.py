@@ -9,6 +9,7 @@ import sqlite3
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from orgs.project_catalog import LEGACY_PROJECT_NAMES, PROJECT_SELECTION
 from projects.registry import get_project_definitions_by_capability
 
 from .dashboard_analytics import (
@@ -60,7 +61,9 @@ _DOCUMENT_TABLES = """
 """
 _ACTIVE_DOCUMENTS = "WHERE d.project_id = ? AND d.is_archived = 0 ORDER BY d.created_at DESC, d.{0}, d.id"
 _DATE_FIELDS = ("target_date", "revised_target_date", "release_date", "next_action_due_date")
-_COMPLIANCE_PROJECTS = frozenset(item.slug for item in get_project_definitions_by_capability("compliance"))
+_COMPLIANCE_PROJECTS = frozenset(
+    item.slug for item in get_project_definitions_by_capability("compliance") if item.slug in PROJECT_SELECTION
+)
 try:
     _ISTANBUL = ZoneInfo("Europe/Istanbul")
 except ZoneInfoNotFoundError:
@@ -211,7 +214,14 @@ class DashboardReader:
                     if result is None or result[0] != "ok":
                         raise DashboardReadError("The selected AW Center backup is damaged.")
             rows = db.execute("SELECT slug, name FROM orgs_project WHERE enabled = 1 ORDER BY name, id")
-            return [dict(row) for row in rows if row["slug"] in _COMPLIANCE_PROJECTS]
+            return [
+                {
+                    "slug": row["slug"],
+                    "name": LEGACY_PROJECT_NAMES.get((row["slug"], row["name"]), row["name"]),
+                    "selection": PROJECT_SELECTION[row["slug"]],
+                }
+                for row in rows if row["slug"] in _COMPLIANCE_PROJECTS
+            ]
 
     def dashboard(self, slug):
         """Return the same analytics contract as the project-scoped web dashboard."""

@@ -86,7 +86,13 @@ for (const theme of ['light', 'dark'] as const) {
               : { count: panels.length, results: panels, next: null, previous: null }
         else if (path.endsWith('/compliance-documents/statuses/')) body = []
         else if (path.endsWith('/compliance-documents/numbering-options/'))
-          body = { provider: 'numarator', available: false, supports: [], formats: [] }
+          body = {
+            provider: 'numarator',
+            configured: false,
+            available: false,
+            supports: [],
+            formats: []
+          }
         else if (path.endsWith('/compliance-documents/')) {
           if (route.request().method() === 'POST') {
             const payload = route.request().postDataJSON() as Record<string, unknown>

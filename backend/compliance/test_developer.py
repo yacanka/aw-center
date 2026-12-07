@@ -27,7 +27,7 @@ class DeveloperResetTests(TestCase):
         self.user = get_user_model().objects.create_superuser("reset-admin", password="test-only")
         self.client = APIClient()
         self.client.force_authenticate(self.user)
-        self.project = Project.objects.get(slug="ozgur")
+        self.project = Project.objects.get(slug="hys")
         self.panel = Panel.objects.create(project=self.project, name="Panel", ata="27-00")
         self.person = Person.objects.create(person_id="test-person", name="Test", email="test@example.invalid")
         ResponsibleAssignment.objects.create(panel=self.panel, person=self.person, responsibility_role="AS")

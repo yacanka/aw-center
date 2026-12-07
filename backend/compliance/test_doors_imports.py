@@ -30,7 +30,7 @@ class ComplianceDoorsImportTests(TestCase):
             PRIVATE_MEDIA_ROOT=self.media_directory / "private",
         )
         self.settings_override.enable()
-        self.project = Project.objects.get(slug="ozgur")
+        self.project = Project.objects.get(slug="hys")
         self.user = get_user_model().objects.create_user("doors-import-editor")
         ProjectRoleAssignment.objects.create(
             project=self.project,
@@ -87,7 +87,7 @@ class ComplianceDoorsImportTests(TestCase):
         source = self.client.get(self.source_url(job))
         self.assertEqual(source.status_code, 200)
         self.assertEqual(source.data["default_mapping"], mapping)
-        remembered = self.client.get("/api/projects/ozgur/compliance-documents/imports/doors/settings/")
+        remembered = self.client.get("/api/projects/hys/compliance-documents/imports/doors/settings/")
         self.assertEqual(remembered.status_code, 200)
         self.assertEqual(remembered.data["module_path"], "/Project/Compliance")
 
@@ -105,7 +105,7 @@ class ComplianceDoorsImportTests(TestCase):
         self.assertNotIn("path", {field["key"] for field in source.data["target_fields"]})
 
     def test_remembered_source_is_project_scoped_and_editor_only(self):
-        url = "/api/projects/ozgur/compliance-documents/imports/doors/settings/"
+        url = "/api/projects/hys/compliance-documents/imports/doors/settings/"
         self.assertEqual(self.client.get(url).data, {"module_path": ""})
         DoorsImportMapping.objects.create(
             project=Project.objects.get(slug="aesa"), module_path="/Other/Module",
@@ -452,12 +452,12 @@ class ComplianceDoorsImportTests(TestCase):
 
     @staticmethod
     def source_url(job):
-        return f"/api/projects/ozgur/compliance-documents/imports/doors/sources/{job.pk}/"
+        return f"/api/projects/hys/compliance-documents/imports/doors/sources/{job.pk}/"
 
     @staticmethod
     def preview_url():
-        return "/api/projects/ozgur/compliance-documents/imports/doors/preview/"
+        return "/api/projects/hys/compliance-documents/imports/doors/preview/"
 
     @staticmethod
     def confirm_url():
-        return "/api/projects/ozgur/compliance-documents/imports/doors/confirm/"
+        return "/api/projects/hys/compliance-documents/imports/doors/confirm/"

@@ -3,8 +3,9 @@ import { dashboardSummary } from '../src/features/compliance/models/compdocDashb
 import { expect, test, type Page } from '@playwright/test'
 
 const newComplianceProjects = [
-  ['aksungur', 'AKSUNGUR'],
-  ['iha', 'İHA']
+  ['bkm', 'BKM'],
+  ['mmu', 'MMU'],
+  ['ogm_sah_10_ton_gmh', 'OGM SAH / 10 TON GMH']
 ] as const
 
 for (const theme of ['light', 'dark'] as const) {
@@ -105,15 +106,25 @@ for (const theme of ['light', 'dark'] as const) {
         .locator('.n-menu-item-content')
         .filter({ hasText: /^Certification Dashboard$/ })
         .click()
-      for (const name of [
-        'GÖKBEY',
-        'KAAN',
-        'HÜRKUŞ-2',
-        'HÜRJET',
-        'ASOJ-STC1',
-        'ASOJ-STC2',
+      await expect(page.locator('.project-label')).toHaveText([
         'Özgür',
-        'AKSUNGUR'
+        'Gökbey Jandarma',
+        'Gökbey Sivil',
+        'Havasoj',
+        'BKM',
+        'Hürkuş-2',
+        'Hürjet',
+        'MMU',
+        'OGM SAH / 10 TON GMH'
+      ])
+      for (const name of [
+        'Özgür',
+        'Gökbey Jandarma',
+        'Gökbey Sivil',
+        'Havasoj',
+        'Hürkuş-2',
+        'Hürjet',
+        'MMU'
       ]) {
         const card = page.getByRole('button', { name, exact: true })
         await expect(card).toBeVisible()
@@ -140,9 +151,9 @@ for (const theme of ['light', 'dark'] as const) {
       await expect
         .poll(() => bkmPhoto.evaluate((image: HTMLImageElement) => image.naturalWidth))
         .toBeGreaterThan(0)
-      const iha = page.getByRole('button', { name: 'İHA', exact: true })
-      await expect(iha).toBeVisible()
-      await expect(iha.locator('img')).toHaveCount(0)
+      const ogm = page.getByRole('button', { name: 'OGM SAH / 10 TON GMH', exact: true })
+      await expect(ogm).toBeVisible()
+      await expect(ogm.locator('img')).toHaveCount(0)
       await expect(page.getByRole('link', { name: 'Görsel kaynakları' })).toHaveCount(0)
       const hasHorizontalOverflow = await page.evaluate(
         () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
@@ -393,6 +404,7 @@ async function routeShellApi(
               {
                 slug: 'aesa',
                 name: 'AESA',
+                selection: { order: 3, label: 'AESA', group: { key: 'ozgur', label: 'Özgür' } },
                 capabilities: ['compliance', 'organization', 'jira'],
                 roles: { compliance: 'viewer', organization: 'viewer', jira: 'viewer' }
               }
@@ -420,33 +432,90 @@ async function routeShellApi(
 }
 
 function complianceProjects() {
-  return [
-    ['aesa', 'AESA'],
-    ['blok30', 'Blok 30'],
-    ['blok4050', 'Blok 40/50'],
-    ['hys', 'HYS'],
-    ['gokbey', 'Gökbey'],
-    ['gokbey_jandarma', 'Gökbey Jandarma'],
-    ['havasoj_stc1', 'Havasoj STC1'],
-    ['havasoj_stc2', 'Havasoj STC2'],
-    ['hyeu', 'HYEU'],
-    ['hurkus_aviyonik', 'Hürkuş Aviyonik'],
-    ['hjt', 'HJT'],
-    ['hsp', 'HSP'],
-    ['navy', 'Navy'],
-    ['bkm', 'BKM'],
-    ['mmu', 'MMU'],
-    ...newComplianceProjects
-  ].map(([slug, name]) => {
-    const hasOrganization = !newComplianceProjects.some(([project]) => project === slug)
-    return {
+  const groups = [
+    [
+      'ozgur',
+      'Özgür',
+      [
+        ['blok30', 'Blok 30'],
+        ['blok4050', 'Blok 40/50'],
+        ['hys', 'HYS'],
+        ['aesa', 'AESA']
+      ]
+    ],
+    [
+      'gokbey_jandarma',
+      'Gökbey Jandarma',
+      [
+        ['gokbey_jandarma', 'TC'],
+        ['gokbey_jandarma_mc_tei', 'MC TEI']
+      ]
+    ],
+    [
+      'gokbey_sivil',
+      'Gökbey Sivil',
+      [
+        ['gokbey_sivil', 'TC'],
+        ['gokbey_sivil_mc_hems', 'MC HEMS']
+      ]
+    ],
+    [
+      'havasoj',
+      'Havasoj',
+      [
+        ['havasoj_stc1', 'STC1'],
+        ['havasoj_stc2', 'STC2']
+      ]
+    ],
+    ['bkm', 'BKM', []],
+    [
+      'hurkus',
+      'Hürkuş-2',
+      [
+        ['hurkus_2_tc', 'TC'],
+        ['hyeu', 'HYEU']
+      ]
+    ],
+    [
+      'hurjet',
+      'Hürjet',
+      [
+        ['hjt', 'HJT'],
+        ['hsp', 'HSP'],
+        ['navy', 'Navy']
+      ]
+    ],
+    ['mmu', 'MMU', []],
+    ['ogm_sah_10_ton_gmh', 'OGM SAH / 10 TON GMH', []]
+  ] as const
+  let order = 0
+  return groups.flatMap(([key, title, members]) => {
+    const group = members.length ? { key, label: title } : null
+    return (members.length ? members : ([[key, title]] as const)).map(([slug, label]) => ({
       slug,
-      name,
-      capabilities: hasOrganization ? ['compliance', 'organization'] : ['compliance'],
-      roles: { compliance: 'viewer', organization: hasOrganization ? 'viewer' : null, jira: null }
-    }
+      name: label === 'TC' ? `${title} TC` : label,
+      selection: { order: order++, label, group },
+      capabilities: ['compliance', 'organization'],
+      roles: { compliance: 'viewer', organization: 'viewer', jira: null }
+    }))
   })
 }
+
+test('the two Gökbey cards navigate to distinct TC projects', async ({ page }) => {
+  await routeShellApi(page, 'light', true)
+  for (const [slug, group] of [
+    ['gokbey_jandarma', 'Gökbey Jandarma'],
+    ['gokbey_sivil', 'Gökbey Sivil']
+  ]) {
+    await page.goto('/app/compdocs/home')
+    await page.getByRole('button', { name: group, exact: true }).click()
+    await page
+      .getByRole('dialog', { name: group })
+      .getByRole('link', { name: 'TC', exact: true })
+      .click()
+    await expect(page).toHaveURL(`/app/compdocs/${slug}/dashboard`)
+  }
+})
 
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [390, 1440]) {

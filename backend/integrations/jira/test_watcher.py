@@ -168,8 +168,8 @@ class WatcherTests(TestCase):
         record = self.record()
         issue = self.issue()
         factory.return_value.get_issue.return_value = issue
-        record.projects.add(Project.objects.get(slug="gokbey"))
-        ProjectRoleAssignment.objects.create(user=self.user, project=Project.objects.get(slug="gokbey"), domain="jira", role="operator")
+        record.projects.add(Project.objects.get(slug="gokbey_jandarma"))
+        ProjectRoleAssignment.objects.create(user=self.user, project=Project.objects.get(slug="gokbey_jandarma"), domain="jira", role="operator")
         url = f"/api/integrations/jira/records/{record.id}/status/"
         self.assertEqual(self.client.post(url, {}).status_code, 409)
         issue.fields.subtasks *= 201
@@ -312,7 +312,7 @@ class WatcherTests(TestCase):
                         {"project_slug": "hys", "detail_field_ids": ["attachment"]},
                         {"project_slug": "hys", "detail_field_ids": ["priority"] * 201}):
             self.assertEqual(self.client.patch(url, payload, format="json").status_code, 400)
-        self.assertEqual(self.client.patch(url, {"project_slug": "gokbey", "detail_field_ids": []},
+        self.assertEqual(self.client.patch(url, {"project_slug": "gokbey_jandarma", "detail_field_ids": []},
                                           format="json").status_code, 403)
         client = APIClient(enforce_csrf_checks=True)
         client.force_login(self.user)
@@ -336,7 +336,7 @@ class WatcherTests(TestCase):
     def test_project_filter_applies_before_pagination(self):
         self.record()
         self.assertEqual(self.client.get("/api/integrations/jira/records/?project_slug=hys").data["count"], 1)
-        self.assertEqual(self.client.get("/api/integrations/jira/records/?project_slug=gokbey").data["count"], 0)
+        self.assertEqual(self.client.get("/api/integrations/jira/records/?project_slug=gokbey_jandarma").data["count"], 0)
         self.assertEqual(self.client.get("/api/integrations/jira/records/?project_slug=unknown").status_code, 400)
 
     def test_account_preference_save_does_not_erase_watcher_settings(self):

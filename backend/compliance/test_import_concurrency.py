@@ -18,7 +18,7 @@ from .models import ComplianceDocument, ImportAudit
 
 class ImportConcurrencyTests(TransactionTestCase):
     def test_competing_confirmations_do_not_overwrite_a_new_panel(self):
-        project, _ = Project.objects.get_or_create(slug="ozgur", defaults={"name": "Ozgur"})
+        project, _ = Project.objects.get_or_create(slug="hys", defaults={"name": "Ozgur"})
         user = get_user_model().objects.create_user("concurrent-import-editor")
         ProjectRoleAssignment.objects.create(
             project=project,
@@ -36,7 +36,7 @@ class ImportConcurrencyTests(TransactionTestCase):
             }]).to_excel(output, index=False)
             content = output.getvalue()
             response = client.post(
-                "/api/projects/ozgur/compliance-documents/imports/preview/",
+                "/api/projects/hys/compliance-documents/imports/preview/",
                 {"file": self.upload(content)}, format="multipart",
             )
             self.assertEqual(response.status_code, 200)
@@ -52,7 +52,7 @@ class ImportConcurrencyTests(TransactionTestCase):
                 worker_client.force_authenticate(user)
                 start.wait(timeout=10)
                 response = worker_client.post(
-                    "/api/projects/ozgur/compliance-documents/imports/confirm/",
+                    "/api/projects/hys/compliance-documents/imports/confirm/",
                     {"file": self.upload(content), "confirmation_token": token},
                     format="multipart",
                 )

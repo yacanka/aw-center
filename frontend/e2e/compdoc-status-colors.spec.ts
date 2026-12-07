@@ -78,6 +78,7 @@ for (const theme of ['light', 'dark'] as const) {
         else if (path.endsWith('/numbering-options/'))
           body = {
             provider: 'numarator',
+            configured: false,
             available: false,
             supports: [],
             formats: []

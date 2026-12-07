@@ -33,7 +33,7 @@ from .models import (
 
 class ComplianceApiTests(TestCase):
     def setUp(self):
-        self.project = Project.objects.get(slug="ozgur")
+        self.project = Project.objects.get(slug="hys")
         for value in ("to_be_issued", "authority_review"):
             DocumentStatus.objects.get_or_create(project=self.project, value=value,
                                                 defaults={"label": value.replace("_", " ")})
@@ -63,7 +63,7 @@ class ComplianceApiTests(TestCase):
 
     @property
     def collection_url(self):
-        return "/api/projects/ozgur/compliance-documents/"
+        return "/api/projects/hys/compliance-documents/"
 
     def create_document(self, *, owner=None):
         cover = CoverPage.objects.create(
@@ -96,7 +96,7 @@ class ComplianceApiTests(TestCase):
         self.assertEqual(rejected.status_code, 403)
         self.assertEqual(accepted.status_code, 201)
         self.assertEqual(accepted.data["version"], 1)
-        self.assertEqual(accepted.data["project_slug"], "ozgur")
+        self.assertEqual(accepted.data["project_slug"], "hys")
         self.assertEqual(accepted.data["panel"], self.panel.pk)
         self.assertEqual(accepted.data["panel_name"], self.panel.name)
 

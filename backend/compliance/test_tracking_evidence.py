@@ -19,7 +19,7 @@ from .serializers import ComplianceDocumentSerializer
 
 class TrackingEvidenceMutationTests(TestCase):
     def setUp(self):
-        self.project = Project.objects.get(slug="ozgur")
+        self.project = Project.objects.get(slug="hys")
         self.user = get_user_model().objects.create_superuser("a10001")
         cover = CoverPage.objects.create(project=self.project, number="CP-EVIDENCE")
         self.document = ComplianceDocument.objects.create(
@@ -33,7 +33,7 @@ class TrackingEvidenceMutationTests(TestCase):
         )
         self.client = APIClient()
         self.client.force_authenticate(self.user)
-        self.base = "/api/projects/ozgur/compliance-documents/"
+        self.base = "/api/projects/hys/compliance-documents/"
         self.url = f"{self.base}{self.document.pk}/"
 
     def patch_document(self, **values):
