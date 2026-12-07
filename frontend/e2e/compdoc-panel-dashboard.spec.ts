@@ -40,6 +40,13 @@ for (const theme of ['light', 'dark'] as const) {
               roles: { compliance: 'manager', jira: null, organization: null },
               selection: { order: 16, label: 'MMU', group: null },
               has_tc_certificate: hasCertificate
+            },
+            {
+              slug: 'bkm',
+              name: 'BKM',
+              capabilities: ['compliance'],
+              roles: { compliance: 'manager', jira: null, organization: null },
+              selection: { order: 10, label: 'BKM', group: null }
             }
           ]
         else if (path === '/api/projects/overview/') {
@@ -116,6 +123,17 @@ for (const theme of ['light', 'dark'] as const) {
       })
 
       await page.goto('/app/compdocs/home')
+      const bkmArtwork = page.getByRole('button', { name: 'BKM', exact: true }).locator('img')
+      await expect(bkmArtwork).toHaveCSS('object-fit', 'contain')
+      const cornerAlpha = await bkmArtwork.evaluate(async (image: HTMLImageElement) => {
+        await image.decode()
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 1
+        const context = canvas.getContext('2d')!
+        context.drawImage(image, 0, 0, 1, 1, 0, 0, 1, 1)
+        return context.getImageData(0, 0, 1, 1).data[3]
+      })
+      expect(cornerAlpha).toBe(0)
       const projectCard = page.getByRole('button', { name: 'MMU', exact: true })
       const certificateAction = page.getByRole('button', {
         name: 'Tip sertifikasını önizle: MMU',

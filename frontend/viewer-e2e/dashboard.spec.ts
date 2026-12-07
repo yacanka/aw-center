@@ -36,6 +36,11 @@ for (const [width, theme] of [
           slug: 'aesa',
           name: 'AESA',
           selection: { order: 3, label: 'AESA', group: { key: 'ozgur', label: 'Özgür' } }
+        },
+        {
+          slug: 'bkm',
+          name: 'BKM',
+          selection: { order: 10, label: 'BKM', group: null }
         }
       ],
       source_kind: 'backup',
@@ -146,6 +151,9 @@ for (const [width, theme] of [
     })
 
     await page.goto('/ui/test/')
+    const bkmArtwork = page.getByRole('button', { name: 'BKM', exact: true }).locator('img')
+    await expect(bkmArtwork).toHaveCSS('object-fit', 'contain')
+    await bkmArtwork.evaluate((image: HTMLImageElement) => image.decode())
     await expect(page.getByText('Son okuma', { exact: false })).toContainText('25.11.2026 12:00:00')
     const family = page.getByRole('button', { name: 'Özgür', exact: true })
     await expect(family).toBeVisible()

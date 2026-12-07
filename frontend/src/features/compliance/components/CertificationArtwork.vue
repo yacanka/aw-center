@@ -24,13 +24,7 @@ const aircraft = new Map([
 
 <template>
   <span class="artwork" aria-hidden="true">
-    <img
-      v-if="aircraft.has(family)"
-      :src="aircraft.get(family)"
-      :class="{ 'artwork-photo': family === 'bkm' }"
-      alt=""
-      decoding="async"
-    />
+    <img v-if="aircraft.has(family)" :src="aircraft.get(family)" alt="" decoding="async" />
     <n-icon v-else size="clamp(1.75rem, 4cqw, 2.75rem)"><Document24Regular /></n-icon>
   </span>
 </template>
@@ -54,12 +48,6 @@ const aircraft = new Map([
   padding-inline: 6% max(6%, var(--artwork-clearance, 0px));
   object-fit: contain;
   filter: drop-shadow(0 4px 5px var(--artwork-shadow));
-}
-
-.artwork .artwork-photo {
-  padding: 0;
-  object-fit: cover;
-  filter: none;
 }
 
 @container (min-width: 651px) {
