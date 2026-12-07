@@ -115,6 +115,20 @@ for (const { theme, width } of [
               description: 'Cover page numbers.',
               route: null,
               connection
+            },
+            {
+              id: 'ai-chat',
+              name: 'AI Chat Service',
+              configured: false,
+              status: 'attention',
+              description: 'AI for assistant and assessments.',
+              route: null,
+              connection: { ...connection, can_connect: false }
+            },
+            {
+              ...integrations.find(({ id }) => id === 'jira'),
+              configured: false,
+              status: 'attention'
             }
           ]
         }
@@ -158,6 +172,9 @@ for (const { theme, width } of [
     const docproof = page.getByRole('dialog', { name: 'Connect to DocProof' })
     const docproofCard = page.locator('.integration-card').filter({ hasText: 'DocProof' })
     await expect(docproofCard).toBeVisible()
+    const docproofStatus = docproofCard.getByRole('status')
+    await expect(docproofStatus.getByText('Configured', { exact: true })).toBeVisible()
+    await expect(docproofStatus.getByText('Connection required', { exact: true })).toBeVisible()
     const docproofHeight = (await docproofCard.boundingBox())!.height
     await docproof.getByLabel('JSESSIONID').fill('test-docproof-cookie')
     await docproof.getByRole('button', { name: 'Connect', exact: true }).click()
@@ -165,6 +182,8 @@ for (const { theme, width } of [
       docproofCard.getByRole('button', { name: 'Disconnect from DocProof' })
     ).toBeVisible()
     await expect(docproofCard.getByRole('button', { name: /^Open/ })).toHaveCount(0)
+    await expect(docproofStatus.getByText('Configured', { exact: true })).toBeVisible()
+    await expect(docproofStatus.getByText('Connected', { exact: true })).toBeVisible()
     expect((await docproofCard.boundingBox())!.height).toBeCloseTo(docproofHeight, 0)
 
     const numaratorCard = page.locator('.integration-card').filter({ hasText: 'Numarator' })
@@ -183,6 +202,18 @@ for (const { theme, width } of [
     await confirmation.getByRole('button', { name: 'Disconnect', exact: true }).click()
     await expect(numaratorCard.getByRole('button', { name: 'Connect to Numarator' })).toBeVisible()
     expect((await numaratorCard.boundingBox())!.height).toBeCloseTo(numaratorHeight, 0)
+
+    for (const name of ['AI Chat Service', 'JIRA']) {
+      const card = page.locator('.integration-card').filter({ hasText: name })
+      const status = card.getByRole('status')
+      await expect(status.getByText('Connection required', { exact: true })).toBeVisible()
+      await expect(status.getByText('Needs configuration', { exact: true })).toBeVisible()
+      await expect(card.getByText('Needs configuration', { exact: true })).toHaveCount(1)
+      await expect(
+        status.locator('.n-tag').filter({ hasText: 'Needs configuration' }).locator('svg')
+      ).toBeVisible()
+      await expect(card.getByRole('button', { name: /^Connect|^Open|^Disconnect/ })).toHaveCount(0)
+    }
     await expect(page).not.toHaveURL(/test-docproof-cookie|test-numbering-token/)
     expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toMatch(
       /test-docproof-cookie|test-numbering-token/
@@ -272,7 +303,11 @@ for (const theme of ['light', 'dark']) {
       await expect(page.getByText('4 / 6 configured', { exact: true })).toBeVisible()
       await expect(doors.getByText('Configured', { exact: true })).toBeVisible()
       await expect(doors.getByText('Worker offline', { exact: true })).toBeVisible()
-      await expect(teamcenter.getByText('Needs configuration', { exact: true })).toBeVisible()
+      const teamcenterStatus = teamcenter.getByRole('status')
+      await expect(teamcenterStatus.getByText('Needs configuration', { exact: true })).toBeVisible()
+      await expect(teamcenterStatus.getByText('Connection required', { exact: true })).toHaveCount(
+        0
+      )
       await expect(doors.getByRole('button', { name: 'Open DOORS' })).toBeDisabled()
       await expect(office.getByText(officeDescription, { exact: true })).toBeVisible()
       const officeAction = office.getByRole('button', { name: 'Open Office Toolkit' })
@@ -281,6 +316,9 @@ for (const theme of ['light', 'dark']) {
       await expect(docproof.getByRole('button', { name: /^Open/ })).toHaveCount(0)
       const connectJira = jira.getByRole('button', { name: 'Connect to JIRA', exact: true })
       await expect(connectJira).toBeVisible()
+      const jiraStatus = jira.getByRole('status')
+      await expect(jiraStatus.getByText('Configured', { exact: true })).toBeVisible()
+      await expect(jiraStatus.getByText('Connection required', { exact: true })).toBeVisible()
       if (width === 1440) {
         const jiraAction = (await connectJira.boundingBox())!
         const officeButton = (await officeAction.boundingBox())!

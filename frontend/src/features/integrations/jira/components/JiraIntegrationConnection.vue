@@ -95,6 +95,7 @@ onBeforeUnmount(() => {
   <IntegrationConnectionPanel
     name="JIRA"
     connected-label="Connected to JIRA"
+    :configured="true"
     :state="checking ? 'checking' : connected ? 'connected' : 'disconnected'"
     :detail="connectionDetail"
   >

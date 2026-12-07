@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { formatTurkishDateTime } from '@/shared/utils/time'
+import { useThemeVars } from 'naive-ui'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
@@ -9,6 +10,7 @@ import {
 } from '@/features/integrations/api/integrationHub'
 import { probeTeamcenter } from '@/features/integrations/api/teamcenter'
 import { formatApiError } from '@/shared/api/apiError'
+import IntegrationConnectionPanel from '@/features/integrations/components/IntegrationConnectionPanel.vue'
 import JiraIntegrationConnection from '@/features/integrations/jira/components/JiraIntegrationConnection.vue'
 import PersonalIntegrationConnection from '@/features/integrations/components/PersonalIntegrationConnection.vue'
 import { isPersonalProvider } from '@/features/integrations/api/personalConnection'
@@ -20,6 +22,7 @@ const errorMessage = ref('')
 const showDetails = ref(false)
 const selectedId = ref('')
 const router = useRouter()
+const themeVars = useThemeVars()
 
 const configuredCount = computed(() => integrations.value.filter((item) => item.configured).length)
 const checkResults = computed(() => integrations.value.filter((item) => item.health))
@@ -144,11 +147,9 @@ onMounted(() => loadIntegrations())
                 Details
               </n-button>
             </template>
-            <n-space vertical size="small" class="integration-card-body">
-              <n-flex :size="8" class="status-row">
-                <n-tag :type="item.configured ? 'success' : 'warning'" size="small">
-                  {{ item.configured ? 'Configured' : 'Needs configuration' }}
-                </n-tag>
+            <n-space vertical size="small">
+              <n-text depth="3">{{ item.description }}</n-text>
+              <n-flex align="center" class="health-status-row">
                 <n-tag v-if="isDoorsWorkerOffline(item)" type="warning" size="small">
                   Worker offline
                 </n-tag>
@@ -162,12 +163,18 @@ onMounted(() => loadIntegrations())
                   {{ healthLabels[item.health.status] }}
                 </n-tag>
               </n-flex>
-              <n-text depth="3">{{ item.description }}</n-text>
             </n-space>
             <template #footer>
               <JiraIntegrationConnection
                 v-if="item.id === 'jira' && item.configured"
                 :open-route="item.status === 'ready' ? item.route : null"
+              />
+              <IntegrationConnectionPanel
+                v-else-if="item.id === 'jira'"
+                :name="item.name"
+                :configured="false"
+                state="disconnected"
+                detail="Ask an administrator to finish setup."
               />
               <PersonalIntegrationConnection
                 v-else-if="isPersonalProvider(item.id) && item.connection?.mode === 'personal'"
@@ -175,27 +182,32 @@ onMounted(() => loadIntegrations())
                 :name="item.name"
                 :configured="item.configured"
                 :connection="item.connection"
+                show-configuration
               />
-              <n-flex v-else-if="item.id !== 'jira' && item.route">
-                <n-button
-                  size="small"
-                  type="primary"
-                  secondary
-                  :disabled="item.status !== 'ready'"
-                  @click="openIntegration(item)"
-                >
-                  {{ actionNames[item.id] ?? `Open ${item.name}` }}
-                </n-button>
-                <n-button
-                  v-if="item.id === 'teamcenter' && item.configured"
-                  size="small"
-                  secondary
-                  :loading="verifyingTeamcenter"
-                  @click="verifyTeamcenter"
-                >
-                  Verify connection
-                </n-button>
-              </n-flex>
+              <IntegrationConnectionPanel v-else :name="item.name" :configured="item.configured">
+                <template v-if="item.route" #actions>
+                  <n-flex>
+                    <n-button
+                      size="small"
+                      type="primary"
+                      secondary
+                      :disabled="item.status !== 'ready'"
+                      @click="openIntegration(item)"
+                    >
+                      {{ actionNames[item.id] ?? `Open ${item.name}` }}
+                    </n-button>
+                    <n-button
+                      v-if="item.id === 'teamcenter' && item.configured"
+                      size="small"
+                      secondary
+                      :loading="verifyingTeamcenter"
+                      @click="verifyTeamcenter"
+                    >
+                      Verify connection
+                    </n-button>
+                  </n-flex>
+                </template>
+              </IntegrationConnectionPanel>
             </template>
           </n-card>
         </n-grid-item>
@@ -248,18 +260,7 @@ onMounted(() => loadIntegrations())
   block-size: 100%;
 }
 
-.integration-card-body {
-  container: integration-card-body / inline-size;
-}
-
-.status-row {
-  align-content: flex-start;
-  min-block-size: 24px;
-}
-
-@container integration-card-body (max-width: 218px) {
-  .status-row {
-    min-block-size: 56px;
-  }
+.health-status-row {
+  min-block-size: v-bind('themeVars.heightTiny');
 }
 </style>

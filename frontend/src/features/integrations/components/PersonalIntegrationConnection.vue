@@ -19,6 +19,7 @@ const props = defineProps<{
   name: string
   configured: boolean
   connection: PersonalConnectionCapability
+  showConfiguration?: boolean
 }>()
 const emit = defineEmits<{ change: [status: PersonalConnectionStatus] }>()
 
@@ -54,7 +55,10 @@ const connectionDetail = computed(() => {
     return pollPaused.value
       ? 'Check status to see whether validation finished.'
       : 'Validating credentials.'
-  if (!props.configured) return 'The server configuration is incomplete.'
+  if (!props.configured)
+    return props.showConfiguration
+      ? 'Ask an administrator to finish setup.'
+      : 'The server configuration is incomplete.'
   if (!props.connection.can_connect) return 'Your account needs permission to connect.'
   return credentialLabel.value
 })
@@ -216,7 +220,12 @@ async function disconnect(version?: number) {
 </script>
 
 <template>
-  <IntegrationConnectionPanel :name="name" :state="status.state" :detail="connectionDetail">
+  <IntegrationConnectionPanel
+    :name="name"
+    :state="status.state"
+    :detail="connectionDetail"
+    :configured="showConfiguration ? configured : undefined"
+  >
     <template #actions>
       <n-button
         v-if="status.state === 'connected'"

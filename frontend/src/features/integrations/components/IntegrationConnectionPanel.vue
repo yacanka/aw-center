@@ -1,14 +1,22 @@
 <script setup lang="ts">
-import { CheckmarkCircle20Regular, PlugDisconnected20Regular } from '@vicons/fluent'
+import {
+  CheckmarkCircle20Regular,
+  PlugDisconnected20Regular,
+  Settings16Regular
+} from '@vicons/fluent'
 import { useThemeVars } from 'naive-ui'
 import type { ConnectionState } from '../api/personalConnection'
 
-defineProps<{
-  name: string
-  state: ConnectionState
-  detail: string
-  connectedLabel?: string
-}>()
+withDefaults(
+  defineProps<{
+    name: string
+    state?: ConnectionState
+    detail?: string
+    connectedLabel?: string
+    configured?: boolean
+  }>(),
+  { configured: undefined }
+)
 
 const themeVars = useThemeVars()
 </script>
@@ -19,6 +27,7 @@ const themeVars = useThemeVars()
       <n-card size="small" embedded>
         <n-space vertical size="small">
           <n-tag
+            v-if="state"
             :type="state === 'connected' ? 'success' : 'default'"
             size="small"
             :bordered="false"
@@ -39,13 +48,24 @@ const themeVars = useThemeVars()
             }}</template>
             <template v-else>Connection required</template>
           </n-tag>
-          <n-text class="connection-detail app-long-content">
+          <n-tag
+            v-if="configured !== undefined"
+            :type="configured ? 'success' : 'warning'"
+            size="small"
+            :bordered="false"
+          >
+            <template #icon>
+              <n-icon :component="Settings16Regular" aria-hidden="true" />
+            </template>
+            {{ configured ? 'Configured' : 'Needs configuration' }}
+          </n-tag>
+          <n-text v-if="state" class="connection-detail app-long-content">
             <n-ellipsis :line-clamp="2">{{ detail }}</n-ellipsis>
           </n-text>
         </n-space>
       </n-card>
     </div>
-    <div class="connection-actions">
+    <div v-if="state || $slots.actions" class="connection-actions">
       <slot name="actions" />
     </div>
   </n-space>
