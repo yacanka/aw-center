@@ -151,19 +151,6 @@ class DoorsClientFoundationTests(SimpleTestCase):
         self.assertNotIn("-u", command)
         self.assertNotIn("-P", command)
 
-    def test_running_client_uses_dispatch_when_rot_lookup_fails(self):
-        """A running DOORS process is reused even when ROT lookup misses it."""
-        transport = DoorsOleTransport(DoorsClientConfig(r"C:\IBM\DOORS\doors.exe"))
-        automation = Mock()
-        automation.GetActiveObject.side_effect = RuntimeError("not registered")
-        automation.Dispatch.return_value = Mock()
-
-        with patch.object(transport, "is_client_running", return_value=True):
-            application = transport.get_active_application(automation)
-
-        self.assertIs(application, automation.Dispatch.return_value)
-        automation.Dispatch.assert_called_once_with("DOORS.Application")
-
     def test_process_inspection_matches_configured_executable_name(self):
         """Process inspection identifies the configured DOORS executable."""
         transport = DoorsOleTransport(DoorsClientConfig("doors.exe"))
@@ -184,7 +171,6 @@ class DoorsClientFoundationTests(SimpleTestCase):
         automation = Mock()
         with (
             patch.object(transport, "load_automation", return_value=automation),
-            patch.object(transport, "get_active_application", return_value=None),
             patch.object(transport, "is_client_running", return_value=True),
             patch.object(
                 transport,
@@ -193,6 +179,7 @@ class DoorsClientFoundationTests(SimpleTestCase):
             ),
             patch.object(transport, "start_client") as start_client,
         ):
+            transport.start_if_missing()
             with self.assertRaises(DoorsConnectionError):
                 transport.connect()
         start_client.assert_not_called()
@@ -201,18 +188,13 @@ class DoorsClientFoundationTests(SimpleTestCase):
         """Auto-start remains available when no DOORS process exists."""
         config = DoorsClientConfig(r"C:\IBM\DOORS\doors.exe", auto_start_client=True)
         transport = DoorsOleTransport(config)
-        automation = Mock()
-
         with (
-            patch.object(transport, "load_automation", return_value=automation),
-            patch.object(transport, "get_active_application", return_value=None),
             patch.object(transport, "is_client_running", return_value=False),
             patch.object(transport, "start_client") as start_client,
         ):
-            start_client.side_effect = lambda _: setattr(transport, "application", Mock())
-            transport.connect()
+            transport.start_if_missing()
 
-        start_client.assert_called_once_with(automation)
+        start_client.assert_called_once_with()
 
     def test_update_serializer_rejects_nested_attribute_values(self):
         """Nested data cannot be stringified into unexpected DXL assignments."""

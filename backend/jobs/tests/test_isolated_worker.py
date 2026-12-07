@@ -169,6 +169,35 @@ class IsolatedWorkerTests(TransactionTestCase):
         self.assertEqual(job.output_name, "result.txt")
         self.assertTrue(job.output_file.storage.exists(job.output_file.name))
 
+    def test_worker_preparation_process_survives_disposable_executor_cleanup(self):
+        job = self.create_job("test.success")
+        prepared_processes = []
+
+        def prepare_desktop_process():
+            process = subprocess.Popen(
+                [sys.executable, "-c", "import sys; sys.stdin.read()"],
+                stdin=subprocess.PIPE,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            prepared_processes.append(process)
+
+        try:
+            execute_claimed_job(
+                claim_next_job("worker-with-desktop-preparation"),
+                isolated_resolver,
+                timeout_seconds=5,
+                isolate=True,
+                prepare_executor=prepare_desktop_process,
+            )
+            job.refresh_from_db()
+            self.assertEqual(job.status, JobStatus.SUCCEEDED)
+            self.assertEqual(len(prepared_processes), 1)
+            self.assertIsNone(prepared_processes[0].poll())
+        finally:
+            for process in prepared_processes:
+                process.stdin.close()
+                process.wait(timeout=5)
+
     def test_parent_terminates_non_write_executor_on_timeout(self):
         job = self.create_job("test.slow")
 
@@ -721,6 +750,7 @@ class WorkerCompositionTests(SimpleTestCase):
         self.assertEqual(claim.call_args.args[1], ("word.translate", job.kind))
         self.assertEqual(execute.call_args.kwargs["timeout_seconds"], 91)
         self.assertTrue(execute.call_args.kwargs["isolate"])
+        self.assertTrue(callable(execute.call_args.kwargs.get("prepare_executor")))
 
     def test_settings_aware_worker_includes_doors_with_either_target(self):
         from jobs.management.commands.run_job_worker import resolve_include_doors

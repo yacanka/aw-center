@@ -33,12 +33,13 @@ HTTP request process'i COM çağrısı çalıştırmaz; yalnız durable job olu�
 - sonucu belirsiz bir DOORS write işleminde otomatik retry yerine
   `reconciliation_required` üretir.
 
-Her iş, önce aynı Windows oturumundaki açık istemciye bağlanır. İstemci kapalıysa
-`DOORS_AUTO_START_CLIENT=True` ile masaüstü uygulamasını başlatır; yalnız COM
-nesnesinin bulunması yeterli değildir, küçük bir DXL/Result kontrolünün başarıyla
-dönmesini bekler. İş bittikten veya executor sonlandıktan sonra DOORS'a `Quit`
-gönderilmez; başlatılan masaüstü process'i sonraki işler için açık kalır.
-Otomatik başlatma batch veya COM `/automation` yaşam döngüsünü kullanmaz.
+İstemci kapalıysa ve `DOORS_AUTO_START_CLIENT=True` ise genel Windows worker,
+DOORS masaüstü uygulamasını işin izole alt sürecini başlatmadan önce açar. Böylece
+istemci iş bitince açık kalır ve sonraki işler aynı istemciyi kullanabilir.
+Alt süreç, aynı oturumdaki istemcinin COM kaydını ve DXL/Result hazır olma
+kontrolünü bekler. Açık bir başlangıç penceresi varken OLE çağrısı ertelenir.
+Tanınan bir bellek hatası penceresi işi `DOORS_STARTUP_MEMORY_ERROR` ile bitirir.
+Otomatik başlatma normal masaüstü kipini kullanır.
 
 Süreç kontrolü `pywin32.win32ts` API'siyle worker'ın SessionId'sine göre yapılır;
 WMI servisi veya WMI COM type library'si gerekmez. Süreç bilgisi alınamazsa
@@ -151,8 +152,9 @@ web process'i COM çalıştırmaz. Gerçek bağlantı ilk kuyruk işi sırasınd
 | `DOORS_COM_INITIALIZATION_FAILED` | Worker COM başlatamadı; aynı masaüstü oturumunda AW Center'ı yeniden başlatın |
 | `DOORS_PROCESS_INSPECTION_FAILED` | Windows süreç/oturum sorgulama izinleri; süreç denetimi atlanmaz |
 | `DOORS_CLIENT_NOT_RUNNING` | İstemci kapalı, otomatik başlatma devre dışı; DOORS'u açın veya `DOORS_AUTO_START_CLIENT=True` ayarlayın |
-| `DOORS_CLIENT_START_FAILED` | EXE çalıştırma izni; istemcinin aynı kullanıcıyla elle açılabildiğini kontrol edin |
+| `DOORS_CLIENT_START_FAILED` | Başlangıç hatası veya istemcinin erken kapanması. İstemciyi aynı kullanıcıyla elle açmayı deneyin |
 | `DOORS_STARTUP_TIMEOUT` | Login ekranı, yanlış giriş bilgisi, lisans, veritabanı veya modal pencere |
+| `DOORS_STARTUP_MEMORY_ERROR` | Masaüstündeki hata penceresini inceleyin, DOORS'u yeniden açın ve işi tekrar gönderin |
 | `DOORS_MULTIPLE_CLIENTS` | Aynı oturumda yalnız bir DOORS istemcisi bırakın |
 | `DOORS_OPEN_MODULE` / `DOORS_ATTRIBUTE_NOT_FOUND` | Modül yolu, okuma izni ve attribute isimleri |
 | `DOORS_DXL_FAILED` | `message` alanı sonuç boyutu, boş/bozuk çıktı, eksik tamamlanma işareti, sonuç timeout'u, UTF-8, geçici dosya veya OLE çağrısı hatasını ayırır; yalnız DXL syntax hatası anlamına gelmez |

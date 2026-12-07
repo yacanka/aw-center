@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 from django.conf import settings
 from django.test import override_settings
 
-from awcenter.job_executors import resolve_worker_executor
+from awcenter.job_executors import resolve_worker_executor, resolve_worker_preparation
 from integrations.tests.test_doors_lifecycle import ReadyApplication
 from jobs.models import Job, JobStatus
 from jobs.tests.base import JobTestCase
@@ -66,6 +66,7 @@ class DoorsExecutionPipelineTests(JobTestCase):
         automation = Mock()
         automation.GetActiveObject.side_effect = [RuntimeError(), application] if start_client else None
         automation.GetActiveObject.return_value = application
+        process_id = None if start_client else 41
         original_open = os.open
         executable = self.media_directory / "doors.exe"
         executable.touch()
@@ -75,16 +76,25 @@ class DoorsExecutionPipelineTests(JobTestCase):
                 raise PermissionError("Windows cannot open directory handles through os.open")
             return original_open(path, flags, mode)
 
+        def launch(*args, **kwargs):
+            nonlocal process_id
+            process_id = 41
+
         with (
             patch("integrations.doors.services.initialized_com", return_value=nullcontext()),
             patch("integrations.doors.transport.DoorsOleTransport.load_automation", return_value=automation),
-            patch("integrations.doors.transport.DoorsOleTransport.is_client_running", return_value=not start_client),
+            patch("integrations.doors.transport.DoorsOleTransport.client_process_id", side_effect=lambda: process_id),
             patch("integrations.doors.transport.DoorsOleTransport.executable", executable),
-            patch("integrations.doors.transport.subprocess.Popen") as start,
+            patch("integrations.doors.transport.subprocess.Popen", side_effect=launch) as start,
+            patch("integrations.doors.transport.has_startup_dialog", return_value=False),
+            patch("integrations.doors.transport.time.sleep"),
             patch("jobs.artifacts.sys", SimpleNamespace(platform="win32")) if windows_filesystem else nullcontext(),
             patch("jobs.artifacts.os.open", side_effect=open_file) if windows_filesystem else nullcontext(),
         ):
-            execute_claimed_job(claim_next_job("doors-worker:test", [job.kind]), resolve_worker_executor)
+            execute_claimed_job(
+                claim_next_job("doors-worker:test", [job.kind]), resolve_worker_executor,
+                prepare_executor=resolve_worker_preparation(job.kind),
+            )
         job.refresh_from_db()
         self.assertTrue(all(not path.exists() for path in application.result_files))
         if start_client:

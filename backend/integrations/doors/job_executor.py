@@ -7,6 +7,8 @@ from jobs.contracts import JobExecutionFailure, JobExecutionResult, JobExecution
 
 from integrations.doors import DoorsError
 from .exceptions import DoorsConnectionError, DoorsConfigurationError, DoorsDxlError, DoorsOperationError
+from .services import build_client_config
+from .transport import DoorsOleTransport
 
 from . import worker_tasks
 
@@ -18,6 +20,21 @@ DOORS_TASKS = {
     "doors.create_object": worker_tasks.create_object,
     "doors.link_requirements": worker_tasks.link_requirements,
 }
+
+
+def prepare_doors_client():
+    """Start the GUI in the desktop worker before dispatching the disposable executor."""
+    try:
+        DoorsOleTransport(build_client_config()).start_if_missing()
+    except DoorsConnectionError as error:
+        raise connection_failure(error) from None
+
+
+def connection_failure(error):
+    code = error.code if error.code in CONNECTION_FAILURES else "DOORS_CONNECTION_FAILED"
+    return JobExecutionFailure(
+        CONNECTION_FAILURES[code], code, not isinstance(error, DoorsConfigurationError)
+    )
 
 
 def execute_doors_job(job):
@@ -51,10 +68,7 @@ def execute_doors_job(job):
             ) from error
         except DoorsConnectionError as error:
             # Connection/probe failures happen before any business DXL is sent.
-            code = error.code if error.code in CONNECTION_FAILURES else "DOORS_CONNECTION_FAILED"
-            raise JobExecutionFailure(
-                CONNECTION_FAILURES[code], code, not isinstance(error, DoorsConfigurationError)
-            ) from None
+            raise connection_failure(error) from None
         except DoorsError as error:
             rejected_before_write = isinstance(error, DoorsOperationError) and error.code in PRE_WRITE_ERRORS
             if job.reconcile_on_lease_loss and not rejected_before_write:
@@ -130,11 +144,12 @@ CONNECTION_FAILURES = {
     "DOORS_COM_INITIALIZATION_FAILED": "Windows COM could not be initialized. Restart AW Center in the DOORS user's desktop session.",
     "DOORS_PROCESS_INSPECTION_FAILED": "Windows process inspection failed. Check the worker's desktop session and process query permissions.",
     "DOORS_CLIENT_NOT_RUNNING": "No DOORS client is running and automatic startup is disabled. Open DOORS or enable DOORS_AUTO_START_CLIENT.",
-    "DOORS_CLIENT_START_FAILED": "DOORS could not be started. Check the executable's permissions or open the client manually.",
+    "DOORS_CLIENT_START_FAILED": "DOORS could not be started. Check any startup errors or open the client manually.",
     "DOORS_EXECUTABLE_UNAVAILABLE": "DOORS executable was not found. Check DOORS_EXECUTABLE and DOORS_OLE_PROG_ID.",
     "DOORS_PROCESS_INSPECTOR_UNAVAILABLE": (
         "The Windows WMI dependency is unavailable. Reinstall the locked Windows dependencies."
     ),
     "DOORS_STARTUP_TIMEOUT": "DOORS did not become ready. Check login, database, license and open dialogs.",
+    "DOORS_STARTUP_MEMORY_ERROR": "DOORS reported a memory error while starting. Check the desktop dialog, restart DOORS and submit again.",
     "DOORS_MULTIPLE_CLIENTS": "Multiple DOORS clients are open. Keep one client in the worker's Windows session.",
 }

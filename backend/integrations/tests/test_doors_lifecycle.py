@@ -73,11 +73,15 @@ class DoorsDesktopLifecycleTests(SimpleTestCase):
             transport = DoorsOleTransport(config)
             with (
                 patch.object(transport, "load_automation", return_value=automation),
-                patch.object(transport, "is_client_running", return_value=False),
+                patch.object(transport, "client_process_id", side_effect=[None, 41, 41, 41, 41]),
                 patch("integrations.doors.transport.subprocess.Popen") as start,
+                patch("integrations.doors.transport.has_startup_dialog", return_value=False),
+                patch("integrations.doors.transport.time.sleep"),
             ):
+                transport.start_if_missing()
                 transport.connect()
                 transport.application = None  # The disposable executor releases its proxy.
+                transport.start_if_missing()
                 transport.connect()
             start.assert_called_once()
             argv = start.call_args.args[0]
@@ -97,7 +101,7 @@ class DoorsDesktopLifecycleTests(SimpleTestCase):
         with (
             patch.object(transport, "load_automation"),
             patch.object(transport, "get_active_application", return_value=None),
-            patch.object(transport, "is_client_running", return_value=False),
+            patch.object(transport, "client_process_id", return_value=None),
             patch("integrations.doors.transport.subprocess.Popen") as start,
             self.assertRaises(DoorsConnectionError) as raised,
         ):
@@ -127,7 +131,7 @@ class DoorsDesktopLifecycleTests(SimpleTestCase):
                 patch("integrations.doors.transport.subprocess.Popen", side_effect=OSError(credential)),
                 self.assertRaises(DoorsConnectionError) as raised,
             ):
-                transport.start_client(Mock())
+                transport.start_client()
             self.assertNotIn(credential, str(raised.exception))
             self.assertEqual(raised.exception.code, "DOORS_CLIENT_START_FAILED")
             self.assertTrue(raised.exception.__suppress_context__)
@@ -147,10 +151,88 @@ class DoorsDesktopLifecycleTests(SimpleTestCase):
         with (
             patch.object(transport, "get_active_application", return_value=application),
             patch.object(transport, "application_ready", side_effect=[False, True]) as ready,
+            patch.object(transport, "client_process_id", return_value=41),
+            patch("integrations.doors.transport.has_startup_dialog", return_value=False),
             patch("integrations.doors.transport.time.sleep"),
         ):
             self.assertIs(transport.wait_for_application(Mock()), application)
         self.assertEqual(ready.call_count, 2)
+
+    def test_process_without_rot_registration_is_polled_without_com_activation(self):
+        transport = DoorsOleTransport(DoorsClientConfig("doors.exe"))
+        application, duplicate = ReadyApplication(), ReadyApplication()
+        automation = Mock()
+        automation.GetActiveObject.side_effect = [RuntimeError("not registered"), application]
+        automation.Dispatch.return_value = duplicate
+        inspector = Mock()
+        inspector.ProcessIdToSessionId.return_value = 4
+        inspector.WTSEnumerateProcesses.return_value = ((4, 41, "doors.exe", None),)
+        with (
+            patch.object(transport, "load_automation", return_value=automation),
+            patch.object(transport, "load_process_inspector", return_value=inspector),
+            patch("integrations.doors.transport.has_startup_dialog", return_value=False),
+            patch("integrations.doors.transport.time.sleep"),
+        ):
+            transport.connect()
+        self.assertIs(transport.application, application)
+        self.assertFalse(duplicate.scripts)
+        automation.Dispatch.assert_not_called()
+
+    def test_memory_dialog_prevents_ole_calls_and_fails_with_actionable_code(self):
+        transport = DoorsOleTransport(DoorsClientConfig("doors.exe"))
+        automation = Mock()
+        automation.GetActiveObject.return_value = ReadyApplication()
+        inspector = Mock()
+        inspector.ProcessIdToSessionId.return_value = 4
+        inspector.WTSEnumerateProcesses.return_value = ((4, 41, "doors.exe", None),)
+        gui = Mock()
+        gui.EnumWindows.side_effect = lambda callback, arg: callback(101, arg)
+        gui.EnumChildWindows.side_effect = lambda hwnd, callback, arg: callback(102, arg)
+        gui.IsWindowVisible.return_value = True
+        gui.GetClassName.side_effect = {101: "#32770", 102: "Static"}.__getitem__
+        gui.GetWindowText.return_value = "IBM Rational DOORS"
+        windows = Mock(GetWindowThreadProcessId=Mock(return_value=(12, 41)))
+
+        def read_memory_error(_hwnd, _message, _capacity, buffer, _flags, _timeout):
+            message = "DOORS is out of memory"
+            encoded = message.encode("utf-16-le")
+            buffer[:len(encoded)] = encoded
+            return 1, len(message)
+
+        gui.SendMessageTimeout.side_effect = read_memory_error
+        with (
+            patch.object(transport, "load_automation", return_value=automation),
+            patch.object(transport, "load_process_inspector", return_value=inspector),
+            patch.dict("sys.modules", {
+                "win32gui": gui,
+                "win32process": windows,
+                "win32con": SimpleNamespace(WM_GETTEXT=13, SMTO_ABORTIFHUNG=2),
+                "pywintypes": SimpleNamespace(error=OSError),
+            }),
+            self.assertRaises(DoorsConnectionError) as raised,
+        ):
+            transport.connect()
+        self.assertEqual(raised.exception.code, "DOORS_STARTUP_MEMORY_ERROR")
+        automation.GetActiveObject.assert_not_called()
+        automation.Dispatch.assert_not_called()
+
+    def test_waits_for_login_dialog_to_close_before_the_readiness_probe(self):
+        transport = DoorsOleTransport(DoorsClientConfig("doors.exe"))
+        application = ReadyApplication()
+        automation = Mock()
+        automation.GetActiveObject.return_value = application
+
+        def login_completed(_):
+            automation.GetActiveObject.assert_not_called()
+
+        with (
+            patch.object(transport, "load_automation", return_value=automation),
+            patch.object(transport, "client_process_id", return_value=41),
+            patch("integrations.doors.transport.has_startup_dialog", side_effect=[True, False]),
+            patch("integrations.doors.transport.time.sleep", side_effect=login_completed),
+        ):
+            transport.connect()
+        self.assertIs(transport.application, application)
 
     def test_readiness_timeout_does_not_run_business_dxl(self):
         transport = DoorsOleTransport(DoorsClientConfig("doors.exe", startup_timeout_seconds=1))
@@ -158,6 +240,8 @@ class DoorsDesktopLifecycleTests(SimpleTestCase):
         application.runStr.side_effect = RuntimeError()
         with (
             patch.object(transport, "get_active_application", return_value=application),
+            patch.object(transport, "client_process_id", return_value=41),
+            patch("integrations.doors.transport.has_startup_dialog", return_value=False),
             patch("integrations.doors.transport.time.monotonic", side_effect=[0, 0, 2]),
             patch("integrations.doors.transport.time.sleep"),
             self.assertRaises(DoorsConnectionError) as raised,
@@ -193,6 +277,7 @@ class DoorsDesktopLifecycleTests(SimpleTestCase):
             patch.dict("sys.modules", {"wmi": None, "win32ts": inspector}),
             patch.object(transport, "load_automation", return_value=automation),
             patch("integrations.doors.transport.subprocess.Popen") as start,
+            patch("integrations.doors.transport.has_startup_dialog", return_value=False),
         ):
             transport.connect()
         self.assertIs(transport.application, application)

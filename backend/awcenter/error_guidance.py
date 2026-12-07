@@ -226,6 +226,7 @@ _EXACT_GUIDANCE = {
     ),
     "DOORS_PLATFORM_UNSUPPORTED": ErrorGuidance(False, "Run the DOORS-capable worker on Windows."),
     "DOORS_STARTUP_TIMEOUT": ErrorGuidance(True, "Check DOORS login, database, license and desktop dialogs, then submit again."),
+    "DOORS_STARTUP_MEMORY_ERROR": ErrorGuidance(True, "Check the DOORS desktop error, restart DOORS and submit again."),
     "DOORS_MODULE_ALREADY_OPEN": ErrorGuidance(False, "Save and close the target module in DOORS before submitting the write again."),
     "WORD_MODEL_UNAVAILABLE": ErrorGuidance(False, "Ask an administrator to deploy the local AI model."),
     "WORD_ANALYZER_MODEL_UNAVAILABLE": ErrorGuidance(

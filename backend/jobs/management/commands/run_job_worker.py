@@ -15,6 +15,7 @@ from awcenter.job_executors import (
     local_job_timeout,
     resolve_job_executor,
     resolve_worker_executor,
+    resolve_worker_preparation,
     worker_job_kinds,
     worker_job_timeout,
 )
@@ -93,6 +94,7 @@ class Command(BaseCommand):
                     ),
                     isolate=True,
                     stop_requested=self.stopping.is_set,
+                    prepare_executor=resolve_worker_preparation(job.kind) if include_doors else None,
                 )
             if options["once"]:
                 break

@@ -2,9 +2,77 @@
 
 import os
 import re
+import time
 from pathlib import Path
 
 from .exceptions import DoorsConnectionError
+
+MEMORY_ERROR = re.compile(
+    r"\b(?:out of memory|not enough memory|insufficient memory|memory (?:is )?exhausted|"
+    r"memory error|memory allocation (?:error|failed|failure)|memory access violation|"
+    r"(?:failed|unable) to allocate memory|bellek hatası|yetersiz bellek)\b",
+    re.IGNORECASE,
+)
+
+
+def has_startup_dialog(process_id: int) -> bool:
+    """Defer OLE while a native dialog is open in the DOORS desktop process."""
+    try:
+        import win32con
+        import win32gui
+        import win32process
+        from pywintypes import error as window_error
+    except (ImportError, OSError):
+        raise DoorsConnectionError(
+            "pywin32 is required for DOORS desktop inspection.", "DOORS_DEPENDENCY_UNAVAILABLE"
+        ) from None
+
+    dialogs = []
+
+    def collect_dialog(hwnd, _):
+        try:
+            if (
+                win32gui.IsWindowVisible(hwnd)
+                and win32process.GetWindowThreadProcessId(hwnd)[1] == process_id
+                and win32gui.GetClassName(hwnd) == "#32770"
+            ):
+                dialogs.append(hwnd)
+        except window_error:
+            pass  # The window may have closed since enumeration began.
+        return True
+
+    win32gui.EnumWindows(collect_dialog, None)
+    text_deadline = time.monotonic() + 0.25
+
+    def read_label(hwnd, labels):
+        if time.monotonic() >= text_deadline:
+            return True
+        try:
+            if win32gui.GetClassName(hwnd) != "Static":
+                return True
+            # GetWindowText cannot read controls in another process. Limit both
+            # the time and size of WM_GETTEXT for a potentially unresponsive GUI.
+            buffer = bytearray(2048)
+            _, length = win32gui.SendMessageTimeout(
+                hwnd, win32con.WM_GETTEXT, len(buffer) // 2, buffer, win32con.SMTO_ABORTIFHUNG, 50
+            )
+            labels.append(bytes(buffer[:length * 2]).decode("utf-16-le", errors="replace"))
+        except window_error:
+            pass
+        return True
+
+    for dialog in dialogs:
+        labels = []
+        try:
+            labels.append(win32gui.GetWindowText(dialog))
+            win32gui.EnumChildWindows(dialog, read_label, labels)
+        except window_error:
+            pass
+        if MEMORY_ERROR.search(" ".join(labels)):
+            raise DoorsConnectionError(
+                "DOORS reported a memory error during startup.", "DOORS_STARTUP_MEMORY_ERROR"
+            )
+    return bool(dialogs)
 
 
 def registered_executable(program_id: str) -> Path:

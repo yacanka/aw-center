@@ -113,6 +113,7 @@ def execute_claimed_job(
     timeout_seconds=None,
     isolate=False,
     stop_requested=None,
+    prepare_executor=None,
 ):
     """Dispatch a claim, monitor optional shutdown intent, and fence terminal state."""
 
@@ -123,6 +124,10 @@ def execute_claimed_job(
         child = None
         try:
             check_worker_shutdown(job, stop_requested)
+            if prepare_executor is not None:
+                if cancellation_requested(job.id):
+                    raise JobCancelled()
+                prepare_executor()
             if isolate:
                 child = start_executor_process(job, resolve_executor)
                 await_executor_ready(job, lease, child, stop_requested=stop_requested)

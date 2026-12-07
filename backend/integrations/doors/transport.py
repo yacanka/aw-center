@@ -12,7 +12,7 @@ from uuid import uuid4
 from .config import RESULT_MODE_APPLICATION, DoorsClientConfig
 from .exceptions import DoorsConnectionError, DoorsDxlError
 from .escape import dxl_quote
-from .startup import registered_executable
+from .startup import has_startup_dialog, registered_executable
 
 CONNECTION_LOCK = threading.Lock()
 APPLICATION_RESULT_PREFIX = "AW_DOORS_RESULT|"
@@ -42,31 +42,22 @@ class DoorsOleTransport:
         )
 
     def connect(self) -> "DoorsOleTransport":
-        """Connect to an active client or explicitly start one."""
+        """Wait for the desktop client prepared by the Windows worker."""
         automation = self.load_automation()
         with CONNECTION_LOCK:
-            # ROT lookup alone does not detect several desktop clients. Check
-            # this session before accepting a proxy or launching another client.
-            self.is_client_running()
-            if self.config.prefer_active_instance:
-                self.application = self.get_active_application(automation)
-            if self.application is None:
-                self.connect_or_start(automation)
-            elif not self.application_ready(self.application):
-                self.application = self.wait_for_application(automation)
-        if self.application is None:
-            raise DoorsConnectionError(
-                "An authenticated DOORS desktop client is required.", "DOORS_CLIENT_NOT_RUNNING"
-            )
+            self.application = self.wait_for_application(automation)
         return self
 
-    def connect_or_start(self, automation) -> None:
-        """Connect to a running process or start one only when none exists."""
-        if self.is_client_running():
-            self.application = self.wait_for_application(automation)
-            return
-        if self.config.auto_start_client:
-            self.start_client(automation)
+    def start_if_missing(self) -> None:
+        """Launch only from the long-lived worker and only in an empty session."""
+        with CONNECTION_LOCK:
+            if self.is_client_running():
+                return
+            if not self.config.auto_start_client:
+                raise DoorsConnectionError(
+                    "An authenticated DOORS desktop client is required.", "DOORS_CLIENT_NOT_RUNNING"
+                )
+            self.start_client()
 
     @staticmethod
     def load_automation():
@@ -80,23 +71,20 @@ class DoorsOleTransport:
         return win32com.client
 
     def get_active_application(self, automation):
-        """Return an active DOORS application when one exists."""
+        """Look up the registered application without activating a COM server."""
         try:
             return automation.GetActiveObject(self.config.ole_program_id)
         except Exception:
-            return self.dispatch_running_application(automation)
-
-    def dispatch_running_application(self, automation):
-        """Bind through Dispatch only when the DOORS process already exists."""
-        if not self.is_client_running():
-            return None
-        try:
-            return automation.Dispatch(self.config.ole_program_id)
-        except Exception:
+            # A visible process can still be logging in or waiting on a dialog.
+            # Dispatch would activate LocalServer32 when there is no ROT entry.
             return None
 
     def is_client_running(self) -> bool:
         """Return whether the configured DOORS executable is running."""
+        return self.client_process_id() is not None
+
+    def client_process_id(self) -> int | None:
+        """Return the sole DOORS process in this Windows session, if any."""
         process_name = self.executable.name.casefold()
         try:
             # Process discovery must not require a working WMI service/type library
@@ -113,7 +101,7 @@ class DoorsOleTransport:
                     "Multiple DOORS clients are open in this Windows session. Keep one client open.",
                     "DOORS_MULTIPLE_CLIENTS",
                 )
-            return bool(matches)
+            return matches[0] if matches else None
         except DoorsConnectionError:
             raise
         except Exception:
@@ -132,7 +120,7 @@ class DoorsOleTransport:
             ) from None
         return win32ts
 
-    def start_client(self, automation) -> None:
+    def start_client(self) -> None:
         """Start the configured executable without shell interpolation."""
         if not self.executable.is_file():
             raise DoorsConnectionError(
@@ -150,7 +138,6 @@ class DoorsOleTransport:
             raise DoorsConnectionError(
                 "The DOORS desktop client could not be started.", "DOORS_CLIENT_START_FAILED"
             ) from None
-        self.application = self.wait_for_application(automation)
 
     def start_command(self) -> list[str]:
         """Return shell-free DOORS startup arguments."""
@@ -164,10 +151,24 @@ class DoorsOleTransport:
     def wait_for_application(self, automation):
         """Wait a bounded time for the DOORS OLE object."""
         deadline = time.monotonic() + self.config.startup_timeout_seconds
+        observed_process = None
         while time.monotonic() < deadline:
-            application = self.get_active_application(automation)
-            if application is not None and self.application_ready(application):
-                return application
+            process_id = self.client_process_id()
+            if process_id is None:
+                if observed_process is not None:
+                    raise DoorsConnectionError(
+                        "DOORS closed during startup.", "DOORS_CLIENT_START_FAILED"
+                    )
+                if not self.config.auto_start_client:
+                    raise DoorsConnectionError(
+                        "An authenticated DOORS desktop client is required.", "DOORS_CLIENT_NOT_RUNNING"
+                    )
+            else:
+                observed_process = process_id
+                if not has_startup_dialog(process_id):
+                    application = self.get_active_application(automation)
+                    if application is not None and self.application_ready(application):
+                        return application
             time.sleep(0.5)
         raise DoorsConnectionError(
             "DOORS did not become ready before timeout. Check login, database, license and desktop dialogs.",

@@ -78,6 +78,16 @@ def worker_job_kinds(include_doors=False):
     return tuple(kinds)
 
 
+def resolve_worker_preparation(kind):
+    """Prepare the DOORS desktop client in the worker before executor containment."""
+    metadata = executor_metadata(kind)
+    if metadata is not None and metadata.queue == DOORS_QUEUE:
+        from integrations.doors.job_executor import prepare_doors_client
+
+        return prepare_doors_client
+    return None
+
+
 def worker_job_timeout(kind, include_doors=False):
     """Return a timeout only for a kind this worker may execute."""
 
