@@ -398,7 +398,8 @@ def _dispatch(action, args, emit):
         from scripts.launcher.installation_state import prepare_installation_storage
         storage_check = 'write' if action in {'provision', 'bundle'} or args.validation_policy == 'managed' else 'access'
         if getattr(args, '_storage_check', None) not in {storage_check, 'write'}:
-            prepare_installation_storage(installation_home(), progress=args.progress, check_writes=storage_check == 'write')
+            prepare_installation_storage(installation_home(), progress=args.progress, check_writes=storage_check == 'write',
+                                         profile=args.profile if action != 'bundle' else None)
             args._storage_check = storage_check
     if action == 'ensure':
         from .ensure import run

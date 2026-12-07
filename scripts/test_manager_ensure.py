@@ -157,16 +157,17 @@ class EnsureTests(unittest.TestCase):
             _initialize_schema(self.project, profile, args, {})
         self.assertEqual(stages, ['backup migration flow admitted'])
 
-    def test_startup_repairs_directory_inheritance_before_reading_automatic_source(self):
+    def test_startup_repairs_inheritance_before_reading_automatic_source(self):
         from scripts.launcher import installation_permissions as permissions
-        profile = profiles.provision_profile(self.project, 'dev', self.home)
-        original = Path(profile['env_file']).read_bytes()
-        inherited = {self.home, self.home / 'config'}
-        def native(path, *, apply, repair_inheritance=False, file_descriptor=None):
+        config = self.home / 'config'
+        inherited = set()
+        repairs = []
+        def native(path, *, apply, repair_inheritance=False, file_descriptor=None, configuration_file=False):
             if path not in inherited:
                 return False
             if apply or repair_inheritance:
                 inherited.remove(path)
+                repairs.append((path, configuration_file))
                 return True
             raise permissions.PermissionCheckError('acl_inheritance')
         ready = [{'name': 'core', 'status': 'ready'}]
@@ -177,15 +178,29 @@ class EnsureTests(unittest.TestCase):
              patch.object(permissions, '_windows_permissions', side_effect=native), \
              patch('scripts.launcher.installation_state.require_local_ntfs'), \
              patch.object(operations, '_project_for', return_value=self.project), \
+             patch('scripts.launcher.installation_local_config.configuration_changed', return_value=False), \
              patch('scripts.launcher.installation._core_checks', return_value=ready), \
              patch('scripts.launcher.toolchain.inspect_toolchain', return_value=ready), \
              patch('scripts.launcher.installation.start_profile', side_effect=start):
+            # This fixture exercises startup, independently of NTFS hard-link publication.
+            with patch.object(profiles, '_write_new', side_effect=lambda path, data: path.write_text(data, encoding='utf-8')):
+                profile = profiles.provision_profile(self.project, 'dev', self.home)
+            storage_record = config / 'prod.storage.json'
+            storage_record.write_bytes(b'[]')
+            files = (config / 'dev.profile.json', Path(profile['env_file']), storage_record)
+            original = {path: path.read_bytes() for path in files}
+            inherited.update((self.home, config, *files))
+            unrelated = config / 'operator.env'
+            unrelated.write_bytes(b'operator input')
+            inherited.add(unrelated)
             operations.execute({'action': 'ensure', 'source_selection': 'automatic',
                                 'source_root': str(self.project.root)},
                                events.append, lambda: None, threading.Event())
         self.assertEqual(events[-1], {'type': 'done', 'ok': True}, events)
-        self.assertEqual(inherited, set())
-        self.assertEqual(Path(profile['env_file']).read_bytes(), original)
+        self.assertEqual(inherited, {unrelated})
+        expected_repairs = [(self.home, False), (config, False)] + [(file, True) for file in files]
+        self.assertCountEqual(repairs, expected_repairs)
+        self.assertEqual({path: path.read_bytes() for path in files}, original)
         self.assertTrue(any(event['type'] == 'ready' for event in events))
 
     def test_storage_write_failure_is_detected_before_starting_prepared_application(self):

@@ -52,6 +52,7 @@ class WindowsAcl:
         self.protected = protected
         self.owner_matches = True
         self.ace_owner_matches = True
+        self.well_known_sid = None
         self.ace_count = 1
         self.attributes = 0x10 if directory else 0x80
         self.links = 1
@@ -71,7 +72,8 @@ class WindowsAcl:
             ('GetSecurityDescriptorDacl', self.descriptor_dacl),
             ('GetSecurityInfo', self.security_information), ('SetSecurityInfo', self.set_security),
             ('GetSecurityDescriptorControl', self.descriptor_control),
-            ('EqualSid', self.equal_sid), ('GetAclInformation', self.acl_information),
+            ('EqualSid', self.equal_sid), ('IsWellKnownSid', self.is_well_known_sid),
+            ('GetAclInformation', self.acl_information),
             ('GetAce', self.get_ace))})
         self.kernel = SimpleNamespace(GetCurrentProcess=Mock(return_value=1),
             CreateFileW=Mock(return_value=77), GetFileInformationByHandle=Mock(side_effect=self.file_information),
@@ -131,6 +133,7 @@ class WindowsAcl:
             self.protected, self.ace_count = True, 1
             self.ace.flags = 3 if self.attributes & 0x10 else 0
             self.ace.mask = 0x1f01ff
+            self.ace_owner_matches = True
             if fields & 1:
                 self.owner_matches = True
         return self.apply_error
@@ -149,6 +152,9 @@ class WindowsAcl:
     def acl_information(self, dacl, information, size, kind):
         ctypes.cast(information, ctypes.POINTER(wintypes.DWORD))[0] = self.ace_count
         return 1
+
+    def is_well_known_sid(self, sid, sid_type):
+        return sid_type == self.well_known_sid
 
     def get_ace(self, dacl, index, ace):
         ace._obj.value = ctypes.addressof(self.ace)
@@ -190,6 +196,47 @@ class InheritedPermissionRecoveryTests(unittest.TestCase):
         permissions.require_private(path)
         self.assertEqual(self.native.api.ConvertStringSecurityDescriptorToSecurityDescriptorW.call_args.args[0],
                          'D:P(A;;FA;;;S-1-5-21-111-222-333-1001)')
+
+    def test_configuration_repair_accepts_only_known_allow_entries_and_keeps_owner(self):
+        path = self.path / 'dev.env'
+        path.write_bytes(b'KEY=unchanged')
+        for trustee in ('owner', 22, 26):
+            with self.subTest(trustee=trustee):
+                self.native = WindowsAcl(directory=False)
+                self.native.ace.flags = 0x10  # INHERITED_ACE
+                self.native.ace_owner_matches = trustee == 'owner'
+                self.native.well_known_sid = trustee
+                self.assertTrue(permissions.prepare_private_configuration(path))
+                self.assertEqual(self.native.api.SetSecurityInfo.call_args.args[:4], (77, 1, 0x80000004, None))
+                self.assertEqual(path.read_bytes(), b'KEY=unchanged')
+                self.assertFalse(permissions.prepare_private_configuration(path))
+
+    def test_configuration_repair_refuses_foreign_or_unexpected_permissions(self):
+        path = self.path / 'dev.profile.json'
+        path.touch()
+        for condition, code in (
+            ('foreign-entry', 'acl_recovery_unsafe'),
+            ('deny-entry', 'acl_recovery_unsafe'),
+            ('foreign-owner', 'owner_mismatch'),
+            ('protected', 'ace_owner'),
+            ('hard-link', 'path_links'),
+        ):
+            with self.subTest(condition=condition):
+                self.native = WindowsAcl(directory=False, protected=condition == 'protected')
+                self.native.ace_owner_matches = condition not in {'foreign-entry', 'protected'}
+                self.native.ace.kind = int(condition == 'deny-entry')
+                self.native.owner_matches = condition != 'foreign-owner'
+                self.native.links = 2 if condition == 'hard-link' else 1
+                with self.assertRaises(permissions.PermissionCheckError) as caught:
+                    permissions.prepare_private_configuration(path)
+                self.assertEqual(caught.exception.permission_code, code)
+                self.native.api.SetSecurityInfo.assert_not_called()
+
+    def test_configuration_repair_refuses_a_directory_at_the_file_path(self):
+        with self.assertRaises(permissions.PermissionCheckError) as caught:
+            permissions.prepare_private_configuration(self.path)
+        self.assertEqual(caught.exception.permission_code, 'configuration_file_type')
+        self.native.api.SetSecurityInfo.assert_not_called()
 
     def test_existing_inherited_lock_can_be_claimed_without_truncation(self):
         from scripts.launcher.resource_locks import _Lease

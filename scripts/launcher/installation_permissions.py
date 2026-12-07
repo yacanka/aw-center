@@ -24,6 +24,8 @@ PERMISSION_CHECK_LABELS = {
     'acl_apply': 'Özel erişim izinlerini uygulama', 'acl_read': 'Mevcut erişim izinlerini okuma',
     'owner_mismatch': 'Dosya / klasör sahibi mevcut kullanıcıyla eşleşmiyor',
     'acl_control': 'İzin kalıtım bilgisini okuma', 'acl_inheritance': 'Üst klasörden gelen izinler yalıtılmamış',
+    'acl_recovery_unsafe': 'Yapılandırma dosyasındaki erişim kayıtları otomatik düzeltmeye uygun değil',
+    'configuration_file_type': 'Normal bir yapılandırma dosyası bekleniyor',
     'acl_information': 'Erişim listesi bilgisini okuma', 'acl_entries': 'Yalnız mevcut kullanıcıya ait tek izin kaydı bekleniyor',
     'ace_read': 'Erişim kaydını okuma', 'ace_permissions': 'Erişim kapsamı kullanıcıya özel değil',
     'ace_owner': 'Erişim kaydının sahibi mevcut kullanıcıyla eşleşmiyor',
@@ -119,7 +121,7 @@ def require_private(path: Path) -> None:
 def prepare_private(path: Path, *, file_descriptor: int | None = None) -> bool:
     """Tighten current-user inherited ACLs on managed directories/inert locks only.
 
-    Never use this instead of require_private when reading persisted user data.
+    Use prepare_private_configuration for explicitly managed configuration files.
     Protected unexpected ACLs and ownership/API failures remain terminal.
     Returns whether Windows inheritance was repaired; POSIX checks stay strict.
     """
@@ -131,6 +133,20 @@ def prepare_private(path: Path, *, file_descriptor: int | None = None) -> bool:
         raise PermissionCheckError('path_identity')
     require_private(path)
     return False
+
+
+def prepare_private_configuration(path: Path) -> bool:
+    """Recover inheritance on an existing, explicitly selected managed file."""
+    if os.name != 'nt':
+        return False
+    require_unlinked(path)
+    try:
+        information = path.lstat()
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(information.st_mode):
+        raise PermissionCheckError('configuration_file_type')
+    return _windows_permissions(path, apply=False, repair_inheritance=True, configuration_file=True)
 
 
 def _require_windows_handle_path(kernel, handle, path: Path) -> None:
@@ -160,7 +176,7 @@ def _require_windows_handle_path(kernel, handle, path: Path) -> None:
 
 
 def _windows_permissions(path: Path, *, apply: bool, repair_inheritance: bool = False,
-                         file_descriptor: int | None = None) -> bool:
+                         file_descriptor: int | None = None, configuration_file: bool = False) -> bool:
     """Verify/secure the same non-reparse handle; recovery never changes owner."""
     from ctypes import wintypes
 
@@ -178,6 +194,9 @@ def _windows_permissions(path: Path, *, apply: bool, repair_inheritance: bool = 
     advapi.SetSecurityInfo.argtypes = [wintypes.HANDLE, ctypes.c_int, dword, pointer, pointer, pointer, pointer]
     advapi.SetSecurityInfo.restype = dword
     advapi.EqualSid.argtypes = [pointer, pointer]
+    if configuration_file:
+        advapi.IsWellKnownSid.argtypes = [pointer, ctypes.c_int]
+        advapi.IsWellKnownSid.restype = wintypes.BOOL
     advapi.GetSecurityDescriptorControl.argtypes = [pointer, ctypes.POINTER(wintypes.WORD), ctypes.POINTER(dword)]
     advapi.GetAclInformation.argtypes = [pointer, pointer, dword, ctypes.c_int]
     advapi.GetAce.argtypes = [pointer, dword, ctypes.POINTER(pointer)]
@@ -248,6 +267,29 @@ def _windows_permissions(path: Path, *, apply: bool, repair_inheritance: bool = 
         if status:
             raise PermissionCheckError('acl_apply', winerror=status)
 
+    def ace_count(dacl):
+        information = AclSize()
+        checked(advapi.GetAclInformation(dacl, ctypes.byref(information), ctypes.sizeof(information), 2), 'acl_information')
+        return information.count
+
+    def read_ace(dacl, index):
+        ace_pointer = pointer()
+        checked(advapi.GetAce(dacl, index, ctypes.byref(ace_pointer)), 'ace_read')
+        ace = ctypes.cast(ace_pointer, ctypes.POINTER(AccessAce)).contents
+        return ace, ace_pointer.value + AccessAce.sid.offset
+
+    def check_configuration_acl(dacl):
+        # A shared writer could have changed the configuration before recovery.
+        # Local System and built-in Administrators already control the host.
+        privileged_sid_types = (22, 26)  # WinLocalSystemSid, WinBuiltinAdministratorsSid
+        for index in range(ace_count(dacl)):
+            ace, sid = read_ace(dacl, index)
+            checked(ace.kind == 0 and ace.flags in (0, 0x10), 'acl_recovery_unsafe', api=False)
+            trusted = advapi.EqualSid(sid, user_sid) or any(
+                advapi.IsWellKnownSid(sid, sid_type) for sid_type in privileged_sid_types
+            )
+            checked(trusted, 'acl_recovery_unsafe', api=False)
+
     try:
         checked(advapi.OpenProcessToken(kernel.GetCurrentProcess(), 0x0008, ctypes.byref(token)), 'token_open')
         size = dword()
@@ -272,6 +314,7 @@ def _windows_permissions(path: Path, *, apply: bool, repair_inheritance: bool = 
         checked(kernel.GetFileInformationByHandle(handle, ctypes.byref(file_information)), 'path_information')
         checked(not file_information.attributes & 0x400, 'path_reparse', api=False)
         checked(directory == bool(file_information.attributes & 0x10), 'path_type_changed', api=False)
+        checked(not configuration_file or not directory, 'configuration_file_type', api=False)
         if file_descriptor is not None:
             import msvcrt
             original = FileInformation()
@@ -289,17 +332,15 @@ def _windows_permissions(path: Path, *, apply: bool, repair_inheritance: bool = 
         if repaired:
             checked(directory or file_information.links == 1, 'path_links', api=False)
             _require_windows_handle_path(kernel, handle, path)
+            if configuration_file:
+                check_configuration_acl(dacl)
             set_acl(include_owner=False)
             dacl, protected = read_acl()
         checked(protected, 'acl_inheritance', api=False)
-        information = AclSize()
-        checked(advapi.GetAclInformation(dacl, ctypes.byref(information), ctypes.sizeof(information), 2), 'acl_information')
-        checked(information.count == 1, 'acl_entries', api=False)
-        ace_pointer = pointer()
-        checked(advapi.GetAce(dacl, 0, ctypes.byref(ace_pointer)), 'ace_read')
-        ace = ctypes.cast(ace_pointer, ctypes.POINTER(AccessAce)).contents
+        checked(ace_count(dacl) == 1, 'acl_entries', api=False)
+        ace, sid = read_ace(dacl, 0)
         checked(ace.kind == 0 and ace.flags == (3 if directory else 0) and ace.mask == 0x1f01ff, 'ace_permissions', api=False)
-        checked(advapi.EqualSid(ace_pointer.value + AccessAce.sid.offset, user_sid), 'ace_owner', api=False)
+        checked(advapi.EqualSid(sid, user_sid), 'ace_owner', api=False)
         return repaired
     finally:
         for allocation in reversed(owned):

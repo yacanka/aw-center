@@ -170,6 +170,47 @@ class WindowsCommandSmokeTests(unittest.TestCase):
             require_private(content)
         self.assertEqual(sorted(path.name for path in home.iterdir()), ['config'])
 
+    def test_manager_recovers_private_configuration_file_acl_without_rewriting_bytes(self):
+        from scripts.launcher.installation_permissions import PermissionCheckError
+        from scripts.launcher.installation_state import prepare_installation_storage, private_directory
+        home = private_directory(self.home)
+        config = private_directory(home / 'config')
+        profile = config / 'dev.profile.json'
+        env = config / 'dev.env'
+        operator_input = config / 'operator.env'
+        files = {profile: b'{"fixture":true}', env: b'FIXTURE=true\n', operator_input: b'unchanged'}
+        for path, content in files.items():
+            path.write_bytes(content)
+            with self.assertRaises(PermissionCheckError) as caught:
+                require_private(path)
+            self.assertEqual(caught.exception.code, 'storage_acl_inheritance')
+
+        prepare_installation_storage(home, profile='dev', check_writes=False)
+        require_private(profile)
+        require_private(env)
+        self.assertEqual({path: path.read_bytes() for path in files}, files)
+        with self.assertRaises(PermissionCheckError) as caught:
+            require_private(operator_input)
+        self.assertEqual(caught.exception.code, 'storage_acl_inheritance')
+
+    def test_manager_refuses_to_recover_a_configuration_file_with_shared_write_access(self):
+        from scripts.launcher.installation_permissions import PermissionCheckError
+        from scripts.launcher.installation_state import prepare_installation_storage, private_directory
+        home = private_directory(self.home)
+        config = private_directory(home / 'config')
+        env = config / 'prod.env'
+        env.write_bytes(b'FIXTURE=true\n')
+        icacls = str(self.system / 'System32/icacls.exe')
+        subprocess.run([icacls, str(env), '/grant', '*S-1-1-0:(W)'], capture_output=True, check=True, timeout=30)
+        before = subprocess.run([icacls, str(env)], capture_output=True, check=True, timeout=30).stdout
+
+        with self.assertRaises(PermissionCheckError) as caught:
+            prepare_installation_storage(home, profile='prod', check_writes=False)
+        self.assertEqual(caught.exception.code, 'storage_acl_recovery_unsafe')
+        self.assertEqual(env.read_bytes(), b'FIXTURE=true\n')
+        after = subprocess.run([icacls, str(env)], capture_output=True, check=True, timeout=30).stdout
+        self.assertEqual(after, before)
+
     def test_ancestor_junction_swap_cannot_redirect_permission_recovery(self):
         from scripts.launcher import installation_permissions as permissions
         parent, outside = self.local / 'requested', self.local / 'outside'

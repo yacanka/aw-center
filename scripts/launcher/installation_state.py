@@ -9,8 +9,8 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .installation_permissions import (PermissionCheckError, prepare_private, require_local_ntfs,
-                                       require_private, require_unlinked, secure_path)
+from .installation_permissions import (PermissionCheckError, prepare_private, prepare_private_configuration,
+                                       require_local_ntfs, require_private, require_unlinked, secure_path)
 from .model import LauncherError
 
 
@@ -40,12 +40,14 @@ def private_directory(path: Path, *, root: Path | None = None, progress=None) ->
     return path
 
 
-def prepare_installation_storage(home: Path, *, progress=None, check_writes=True) -> None:
+def prepare_installation_storage(home: Path, *, progress=None, check_writes=True, profile=None) -> None:
     """Admit explicit startup before reading profiles or doing expensive work.
 
-    Only managed directory ACLs are prepared here. Existing profile/env/database
-    files retain strict read checks; no content or ownership is repaired.
+    Manager lifecycle actions also prepare known profile configuration ACLs.
+    The normal content and permission checks still run when readers open them.
     """
+    if profile not in {None, 'dev', 'prod'}:
+        raise LauncherError('Installation profile must be dev or prod')
     if progress is not None:
         progress('Kurulum alanı ve dosya yazma erişimi denetleniyor' if check_writes else
                  'Özel profil dizini açılıyor')
@@ -58,6 +60,15 @@ def prepare_installation_storage(home: Path, *, progress=None, check_writes=True
             private_directory(path, root=home, progress=progress)
             if name == 'config':
                 directories.append(path)
+    if profile is not None:
+        config = home / 'config'
+        # Both profiles participate in the checks for shared secrets and storage.
+        names = [f'{name}.{suffix}' for name in ('dev', 'prod')
+                 for suffix in ('profile.json', 'env', 'storage.json')]
+        names.extend((f'{profile}.pending.json', 'features.catalog.json'))
+        for name in names:
+            if prepare_private_configuration(config / name) and progress is not None:
+                progress('Kayıtlı yapılandırma dosyasının devralınan izinleri kullanıcıya özel olarak düzenlendi')
     if not check_writes:
         return
     for directory in directories:
