@@ -333,26 +333,28 @@ class WindowsCommandSmokeTests(unittest.TestCase):
 
 class ReadinessTeardownSmokeTests(unittest.TestCase):
     def test_failed_readiness_terminates_owned_real_child(self):
-        from scripts.launcher.installation_readiness import wait_until_ready
+        from scripts.launcher.installation_readiness import StartupReadinessError, wait_until_ready
         from scripts.launcher.process import start, terminate
         from scripts.launcher.runtime import dev
         from scripts.launcher.model import Scope
-        from scripts.test_launcher import create_project
+        from scripts.launcher_test_support import create_project
 
         process = start([sys.executable, '-c', 'import time; time.sleep(30)'], ROOT)
         try:
             profile = {'name': 'dev', 'host': '127.0.0.1', 'backend_port': 8000,
                        'frontend_port': 5173}
             with tempfile.TemporaryDirectory() as temporary:
-                project = create_project(Path(temporary))
-                with mock.patch('scripts.launcher.installation_readiness.probe_http', return_value=False), \
+                scratch = Path(temporary)
+                project = create_project(scratch)
+                with mock.patch('scripts.launcher.installation_profiles.installation_home', return_value=scratch / 'installation'), \
+                     mock.patch('scripts.launcher.installation_readiness.probe_http', return_value=False), \
                      mock.patch('scripts.launcher.runtime.require_runtime_ports'), \
                      mock.patch('scripts.launcher.runtime.start_backend', return_value=process), \
                      mock.patch('scripts.launcher.runtime.start_job_workers', return_value=[]):
-                    with self.assertRaises(LauncherError):
+                    with self.assertRaises(StartupReadinessError):
                         dev(project, Scope(frontend=False), host='127.0.0.1', backend_port=8000,
                             frontend_port=5173, no_backend_reload=True, migrate=False,
-                            ready=lambda owned: wait_until_ready(owned, profile, Path(temporary), timeout=0.01))
+                            ready=lambda owned: wait_until_ready(owned, profile, scratch, timeout=0.01))
                 self.assertIsNotNone(process.poll(), 'Runtime readiness failure leaked its owned child')
         finally:
             if process.poll() is None:
