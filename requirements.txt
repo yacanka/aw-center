@@ -76,8 +76,9 @@ et-xmlfile==2.0.0
     # via openpyxl
 extract-msg==0.55.0
     # via -r requirements.in
-filelock==4.2.10
+filelock==4.3.3
     # via
+    #   -r requirements.in
     #   huggingface-hub
     #   torch
 fsspec==2026.6.0
