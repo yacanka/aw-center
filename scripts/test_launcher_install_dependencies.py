@@ -292,16 +292,16 @@ class AcquisitionFailureTests(unittest.TestCase):
 
     def test_package_names_and_paths_do_not_turn_network_failures_into_tls_errors(self):
         from scripts.launcher import installation_dependencies as deps
-        for output in (
-            'Collecting pyOpenSSL\nReadTimeoutError: connection timed out',
-            'npm ERR! code E503\nGET https://registry.example/ssl-root-cas',
-            r'npm ERR! path C:\Users\ssladmin\package\checksum\node_modules' + '\nE503',
-            'Collecting checksum\nNewConnectionError: connection refused',
+        for output, expected in (
+            ('Collecting pyOpenSSL\nReadTimeoutError: connection timed out', 'package_command_failed'),
+            ('npm ERR! code E503\nGET https://registry.example/ssl-root-cas', 'package_source_http_rejected'),
+            (r'npm ERR! path C:\Users\ssladmin\package\checksum\node_modules' + '\nE503', 'package_command_failed'),
+            ('Collecting checksum\nNewConnectionError: connection refused', 'package_command_failed'),
         ):
             with self.subTest(output=output):
                 self.assertTrue(deps.availability_failure(output, restricted=True))
                 error = deps.PackageCommandError(subprocess.CompletedProcess([], 1, output, ''))
-                self.assertEqual(error.code, 'package_command_failed')
+                self.assertEqual(error.code, expected)
 
     def test_incidental_tls_or_checksum_names_do_not_override_access_errors(self):
         from scripts.launcher import installation_dependencies as deps
