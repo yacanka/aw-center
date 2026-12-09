@@ -533,6 +533,23 @@ class ComplianceDoorsImportTests(TestCase):
         self.assertEqual(document.document_name, "0")
         self.assertEqual(document.cover_page.number, "0")
 
+    def test_doors_import_treats_tbd_attributes_as_blank(self):
+        job = self.export_job([{"Title": "Report", "Cover": "TBD", "ATA": " tbd ", "Status": "TBD"}])
+        mapping = {"Title": "document_name", "Cover": "cover_page_no", "ATA": "ata", "Status": "status"}
+        values = {"job_id": job.pk, "mapping": mapping}
+
+        preview = self.client.post(self.preview_url(), values, format="json")
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertEqual((preview.data["created_count"], preview.data["rejected_count"]), (1, 0), preview.data)
+        values["confirmation_token"] = preview.data["confirmation_token"]
+        confirmed = self.client.post(self.confirm_url(), values, format="json")
+        self.assertEqual(confirmed.status_code, 201, confirmed.data)
+
+        document = ComplianceDocument.objects.get()
+        self.assertEqual(document.cover_page.number, "")
+        self.assertEqual(document.status, "unknown")
+        self.assertFalse(document.ata_links.exists())
+
     def test_partial_import_does_not_replace_last_successful_mapping(self):
         previous = DoorsImportMapping.objects.create(
             project=self.project,

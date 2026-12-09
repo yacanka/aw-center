@@ -161,6 +161,12 @@ def parse_excel_mapping(request):
     return mapping
 
 
+def normalize_import_cell(value):
+    if isinstance(value, str) and (not value or value.strip().casefold() == "tbd"):
+        return None
+    return value
+
+
 def read_workbook(uploaded_file, *, column_mapping=None):
     """Parse the bounded source once, before acquiring any import write lock."""
     import pandas as pd
@@ -256,7 +262,7 @@ def read_workbook(uploaded_file, *, column_mapping=None):
         for column in unreadable_cells.get(index, ()):
             if column in fields_by_column:
                 source[fields_by_column[column]] = UNREADABLE_CELL
-        source = {field: None if value == "" else value for field, value in source.items()}
+        source = {field: normalize_import_cell(value) for field, value in source.items()}
         populated = {field for field, value in source.items() if _scalar(value) not in (None, "")}
         if not populated or (tracking_dates and populated == {"target_date"} and source["target_date"] == "."):
             continue

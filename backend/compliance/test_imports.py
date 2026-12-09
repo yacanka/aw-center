@@ -367,6 +367,27 @@ class ComplianceImportTests(TestCase):
         self.assertIsNone(second.revised_target_date)
         self.assertEqual(self.preview(content).data["unchanged_count"], 3)
 
+    def test_tracking_import_treats_tbd_cells_as_blank(self):
+        content = workbook_bytes([("Tracking", [
+            ["Ad", "No", "Statü", "Hedef Tarih", "Eski Hedef", "Teslim Tarihi", "MoC", "Remarks AW"],
+            ["Report", "TBD", "tbd", date(2026, 8, 2), " TBD ", "TBD", "Tbd", "TBD after review"],
+            ["TBD"] * 8,
+        ])])
+
+        preview = self.preview(content)
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertEqual((preview.data["created_count"], preview.data["rejected_count"]), (1, 0), preview.data)
+        confirmed = self.confirm(content, preview.data["confirmation_token"])
+        self.assertEqual(confirmed.status_code, 201, confirmed.data)
+
+        document = ComplianceDocument.objects.get()
+        self.assertIsNone(document.document_no)
+        self.assertEqual(document.status, "unknown")
+        self.assertEqual(document.target_date, date(2026, 8, 2))
+        self.assertIsNone(document.revised_target_date)
+        self.assertIsNone(document.release_date)
+        self.assertEqual(document.notes, "TBD after review")
+
     def test_expands_number_issue_and_name_lines_as_one_source_row(self):
         content = workbook_bytes([("Documents", [
             ["Document Name", "Document No", "Issue", "Cover Page Issue", "CAT", "Notes"],

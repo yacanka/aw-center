@@ -17,6 +17,7 @@ from .imports import (
     IMPORT_FIELDS,
     SHA256_PATTERN,
     execute_source_plan,
+    normalize_import_cell,
     plan_fingerprint,
     prepare_tabular_plan,
 )
@@ -171,7 +172,7 @@ def prepare_doors_plan(job, project, request, mapping, *, lock_existing=False):
         (
             index,
             {
-                target: source["rows"][index - 1].get(column)
+                target: normalize_import_cell(source["rows"][index - 1].get(column))
                 for column, target in mapping.items()
             },
         )
