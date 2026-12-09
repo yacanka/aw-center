@@ -58,29 +58,37 @@ export async function drawerTab(d, label) {
   }
 }
 export async function ensureJira(d, {showMethods=false}={}) {
-  const disconnected = btn(d.page,'Connect')
-  const watcher = d.page.locator('.jira-tabs .n-tabs-nav')
-  await seen(disconnected.or(watcher.first()))
-  if (showMethods && !await disconnected.isVisible()) {
+  const entry = btn(d.page,'Connect in Integration Hub')
+  const workspace = d.page.getByRole('heading',{name:'Jira workspace',exact:true})
+  await seen(entry.or(workspace))
+  const alreadyConnected = await workspace.isVisible()
+  if (alreadyConnected) {
+    if (!showMethods) return
+    await d.go('/app/integrations')
     await clickButton(d,'Disconnect from JIRA')
-    await seen(disconnected)
+    await clickButton(d,'Connect to JIRA')
+  } else {
+    await d.click(entry)
   }
-  if (await disconnected.isVisible()) {
-    if (showMethods) {
-      await d.click(d.page.getByRole('tab',{name:'Personal Access Token'}))
-      await seen(d.page.locator('#jira-username'))
-      await d.pause(420)
-      await d.click(d.page.getByRole('tab',{name:'Session ID'}))
-    }
-    // The local provider accepts an ephemeral presentation-only string.
-    await d.fill(d.page.locator('#jira-credential'), crypto.randomUUID().slice(0,12))
-    await d.click(disconnected)
+  const dialog = d.page.getByRole('dialog',{name:'Connect to JIRA'})
+  if (showMethods) {
+    await d.click(dialog.getByRole('tab',{name:'Personal Access Token'}))
+    await seen(dialog.getByLabel('Personal Access Token',{exact:true}).and(dialog.locator('input')))
   }
-  await seen(d.page.locator('.jira-account-tag'))
+  await d.click(dialog.getByRole('tab',{name:'Session ID'}))
+  await d.fill(dialog.getByLabel('Session ID',{exact:true}).and(dialog.locator('input')),crypto.randomUUID().slice(0,12))
+  await clickButton(d,'Connect',dialog)
+  await gone(dialog)
+  if (alreadyConnected) await clickButton(d,'Open JIRA')
+  await seen(workspace)
 }
-export async function jiraTab(d, name) {
+export async function jiraTab(d, name, source) {
   await ensureJira(d)
-  await clickText(d,d.page.locator('.jira-tabs > .n-tabs > .n-tabs-nav'),name)
+  await d.click(d.page.getByRole('navigation',{name:'Jira tools'}).getByRole('link',{name,exact:true}))
+  if (source) {
+    await d.click(d.page.getByText(source,{exact:true}))
+    await seen(d.page.getByText(source === 'Excel' ? 'JIRA Subtask Generator from Excel' : 'JIRA Subtask Generator',{exact:true}))
+  }
 }
 export async function resultDownload(d, label='Download result') {
   const button = btn(d.page, label).first()
