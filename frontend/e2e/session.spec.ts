@@ -1,5 +1,8 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
-import { dashboardSummary } from '../src/features/compliance/models/compdocDashboard.fixtures'
+import {
+  dashboardRiskPage,
+  dashboardSummary
+} from '../src/features/compliance/models/compdocDashboard.fixtures'
 
 const unresolvedComponents = new WeakMap<Page, string[]>()
 const pageErrors = new WeakMap<Page, string[]>()
@@ -135,6 +138,8 @@ for (const [theme, width] of [
           ])
         case '/api/projects/mmu/compliance-documents/dashboard/':
           return json(route, dashboardSummary('mmu'))
+        case '/api/projects/mmu/compliance-documents/dashboard/risks/':
+          return json(route, dashboardRiskPage(dashboardSummary('mmu').risk.priorities))
         case '/api/tools/word/analysis-checks/':
           return json(route, [])
         case '/api/jobs/dashboard-analysis/':

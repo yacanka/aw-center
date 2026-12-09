@@ -33,8 +33,8 @@ from users.dashboard_role import is_dashboard_user
 
 from .status_catalog import create_status, delete_status, status_options, status_payload
 from .compdoc_import import REQUIRED_IMPORT_FIELDS
-from .dashboard import UNISSUED_BUCKETS, build_dashboard, filter_dashboard_slice
-from .dashboard_analytics import QUALITY_KEYS
+from .dashboard import UNISSUED_BUCKETS, build_dashboard, build_dashboard_risk_page, filter_dashboard_slice
+from .dashboard_analytics import QUALITY_KEYS, parse_risk_page_query
 from .risk import LEVEL_KEYS
 from .executable_download import download_executable
 from .dashboard_access import DASHBOARD_DOORS_MODULE_KEY
@@ -553,6 +553,15 @@ class ReferenceOptionCollectionView(ProjectComplianceMixin, APIView):
 class DashboardView(ProjectComplianceMixin, APIView):
     def get(self, request, project_slug):
         return Response(build_dashboard(self.project))
+
+
+class DashboardRiskPageView(ProjectComplianceMixin, APIView):
+    def get(self, request, project_slug):
+        try:
+            query = parse_risk_page_query(request.query_params)
+        except ValueError as error:
+            return error_response(str(error), "INVALID_RISK_PAGE_QUERY")
+        return Response(build_dashboard_risk_page(self.project, query))
 
 
 class DashboardExecutableView(ProjectComplianceMixin, APIView):

@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
-import { dashboardSummary } from '../src/features/compliance/models/compdocDashboard.fixtures'
+import {
+  dashboardRiskPage,
+  dashboardSummary
+} from '../src/features/compliance/models/compdocDashboard.fixtures'
 import type { ViewerDocument } from '../src/viewer/api'
 
 for (const [width, theme] of [
@@ -64,6 +67,16 @@ for (const [width, theme] of [
     summary.panels[1].panel_id = '21'
     summary.data_quality.issue_count = 1
     summary.data_quality.blank_cover_page = 1
+    const riskRows = [
+      summary.risk.priorities[0],
+      {
+        ...summary.risk.priorities[0],
+        document_id: randomUUID(),
+        document_name: 'Medium risk document',
+        level: 'medium' as const,
+        score: 30
+      }
+    ]
     const first: ViewerDocument = {
       id: summary.risk.priorities[0].document_id,
       document_name: 'Read-only document',
@@ -117,7 +130,7 @@ for (const [width, theme] of [
 
     await page.route('**/*', async (route) => {
       const req = route.request()
-      const { origin, pathname, search } = new URL(req.url())
+      const { origin, pathname, search, searchParams } = new URL(req.url())
       if (origin === 'http://127.0.0.1:28754') {
         if (pathname === '/ui/test/') {
           const index = await readFile(resolve(dist, 'index.html'), 'utf-8')
@@ -134,7 +147,7 @@ for (const [width, theme] of [
           return route.fulfill({ path: resolve(dist, pathname.slice(1)) })
         if (
           pathname.startsWith('/viewer/') &&
-          !search &&
+          (!search || pathname.endsWith('/risks')) &&
           req.headers()['x-dashboard-session'] === session
         ) {
           queries.push(`${req.method()} ${pathname}`)
@@ -145,6 +158,15 @@ for (const [width, theme] of [
               : route.fulfill({ json: { ...source, read_at: refreshedAt } })
           if (pathname.endsWith('/dashboard'))
             return route.fulfill({ json: { ...summary, project: pathname.split('/')[3] } })
+          if (pathname.endsWith('/risks')) {
+            return route.fulfill({
+              json: dashboardRiskPage(riskRows, {
+                page: Number(searchParams.get('page')),
+                level: searchParams.get('level'),
+                pageSize: 1
+              })
+            })
+          }
           if (pathname === '/viewer/projects/blok30/tc-certificate')
             return route.fulfill({ contentType: 'application/pdf', body: certificatePdf })
           if (pathname === '/viewer/projects/aesa/documents') {
@@ -316,6 +338,14 @@ for (const [width, theme] of [
     await expect(firstDocument).toBeVisible()
     await expect(page.getByRole('button', { name: 'Other ATA' })).toHaveCount(0)
     await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
+    const riskCard = page.locator('.risk-card')
+    await expect(riskCard.getByText('Showing 1–1 of 2')).toBeVisible()
+    await riskCard.getByRole('button', { name: 'Next page' }).click()
+    await expect(riskCard.getByText('Showing 2–2 of 2')).toBeVisible()
+    await expect(riskCard.getByText('Medium risk document', { exact: true })).toBeVisible()
+    await riskCard.locator('.n-base-selection').click()
+    await page.getByText('High risk', { exact: true }).click()
+    await expect(riskCard.getByText('Showing 1–1 of 1')).toBeVisible()
     await page.getByText('Synthetic overdue document', { exact: true }).click()
     await page.getByRole('button', { name: 'Review document' }).click()
     await expect(detail).toContainText(first.document_name)

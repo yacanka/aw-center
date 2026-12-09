@@ -127,12 +127,12 @@ class DatabaseSource:
         with self._state:
             return self._status.copy()
 
-    def read(self, kind, slug):
+    def read(self, kind, slug, **options):
         with self._state:
             self._check_open()
-            if self._reader is None or kind not in ('dashboard', 'documents'):
+            if self._reader is None or kind not in ('dashboard', 'documents', 'risks'):
                 raise LookupError
-            return getattr(self._reader, kind)(slug)
+            return getattr(self._reader, kind)(slug, **options)
 
     def request_stop(self):
         self._stopping.set()

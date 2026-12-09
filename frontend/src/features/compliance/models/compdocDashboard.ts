@@ -78,6 +78,30 @@ export interface DashboardRiskSummary {
   policy: DashboardRiskPolicy
 }
 
+export interface DashboardRiskScope {
+  panel?: string
+  panel_id?: string
+  ata?: string
+}
+
+export interface DashboardRiskPageQuery extends DashboardRiskScope {
+  page: number
+  level?: DashboardRiskLevel
+}
+
+export interface DashboardRiskPage {
+  page: number
+  page_size: number
+  count: number
+  results: DashboardRiskPriority[]
+}
+
+export type DashboardRiskLoader = (
+  project: string,
+  query: DashboardRiskPageQuery,
+  signal: AbortSignal
+) => Promise<DashboardRiskPage>
+
 export interface DashboardTrackingSummary {
   configured_count: number
   notification_enabled_count: number

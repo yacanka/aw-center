@@ -2,10 +2,15 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h, type PropType } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DashboardPanel } from '../models/compdocDashboard'
-import { dashboardSummary } from '../models/compdocDashboard.fixtures'
+import type { DashboardPanel, DashboardRiskPageQuery } from '../models/compdocDashboard'
+import { dashboardRiskPage, dashboardSummary } from '../models/compdocDashboard.fixtures'
 
-const mocks = vi.hoisted(() => ({ fetch: vi.fn(), push: vi.fn(), warning: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  fetch: vi.fn(),
+  risks: vi.fn(),
+  push: vi.fn(),
+  warning: vi.fn()
+}))
 vi.mock('naive-ui', () => ({
   useMessage: () => ({ warning: mocks.warning }),
   useThemeVars: () => ({ value: { textColor3: '#888', cardColor: '#fff' } })
@@ -72,6 +77,12 @@ const stubs = {
     emits: ['update:value'],
     template: '<select />'
   },
+  NPagination: {
+    name: 'NPagination',
+    props: ['itemCount', 'page'],
+    emits: ['update:page'],
+    template: '<div />'
+  },
   NCollapse: Slot,
   NCollapseItem: Slot
 }
@@ -82,12 +93,20 @@ describe('compliance dashboard scope', () => {
     vi.resetAllMocks()
     localStorage.clear()
     mocks.fetch.mockImplementation(async (project) => dashboardSummary(project))
+    mocks.risks.mockImplementation(async (project, query) =>
+      dashboardRiskPage(dashboardSummary(project).risk.priorities, query)
+    )
   })
   afterEach(() => wrappers.splice(0).forEach((wrapper) => wrapper.unmount()))
 
   async function dashboard(mode = 'ata') {
     const wrapper = mount(ComplianceDashboard, {
-      props: { project: 'ozgur', themeName: 'light', loadDashboard: mocks.fetch },
+      props: {
+        project: 'ozgur',
+        themeName: 'light',
+        loadDashboard: mocks.fetch,
+        loadRisks: mocks.risks
+      },
       global: { stubs }
     })
     wrappers.push(wrapper)
@@ -342,24 +361,29 @@ describe('compliance dashboard scope', () => {
     summary.risk.counts = { very_high: 1, high: 1, medium: 1, low: 2 }
     summary.risk.at_risk_count = 4
     const source = summary.risk.priorities[0]
-    summary.risk.priorities = (['very_high', 'high', 'medium', 'low'] as const).map(
-      (level, index) => ({
-        ...source,
-        document_id: `priority-${index}`,
-        document_name: `Priority ${index}`,
-        level,
-        score: [90, 70, 30, 20][index]
-      })
+    const rows = (['very_high', 'high', 'medium', 'low'] as const).map((level, index) => ({
+      ...source,
+      document_id: `priority-${index}`,
+      document_name: `Priority ${index}`,
+      level,
+      score: [90, 70, 30, 20][index]
+    }))
+    summary.risk.priorities = rows.slice(0, 1)
+    mocks.risks.mockImplementation(async (_, query: DashboardRiskPageQuery) =>
+      dashboardRiskPage(rows, query)
     )
     const risk = mount(CompDocRiskDashboard, {
       props: {
         project: 'ozgur',
         risk: summary.risk,
+        scope: {},
+        loadRisks: mocks.risks,
         levelRoute: (level) => ({ query: { dashboard_risk: level } })
       },
       global: { stubs }
     })
     wrappers.push(risk)
+    await flushPromises()
     expect(
       risk
         .findAll('.summary-item')
@@ -367,7 +391,7 @@ describe('compliance dashboard scope', () => {
         .map((item) => item.text())
     ).toEqual(['Very high1', 'High1', 'Medium1', 'Low2'])
     expect(risk.text()).not.toContain('No signals')
-    expect(risk.text()).toContain('only positive scores enter the priority list')
+    expect(risk.text()).toContain('The list includes scores above zero.')
     const headers = risk.findAll('.priority-header')
     expect(headers).toHaveLength(4)
     const colors = headers.map((header) => header.findComponent({ name: 'NTag' }).props('color'))
@@ -384,6 +408,9 @@ describe('compliance dashboard scope', () => {
     await flushPromises()
     expect(risk.findAll('.priority-header')).toHaveLength(1)
     expect(risk.find('.priority-header').text()).toContain('Priority 0')
+    select.vm.$emit('update:value', 'medium')
+    await flushPromises()
+    expect(risk.find('.priority-header').text()).toContain('Priority 2')
     summary.risk = {
       ...summary.risk,
       at_risk_count: 0,
@@ -396,6 +423,51 @@ describe('compliance dashboard scope', () => {
     expect(risk.findComponent({ name: 'NEmpty' }).attributes('description')).toBe(
       'No active risk signals.'
     )
+  })
+
+  it('loads later risk pages and resets pagination when the level or panel changes', async () => {
+    const summary = dashboardSummary()
+    const source = summary.risk.priorities[0]
+    const rows = Array.from({ length: 26 }, (_, index) => ({
+      ...source,
+      document_id: `high-${index + 1}`,
+      document_name: `Risk document ${index + 1}`
+    }))
+    const medium = {
+      ...source,
+      document_id: 'medium',
+      document_name: 'Medium document',
+      level: 'medium' as const,
+      score: 30
+    }
+    let resolveLate!: (value: ReturnType<typeof dashboardRiskPage>) => void
+    mocks.risks.mockImplementation(async (_, query: DashboardRiskPageQuery) =>
+      dashboardRiskPage([...rows, medium], query)
+    )
+    const wrapper = await dashboard()
+    const risk = wrapper.findComponent(CompDocRiskDashboard)
+    expect(risk.text()).toContain('Showing 1–25 of 27')
+    const pager = risk.findComponent(stubs.NPagination)
+    pager.vm.$emit('update:page', 2)
+    await flushPromises()
+    expect(risk.text()).toContain('Showing 26–27 of 27')
+    pager.vm.$emit('update:page', 1)
+    await flushPromises()
+    mocks.risks.mockImplementationOnce(() => new Promise((resolve) => (resolveLate = resolve)))
+    pager.vm.$emit('update:page', 2)
+    await flushPromises()
+    const pendingSignal = mocks.risks.mock.lastCall![2] as AbortSignal
+    risk.findComponent(stubs.NSelect).vm.$emit('update:value', 'medium')
+    await flushPromises()
+    expect(pendingSignal.aborted).toBe(true)
+    resolveLate(dashboardRiskPage([...rows, medium], { page: 2 }))
+    await flushPromises()
+    expect(risk.text()).toContain('Showing 1–1 of 1')
+    expect(risk.find('.priority-header').text()).toContain('Medium document')
+    expect(mocks.risks.mock.lastCall![1]).toEqual({ page: 1, level: 'medium' })
+    await wrapper.findAll('tr')[0].trigger('dblclick')
+    await flushPromises()
+    expect(mocks.risks.mock.lastCall![1]).toEqual({ page: 1, level: 'medium', panel_id: 'panel-1' })
   })
 
   it('opens the exact risk document by identifier', async () => {

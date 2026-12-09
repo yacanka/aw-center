@@ -105,10 +105,30 @@ class DashboardTests(TestCase):
             self.document(f"Overdue {index}", status="to_be_issued", target_date=date(2025, 1, 1))
         medium = self.document("Approaching", status="to_be_issued", target_date=TODAY)
         missing = self.document("Unassigned", panel=None)
+        self.document("Zero score", status="authority_approved", target_date=date(2027, 1, 1))
+        self.document("Archived risk", is_archived=True)
         with patch("compliance.dashboard.timezone.localdate", return_value=TODAY):
             page = self.client.get(collection, {"dashboard_risk": "medium", "dashboard_panel_id": self.panel.pk})
             self.assertEqual([row["id"] for row in page.data["results"]], [str(medium.pk)])
             self.assertNotIn(str(medium.pk), [row["document_id"] for row in self.client.get(self.url).data["risk"]["priorities"]])
+            risk_url = self.url + "risks/"
+            scope = {"panel_id": self.panel.pk, "ata": "27-00"}
+            first = self.client.get(risk_url, scope)
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual((first.data["count"], first.data["page_size"]), (28, 25))
+            second = self.client.get(risk_url, {**scope, "page": 2}).data
+            self.assertEqual(second["page"], 2)
+            self.assertEqual(len(second["results"]), 3)
+            self.assertEqual(second["results"][-1]["document_id"], str(medium.pk))
+            first_ids = {row["document_id"] for row in first.data["results"]}
+            self.assertTrue(first_ids.isdisjoint(row["document_id"] for row in second["results"]))
+            filtered = self.client.get(risk_url, {**scope, "level": "medium", "page": 2}).data
+            self.assertEqual((filtered["count"], filtered["page"]), (1, 1))
+            self.assertEqual(filtered["results"], [second["results"][-1]])
+            self.assertEqual(self.client.get(risk_url, {"panel": "Systems", "level": "low"}).data["count"], 0)
+            self.assertEqual(self.client.get(risk_url, {"panel_id": "unassigned"}).data["count"], 1)
+            self.assertEqual(self.client.get(risk_url, {"level": "invalid"}).status_code, 400)
+            self.assertEqual(self.client.get(risk_url.replace("hys", "aesa")).status_code, 403)
             quality = {"dashboard_quality": "missing_panel"}
             self.assertEqual(self.client.get(collection, quality).data["count"], 1)
             self.assertEqual(self.client.get(self.url).data["data_quality"]["missing_panel"], 1)

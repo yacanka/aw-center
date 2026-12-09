@@ -1,4 +1,9 @@
-import type { CompDocDashboardSummary, DashboardAnalytics } from './compdocDashboard'
+import type {
+  CompDocDashboardSummary,
+  DashboardAnalytics,
+  DashboardRiskPage,
+  DashboardRiskPriority
+} from './compdocDashboard'
 
 export function parseCompdocDashboard(value: unknown): CompDocDashboardSummary {
   if (
@@ -110,7 +115,28 @@ function isRisk(value: unknown) {
   )
 }
 
-function isPriority(value: unknown) {
+export function parseDashboardRiskPage(value: unknown): DashboardRiskPage {
+  if (
+    !isRecord(value) ||
+    !isCount(value.page) ||
+    value.page === 0 ||
+    !isCount(value.page_size) ||
+    value.page_size === 0 ||
+    !isCount(value.count) ||
+    !Array.isArray(value.results) ||
+    !value.results.every(isPriority)
+  ) {
+    throw new Error('The dashboard risk response is invalid.')
+  }
+  return {
+    page: value.page,
+    page_size: value.page_size,
+    count: value.count,
+    results: value.results
+  }
+}
+
+function isPriority(value: unknown): value is DashboardRiskPriority {
   return (
     isRecord(value) &&
     hasValues(value, ['document_id', 'document_name', 'panel', 'status'], isText) &&

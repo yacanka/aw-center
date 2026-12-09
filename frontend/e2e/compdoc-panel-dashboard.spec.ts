@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import {
   dashboardAnalytics,
+  dashboardRiskPage,
   dashboardSummary
 } from '../src/features/compliance/models/compdocDashboard.fixtures'
 
@@ -10,6 +11,15 @@ for (const theme of ['light', 'dark'] as const) {
       page
     }, testInfo) => {
       const listQueries: URLSearchParams[] = []
+      const source = dashboardAnalytics().risk.priorities[0]
+      const riskRows = (['very_high', 'high', 'medium', 'low'] as const).map((level, index) => ({
+        ...source,
+        document_id: `priority-${index}`,
+        document_name: `Risk level ${index}`,
+        level,
+        score: [100, 80, 30, 20][index],
+        signals: [{ ...source.signals[0], points: [100, 80, 30, 20][index] }]
+      }))
       let hasCertificate = false
       await page.setViewportSize({ width, height: 900 })
       await page.emulateMedia({ colorScheme: theme })
@@ -86,29 +96,19 @@ for (const theme of ['light', 'dark'] as const) {
           overview.risk.at_risk_count = 4
           overview.risk.average_score = 32.9
           overview.risk.max_score = 100
-          const source = overview.risk.priorities[0]
-          overview.risk.priorities = (['very_high', 'high', 'medium', 'low'] as const).map(
-            (level, index) => ({
-              ...source,
-              document_id: `priority-${index}`,
-              document_name: `Risk level ${index}`,
-              level,
-              score: [100, 80, 30, 20][index],
-              signals: [
-                {
-                  ...source.signals[0],
-                  points: [100, 80, 30, 20][index],
-                  severity: index === 3 ? 'medium' : 'high'
-                }
-              ]
-            })
-          )
+          overview.risk.priorities = riskRows.slice(0, 1)
           body = {
             ...summary,
             ...overview,
             panels: [...summary.panels, structures],
             panel_groups: [...summary.panel_groups, { ...structures, id: 'panel:Structures' }]
           }
+        } else if (path.endsWith('/compliance-documents/dashboard/risks/')) {
+          body = dashboardRiskPage(riskRows, {
+            page: Number(searchParams.get('page')),
+            level: searchParams.get('level'),
+            pageSize: 2
+          })
         } else if (path.endsWith('/compliance-documents/fields/')) {
           body = { schema_version: 5, project: 'mmu', fields: [] }
         } else if (path.endsWith('/compliance-documents/options/')) {
@@ -231,7 +231,9 @@ for (const theme of ['light', 'dark'] as const) {
       const riskCard = page.locator('.risk-card')
       await expect(riskCard.locator('.summary-item').nth(0)).toContainText('Very high1')
       await expect(riskCard.locator('.summary-item').nth(3)).toContainText('Low4')
-      await expect(riskCard.locator('.priority-header')).toHaveCount(4)
+      await expect(riskCard.getByText('Showing 1–2 of 4')).toBeVisible()
+      await riskCard.getByRole('button', { name: 'Next page' }).press('Enter')
+      await expect(riskCard.getByText('Showing 3–4 of 4')).toBeVisible()
       await riskCard.locator('.n-base-selection').click()
       await page.getByText('Very high risk', { exact: true }).click()
       await expect(page.locator('.n-base-select-menu:visible')).toHaveCount(0)
@@ -243,7 +245,11 @@ for (const theme of ['light', 'dark'] as const) {
       })
       await riskCard.locator('.n-base-selection').click()
       await page.getByText('All priorities', { exact: true }).last().click()
-      await expect(riskCard.locator('.priority-header')).toHaveCount(4)
+      await expect(riskCard.getByText('Showing 1–2 of 4')).toBeVisible()
+      await riskCard.locator('.n-base-selection').click()
+      await page.getByText('Medium risk', { exact: true }).click()
+      await expect(riskCard.locator('.priority-header')).toHaveCount(1)
+      await expect(riskCard.locator('.priority-header')).toContainText('Risk level 2')
 
       // Distribution cards use a transparent gradient over the inherited theme surface.
       const cardTheme = await card.evaluate((node) =>

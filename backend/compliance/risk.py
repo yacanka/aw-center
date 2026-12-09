@@ -96,9 +96,9 @@ def _risk_level(score, policy):
 
 def _retain_priority(priorities, item, limit):
     priorities.append(item)
-    priorities.sort(key=_priority_sort_key)
+    priorities.sort(key=priority_sort_key)
     del priorities[limit:]
 
 
-def _priority_sort_key(item):
+def priority_sort_key(item):
     return (-item["score"], -item["stage_age_days"], item["document_name"].casefold(), item["document_id"])

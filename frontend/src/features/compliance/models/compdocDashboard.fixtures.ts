@@ -1,4 +1,9 @@
-import type { CompDocDashboardSummary, DashboardAnalytics } from './compdocDashboard'
+import type {
+  CompDocDashboardSummary,
+  DashboardAnalytics,
+  DashboardRiskPage,
+  DashboardRiskPriority
+} from './compdocDashboard'
 
 /** Synthetic analytics shared by dashboard regression tests. */
 export function dashboardAnalytics(total = 3, pending = 20): DashboardAnalytics {
@@ -88,5 +93,23 @@ export function dashboardSummary(project = 'ozgur'): CompDocDashboardSummary {
       { id: 'panel-1', panel: 'Systems', ata: '27', analytics: dashboardAnalytics(1, 3) },
       { id: 'panel-2', panel: 'Systems', ata: '28', analytics: dashboardAnalytics(2, 17) }
     ]
+  }
+}
+
+export function dashboardRiskPage(
+  rows: DashboardRiskPriority[],
+  {
+    page = 1,
+    level,
+    pageSize = 25
+  }: { page?: number; level?: string | null; pageSize?: number } = {}
+): DashboardRiskPage {
+  const matches = rows.filter((row) => !level || row.level === level)
+  const start = (page - 1) * pageSize
+  return {
+    page,
+    page_size: pageSize,
+    count: matches.length,
+    results: matches.slice(start, start + pageSize)
   }
 }

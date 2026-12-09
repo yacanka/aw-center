@@ -10,6 +10,7 @@ import { formatApiError } from '@/shared/api/apiError'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import {
   readDashboard,
+  readDashboardRisks,
   readDocuments,
   readSource,
   readTcCertificate,
@@ -119,6 +120,7 @@ onBeforeUnmount(() => sourceRequest?.abort())
         v-else
         :project="project.slug"
         :load-dashboard="loadDashboard"
+        :load-risks="readDashboardRisks"
         :theme-name="themeName"
       />
     </template>

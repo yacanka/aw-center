@@ -13,7 +13,8 @@ from orgs.project_catalog import LEGACY_PROJECT_NAMES, PROJECT_SELECTION
 from projects.registry import get_project_definitions_by_capability
 
 from .dashboard_analytics import (
-    UNASSIGNED_PANEL_NAME, aggregate_dashboard, document_quality, publication_status, set_document_memberships,
+    UNASSIGNED_PANEL_NAME, aggregate_dashboard, document_quality, paginate_dashboard_risks, publication_status,
+    set_document_memberships,
 )
 from .risk import score_document
 
@@ -246,6 +247,12 @@ class DashboardReader:
                 slug, _analytics_records(db, project_id, layout), [dict(row) for row in statuses],
                 archived, now.astimezone(_ISTANBUL).date(), now,
             )
+
+    def risks(self, slug, *, query):
+        with self._snapshot() as (db, layout):
+            project_id = _project_id(db, slug)
+            records = _analytics_records(db, project_id, layout)
+            return paginate_dashboard_risks(records, datetime.now(_ISTANBUL).date(), query)
 
     def documents(self, slug):
         """Return safe, active document fields and canonical delivery/CAT slices for drill-down."""

@@ -3,15 +3,15 @@
     <template #header>
       <n-flex justify="space-between" align="center">
         <div>
-          <div class="card-title">Explainable risk priorities</div>
+          <div class="card-title">Risky documents</div>
           <n-text depth="3" class="card-subtitle">
-            Top {{ risk.policy.priority_limit }}, ranked by target dates, release age and missing
-            metadata
+            Ranked by target dates, release age and missing metadata
           </n-text>
         </div>
         <n-select
           v-model:value="selectedLevel"
           :options="levelOptions"
+          :input-props="{ 'aria-label': 'Risk level' }"
           size="small"
           style="width: 150px"
         />
@@ -36,11 +36,16 @@
       </div>
     </div>
 
-    <n-empty v-if="!visiblePriorities.length" :description="emptyDescription" size="small" />
+    <n-alert v-if="error" type="error" title="Risky documents could not be loaded">
+      {{ error }}
+      <n-button size="small" @click="retry++">Retry</n-button>
+    </n-alert>
+    <n-spin v-else-if="loading" aria-label="Loading risky documents" />
+    <n-empty v-else-if="!result?.results.length" :description="emptyDescription" size="small" />
     <n-scrollbar v-else style="max-height: 470px; height: auto">
       <n-collapse accordion>
         <n-collapse-item
-          v-for="priority in visiblePriorities"
+          v-for="priority in result.results"
           :key="priority.document_id"
           :name="priority.document_id"
         >
@@ -82,42 +87,94 @@
       </n-collapse>
     </n-scrollbar>
 
+    <n-flex
+      v-if="result?.count && !error"
+      class="risk-pagination"
+      align="center"
+      justify="space-between"
+    >
+      <n-text depth="3" aria-live="polite">
+        Showing {{ (result.page - 1) * result.page_size + 1 }}–{{
+          (result.page - 1) * result.page_size + result.results.length
+        }}
+        of {{ result.count }}
+      </n-text>
+      <n-pagination
+        v-if="result.count > result.page_size"
+        :page="result.page"
+        :page-size="result.page_size"
+        :item-count="result.count"
+        :page-slot="5"
+        :disabled="loading"
+        aria-label="Risky document pages"
+        @update:page="page = $event"
+      >
+        <template #prev>
+          <n-button
+            size="small"
+            quaternary
+            aria-label="Previous page"
+            :disabled="loading || result.page === 1"
+            @click.stop="page = result.page - 1"
+            >Previous</n-button
+          >
+        </template>
+        <template #next>
+          <n-button
+            size="small"
+            quaternary
+            aria-label="Next page"
+            :disabled="loading || result.page * result.page_size >= result.count"
+            @click.stop="page = result.page + 1"
+            >Next</n-button
+          >
+        </template>
+      </n-pagination>
+    </n-flex>
+
     <n-text depth="3" class="policy-note">
-      Showing {{ risk.priorities.length }} of {{ risk.at_risk_count }} · policy v{{
-        risk.policy.version
-      }}
-      · very high ≥ {{ risk.policy.very_high_score }} · high {{ risk.policy.high_score }}–{{
-        risk.policy.very_high_score - 1
-      }}
-      · medium {{ risk.policy.medium_score }}–{{ risk.policy.high_score - 1 }} · low 0–{{
+      Risk policy v{{ risk.policy.version }} · very high ≥ {{ risk.policy.very_high_score }} · high
+      {{ risk.policy.high_score }}–{{ risk.policy.very_high_score - 1 }} · medium
+      {{ risk.policy.medium_score }}–{{ risk.policy.high_score - 1 }} · low 0–{{
         risk.policy.medium_score - 1
-      }}. Low includes zero-score documents; only positive scores enter the priority list. Scores
-      are capped at {{ risk.policy.max_score }}.
+      }}. Low risk totals include zero scores. The list includes scores above zero. Scores are
+      capped at {{ risk.policy.max_score }}.
     </n-text>
   </n-card>
 </template>
 
 <script setup lang="ts">
 import { ChevronRight20Regular } from '@vicons/fluent'
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { useRouter, type RouteLocationRaw } from 'vue-router'
 import { useThemeVars } from 'naive-ui'
 import { accessibleTagColors } from '@/features/compliance/api/compdocStatusColors'
 import type {
   DashboardRiskLevel,
+  DashboardRiskLoader,
+  DashboardRiskPage,
+  DashboardRiskScope,
   DashboardRiskSeverity,
   DashboardRiskSummary
 } from '@/features/compliance/models/compdocDashboard'
 import { STATUS_PRESENTATION } from '@/features/compliance/api/compdocChartData'
+import { formatApiError } from '@/shared/api/apiError'
 
 const props = defineProps<{
   project: string
   risk: DashboardRiskSummary
+  scope: DashboardRiskScope
+  loadRisks: DashboardRiskLoader
   levelRoute: (level: DashboardRiskLevel) => RouteLocationRaw
 }>()
 const router = useRouter()
 const themeVars = useThemeVars()
-const selectedLevel = ref('all')
+const selectedLevel = ref<DashboardRiskLevel | 'all'>('all')
+const page = ref(1)
+const result = shallowRef<DashboardRiskPage>()
+const loading = ref(false)
+const error = ref('')
+const retry = ref(0)
 const levelOptions = [
   { label: 'All priorities', value: 'all' },
   { label: 'Very high risk', value: 'very_high' },
@@ -134,15 +191,37 @@ const levelPresentation = [
 const summaryItems = computed(() =>
   levelPresentation.map((item) => ({ ...item, count: props.risk.counts[item.level] || 0 }))
 )
-const visiblePriorities = computed(() =>
-  selectedLevel.value === 'all'
-    ? props.risk.priorities
-    : props.risk.priorities.filter((item) => item.level === selectedLevel.value)
-)
 const emptyDescription = computed(() =>
-  props.risk.at_risk_count
-    ? `No ${selectedLevel.value} priorities in the top ${props.risk.policy.priority_limit}.`
-    : 'No active risk signals.'
+  props.risk.at_risk_count ? 'No risky documents match this level.' : 'No active risk signals.'
+)
+const query = computed(() => ({
+  ...props.scope,
+  page: page.value,
+  level: selectedLevel.value === 'all' ? undefined : selectedLevel.value
+}))
+
+watch([() => props.project, () => props.scope, () => props.risk, selectedLevel], () => {
+  page.value = 1
+  result.value = undefined
+})
+watch(
+  [() => props.project, () => props.risk, query, retry],
+  async ([project, risk, params], _, onCleanup) => {
+    error.value = ''
+    loading.value = risk.at_risk_count > 0
+    if (!loading.value) return
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    try {
+      const response = await props.loadRisks(project, params, controller.signal)
+      if (!controller.signal.aborted) result.value = response
+    } catch (problem) {
+      if (!controller.signal.aborted) error.value = formatApiError(problem)
+    } finally {
+      if (!controller.signal.aborted) loading.value = false
+    }
+  },
+  { immediate: true }
 )
 
 function priorityColor(level: DashboardRiskLevel) {

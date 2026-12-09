@@ -117,10 +117,16 @@ part of v2. Backend and frontend must be deployed together; no schema migration
 is required. Opening a priority uses its document ID. Private document bodies,
 paths, recipients and actor details are not included.
 
+The **Risky documents** card loads 25 rows at a time from the project-scoped
+`dashboard/risks/` endpoint. Windows Viewer uses the same scoring and paging
+against its selected read-only SQLite source. The level and current panel or
+ATA scope filter the full set of positive scores before ranking and pagination.
+Changing the filter or scope starts at page 1. The risk totals still describe
+all active documents, and the dashboard summary continues to carry the bounded
+priority preview used by report generation.
+
 Workflow events are prefetched in batches of 500 documents, preventing queries per
-document. Timeline size grows with distinct milestone dates and panel counts; each
-scope's risk list stays capped at 25. The revised target adds one nullable date field
-and no dependency.
+document. Timeline size grows with distinct milestone dates and panel counts.
 
 Regression coverage lives in `compliance.test_dashboard`, `compliance.test_risk`,
 `compdocDashboard.test.ts` and `ComplianceDashboard.ui.test.ts`.

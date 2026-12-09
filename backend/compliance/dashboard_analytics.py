@@ -1,12 +1,18 @@
 """Framework-independent Certification Dashboard calculations for web and desktop readers."""
 
 from collections import Counter, defaultdict
+from dataclasses import dataclass
+from heapq import nsmallest
+import re
 
 from .dashboard_timeline import build_timeline
 from .risk import (
     DEFAULT_RISK_POLICY,
+    LEVEL_KEYS,
     accumulate_document_risk,
+    assess_document_risk,
     create_risk_state,
+    priority_sort_key,
     serialize_risk,
 )
 
@@ -19,6 +25,66 @@ PENDING_BUCKETS = {
 }
 QUALITY_KEYS = ("missing_panel", "unknown_status", "blank_cover_page", "out_of_order_dates")
 UNASSIGNED_PANEL_NAME = "Unassigned"
+RISK_PAGE_SIZE = 25
+
+
+@dataclass(frozen=True)
+class RiskPageQuery:
+    page: int = 1
+    level: str | None = None
+    panel: str | None = None
+    panel_id: str | None = None
+    ata: str | None = None
+
+
+def parse_risk_page_query(params):
+    raw_page = params.get("page", "1")
+    level = params.get("level")
+    panel = params.get("panel")
+    panel_id = params.get("panel_id")
+    ata = params.get("ata")
+    if not re.fullmatch(r"[1-9][0-9]{0,8}", raw_page):
+        raise ValueError("Select a valid risk page.")
+    if level is not None and level not in LEVEL_KEYS:
+        raise ValueError("Select a supported risk level.")
+    if panel is not None and (not 0 < len(panel) <= 255 or panel_id is not None):
+        raise ValueError("Select a valid panel group.")
+    if panel_id not in (None, "unassigned") and not re.fullmatch(r"[1-9][0-9]{0,18}", panel_id):
+        raise ValueError("Select a valid panel.")
+    if ata is not None and (panel_id in (None, "unassigned") or not 0 < len(ata) <= 128):
+        raise ValueError("Select a valid ATA chapter and panel.")
+    return RiskPageQuery(int(raw_page), level, panel, panel_id, ata)
+
+
+def paginate_dashboard_risks(records, today, query):
+    """Filter all positive scores in scope and return one deterministically ranked page."""
+    count = 0
+
+    def matching():
+        nonlocal count
+        for document, entries in records:
+            if not _matches_risk_scope(document["panel_memberships"], query):
+                continue
+            item = assess_document_risk(document, entries, _chart_status(document, today), today)
+            if item["score"] > 0 and (query.level is None or item["level"] == query.level):
+                count += 1
+                yield item
+
+    ranked = nsmallest(query.page * RISK_PAGE_SIZE, matching(), key=priority_sort_key)
+    page = min(query.page, max(1, (count + RISK_PAGE_SIZE - 1) // RISK_PAGE_SIZE))
+    end = page * RISK_PAGE_SIZE
+    return {"page": page, "page_size": RISK_PAGE_SIZE, "count": count, "results": ranked[end - RISK_PAGE_SIZE:end]}
+
+
+def _matches_risk_scope(memberships, query):
+    if query.panel_id == "unassigned":
+        return not memberships
+    if query.panel_id is not None:
+        return any(
+            member["id"] == query.panel_id and (query.ata is None or query.ata in member["atas"])
+            for member in memberships
+        )
+    return query.panel is None or any(member["panel"] == query.panel for member in memberships)
 
 
 def set_document_memberships(document, panels, chapters):

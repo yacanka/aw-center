@@ -77,7 +77,7 @@ class DashboardRoleTests(TestCase):
             "roles": {"compliance": "viewer", "organization": None, "jira": None},
         }])
         self.assertEqual(self.client.get("/api/projects/?capability=jira").data, [])
-        for suffix in ("", "dashboard/"):
+        for suffix in ("", "dashboard/", "dashboard/risks/"):
             self.assertEqual(self.client.get(f"/api/projects/hys/compliance-documents/{suffix}").status_code, 200)
             denied = self.client.get(f"/api/projects/{self.other_project.slug}/compliance-documents/{suffix}")
             self.assertEqual(denied.status_code, 403)

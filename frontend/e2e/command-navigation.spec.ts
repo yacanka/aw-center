@@ -1,5 +1,8 @@
 import { readFile } from 'node:fs/promises'
-import { dashboardSummary } from '../src/features/compliance/models/compdocDashboard.fixtures'
+import {
+  dashboardRiskPage,
+  dashboardSummary
+} from '../src/features/compliance/models/compdocDashboard.fixtures'
 import { expect, test, type Page } from '@playwright/test'
 
 const newComplianceProjects = [
@@ -419,6 +422,11 @@ async function routeShellApi(
     const complianceProject = /^\/api\/projects\/([^/]+)\/compliance-documents\//.exec(path)?.[1]
     if (complianceProject && path.endsWith('/compliance-documents/dashboard/')) {
       return route.fulfill({ json: dashboardSummary(complianceProject) })
+    }
+    if (complianceProject && path.endsWith('/compliance-documents/dashboard/risks/')) {
+      return route.fulfill({
+        json: dashboardRiskPage(dashboardSummary(complianceProject).risk.priorities)
+      })
     }
     if (complianceProject && path.endsWith('/compliance-documents/fields/')) {
       return route.fulfill({ json: { schema_version: 5, project: complianceProject, fields: [] } })

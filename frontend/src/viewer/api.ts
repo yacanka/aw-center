@@ -1,4 +1,8 @@
-import { parseCompdocDashboard } from '@/features/compliance/models/parseCompdocDashboard'
+import {
+  parseCompdocDashboard,
+  parseDashboardRiskPage
+} from '@/features/compliance/models/parseCompdocDashboard'
+import type { DashboardRiskLoader } from '@/features/compliance/models/compdocDashboard'
 import type { CertificationProject } from '@/features/compliance/models/certificationProjects'
 
 export interface ViewerSource {
@@ -92,6 +96,16 @@ export async function readSource(signal: AbortSignal, refresh = false): Promise<
 export async function readDashboard(project: string, signal: AbortSignal) {
   return parseCompdocDashboard(
     await read(`/viewer/projects/${encodeURIComponent(project)}/dashboard`, 'GET', signal)
+  )
+}
+
+export const readDashboardRisks: DashboardRiskLoader = async (project, query, signal) => {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined) params.set(key, String(value))
+  }
+  return parseDashboardRiskPage(
+    await read(`/viewer/projects/${encodeURIComponent(project)}/risks?${params}`, 'GET', signal)
   )
 }
 

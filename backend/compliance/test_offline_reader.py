@@ -13,7 +13,8 @@ from django.test import TestCase
 
 from orgs.models import Panel, Project
 
-from .dashboard import build_dashboard
+from .dashboard import build_dashboard, build_dashboard_risk_page
+from .dashboard_analytics import RiskPageQuery
 from .models import ComplianceDocument, CoverPage, DocumentAtaChapter, DocumentPanel, DocumentStatus, WorkflowEvent
 from .offline_reader import DashboardReader, DashboardReadError, ProjectNotFound
 
@@ -131,6 +132,31 @@ class OfflineParityTests(TestCase):
         group = next(row for row in reader.dashboard(self.project.slug)["panel_groups"] if row["panel"] == "Systems")
         self.assertEqual(group["analytics"]["total"], 2)
         self.assertIsNone(group["panel_id"])
+
+    def test_ranked_risk_pages_match_web_scope_and_leave_the_sqlite_source_unchanged(self):
+        ComplianceDocument.objects.bulk_create([
+            ComplianceDocument(project=self.project, cover_page=self.cover, panel_id=self.doc.panel_id,
+                               document_name=f"Overdue {index:02}", status="to_be_issued",
+                               target_date=date(2025, 1, 1))
+            for index in range(27)
+        ])
+        medium = ComplianceDocument.objects.create(
+            project=self.project, cover_page=self.cover, panel_id=self.doc.panel_id,
+            document_name="Approaching", status="to_be_issued", target_date=self.today,
+        )
+        self.path.write_bytes(connection.connection.serialize())
+        before = self.path.read_bytes()
+        scope = {"panel_id": str(self.doc.panel_id), "ata": "27-00"}
+        with patch("compliance.offline_reader.datetime", wraps=datetime) as clock, patch(
+            "compliance.dashboard.timezone.localdate", return_value=self.today,
+        ):
+            clock.now.side_effect = lambda tz: self.now.astimezone(tz)
+            page = self.reader.risks("hys", query=RiskPageQuery(page=2, **scope))
+            self.assertEqual(page, build_dashboard_risk_page(self.project, RiskPageQuery(page=2, **scope)))
+            self.assertGreater(page["count"], 25)
+            filtered = self.reader.risks("hys", query=RiskPageQuery(level="medium", **scope))
+            self.assertEqual([row["document_id"] for row in filtered["results"]], [str(medium.pk)])
+        self.assertEqual(self.path.read_bytes(), before)
 
     def test_source_rejects_partial_membership_schema_or_membership_view(self):
         with closing(sqlite3.connect(self.path)) as db, db:

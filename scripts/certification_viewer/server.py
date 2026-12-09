@@ -10,10 +10,11 @@ import secrets
 import sqlite3
 from threading import Lock
 from time import monotonic
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlsplit
 from uuid import UUID
 
 from awcenter.private_json import PrivateConfigurationError, PrivateJsonSnapshot
+from compliance.dashboard_analytics import parse_risk_page_query
 from projects.tc_certificates import configured_tc_certificates, has_tc_certificate, read_tc_certificate
 
 from .source import SourceError
@@ -140,7 +141,8 @@ class ViewerHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.allowed_host():
             return self.reply(403)
-        path = urlsplit(self.path).path
+        url = urlsplit(self.path)
+        path = url.path
         if path == self.server.ui_path:
             cookies = SimpleCookie()
             try:
@@ -164,7 +166,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
             return self.reply(403)
         if path == '/viewer/projects':
             return self.data(self.server.source_payload(self.server.source.status()))
-        match = re.fullmatch(r'/viewer/projects/([-\w]+)/(dashboard|documents|tc-certificate)', path)
+        match = re.fullmatch(r'/viewer/projects/([-\w]+)/(dashboard|documents|risks|tc-certificate)', path)
         if not match:
             return self.reply(404)
         if match[2] == 'tc-certificate':
@@ -174,8 +176,14 @@ class ViewerHandler(BaseHTTPRequestHandler):
             return self.reply(200, contents, 'application/pdf', headers=[
                 ('Content-Disposition', f'attachment; filename="{match[1]}-tc-certificate.pdf"'),
             ])
+        options = {}
+        if match[2] == 'risks':
+            try:
+                options['query'] = parse_risk_page_query(dict(parse_qsl(url.query, keep_blank_values=True)))
+            except ValueError as error:
+                return self.data({'detail': str(error), 'code': 'INVALID_RISK_PAGE_QUERY'}, 400)
         try:
-            self.data(self.server.source.read(match[2], match[1]))
+            self.data(self.server.source.read(match[2], match[1], **options))
         except LookupError:
             self.reply(HTTPStatus.NOT_FOUND)
         except (OSError, ValueError, sqlite3.Error):

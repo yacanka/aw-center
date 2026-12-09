@@ -6,7 +6,9 @@ from django.db.models import Exists, F, OuterRef, Prefetch, Q
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from .dashboard_analytics import UNASSIGNED_PANEL_NAME, aggregate_dashboard, document_quality, set_document_memberships
+from .dashboard_analytics import (
+    UNASSIGNED_PANEL_NAME, aggregate_dashboard, document_quality, paginate_dashboard_risks, set_document_memberships,
+)
 from .risk import score_document
 from .models import ComplianceDocument, DocumentAtaChapter, DocumentPanel, DocumentStatus, WorkflowEvent
 
@@ -26,6 +28,19 @@ def build_dashboard(project, *, today=None):
     """
     current_day = today or timezone.localdate()
     documents = ComplianceDocument.objects.filter(project=project)
+    return aggregate_dashboard(
+        project.slug, _active_dashboard_records(documents),
+        list(DocumentStatus.objects.filter(project=project).values("value", "label")),
+        documents.filter(is_archived=True).count(), current_day, timezone.now(),
+    )
+
+
+def build_dashboard_risk_page(project, query):
+    documents = ComplianceDocument.objects.filter(project=project)
+    return paginate_dashboard_risks(_active_dashboard_records(documents), timezone.localdate(), query)
+
+
+def _active_dashboard_records(documents):
     active = (
         documents.filter(is_archived=False)
         .select_related("panel", "cover_page")
@@ -42,12 +57,7 @@ def build_dashboard(project, *, today=None):
             to_attr="dashboard_events",
         ))
     )
-    records = (_dashboard_record(doc) for doc in _with_memberships(active).iterator(chunk_size=500))
-    return aggregate_dashboard(
-        project.slug, records,
-        list(DocumentStatus.objects.filter(project=project).values("value", "label")),
-        documents.filter(is_archived=True).count(), current_day, timezone.now(),
-    )
+    return (_dashboard_record(doc) for doc in _with_memberships(active).iterator(chunk_size=500))
 
 
 def _with_memberships(queryset):

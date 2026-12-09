@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import CertificationProjectHeading from '../components/CertificationProjectHeading.vue'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import ComplianceDashboard from '../components/ComplianceDashboard.vue'
-import { fetchCompdocDashboard } from '../api/compdocDashboard'
+import { fetchCompdocDashboard, fetchDashboardRisks } from '../api/compdocDashboard'
 import { resolvePreferredTheme } from '@/app/services/theme'
 import { useSessionStore } from '@/features/session/stores/session'
 
@@ -35,6 +35,7 @@ load()
     v-else-if="selected"
     :project="project"
     :load-dashboard="fetchCompdocDashboard"
+    :load-risks="fetchDashboardRisks"
     :theme-name="themeName"
   />
   <n-empty v-else description="Bu projeye erişiminiz yok." />

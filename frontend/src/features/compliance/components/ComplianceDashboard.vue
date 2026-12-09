@@ -109,6 +109,8 @@
       <CompDocRiskDashboard
         :project="activeProject"
         :risk="focusedAnalytics.risk"
+        :scope="riskScope"
+        :load-risks="loadRisks"
         :level-route="(level) => sliceRoute({ dashboard_risk: level })"
       />
     </template>
@@ -125,6 +127,7 @@ import {
   createStatusChartRows
 } from '@/features/compliance/api/compdocChartData'
 import type { ThemeName } from '@/app/services/theme'
+import type { DashboardRiskLoader, DashboardRiskScope } from '../models/compdocDashboard'
 import {
   useCompdocDashboard,
   type DashboardLoader
@@ -138,6 +141,7 @@ import CompDocTimelineDashboard from './CompDocTimelineDashboard.vue'
 const props = defineProps<{
   project: string
   loadDashboard: DashboardLoader
+  loadRisks: DashboardRiskLoader
   themeName: ThemeName
 }>()
 const {
@@ -153,6 +157,17 @@ const {
   togglePanel,
   clearPanel
 } = useCompdocDashboard(() => props.project, props.loadDashboard)
+const riskScope = computed<DashboardRiskScope>(() => {
+  const panel = selectedPanel.value
+  if (!panel) return {}
+  if (panel.panel_id) {
+    return {
+      panel_id: panel.panel_id,
+      ata: breakdownMode.value === 'ata' ? panel.ata || undefined : undefined
+    }
+  }
+  return breakdownMode.value === 'panel' ? { panel: panel.panel } : { panel_id: panel.id }
+})
 const themeVars = useThemeVars()
 const catRows = computed(() => {
   const colors = themeVars.value
@@ -228,14 +243,10 @@ function catSliceRoute(value: string) {
 }
 
 function sliceRoute(query: Record<string, string>): RouteLocationRaw {
-  const panel = selectedPanel.value
-  if (panel) {
-    if (panel.panel_id) {
-      query.dashboard_panel_id = panel.panel_id
-      if (breakdownMode.value === 'ata' && panel.ata) query.dashboard_ata = panel.ata
-    } else if (breakdownMode.value === 'panel') query.dashboard_panel = panel.panel
-    else query.dashboard_panel_id = panel.id
-  }
+  const { panel_id, panel, ata } = riskScope.value
+  if (panel_id) query.dashboard_panel_id = panel_id
+  if (panel) query.dashboard_panel = panel
+  if (ata) query.dashboard_ata = ata
   return { name: 'compdocs', params: { project: activeProject.value }, query }
 }
 </script>
