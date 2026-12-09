@@ -148,7 +148,7 @@ for (const [width, theme] of [
             body: index.replace('__DASHBOARD_SESSION__', session)
           })
         }
-        if (/^\/assets\/[\w.-]+\.(js|css|webp|bcmap|pfb|ttf)$/.test(pathname))
+        if (/^\/assets\/[\w.-]+\.(js|css|ico|webp|bcmap|pfb|ttf)$/.test(pathname))
           return route.fulfill({ path: resolve(dist, pathname.slice(1)) })
         if (
           pathname.startsWith('/viewer/') &&
@@ -186,6 +186,10 @@ for (const [width, theme] of [
     })
 
     await page.goto('/ui/test/')
+    await expect(page.locator('link[rel="icon"]')).toHaveAttribute(
+      'href',
+      /^\/assets\/favicon-[\w-]+\.ico$/
+    )
     const bkmArtwork = page.getByRole('button', { name: 'BKM', exact: true }).locator('img')
     await expect(bkmArtwork).toHaveCSS('object-fit', 'contain')
     await bkmArtwork.evaluate((image: HTMLImageElement) => image.decode())

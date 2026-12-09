@@ -201,8 +201,14 @@ class ViewerWindow:
             self.root.destroy()
 
 
-def run_desktop(assets, embedded, trusted_network):
+def create_branded_window(bundle):
     root = tk.Tk()
+    root.iconbitmap(default=str(bundle / 'favicon.ico'))
+    return root
+
+
+def run_desktop(assets, embedded, trusted_network):
+    root = create_branded_window(assets.parent)
     with TemporaryDirectory(prefix='AW-Certification-') as directory:
         ViewerWindow(root, assets, Path(directory), embedded, trusted_network)
         root.mainloop()

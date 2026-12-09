@@ -3,11 +3,11 @@
 import os
 from pathlib import Path
 import sys
-from tkinter import TclError, Tk, messagebox
+from tkinter import TclError, messagebox
 from zipfile import BadZipFile, ZipFile
 
 from compliance.executable_config import embedded_configuration
-from scripts.certification_viewer.desktop import run_desktop
+from scripts.certification_viewer.desktop import create_branded_window, run_desktop
 
 
 def configure_packaged_tk(bundle):
@@ -33,8 +33,9 @@ def configure_packaged_tk(bundle):
 def main():
     if sys.argv[1:] == ['--check-tk']:
         try:
-            configure_packaged_tk(Path(sys._MEIPASS).resolve())
-            Tk().destroy()
+            bundle = Path(sys._MEIPASS).resolve()
+            configure_packaged_tk(bundle)
+            create_branded_window(bundle).destroy()
         except (OSError, TclError, BadZipFile) as exc:
             report = Path(sys.executable).with_name('tk-startup-error.txt')
             with report.open('x', encoding='utf-8') as stream:
@@ -47,7 +48,15 @@ def main():
     try:
         path, trusted = embedded_configuration(Path(sys.executable))
     except (ValueError, OSError):
-        messagebox.showerror('Certification Dashboard', 'Dosya yapılandırılamadı. Dashboard ana ekranından yeniden indirin.')
+        root = create_branded_window(bundle)
+        root.withdraw()
+        try:
+            messagebox.showerror(
+                'Certification Dashboard', 'Dosya yapılandırılamadı. Dashboard ana ekranından yeniden indirin.',
+                parent=root,
+            )
+        finally:
+            root.destroy()
         return
     run_desktop(bundle / 'viewer', path, trusted)
 

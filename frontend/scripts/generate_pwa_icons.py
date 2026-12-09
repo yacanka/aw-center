@@ -7,7 +7,7 @@ from PIL import Image, ImageOps
 ROOT = Path(__file__).resolve().parents[1] / "public" / "app" / "icons"
 SOURCE = ROOT / "pwa-source.png"
 RESAMPLING = Image.Resampling.LANCZOS
-FAVICON_SIZES = (16, 24, 32, 48, 64)
+FAVICON_SIZES = (16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256)
 
 
 def centered_icon(icon: Image.Image, size: int, background=(0, 0, 0, 0)) -> Image.Image:

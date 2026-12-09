@@ -246,6 +246,8 @@ class WindowsFileSelectionTests(unittest.TestCase):
 
         with TemporaryDirectory(prefix='aw-tcl-ğ-') as work:
             bundle = Path(work).resolve()
+            icon = Path(__file__).resolve().parents[1] / 'frontend/public/app/icons/favicon.ico'
+            (bundle / 'favicon.ico').write_bytes(icon.read_bytes())
             with ZipFile(bundle / 'viewer-tk.zip', 'w') as archive:
                 for source, destination in ((tcl_library, '_tcl_data'), (tk_library, '_tk_data')):
                     library = Path(source)

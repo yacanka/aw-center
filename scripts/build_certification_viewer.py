@@ -43,6 +43,7 @@ def main():
     if os.name != 'nt' or sys.version_info[:2] != (3, 11) or struct.calcsize('P') != 8:
         raise SystemExit('Build the Windows x64 template with 64-bit CPython 3.11 on Windows.')
     assets = ROOT / 'frontend/dist-viewer'
+    icon = ROOT / 'frontend/public/app/icons/favicon.ico'
     if not (assets / 'index.html').is_file():
         raise SystemExit('First run npm --prefix frontend run build:viewer.')
     if b'__DASHBOARD_SESSION__' not in (assets / 'index.html').read_bytes():
@@ -71,6 +72,8 @@ def main():
             '--noupx', '--name', 'CertificationDashboard', '--paths', str(ROOT),
             '--paths', str(ROOT / 'backend'), '--distpath', str(stage),
             '--workpath', str(stage / 'work'), '--specpath', str(stage),
+            '--icon', str(icon),
+            '--add-data', f'{icon};.',
             '--add-data', f'{assets};viewer',
             '--add-data', f'{environment["TCL_LIBRARY"]};_tcl_data',
             '--add-data', f'{environment["TK_LIBRARY"]};_tk_data',

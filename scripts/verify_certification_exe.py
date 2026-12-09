@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+from struct import unpack_from
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -18,6 +19,7 @@ from urllib.parse import urlencode
 from urllib.request import build_opener, HTTPCookieProcessor, ProxyHandler, Request
 
 ROOT = Path(__file__).resolve().parents[1]
+ICON = ROOT / 'frontend/public/app/icons/favicon.ico'
 sys.path.insert(0, str(ROOT / 'backend'))
 from compliance.executable_config import database_path_trailer
 
@@ -65,6 +67,30 @@ class BrowserPage(HTMLParser):
             self.session = fields['content']
         if tag == 'script' and 'src' in fields:
             self.script = fields['src']
+        if tag == 'link' and fields.get('rel') == 'icon':
+            self.icon = fields['href']
+
+
+def verify_icon_resources(executable):
+    from PyInstaller.utils.win32.winresource import get_resources
+
+    icon = ICON.read_bytes()
+    _, _, count = unpack_from('<HHH', icon)
+    windows_sizes = {16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256}
+    sizes = {(icon[6 + 16 * index] or 256, icon[7 + 16 * index] or 256) for index in range(count)}
+    assert sizes == {(size, size) for size in windows_sizes}, f'Unexpected AW Center icon sizes: {sizes}'
+
+    # Windows stores the ICO directory and the individual images as separate PE resources.
+    resources = get_resources(str(executable), types=[3, 14])
+    group, = (value for languages in resources[14].values() for value in languages.values())
+    assert group[:6] == icon[:6]
+    for index in range(count):
+        ico_entry = 6 + 16 * index
+        group_entry = 6 + 14 * index
+        assert group[group_entry:group_entry + 12] == icon[ico_entry:ico_entry + 12]
+        resource_id, = unpack_from('<H', group, group_entry + 12)
+        size, offset = unpack_from('<II', icon, ico_entry + 8)
+        assert list(resources[3][resource_id].values()) == [icon[offset:offset + size]]
 
 
 def publish_backup(database, destination):
@@ -116,6 +142,9 @@ def run(directory, count, share=None, *, legacy=False):
             page.feed(reply.read().decode())
         with opener.open(origin + page.script, timeout=10) as script:
             assert len(script.read()) > 1000
+        with opener.open(origin + page.icon, timeout=10) as icon:
+            assert icon.headers.get_content_type() == 'image/vnd.microsoft.icon'
+            assert icon.read() == ICON.read_bytes()
         artwork = next((ROOT / 'frontend/dist-viewer/assets').glob('ozgur-*.webp'))
         with opener.open(f'{origin}/assets/{artwork.name}', timeout=10) as image:
             assert image.headers.get_content_type() == 'image/webp'
@@ -144,6 +173,9 @@ def run(directory, count, share=None, *, legacy=False):
         dashboard = query('projects/hys/dashboard')
         assert dashboard['total'] == count
         assert dashboard['risk']['priorities'][0]['document_name'] == 'Test document 1'
+        risk_page = query('projects/hys/risks?page=2&level=very_high')
+        assert (risk_page['page'], risk_page['count'], len(risk_page['results'])) == (2, count, 25)
+        assert all(row['level'] == 'very_high' for row in risk_page['results'])
         first_read = monotonic() - start
         documents = query('projects/hys/documents')
         assert len(documents) == count
@@ -186,6 +218,7 @@ if __name__ == '__main__':
     parser = ArgumentParser()
     parser.add_argument('--share-root', type=Path, help='Existing disposable UNC share for the SMB acceptance test.')
     args = parser.parse_args()
+    verify_icon_resources(ROOT / 'packaging/dist/CertificationDashboard.exe')
     for legacy in (False, True):
         with TemporaryDirectory(prefix='certification-smoke-', ignore_cleanup_errors=True) as temp:
             if args.share_root:
