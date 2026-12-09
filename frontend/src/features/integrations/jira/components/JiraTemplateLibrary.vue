@@ -8,16 +8,19 @@ import {
   listDocumentTemplates,
   getDocumentTemplate,
   saveDocumentTemplate,
+  type ResolvedDocumentIssue,
   type DocumentTemplate
 } from '../api/documentTemplates'
 
+const props = defineProps<{ initialIssue?: ResolvedDocumentIssue | null }>()
+const exampleIssue = ref(props.initialIssue)
 const session = useSessionStore()
 const publisher = computed(() =>
   session.hasEffectiveRole('integrations', 'manage_jira_document_templates')
 )
 const templates = ref<DocumentTemplate[]>([])
 const edit = ref<DocumentTemplate | null>(null)
-const editing = ref(false)
+const editing = ref(Boolean(exampleIssue.value))
 const loading = ref(false)
 const busy = ref(false)
 const error = ref('')
@@ -57,6 +60,7 @@ async function action(callback: () => Promise<void>) {
 
 function open(template?: DocumentTemplate) {
   return action(async () => {
+    exampleIssue.value = null
     edit.value = template ? await getDocumentTemplate(template.id) : null
     editing.value = true
   })
@@ -81,6 +85,7 @@ onMounted(load)
   <DocumentTemplateEditor
     v-if="editing && publisher"
     :template="edit"
+    :initial-issue="exampleIssue"
     @cancel="editing = false"
     @saved="updated"
   />
@@ -109,22 +114,18 @@ onMounted(load)
       v-else-if="!filtered.length && !error"
       :description="query ? 'No templates match your search.' : 'No published templates.'"
     />
-    <n-card
-      v-for="template in filtered"
-      :key="template.id"
-      size="small"
-      :title="template.name"
-      class="app-long-content"
-      embedded
-    >
-      <n-space vertical>
-        <n-flex align="center">
-          <n-text
-            >{{ template.project_name }} · {{ template.issue_type_name }} · Version
-            {{ template.version }}</n-text
-          >
-          <n-tag v-if="template.archived" size="small">Archived</n-tag>
-        </n-flex>
+    <n-card v-for="template in filtered" :key="template.id" size="small" embedded>
+      <div class="template-row">
+        <div class="template-info">
+          <h3>{{ template.name }}</h3>
+          <n-flex align="center">
+            <n-text
+              >{{ template.project_name }} · {{ template.issue_type_name }} · Version
+              {{ template.version }}</n-text
+            >
+            <n-tag v-if="template.archived" size="small">Archived</n-tag>
+          </n-flex>
+        </div>
         <n-flex v-if="publisher">
           <n-button size="small" :disabled="busy" @click="open(template)">Edit template</n-button>
           <n-button
@@ -146,11 +147,27 @@ onMounted(load)
             }}
           </n-popconfirm>
         </n-flex>
-      </n-space>
+      </div>
     </n-card>
   </n-space>
 </template>
 <style scoped>
+.template-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+.template-info {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.template-info h3 {
+  margin: 0 0 4px;
+  font-size: 1rem;
+  font-weight: 600;
+}
 .template-search {
   width: min(100%, 26rem);
 }

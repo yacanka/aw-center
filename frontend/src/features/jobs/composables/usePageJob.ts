@@ -1,5 +1,11 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRoute, useRouter, type RouteLocationNormalizedLoaded, type Router } from 'vue-router'
+import {
+  useRoute,
+  useRouter,
+  type LocationQueryRaw,
+  type RouteLocationNormalizedLoaded,
+  type Router
+} from 'vue-router'
 import { formatApiError } from '@/shared/api/apiError'
 import {
   cancelJob,
@@ -111,14 +117,14 @@ class PageJobMonitor {
   }
 
   /** Detach the old input and invalidate any outstanding restoration/poll. */
-  readonly reset = (): void => {
+  readonly reset = (queryUpdates: LocationQueryRaw = {}): void => {
     this.revision++
     this.stopRefresh()
     this.job.value = null
     this.cancelling.value = false
     this.downloading.value = false
     this.errorMessage.value = ''
-    const query = { ...this.route.query }
+    const query = { ...this.route.query, ...queryUpdates }
     delete query[this.queryKey]
     void this.router.replace({ query })
   }

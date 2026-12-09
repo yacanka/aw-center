@@ -137,13 +137,11 @@ test('keyboard navigation reaches Jira tools and document subtabs', async ({ pag
   )
   await page.setViewportSize({ width: 320, height: 760 })
   await page.goto('/app/jira')
-  const tools = page.getByRole('tablist', { name: 'JIRA tools' })
-  const watcher = tools.getByRole('tab', { name: 'Watcher', exact: true })
-  await watcher.focus()
-  await watcher.press('End')
-  const documents = tools.getByRole('tab', { name: 'Documents', exact: true })
-  await expect(documents).toBeFocused()
-  await expect(documents).toHaveAttribute('aria-selected', 'true')
+  const tools = page.locator('.n-select[aria-label="Jira tool"] input')
+  await tools.focus()
+  await tools.fill('Documents')
+  await tools.press('ArrowDown')
+  await tools.press('Enter')
   await expect(page).toHaveURL(/jira_tab=documents/)
   const documentTools = page.getByRole('tablist', { name: 'Document tools' })
   const generate = documentTools.getByRole('tab', { name: 'Generate document' })
@@ -172,10 +170,10 @@ test('retrying a failed project catalog restores the role-gated Jira tools', asy
   await page.goto('/app/jira')
   const retry = page.getByRole('button', { name: 'Retry project catalog' })
   await expect(retry).toBeVisible()
-  await expect(page.getByRole('tab', { name: 'Documents', exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Documents', exact: true })).toBeVisible()
   available = true
   await retry.click()
-  await expect(page.getByRole('tab', { name: 'Watcher', exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Watcher', exact: true })).toBeVisible()
   await expect(retry).toHaveCount(0)
 })
 
@@ -204,8 +202,12 @@ test('switches between role-gated tools and Documents using one JIRA connection'
   })
   await page.goto('/app/jira')
   await expect(page.getByText('DCC Creator', { exact: true })).toBeVisible()
-  await expect(page.locator('.n-tabs-tab--active').first()).toHaveText('Watcher')
-  await page.getByText('Documents', { exact: true }).click()
+  await expect(page.getByRole('link', { name: 'Watcher', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page'
+  )
+  await page.getByRole('link', { name: 'Documents', exact: true }).focus()
+  await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/jira\?jira_tab=documents$/)
   await expect(page.getByPlaceholder('Issue key or JIRA browse URL')).toBeVisible()
   await page.getByText('Template library', { exact: true }).click()
@@ -214,9 +216,33 @@ test('switches between role-gated tools and Documents using one JIRA connection'
   expect(restores).toBe(1)
 
   await page.getByText('Meeting Minutes', { exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Read meeting minutes (.docx)' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Choose Word document' })).toBeVisible()
   await page.goto('/app/jira?document_job=queued-job')
   await expect(page.getByPlaceholder('Issue key or JIRA browse URL')).toBeVisible()
+})
+
+test('template library survives reload and opens directly', async ({ page }) => {
+  await shell(page, 'light')
+  await page.goto(documentsUrl)
+  await page.getByRole('tab', { name: 'Template library' }).click()
+  await expect(page).toHaveURL(/jira_tab=templateLibrary/)
+  await page.reload()
+  await expect(page.getByRole('tab', { name: 'Template library' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  await page.getByRole('tab', { name: 'Generate document', exact: true }).click()
+  await expect(page).toHaveURL(/jira_tab=documents/)
+})
+
+test('a publisher can create a matching template from the resolved issue', async ({ page }) => {
+  await shell(page, 'dark', true)
+  await page.goto(documentsUrl)
+  await lookup(page, 'ABC-1')
+  await page.getByRole('button', { name: 'New template' }).click()
+  await expect(page.getByRole('textbox', { name: 'Example JIRA issue' })).toHaveValue('ABC-1')
+  await expect(page.getByText('Flight systems · Change', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Choose DOCX' })).toBeVisible()
 })
 
 for (const theme of ['light', 'dark']) {
@@ -261,27 +287,96 @@ for (const theme of ['light', 'dark']) {
       await expect(
         page.getByText('No active template matches this project and issue type.')
       ).toBeVisible()
+      await expect(page.getByRole('button', { name: 'New template' })).toHaveCount(0)
+      await page.getByRole('button', { name: 'Change issue' }).click()
       await lookup(page, 'ABC-2')
       await page.getByRole('textbox', { name: 'Matching templates' }).click()
       await page.getByText('Memo', { exact: true }).click()
       await expect(page.getByText('Review the test results')).toBeVisible()
       await page.getByRole('textbox', { name: 'Manual value for Notes' }).fill('previous issue')
+      await page.getByRole('button', { name: 'Change issue' }).click()
       await lookup(page, 'ABC-3')
       await expect(page.getByText('Blank in document')).toBeVisible()
       const notes = page.getByRole('textbox', { name: 'Manual value for Notes' })
       await expect(notes).toHaveValue('')
       await notes.fill('Verified')
+      const manual = await page.getByRole('region', { name: 'Manual entries' }).boundingBox()
+      const mapped = await page.getByRole('region', { name: 'Values from Jira' }).boundingBox()
+      if (!manual || !mapped) throw new Error('Document fields are missing')
+      if (width >= 1440) {
+        expect(mapped.y).toBe(manual.y)
+        expect(mapped.x).toBeGreaterThanOrEqual(manual.x + manual.width)
+      } else {
+        expect(mapped.y).toBeGreaterThanOrEqual(manual.y + manual.height)
+      }
+      await page.screenshot({
+        path: test.info().outputPath(`document-preview-${theme}-${width}.png`),
+        animations: 'disabled'
+      })
       await page.getByRole('button', { name: 'Generate DOCX' }).click()
       await expect(page.getByRole('button', { name: 'Show in Job Center' })).toBeVisible()
       const downloaded = page.waitForEvent('download')
       await page.getByRole('button', { name: 'Download DOCX' }).click()
       expect((await downloaded).suggestedFilename()).toBe('ABC-3.docx')
+      await page.getByRole('button', { name: 'Change issue' }).click()
+      await lookup(page, 'ABC-2')
+      await expect(page.getByText('ABC-2', { exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Download DOCX' })).toHaveCount(0)
+      await expect(page).not.toHaveURL(/document_job=/)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true
       )
     })
   }
 }
+
+test('document navigation and the resolved issue fit a narrow phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 680 })
+  await shell(page, 'dark')
+  await page.goto(documentsUrl)
+  await lookup(page, 'ABC-3')
+  const generate = await page
+    .getByRole('tab', { name: 'Generate document', exact: true })
+    .boundingBox()
+  const library = await page
+    .getByRole('tab', { name: 'Template library', exact: true })
+    .boundingBox()
+  expect(generate!.y).toBe(library!.y)
+  expect(library!.x + library!.width).toBeLessThanOrEqual(320)
+  await expect(page.getByText('ABC-3', { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+})
+
+test('changing the issue keeps the draft until a replacement is resolved', async ({ page }) => {
+  await shell(page, 'dark')
+  await page.goto(documentsUrl)
+  await lookup(page, 'ABC-3')
+  const note = page.getByRole('textbox', { name: 'Manual value for Notes' })
+  const change = page.getByRole('button', { name: 'Change issue' })
+  await note.fill('Keep this draft')
+  await change.click()
+  await page.route(
+    resolvePath,
+    (route) =>
+      route.fulfill({ status: 404, json: { code: 'NOT_FOUND', detail: 'Issue not found.' } }),
+    { times: 1 }
+  )
+  await lookup(page, 'BAD-1')
+  await expect(page.getByRole('alert')).toContainText('Issue not found.')
+  await expect(page.getByRole('button', { name: 'Generate DOCX' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(note).toHaveValue('Keep this draft')
+  await expect(page.getByText('ABC-3', { exact: true })).toBeVisible()
+  await change.click()
+  await lookup(page, 'ABC-3')
+  await expect(note).toHaveValue('Keep this draft')
+  await expect(page.getByRole('region', { name: 'Values from Jira' })).toContainText(
+    'Review the test results'
+  )
+  await change.click()
+  await lookup(page, 'ABC-4')
+  await expect(note).toHaveValue('')
+})
 
 test('unavailable and unsupported mapped fields stop generation', async ({ page }) => {
   await shell(page, 'light')

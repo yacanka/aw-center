@@ -15,12 +15,15 @@ import {
   type TemplateChanges
 } from '../api/documentTemplates'
 
-const props = defineProps<{ template: DocumentTemplate | null }>()
+const props = defineProps<{
+  template: DocumentTemplate | null
+  initialIssue?: ResolvedDocumentIssue | null
+}>()
 const emit = defineEmits<{ saved: [template: DocumentTemplate]; cancel: [] }>()
 const jira = useJiraStore()
 const name = ref(props.template?.name || '')
 const file = ref<File | null>(null)
-const issue = ref<ResolvedDocumentIssue | null>(null)
+const issue = ref<ResolvedDocumentIssue | null>(props.initialIssue ?? null)
 const placeholders = ref<Placeholder[]>(props.template?.placeholders || [])
 const mapped = ref(new Map(Object.entries(props.template?.mapping || {})))
 const inspecting = ref(false)
@@ -203,6 +206,7 @@ async function save() {
       <DocumentIssueLookup
         v-if="jira.isJiraConnected"
         label="Example JIRA issue"
+        :initial-value="initialIssue?.issue"
         :disabled="saving"
         @resolved="issue = $event"
       />

@@ -6,9 +6,14 @@ import {
   type ResolvedDocumentIssue
 } from '../api/documentTemplates'
 
-const props = defineProps<{ label: string; disabled?: boolean }>()
+const props = defineProps<{
+  label: string
+  disabled?: boolean
+  initialValue?: string
+  autofocus?: boolean
+}>()
 const emit = defineEmits<{ resolved: [value: ResolvedDocumentIssue | null] }>()
-const input = ref('')
+const input = ref(props.initialValue || '')
 const loading = ref(false)
 const error = ref('')
 let request: AbortController | undefined
@@ -46,7 +51,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <form @submit.prevent="resolve">
+  <form class="issue-lookup" @submit.prevent="resolve">
     <n-form-item
       :label="label"
       :show-feedback="false"
@@ -54,6 +59,7 @@ onBeforeUnmount(() => {
     >
       <n-input
         :value="input"
+        :autofocus="autofocus"
         :maxlength="2048"
         :input-props="{ id: 'jira-document-issue' }"
         :disabled="disabled"
@@ -61,20 +67,32 @@ onBeforeUnmount(() => {
         @update:value="change"
       />
     </n-form-item>
-    <n-flex class="lookup-action">
+    <n-flex :size="8" class="lookup-action">
       <n-button
         attr-type="submit"
         :disabled="disabled || !input.trim() || loading"
         :loading="loading"
         >Look up issue</n-button
       >
+      <slot />
     </n-flex>
-    <n-alert v-if="error" type="error">{{ error }}</n-alert>
+    <n-alert v-if="error" role="alert" type="error">{{ error }}</n-alert>
   </form>
 </template>
 
 <style scoped>
-.lookup-action {
-  margin-block: 8px;
+.issue-lookup {
+  max-width: var(--jira-entry-width);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+.issue-lookup > .n-form-item {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.issue-lookup > .n-alert {
+  width: 100%;
 }
 </style>
