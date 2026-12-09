@@ -60,7 +60,6 @@ for (const theme of ['light', 'dark'] as const) {
       authenticated = true
       await page.goto('/app/users')
       await expect(page.locator('.users-admin')).toHaveCSS('background-color', surface)
-      await expect(page.locator('.heading-dot')).toHaveCSS('color', accent)
       await expect(page.locator('.role-badge:visible').first()).toHaveCSS('color', accent)
       const dimensions = await page.evaluate(() => ({
         width: document.documentElement.clientWidth,

@@ -52,7 +52,11 @@ it('shows the permission impact and saves against the version opened by the edit
     .find((button) => button.text() === 'Edit role')!
     .trigger('click')
   await flushPromises()
-  const [edit, read] = wrapper.findAll('input')
+  const selectedOnly = wrapper.get('.role-form > input[type=checkbox]')
+  await selectedOnly.setValue(true)
+  expect(wrapper.findAll('.role-permissions input')).toHaveLength(1)
+  await selectedOnly.setValue(false)
+  const [edit, read] = wrapper.findAll('.role-permissions input')
   await edit.setValue(false)
   await read.setValue(true)
   expect(wrapper.text()).toContain('4 members')

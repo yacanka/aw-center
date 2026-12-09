@@ -16,12 +16,21 @@ const id = ref<number>()
 const name = ref('')
 const selected = ref<number[]>([])
 const search = ref('')
+const roleSearch = ref('')
+const selectedOnly = ref(false)
+const visibleRoles = computed(() =>
+  store.getGroups.filter((group) =>
+    group.name?.toLowerCase().includes(roleSearch.value.trim().toLowerCase())
+  )
+)
 const ready = computed(() => store.groupsLoaded && store.permissionsLoaded)
 const permissions = computed(() =>
-  store.getPermissions.filter((permission) =>
-    `${permission.name} ${permission.content_type?.app_label} ${permission.codename}`
-      .toLowerCase()
-      .includes(search.value.toLowerCase())
+  store.getPermissions.filter(
+    (permission) =>
+      (!selectedOnly.value || selected.value.includes(Number(permission.id))) &&
+      `${permission.name} ${permission.content_type?.app_label} ${permission.codename}`
+        .toLowerCase()
+        .includes(search.value.trim().toLowerCase())
   )
 )
 const snapshot = ref<IGroup | null>(null)
@@ -58,6 +67,7 @@ async function edit(group?: IGroup) {
   name.value = group?.name || ''
   selected.value = (group?.permissions || []).map((permission) => Number(permission.id))
   search.value = ''
+  selectedOnly.value = false
   show.value = true
 }
 function toggle(value: number, checked: boolean) {
@@ -105,7 +115,7 @@ async function reload() {
     <header>
       <div>
         <h2>Shared roles</h2>
-        <p>Define access once. Apply it consistently to your team.</p>
+        <p>Changes to a shared role apply to all its members.</p>
       </div>
       <n-button :disabled="!ready" @click="edit()">Create role</n-button>
     </header>
@@ -113,8 +123,16 @@ async function reload() {
       >Role catalogs are unavailable or still loading.
       <n-button text @click="reload">Retry</n-button></n-alert
     >
+    <n-input
+      v-if="store.getGroups.length"
+      v-model:value="roleSearch"
+      clearable
+      placeholder="Find a role"
+      :input-props="{ 'aria-label': 'Find a role' }"
+      class="role-search"
+    />
     <div class="role-grid">
-      <article v-for="group in store.getGroups" :key="group.id">
+      <article v-for="group in visibleRoles" :key="group.id">
         <RoleBadge :group="group" />
         <p v-if="group.is_builtin">{{ roleDescription(group) }}</p>
         <p v-else>{{ group.permissions?.length || 0 }} permissions</p>
@@ -127,11 +145,14 @@ async function reload() {
       </article>
     </div>
     <n-empty v-if="ready && !store.getGroups.length" description="No shared roles yet" />
+    <n-empty v-else-if="ready && !visibleRoles.length" description="No matching roles" />
     <n-modal
       v-model:show="show"
       preset="dialog"
       :title="id ? 'Edit shared role' : 'Create shared role'"
       class="app-modal app-modal--large"
+      :style="{ width: 'min(960px, calc(100vw - 2 * var(--app-modal-gutter)))' }"
+      :show-icon="false"
       :mask-closable="!saving"
       :closable="!saving"
       :close-on-esc="!saving"
@@ -159,7 +180,9 @@ async function reload() {
             clearable
             placeholder="Search permissions or modules"
         /></label>
-        <span>{{ selected.length }} permissions selected</span>
+        <n-checkbox v-model:checked="selectedOnly"
+          >Show selected only ({{ selected.length }})</n-checkbox
+        >
         <div class="role-permissions">
           <label v-for="permission in permissions" :key="permission.id"
             ><n-checkbox
@@ -214,6 +237,10 @@ header p {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 12px;
 }
+.role-search {
+  max-width: 32rem;
+  margin-bottom: 16px;
+}
 article {
   border: 1px solid v-bind('themeVars.borderColor');
   padding: 20px;
@@ -233,6 +260,10 @@ article {
   gap: 6px;
 }
 .role-permissions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  align-content: start;
+  column-gap: 20px;
   max-height: min(42vh, 400px);
   overflow: auto;
 }

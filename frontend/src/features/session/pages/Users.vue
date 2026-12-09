@@ -21,6 +21,10 @@ import ProjectAccess from '@/features/session/components/user/ProjectAccess.vue'
 import RoleBadge from '@/features/session/components/user/RoleBadge.vue'
 import RoleManager from '@/features/session/components/user/RoleManager.vue'
 import Unauthorized from '@/features/session/pages/Unauthorized.vue'
+import {
+  navigationAccessPolicy,
+  resolveRouteAccess
+} from '@/features/session/services/accessPolicy'
 import { useSessionStore } from '@/features/session/stores/session'
 import { isoToTurkishDateTime } from '@/shared/utils/time'
 import InvitationLinkCreator from '@/features/session/components/user/InvitationLinkCreator.vue'
@@ -36,11 +40,13 @@ const account = ref('all')
 const error = ref(false)
 const popup = ref<InstanceType<typeof UpdateForm>>()
 const expanded = ref<number | null>(null)
-const isAdmin = computed(() => Boolean(session.getUser.is_staff || session.getUser.is_superuser))
-const canView = computed(() => isAdmin.value && session.hasEffectiveRole('auth', 'view_user'))
-const canInvite = computed(() => isAdmin.value && session.hasEffectiveRole('auth', 'add_user'))
-const canAccess = computed(() => canView.value || canInvite.value)
+const canAccess = computed(
+  () => resolveRouteAccess(navigationAccessPolicy('/users'), session.getUser) === 'allow'
+)
+const canView = computed(() => canAccess.value && session.hasEffectiveRole('auth', 'view_user'))
+const canInvite = computed(() => canAccess.value && session.hasEffectiveRole('auth', 'add_user'))
 const canManageRoles = computed(() => Boolean(session.getUser.is_superuser))
+const view = ref<'directory' | 'roles'>('directory')
 const accountOptions = [
   { label: 'All accounts', value: 'all' },
   { label: 'Active', value: 'active' },
@@ -95,29 +101,31 @@ const columns = computed<DataTableColumns<IUser>>(() => [
   {
     title: 'User',
     key: 'username',
-    minWidth: 210,
+    minWidth: 150,
     render: (user) =>
       h('div', { class: 'user-identity' }, [
         h('strong', name(user)),
-        h('span', user.email || user.username)
+        user.email || (user.username && user.username !== name(user))
+          ? h('span', user.email || user.username)
+          : null
       ])
   },
   {
     title: 'System roles',
     key: 'roles',
-    minWidth: 230,
+    minWidth: 140,
     render: (user) => h('div', { class: 'role-list' }, roles(user))
   },
   {
     title: 'Project & application access',
     key: 'project_access',
-    minWidth: 300,
+    minWidth: 210,
     render: (user) => h(ProjectAccess, { user, compact: true })
   },
   {
     title: 'Status',
     key: 'is_active',
-    width: 100,
+    width: 85,
     render: (user) =>
       h(
         NTag,
@@ -128,13 +136,13 @@ const columns = computed<DataTableColumns<IUser>>(() => [
   {
     title: 'Last sign in',
     key: 'last_login',
-    width: 165,
+    width: 140,
     render: (user) => (user.last_login ? isoToTurkishDateTime(user.last_login) : 'Never signed in')
   },
   {
     title: 'Actions',
     key: 'actions',
-    width: 170,
+    width: 150,
     render: (user) =>
       h('div', { class: 'row-actions' }, [
         ...(canEdit(user)
@@ -230,9 +238,7 @@ onUnmounted(() => {
   <section v-if="canAccess" class="users-admin">
     <header class="page-heading">
       <div>
-        <div class="section-label">Administration</div>
-        <h1>Users &amp; access<span class="heading-dot">.</span></h1>
-        <p>Review system permissions, project roles and application access.</p>
+        <h1>Users &amp; access</h1>
       </div>
       <div class="invite-actions">
         <InvitationManager :allowed="canInvite" /><InvitationLinkCreator
@@ -241,26 +247,21 @@ onUnmounted(() => {
         />
       </div>
     </header>
-    <div class="access-overview">
-      <div class="overview-count">
-        <strong>{{ canView ? store.usersPagination.count : '—' }}</strong
-        ><span>{{ search || account !== 'all' ? 'Matching accounts' : 'User accounts' }}</span>
-      </div>
-      <div>
-        <strong>Project &amp; application access</strong>
-        <p>
-          Project roles grant access to Compliance documents, Organization and DCC within a specific
-          project.
-        </p>
-      </div>
-      <div>
-        <strong>Protected administration</strong>
-        <p>Only superusers can change system roles, permissions and administrator status.</p>
-      </div>
-    </div>
-    <template v-if="canView">
+    <n-radio-group
+      v-if="canManageRoles"
+      v-model:value="view"
+      name="users-workspace"
+      aria-label="Administration view"
+    >
+      <n-radio-button value="directory">User directory</n-radio-button>
+      <n-radio-button value="roles">Shared roles</n-radio-button>
+    </n-radio-group>
+    <template v-if="canView && (!canManageRoles || view === 'directory')">
       <div class="directory-heading">
-        <h2>User directory</h2>
+        <h2>
+          {{ store.usersPagination.count }} {{ search || account !== 'all' ? 'matching ' : ''
+          }}{{ store.usersPagination.count === 1 ? 'account' : 'accounts' }}
+        </h2>
         <n-button :loading="store.isLoading" @click="fetchUsers">Refresh</n-button>
       </div>
       <form class="directory-filters" @submit.prevent="applyFilters">
@@ -281,7 +282,7 @@ onUnmounted(() => {
           :columns="columns"
           :data="store.getUsers"
           :row-key="(user: IUser) => user.id!"
-          :scroll-x="1220"
+          :scroll-x="920"
           :bordered="false"
         />
       </div>
@@ -291,7 +292,7 @@ onUnmounted(() => {
             <header>
               <div class="user-identity">
                 <strong>{{ name(user) }}</strong
-                ><span>{{ user.username }}</span>
+                ><span v-if="name(user) !== user.username">{{ user.username }}</span>
               </div>
               <n-tag
                 size="small"
@@ -352,8 +353,7 @@ onUnmounted(() => {
         </div>
       </n-spin>
       <div class="directory-pagination">
-        <span>{{ store.usersPagination.count }} results</span
-        ><n-pagination
+        <n-pagination
           :page="page"
           :page-size="pageSize"
           :item-count="store.usersPagination.count"
@@ -367,18 +367,18 @@ onUnmounted(() => {
         :current-user-id="session.getUser.id"
       />
     </template>
-    <RoleManager v-if="canManageRoles" @changed="fetchUsers" />
+    <RoleManager v-if="canManageRoles && view === 'roles'" @changed="fetchUsers" />
   </section>
   <Unauthorized v-else />
 </template>
 
 <style scoped>
 .users-admin {
-  --admin-accent: v-bind('themeVars.primaryColor');
+  container-type: inline-size;
   color: v-bind('themeVars.textColor2');
   background: v-bind('themeVars.cardColor');
   font-family: v-bind('themeVars.fontFamily');
-  padding: clamp(18px, 3vw, 40px);
+  padding: clamp(12px, 1.5vw, 24px);
   border: 1px solid v-bind('themeVars.borderColor');
   min-width: 0;
 }
@@ -388,66 +388,18 @@ onUnmounted(() => {
   align-items: flex-start;
   gap: 24px;
   flex-wrap: wrap;
-  padding-bottom: 28px;
-}
-.section-label {
-  color: var(--admin-accent);
-  font-size: 12px;
-  font-weight: 700;
-  margin-bottom: 10px;
+  padding-bottom: 18px;
 }
 h1 {
-  font-size: clamp(28px, 3vw, 42px);
+  font-size: clamp(24px, 2.5vw, 32px);
   line-height: 1.1;
-  letter-spacing: -1.5px;
   margin: 0;
   font-weight: 600;
-}
-.heading-dot {
-  color: var(--admin-accent);
-}
-p {
-  color: v-bind('themeVars.textColor3');
-  margin: 12px 0 0;
-  line-height: 1.6;
 }
 .invite-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-.access-overview {
-  display: grid;
-  grid-template-columns: 180px 1fr 1fr;
-  border-block: 1px solid v-bind('themeVars.borderColor');
-  background: v-bind('themeVars.actionColor');
-}
-.access-overview > div {
-  padding: 22px;
-  border-right: 1px solid v-bind('themeVars.borderColor');
-}
-.access-overview > div:last-child {
-  border: 0;
-}
-.access-overview p {
-  font-size: 13px;
-  margin-top: 6px;
-}
-.overview-count {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-}
-.overview-count strong {
-  font-size: 36px;
-  font-weight: 500;
-  letter-spacing: -1px;
-  color: var(--admin-accent);
-  font-variant-numeric: tabular-nums;
-}
-.overview-count span {
-  font-size: 12px;
-  color: v-bind('themeVars.textColor3');
 }
 .directory-heading {
   display: flex;
@@ -498,53 +450,16 @@ h2 {
 }
 .directory-pagination {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
   align-items: center;
   gap: 12px;
   padding: 20px 0;
   border-bottom: 1px solid v-bind('themeVars.borderColor');
 }
-.directory-pagination > span {
-  color: v-bind('themeVars.textColor3');
-  font-size: 12px;
-}
 .mobile-directory {
   display: none;
 }
-@media (max-width: 1000px) {
-  .access-overview {
-    grid-template-columns: 140px 1fr;
-  }
-  .access-overview > div:last-child {
-    grid-column: 1/-1;
-    border-top: 1px solid v-bind('themeVars.borderColor');
-  }
-}
-@media (max-width: 700px) {
-  .users-admin {
-    padding: 18px 14px;
-  }
-  .page-heading {
-    gap: 20px;
-  }
-  .invite-actions {
-    width: 100%;
-  }
-  .access-overview {
-    grid-template-columns: 1fr;
-  }
-  .access-overview > div {
-    padding: 16px;
-    border-right: 0;
-    border-bottom: 1px solid v-bind('themeVars.borderColor');
-  }
-  .access-overview > div:last-child {
-    border-top: 0;
-  }
-  .directory-filters {
-    grid-template-columns: 1fr;
-    gap: 12px;
-  }
+@container (max-width: 919px) {
   .desktop-directory {
     display: none;
   }
@@ -553,6 +468,7 @@ h2 {
   }
   .user-cards {
     display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
     gap: 12px;
   }
   .user-card {
@@ -577,6 +493,17 @@ h2 {
     overflow-wrap: anywhere;
     margin: 10px 0 14px;
     font-size: 13px;
+  }
+}
+@container (max-width: 560px) {
+  .invite-actions :deep(.n-button),
+  .user-card :deep(.n-button),
+  .directory-heading .n-button {
+    min-height: 44px;
+  }
+  .directory-filters {
+    grid-template-columns: 1fr;
+    gap: 12px;
   }
   .directory-pagination {
     flex-wrap: wrap;

@@ -2,24 +2,31 @@
   <n-modal
     v-model:show="showModal"
     preset="dialog"
-    title="User roles and permissions"
+    :title="`Manage ${user.username || 'user'}`"
+    :style="{ width: 'min(1120px, calc(100vw - 2 * var(--app-modal-gutter)))' }"
     :mask-closable="!saving"
     :closable="!saving"
     :close-on-esc="!saving"
     class="app-modal app-modal--large user-editor"
     :show-icon="false"
   >
+    <n-text depth="3">{{ user.email || 'No email address' }}</n-text>
     <n-alert v-if="!canManageAccess" type="info" :bordered="false"
       >You can edit profile details. A superuser must change roles and account access.</n-alert
     >
-    <ProjectAccess :user="user" />
-    <n-form ref="formRef" :model="user" :rules="rules">
+    <n-form ref="formRef" :model="user" :rules="rules" class="account-form">
       <n-grid responsive="self" item-responsive :x-gap="12" :cols="12">
-        <n-form-item-gi span="0:12 600:6" path="username" label="Username">
-          <n-input v-model:value="user.username" disabled @keydown.enter.prevent />
-        </n-form-item-gi>
-        <n-form-item-gi span="0:12 600:6" path="email" label="Email">
-          <n-input v-model:value="user.email" disabled @keydown.enter.prevent />
+        <n-form-item-gi span="12" path="groups" label="System roles">
+          <n-select
+            v-model:value="user.groups"
+            multiple
+            filterable
+            :disabled="!groupsReady || !canManageAccess || saving"
+            clearable
+            :options="groupOptions"
+            :input-props="{ 'aria-label': 'System roles' }"
+            placeholder="Find roles to assign"
+          />
         </n-form-item-gi>
         <n-form-item-gi span="0:12 600:6" path="first_name" label="First Name">
           <n-input
@@ -54,23 +61,14 @@
             </p>
           </div>
         </n-form-item-gi>
-        <n-form-item-gi span="12" path="groups" label="Roles (groups)">
-          <n-select
-            v-model:value="user.groups"
-            multiple
-            filterable
-            :disabled="!groupsReady || !canManageAccess || saving"
-            clearable
-            :options="groupOptions"
-            placeholder="Select user groups"
-          />
-        </n-form-item-gi>
-        <n-form-item-gi
-          v-if="canManageAccess"
-          span="12"
-          path="permissions"
-          label="Direct Permissions"
-        >
+      </n-grid>
+      <n-collapse v-if="canManageAccess" :key="user.id" class="direct-permissions">
+        <n-collapse-item name="permissions">
+          <template #header="{ collapsed }">
+            <n-button text :aria-expanded="!collapsed"
+              >Direct permissions ({{ user.user_permissions?.length || 0 }})</n-button
+            >
+          </template>
           <div class="permission-editor">
             <n-input
               v-model:value="permissionSearch"
@@ -109,9 +107,10 @@
               <n-empty v-if="!permissionSections.length" description="No matching permissions" />
             </div>
           </div>
-        </n-form-item-gi>
-      </n-grid>
+        </n-collapse-item>
+      </n-collapse>
     </n-form>
+    <ProjectAccess :user="user" class="editor-projects" />
 
     <template #action>
       <n-button
@@ -127,12 +126,16 @@
 </template>
 
 <style scoped>
-.user-editor :deep(.n-dialog__action) {
-  position: sticky;
-  bottom: -20px;
-  background: var(--n-color);
-  padding: 12px 0;
-  z-index: 1;
+:global(.n-dialog.user-editor) {
+  display: flex;
+  flex-direction: column;
+}
+:global(.user-editor .n-dialog__content) {
+  min-height: 0;
+  overflow: auto;
+}
+.account-form {
+  margin-top: 16px;
 }
 .account-controls {
   display: flex;
@@ -144,6 +147,12 @@
   margin: 0;
   color: v-bind('themeVars.textColor3');
   font-size: 12px;
+}
+.direct-permissions,
+.editor-projects {
+  border-top: 1px solid v-bind('themeVars.dividerColor');
+  padding-top: 16px;
+  margin-block: 16px;
 }
 .permission-editor {
   width: 100%;
