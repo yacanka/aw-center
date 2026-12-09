@@ -2,10 +2,12 @@
 
 import json
 import os
+import sys
 import tempfile
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import skipUnless
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -19,7 +21,7 @@ from integrations.doors.config import RESULT_MODE_APPLICATION, RESULT_MODE_FILE,
 from integrations.doors.exceptions import DoorsConnectionError, DoorsDxlError
 from integrations.doors.job_executor import CONNECTION_FAILURES, execute_doors_job
 from integrations.doors.services import build_client_config, execute_with_client, initialized_com
-from integrations.doors.startup import parse_server_executable, registered_executable
+from integrations.doors.startup import parse_server_executable, registered_application, registered_executable
 from integrations.doors.transport import DoorsOleTransport, DxlExecution
 from jobs.contracts import JobExecutionFailure, JobExecutionUncertain
 
@@ -178,6 +180,96 @@ class DoorsDesktopLifecycleTests(SimpleTestCase):
         self.assertFalse(duplicate.scripts)
         automation.Dispatch.assert_not_called()
 
+    def test_auto_started_client_connects_through_its_registered_com_moniker(self):
+        application = ReadyApplication()
+        automation = Mock()
+        automation.GetActiveObject.side_effect = OSError("active object not registered")
+        automation.Dispatch.return_value = application
+        clsid = "{5B833C90-FC9E-11CE-9EFC-524153480001}"
+        doors_moniker = Mock()
+        doors_moniker.GetDisplayName.return_value = clsid.strip("{}").lower()
+        unrelated_moniker = Mock()
+        unrelated_moniker.GetDisplayName.return_value = f"C:/Temp/{clsid}.txt"
+        registered_object = Mock()
+        rot = Mock()
+        rot.EnumRunning.return_value = [unrelated_moniker, doors_moniker]
+        rot.GetObject.return_value = registered_object
+        com = Mock(GetRunningObjectTable=Mock(return_value=rot))
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / "doors.exe"
+            executable.touch()
+            config = DoorsClientConfig(str(executable), startup_timeout_seconds=0.1)
+            worker_transport = DoorsOleTransport(config)
+            executor_transport = DoorsOleTransport(config)
+            with (
+                patch.object(worker_transport, "client_process_id", return_value=None),
+                patch.object(executor_transport, "client_process_id", return_value=41),
+                patch.object(executor_transport, "load_automation", return_value=automation),
+                patch("integrations.doors.transport.has_startup_dialog", return_value=False),
+                patch("integrations.doors.transport.subprocess.Popen") as launch,
+                patch.dict("sys.modules", {"pythoncom": com, "pywintypes": SimpleNamespace(IID=lambda _: clsid)}),
+            ):
+                worker_transport.start_if_missing()
+                executor_transport.connect()
+
+        self.assertIs(executor_transport.application, application)
+        self.assertEqual(len(application.scripts), 1)
+        launch.assert_called_once()
+        rot.GetObject.assert_called_once_with(doors_moniker)
+        automation.Dispatch.assert_called_once_with(registered_object.QueryInterface.return_value)
+
+    @skipUnless(sys.platform == "win32", "Requires the Windows running object table")
+    def test_alternate_class_moniker_wraps_an_existing_native_com_object(self):
+        import pythoncom
+        import win32com.client
+        from win32com.server.util import wrap
+
+        class TestApplication:
+            _public_methods_ = ["Ping"]
+
+            def Ping(self):
+                return "running test COM object"
+
+        clsid = str(pythoncom.CreateGuid())
+        rot = pythoncom.GetRunningObjectTable()
+        moniker = pythoncom.CreateItemMoniker("!", clsid.strip("{}"))
+        exported = wrap(TestApplication())
+        cookie = rot.Register(pythoncom.ROTFLAGS_REGISTRATIONKEEPSALIVE, exported, moniker)
+        try:
+            with self.assertRaises(pythoncom.com_error):
+                win32com.client.GetActiveObject(clsid)
+            application = registered_application(win32com.client, clsid)
+            self.assertEqual(application.Ping(), "running test COM object")
+        finally:
+            rot.Revoke(cookie)
+
+    def test_modeless_dialog_with_enabled_owner_does_not_block_connection(self):
+        transport = DoorsOleTransport(DoorsClientConfig("doors.exe", startup_timeout_seconds=0.1))
+        application = ReadyApplication()
+        automation = Mock()
+        automation.GetActiveObject.return_value = application
+        gui = Mock()
+        gui.EnumWindows.side_effect = lambda callback, arg: callback(101, arg)
+        gui.IsWindowVisible.return_value = True
+        gui.GetClassName.return_value = "#32770"
+        gui.GetWindowText.return_value = "Welcome to DOORS"
+        gui.GetWindow.return_value = 100
+        gui.IsWindowEnabled.return_value = True
+        windows = Mock(GetWindowThreadProcessId=Mock(return_value=(12, 41)))
+        with (
+            patch.object(transport, "load_automation", return_value=automation),
+            patch.object(transport, "client_process_id", return_value=41),
+            patch.dict("sys.modules", {
+                "win32gui": gui,
+                "win32process": windows,
+                "win32con": SimpleNamespace(GW_OWNER=4),
+                "pywintypes": SimpleNamespace(error=OSError),
+            }),
+        ):
+            transport.connect()
+        self.assertIs(transport.application, application)
+        self.assertEqual(len(application.scripts), 1)
+
     def test_memory_dialog_prevents_ole_calls_and_fails_with_actionable_code(self):
         transport = DoorsOleTransport(DoorsClientConfig("doors.exe"))
         automation = Mock()
@@ -249,6 +341,23 @@ class DoorsDesktopLifecycleTests(SimpleTestCase):
             transport.wait_for_application(Mock())
         self.assertEqual(raised.exception.code, "DOORS_STARTUP_TIMEOUT")
         self.assertTrue(application.runStr.call_args.args[0].startswith("oleSetResult("))
+
+    def test_running_client_with_no_reachable_com_object_has_a_distinct_error(self):
+        transport = DoorsOleTransport(DoorsClientConfig("doors.exe", startup_timeout_seconds=1))
+        automation = Mock()
+        automation.GetActiveObject.side_effect = OSError("private upstream detail")
+        with (
+            patch.object(transport, "client_process_id", return_value=41),
+            patch("integrations.doors.transport.has_startup_dialog", return_value=False),
+            patch("integrations.doors.transport.time.monotonic", side_effect=[0, 0, 2]),
+            patch("integrations.doors.transport.time.sleep"),
+            patch.dict("sys.modules", {"pythoncom": None}),
+            self.assertRaises(DoorsConnectionError) as raised,
+        ):
+            transport.wait_for_application(automation)
+        self.assertEqual(raised.exception.code, "DOORS_OLE_UNAVAILABLE")
+        self.assertNotIn("private upstream detail", str(raised.exception))
+        automation.Dispatch.assert_not_called()
 
     def test_process_inspection_is_limited_to_worker_windows_session(self):
         transport = DoorsOleTransport(DoorsClientConfig("doors.exe"))

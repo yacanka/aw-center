@@ -150,6 +150,7 @@ CONNECTION_FAILURES = {
         "The Windows WMI dependency is unavailable. Reinstall the locked Windows dependencies."
     ),
     "DOORS_STARTUP_TIMEOUT": "DOORS did not become ready. Check login, database, license and open dialogs.",
+    "DOORS_OLE_UNAVAILABLE": "The DOORS client is running, but its OLE interface could not be reached. Check its Windows session and OLE registration.",
     "DOORS_STARTUP_MEMORY_ERROR": "DOORS reported a memory error while starting. Check the desktop dialog, restart DOORS and submit again.",
     "DOORS_MULTIPLE_CLIENTS": "Multiple DOORS clients are open. Keep one client in the worker's Windows session.",
 }

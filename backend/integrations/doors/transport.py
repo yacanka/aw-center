@@ -12,7 +12,7 @@ from uuid import uuid4
 from .config import RESULT_MODE_APPLICATION, DoorsClientConfig
 from .exceptions import DoorsConnectionError, DoorsDxlError
 from .escape import dxl_quote
-from .startup import has_startup_dialog, registered_executable
+from .startup import has_startup_dialog, registered_application, registered_executable
 
 CONNECTION_LOCK = threading.Lock()
 APPLICATION_RESULT_PREFIX = "AW_DOORS_RESULT|"
@@ -75,9 +75,9 @@ class DoorsOleTransport:
         try:
             return automation.GetActiveObject(self.config.ole_program_id)
         except Exception:
-            # A visible process can still be logging in or waiting on a dialog.
-            # Dispatch would activate LocalServer32 when there is no ROT entry.
-            return None
+            # Some DOORS installations expose a class moniker in the ROT
+            # without registering it in the form GetActiveObject expects.
+            return registered_application(automation, self.config.ole_program_id)
 
     def is_client_running(self) -> bool:
         """Return whether the configured DOORS executable is running."""
@@ -152,6 +152,7 @@ class DoorsOleTransport:
         """Wait a bounded time for the DOORS OLE object."""
         deadline = time.monotonic() + self.config.startup_timeout_seconds
         observed_process = None
+        awaiting_ole = False
         while time.monotonic() < deadline:
             process_id = self.client_process_id()
             if process_id is None:
@@ -165,11 +166,17 @@ class DoorsOleTransport:
                     )
             else:
                 observed_process = process_id
-                if not has_startup_dialog(process_id):
+                awaiting_ole = not has_startup_dialog(process_id)
+                if awaiting_ole:
                     application = self.get_active_application(automation)
+                    awaiting_ole = application is None
                     if application is not None and self.application_ready(application):
                         return application
             time.sleep(0.5)
+        if awaiting_ole:
+            raise DoorsConnectionError(
+                "DOORS is running, but its OLE interface could not be reached.", "DOORS_OLE_UNAVAILABLE"
+            )
         raise DoorsConnectionError(
             "DOORS did not become ready before timeout. Check login, database, license and desktop dialogs.",
             "DOORS_STARTUP_TIMEOUT",

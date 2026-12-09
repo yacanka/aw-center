@@ -16,7 +16,7 @@ MEMORY_ERROR = re.compile(
 
 
 def has_startup_dialog(process_id: int) -> bool:
-    """Defer OLE while a native dialog is open in the DOORS desktop process."""
+    """Detect fatal startup messages and dialogs that block the DOORS client."""
     try:
         import win32con
         import win32gui
@@ -61,6 +61,7 @@ def has_startup_dialog(process_id: int) -> bool:
             pass
         return True
 
+    blocking = False
     for dialog in dialogs:
         labels = []
         try:
@@ -72,7 +73,43 @@ def has_startup_dialog(process_id: int) -> bool:
             raise DoorsConnectionError(
                 "DOORS reported a memory error during startup.", "DOORS_STARTUP_MEMORY_ERROR"
             )
-    return bool(dialogs)
+        try:
+            # A modeless window leaves its owner enabled. An unowned dialog
+            # may be the initial login window, before the main window exists.
+            owner = win32gui.GetWindow(dialog, win32con.GW_OWNER)
+            blocking |= not owner or not win32gui.IsWindowEnabled(owner)
+        except window_error:
+            pass
+    return blocking
+
+
+def registered_application(automation, program_id: str):
+    """Find an existing DOORS COM object by its registered class moniker."""
+    try:
+        import pythoncom
+        from pywintypes import IID
+    except (ImportError, OSError):
+        return None
+
+    try:
+        class_id = str(IID(program_id)).strip("{}").casefold()
+        names = {class_id, f"{{{class_id}}}"}
+        running_objects = pythoncom.GetRunningObjectTable()
+        context = pythoncom.CreateBindCtx(0)
+        for moniker in running_objects.EnumRunning():
+            try:
+                name = moniker.GetDisplayName(context, None).casefold().removeprefix("!")
+                if name in names:
+                    # GetObject only retrieves a running entry. Passing the
+                    # existing IDispatch to pywin32 wraps it without activation.
+                    running = running_objects.GetObject(moniker)
+                    if running is not None:
+                        return automation.Dispatch(running.QueryInterface(pythoncom.IID_IDispatch))
+            except pythoncom.com_error:
+                continue  # The registration may have disappeared since enumeration.
+    except pythoncom.com_error:
+        pass
+    return None
 
 
 def registered_executable(program_id: str) -> Path:

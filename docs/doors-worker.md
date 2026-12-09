@@ -37,7 +37,9 @@ HTTP request process'i COM çağrısı çalıştırmaz; yalnız durable job olu�
 DOORS masaüstü uygulamasını işin izole alt sürecini başlatmadan önce açar. Böylece
 istemci iş bitince açık kalır ve sonraki işler aynı istemciyi kullanabilir.
 Alt süreç, aynı oturumdaki istemcinin COM kaydını ve DXL/Result hazır olma
-kontrolünü bekler. Açık bir başlangıç penceresi varken OLE çağrısı ertelenir.
+kontrolünü bekler. `GetActiveObject` ile erişilemeyen COM nesnesini yapılandırılmış
+ProgID'nin sınıf kimliğiyle çalışan nesneler tablosunda arar. Ana pencereyi
+kilitleyen bir iletişim kutusu açıkken OLE çağrısı ertelenir.
 Tanınan bir bellek hatası penceresi işi `DOORS_STARTUP_MEMORY_ERROR` ile bitirir.
 Otomatik başlatma normal masaüstü kipini kullanır.
 
@@ -154,6 +156,7 @@ web process'i COM çalıştırmaz. Gerçek bağlantı ilk kuyruk işi sırasınd
 | `DOORS_CLIENT_NOT_RUNNING` | İstemci kapalı, otomatik başlatma devre dışı; DOORS'u açın veya `DOORS_AUTO_START_CLIENT=True` ayarlayın |
 | `DOORS_CLIENT_START_FAILED` | Başlangıç hatası veya istemcinin erken kapanması. İstemciyi aynı kullanıcıyla elle açmayı deneyin |
 | `DOORS_STARTUP_TIMEOUT` | Login ekranı, yanlış giriş bilgisi, lisans, veritabanı veya modal pencere |
+| `DOORS_OLE_UNAVAILABLE` | DOORS çalışıyor ve OLE arayüzüne ulaşılamıyor. Windows oturumunu ve `DOORS_OLE_PROG_ID` kaydını kontrol edin |
 | `DOORS_STARTUP_MEMORY_ERROR` | Masaüstündeki hata penceresini inceleyin, DOORS'u yeniden açın ve işi tekrar gönderin |
 | `DOORS_MULTIPLE_CLIENTS` | Aynı oturumda yalnız bir DOORS istemcisi bırakın |
 | `DOORS_OPEN_MODULE` / `DOORS_ATTRIBUTE_NOT_FOUND` | Modül yolu, okuma izni ve attribute isimleri |
