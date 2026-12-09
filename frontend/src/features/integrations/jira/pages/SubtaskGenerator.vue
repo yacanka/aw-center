@@ -1,67 +1,70 @@
 <template>
-  <n-flex justify="center">
-    <n-card title="JIRA Subtask Generator" class="app-page-container">
-      <n-grid cols="6" x-gap="12" y-gap="18">
-        <n-grid-item span="6">
-          <div class="subtask-generator-header">
-            <n-form-item
-              label="Parent JIRA issue"
-              :show-feedback="false"
-              :label-props="{ for: 'jira-list-parent-issue' }"
+  <n-card title="JIRA Subtask Generator">
+    <n-grid cols="6" x-gap="12" y-gap="18">
+      <n-grid-item span="6">
+        <div class="subtask-generator-header">
+          <n-form-item
+            label="Parent issue key or URL"
+            :label-props="{ for: 'manual-parent' }"
+            :show-feedback="false"
+          >
+            <n-input
+              v-model:value="generator.url"
+              :input-props="{ id: 'manual-parent' }"
+              placeholder="e.g. TEST-1"
+              @keydown.enter.prevent="loadSubtaskFields"
+          /></n-form-item>
+          <n-flex class="subtask-generator-actions">
+            <n-button
+              :type="loadedTarget ? 'default' : 'primary'"
+              :loading="fieldLoading"
+              :disabled="isFieldLoadDisabled"
+              @click="loadSubtaskFields"
             >
-              <n-input
-                v-model:value="generator.url"
-                :input-props="{
-                  id: 'jira-list-parent-issue',
-                  name: 'parent-issue',
-                  autocomplete: 'off',
-                  spellcheck: false
-                }"
-                placeholder="e.g. CHN-42…"
-                @keydown.enter.prevent="loadSubtaskFields"
-              />
-            </n-form-item>
-            <n-flex class="subtask-generator-actions">
-              <n-button
-                type="primary"
-                ghost
-                :loading="fieldLoading"
-                :disabled="isFieldLoadDisabled"
-                @click="loadSubtaskFields"
-              >
-                Load Fields
-              </n-button>
-              <n-button type="info" ghost :disabled="checkGenerateStatus()" @click="createSubtasks">
-                Generate
-              </n-button>
-            </n-flex>
-          </div>
-        </n-grid-item>
-        <n-grid-item v-if="loadingBar.show" span="6">
-          <n-flex vertical size="small" class="subtask-progress">
-            <n-ellipsis v-if="loadingBar.content">
-              {{ loadingBar.content }}
-            </n-ellipsis>
-            <n-progress
-              type="line"
-              :status="loadingBar.status"
-              :percentage="loadingBar.percentage"
-              indicator-placement="outside"
-              :height="30"
-              :processing="loadingBar.status == 'default'"
-            />
+              Load Fields
+            </n-button>
+            <n-button
+              :type="loadedTarget ? 'primary' : 'default'"
+              :disabled="checkGenerateStatus()"
+              @click="createSubtasks"
+            >
+              Create subtasks
+            </n-button>
           </n-flex>
-        </n-grid-item>
-        <n-grid-item span="6">
-          <subtask-list v-model:list="generator.list" :fields="subtaskFields" />
-        </n-grid-item>
-      </n-grid>
-    </n-card>
-  </n-flex>
+        </div>
+        <SubtaskFieldError v-if="fieldError" :error="fieldError" class="field-error" />
+        <n-text v-else-if="loadedTarget" type="success" role="status"
+          >Fields loaded for {{ loadedIssue }}.</n-text
+        >
+      </n-grid-item>
+      <n-grid-item v-if="loadingBar.show" span="6">
+        <n-flex vertical size="small" class="subtask-progress">
+          <n-ellipsis v-if="loadingBar.content">
+            {{ loadingBar.content }}
+          </n-ellipsis>
+          <n-progress
+            type="line"
+            :status="loadingBar.status"
+            :percentage="loadingBar.percentage"
+            indicator-placement="outside"
+            :height="30"
+            :processing="loadingBar.status == 'default'"
+          />
+        </n-flex>
+      </n-grid-item>
+      <n-grid-item span="6">
+        <subtask-list
+          v-model:list="generator.list"
+          :fields="subtaskFields"
+          @dirty="emit('dirty', $event)"
+        />
+      </n-grid-item>
+    </n-grid>
+  </n-card>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import SubtaskList from '@/features/integrations/jira/components/SubtaskList.vue'
 import { useJiraStore } from '@/features/integrations/jira/stores/jira'
 import { useSubtaskProgress } from '@/features/integrations/jira/composables/useSubtaskProgress'
@@ -71,7 +74,9 @@ import {
   createManualSubtaskJob,
   fetchSubtaskFields
 } from '@/features/integrations/jira/api/jiraSubtasks'
-import { formatApiError } from '@/shared/api/apiError'
+import SubtaskFieldError from '../components/SubtaskFieldError.vue'
+const emit = defineEmits<{ dirty: [value: boolean] }>()
+const fieldError = shallowRef<unknown>()
 
 const jiraStore = useJiraStore()
 const generator = ref({ url: '', list: [] as ISubtaskItem[] })
@@ -83,11 +88,13 @@ const isFieldLoadDisabled = computed(
   () => isUrlEmpty.value || fieldLoading.value || !jiraStore.isJiraConnected
 )
 
+const loadedIssue = ref('')
 const loadedTarget = ref('')
 let fieldRequest = 0
 watch(
   () => generator.value.url,
   () => {
+    fieldError.value = undefined
     fieldRequest++
     loadedTarget.value = ''
     subtaskFields.value = []
@@ -111,6 +118,7 @@ function checkGenerateStatus(): boolean {
 
 async function loadSubtaskFields(): Promise<void> {
   if (isFieldLoadDisabled.value) return
+  fieldError.value = undefined
   const request = ++fieldRequest
   const target = generator.value.url
   loadedTarget.value = ''
@@ -120,19 +128,11 @@ async function loadSubtaskFields(): Promise<void> {
     if (request !== fieldRequest) return
     loadedTarget.value = target
     subtaskFields.value = result.fields
-    window.$notification.success({
-      title: 'Fields Loaded',
-      description: `${result.issue} sub-task fields are ready.`,
-      duration: 3000
-    })
+    loadedIssue.value = result.issue
   } catch (error) {
     if (request !== fieldRequest) return
     subtaskFields.value = []
-    window.$notification.error({
-      title: 'Field Load Error',
-      description: formatApiError(error),
-      duration: 5000
-    })
+    fieldError.value = error
   } finally {
     if (request === fieldRequest) fieldLoading.value = false
   }
@@ -155,7 +155,12 @@ async function createSubtasks(): Promise<void> {
 </script>
 
 <style scoped>
+.field-error {
+  margin-top: 12px;
+}
 .subtask-generator-header {
+  max-width: var(--jira-entry-width);
+  align-items: end;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 12px;

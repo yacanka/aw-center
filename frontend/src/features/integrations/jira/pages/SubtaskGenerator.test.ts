@@ -28,11 +28,12 @@ it('uses only the schema for the current parent after out-of-order field loads',
       })
     )
     .mockResolvedValueOnce({ issue: 'B-1', fields: [{ id: 'new-field', name: 'B field' }] })
-  window.$notification = { success: vi.fn(), error: vi.fn() } as never
   const slot = { template: '<div><slot /></div>' }
   const wrapper = mount(SubtaskGenerator, {
     global: {
       stubs: {
+        NText: slot,
+        NFormItem: slot,
         NFlex: slot,
         NCard: slot,
         NGrid: slot,
@@ -58,6 +59,6 @@ it('uses only the schema for the current parent after out-of-order field loads',
   old({ issue: 'A-1', fields: [] })
   await flushPromises()
   expect(wrapper.findComponent({ name: 'SubtaskList' }).props('fields')[0].id).toBe('new-field')
-  expect(window.$notification.success).toHaveBeenCalledTimes(1)
+  expect(wrapper.get('[role="status"]').text()).toBe('Fields loaded for B-1.')
   wrapper.unmount()
 })

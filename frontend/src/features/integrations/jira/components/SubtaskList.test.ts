@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
-import { create, NSelect } from 'naive-ui'
+import { create, NDropdown, NSelect } from 'naive-ui'
 import { NAIVE_UI_COMPONENTS } from '@/app/plugins/naiveUi'
 import { NAIVE_UI_FEATURE_COMPONENTS } from '@/app/plugins/naiveUiFeatures'
 import SubtaskList from './SubtaskList.vue'
@@ -21,21 +21,7 @@ enableAutoUnmount(afterEach)
 function renderList() {
   return mount(SubtaskList, {
     global: {
-      stubs: {
-        'n-tabs': { template: '<div><slot /><slot name="suffix" /></div>' },
-        'n-tab-pane': { props: ['tab'], template: '<section><slot name="tab" /></section>' },
-        'n-input-width': {
-          props: ['modelValue'],
-          template:
-            '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />'
-        },
-        'n-button': {
-          props: ['disabled'],
-          template: '<button :disabled="disabled"><slot /></button>'
-        },
-        'n-alert': { template: '<aside><slot /></aside>' },
-        'n-h3': true
-      }
+      plugins: [create({ components: [...NAIVE_UI_COMPONENTS, ...NAIVE_UI_FEATURE_COMPONENTS] })]
     }
   })
 }
@@ -84,12 +70,13 @@ describe('saved JIRA lists', () => {
       })
     const wrapper = renderList()
     await flushPromises()
-    await wrapper.get('section span').trigger('dblclick')
-    await wrapper.get('input').setValue('Account A unsaved title')
+    wrapper.getComponent(NDropdown).vm.$emit('select', 'rename')
+    await flushPromises()
+    await wrapper.get('input[aria-label="List name"]').setValue('Account A unsaved title')
     sessionIdentity.getUser.id = 2
     await flushPromises()
     expect(wrapper.text()).toContain('Account B list')
-    expect(wrapper.find('input').exists()).toBe(false)
+    expect(wrapper.find('input[aria-label="List name"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Account A')
     wrapper.unmount()
   })
@@ -115,7 +102,7 @@ describe('saved JIRA lists', () => {
       }
     })
     await flushPromises()
-    const selector = wrapper.findComponent(NSelect)
+    const selector = wrapper.findAllComponents(NSelect).find((select) => select.props('multiple'))!
     selector.vm.$emit('update:value', ['description'])
     await flushPromises()
     const save = wrapper.findAll('button').find((button) => button.text() === 'Save')!

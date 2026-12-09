@@ -236,7 +236,8 @@ for (const theme of ['light', 'dark']) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true
       )
-      await expect(page.getByRole('tablist', { name: 'JIRA tools' })).toHaveCount(0)
+      await expect(page.getByRole('navigation', { name: 'Jira tools' })).toHaveCount(0)
+      await expect(page.locator('.n-select[aria-label="Jira tool"]')).toHaveCount(0)
       await page.screenshot({
         path: `test-results/jira-connection-entry-${theme}-${width}.png`,
         animations: 'disabled'

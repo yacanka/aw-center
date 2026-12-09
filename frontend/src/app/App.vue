@@ -9,16 +9,18 @@
       <n-message-provider>
         <n-notification-provider>
           <n-loading-bar-provider>
-            <UiFeedbackBridge>
-              <RouterView v-if="isPublicPage" />
-              <div v-else-if="isSessionInitializing" class="session-loading-shell">
-                <n-spin size="small" />
-                <span>Preparing AW Center...</span>
-              </div>
-              <CertificationLayout v-else-if="isDashboardOnly" />
-              <AuthenticatedLayout v-else />
-            </UiFeedbackBridge>
-            <PwaInstallPrompt v-if="!isDashboardOnly" />
+            <div class="install-layout">
+              <UiFeedbackBridge>
+                <RouterView v-if="isPublicPage" />
+                <div v-else-if="isSessionInitializing" class="session-loading-shell">
+                  <n-spin size="small" />
+                  <span>Preparing AW Center...</span>
+                </div>
+                <CertificationLayout v-else-if="isDashboardOnly" />
+                <AuthenticatedLayout v-else />
+              </UiFeedbackBridge>
+              <PwaInstallPrompt v-if="!isDashboardOnly" />
+            </div>
           </n-loading-bar-provider>
         </n-notification-provider>
       </n-message-provider>
@@ -64,6 +66,28 @@ const isPublicPage = computed(() => route.meta.public === true)
 </script>
 
 <style>
+.install-layout {
+  display: contents;
+}
+@media (max-width: 760px) {
+  .install-layout:has(> .protected-shell):has(> .pwa-install-prompt) {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+  .install-layout > .protected-shell {
+    min-height: 0;
+  }
+  .install-layout:has(> .protected-shell) > .pwa-install-prompt {
+    position: static;
+    box-sizing: border-box;
+    flex: none;
+    width: 100%;
+    max-height: 30dvh;
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+  }
+}
+
 .session-loading-shell {
   align-items: center;
   display: flex;

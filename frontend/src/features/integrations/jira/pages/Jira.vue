@@ -1,10 +1,19 @@
 <script setup lang="ts">
 import { Desktop24Regular, PlugDisconnected20Regular } from '@vicons/fluent'
-import { useThemeVars } from 'naive-ui'
-import { computed, onMounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-
 import JiraIcon from '@/app/components/icons/JiraIcon.vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import {
+  onBeforeRouteLeave,
+  onBeforeRouteUpdate,
+  useRoute,
+  useRouter,
+  type LocationQuery
+} from 'vue-router'
+
+import { useThemeVars } from 'naive-ui'
+import { useMediaQuery } from '@/shared/composables/mediaQuery'
+import { useSessionStore } from '@/features/session/stores/session'
+import type { ResolvedDocumentIssue } from '../api/documentTemplates'
 import { formatApiError } from '@/shared/api/apiError'
 import JiraDocumentGeneration from '../components/JiraDocumentGeneration.vue'
 import JiraTemplateLibrary from '../components/JiraTemplateLibrary.vue'
@@ -51,20 +60,11 @@ const canCreateDcc = computed(
       hasProjectJiraRole(project.roles.jira, 'operator')
     )
 )
-const toolTabs = computed(() => [
-  ...(canUseWatcher.value ? [{ name: 'watcher', label: 'Watcher' }] : []),
-  ...(canCreateDcc.value ? operatorTabs : []),
-  { name: 'documents', label: 'Documents' }
-])
-const documentTab = computed({
-  get: () => (route.query.jira_document_tab === 'library' ? 'library' : 'generate'),
-  set: (tab: string) => {
-    void router.replace({ query: { ...route.query, jira_document_tab: tab } })
-  }
-})
-const activeTab = computed(() => {
-  const requestedTab = route.query.jira_tab
-  if (requestedTab === 'documents') return 'documents'
+function resolveTab(query: LocationQuery) {
+  const requestedTab = query.jira_tab
+  if (requestedTab === 'documents' && query.jira_document_tab === 'library')
+    return 'templateLibrary'
+  if (requestedTab === 'documents' || requestedTab === 'templateLibrary') return requestedTab
   if (requestedTab === 'watcher' && canUseWatcher.value) return 'watcher'
   if (
     canCreateDcc.value &&
@@ -73,13 +73,71 @@ const activeTab = computed(() => {
   ) {
     return requestedTab
   }
-  if (typeof route.query.document_job === 'string') return 'documents'
+  if (typeof query.document_job === 'string') return 'documents'
   if (canCreateDcc.value) {
-    const jobTab = jobTabs.find(([query]) => typeof route.query[query] === 'string')
+    const jobTab = jobTabs.find(([key]) => typeof query[key] === 'string')
     if (jobTab) return jobTab[1]
   }
   return canUseWatcher.value ? 'watcher' : 'documents'
+}
+
+const activeTab = computed(() => resolveTab(route.query))
+const listDirty = ref(false)
+function confirmListExit() {
+  return !listDirty.value || window.confirm('Discard unsaved subtask list changes?')
+}
+onBeforeRouteLeave(confirmListExit)
+onBeforeRouteUpdate((to) => resolveTab(to.query) === 'subtask' || confirmListExit())
+watch(
+  listDirty,
+  (dirty, _, onCleanup) => {
+    if (!dirty) return
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', beforeUnload)
+    onCleanup(() => window.removeEventListener('beforeunload', beforeUnload))
+  },
+  { flush: 'sync' }
+)
+
+const compact = useMediaQuery('(max-width: 760px)')
+const section = computed(() => {
+  if (activeTab.value === 'templateLibrary') return 'documents'
+  return activeTab.value === 'excelSubtask' ? 'subtask' : activeTab.value
 })
+const sections = computed(() => [
+  ...(canUseWatcher.value ? [{ label: 'Watcher', value: 'watcher' }] : []),
+  ...(canCreateDcc.value
+    ? [
+        { label: 'Subtasks', value: 'subtask' },
+        { label: 'Meeting Minutes', value: 'minutes' },
+        { label: 'DCC Creator', value: 'jira' }
+      ]
+    : []),
+  { label: 'Documents', value: 'documents' }
+])
+const session = useSessionStore()
+const publisher = computed(() =>
+  session.hasEffectiveRole('integrations', 'manage_jira_document_templates')
+)
+const documentView = computed(() =>
+  activeTab.value === 'templateLibrary' ? 'library' : 'generate'
+)
+const templateIssue = ref<ResolvedDocumentIssue | null>(null)
+function changeDocumentView(view: string) {
+  templateIssue.value = null
+  handleTabChange(view === 'library' ? 'templateLibrary' : 'documents')
+}
+watch(activeTab, (tab) => {
+  if (tab !== 'templateLibrary') templateIssue.value = null
+})
+function startTemplate(issue: ResolvedDocumentIssue) {
+  if (!publisher.value) return
+  templateIssue.value = issue
+  handleTabChange('templateLibrary')
+}
 
 async function initialize(): Promise<void> {
   try {
@@ -98,8 +156,11 @@ async function loadProjects(): Promise<void> {
   await projectCatalog.load().catch(() => undefined)
 }
 
+function toolLocation(tab: string) {
+  return { name: 'jira', query: { ...route.query, jira_tab: tab, jira_document_tab: undefined } }
+}
 function handleTabChange(tab: string): void {
-  void router.replace({ query: { ...route.query, jira_tab: tab } })
+  void router.replace(toolLocation(tab))
 }
 
 onMounted(initialize)
@@ -148,6 +209,17 @@ onMounted(initialize)
     </n-card>
   </section>
   <template v-else>
+    <header class="jira-header">
+      <h1>Jira workspace</h1>
+      <n-button round secondary size="small" @click="openJiraConnection()">
+        <span class="connection-dot" aria-hidden="true"></span>
+        <span>{{
+          jira.jiraConnection.user
+            ? `Connected · ${jira.jiraConnection.user.username}`
+            : 'Connected'
+        }}</span>
+      </n-button>
+    </header>
     <n-alert v-if="projectCatalog.status === 'error'" type="warning" role="alert">
       <n-space vertical size="small">
         <n-text
@@ -156,40 +228,67 @@ onMounted(initialize)
         <n-button text type="primary" @click="loadProjects">Retry project catalog</n-button>
       </n-space>
     </n-alert>
-    <JiraToolTabs
-      :model-value="activeTab"
-      :tabs="toolTabs"
-      label="JIRA tools"
-      @update:model-value="handleTabChange"
-    >
-      <template #watcher>
-        <Watcher />
+    <n-select
+      v-if="compact"
+      filterable
+      :value="section"
+      :options="sections"
+      aria-label="Jira tool"
+      :input-props="{ 'aria-label': 'Jira tool' }"
+      @update:value="handleTabChange"
+    />
+    <nav v-else class="jira-tools" aria-label="Jira tools">
+      <router-link
+        v-for="tool in sections"
+        :key="tool.value"
+        custom
+        :to="toolLocation(tool.value)"
+        replace
+        v-slot="{ href, navigate }"
+      >
+        <a
+          :href="href"
+          :aria-current="section === tool.value ? 'page' : undefined"
+          @click="navigate"
+          >{{ tool.label }}</a
+        >
+      </router-link>
+    </nav>
+    <div class="jira-panel">
+      <Watcher v-if="section === 'watcher'" />
+      <MeetingMinutes v-else-if="section === 'minutes'" />
+      <DCCCreator v-else-if="section === 'jira'" />
+      <template v-else-if="section === 'subtask'">
+        <n-radio-group
+          :value="activeTab"
+          aria-label="Subtask source"
+          @update:value="handleTabChange"
+        >
+          <n-radio-button value="subtask">List</n-radio-button>
+          <n-radio-button value="excelSubtask">Excel</n-radio-button>
+        </n-radio-group>
+        <SubtaskGenerator v-if="activeTab === 'subtask'" @dirty="listDirty = $event" />
+        <ExcelSubtaskGenerator v-else />
       </template>
-      <template #minutes>
-        <MeetingMinutes />
+      <template v-else>
+        <JiraToolTabs
+          :model-value="documentView"
+          :tabs="documentTabs"
+          label="Document tools"
+          @update:model-value="changeDocumentView"
+        >
+          <template #generate
+            ><n-card
+              ><JiraDocumentGeneration
+                :publisher="publisher"
+                @new-template="startTemplate" /></n-card
+          ></template>
+          <template #library
+            ><n-card><JiraTemplateLibrary :initial-issue="templateIssue" /></n-card
+          ></template>
+        </JiraToolTabs>
       </template>
-      <template #jira>
-        <DCCCreator />
-      </template>
-      <template #subtask>
-        <SubtaskGenerator />
-      </template>
-      <template #excelSubtask>
-        <ExcelSubtaskGenerator />
-      </template>
-      <template #documents>
-        <n-card class="app-page-container">
-          <JiraToolTabs v-model="documentTab" :tabs="documentTabs" label="Document tools">
-            <template #generate>
-              <JiraDocumentGeneration />
-            </template>
-            <template #library>
-              <JiraTemplateLibrary />
-            </template>
-          </JiraToolTabs>
-        </n-card>
-      </template>
-    </JiraToolTabs>
+    </div>
   </template>
 </template>
 
@@ -297,6 +396,69 @@ onMounted(initialize)
 @container jira-connection (min-width: 600px) {
   .jira-connection-layout {
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  }
+}
+.jira-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+  border-bottom: 1px solid v-bind('themeVars.dividerColor');
+}
+.jira-tools a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: v-bind('themeVars.textColor2');
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+}
+.jira-tools a:hover,
+.jira-tools a[aria-current] {
+  color: v-bind('themeVars.primaryColor');
+}
+.jira-tools a[aria-current] {
+  border-color: currentColor;
+}
+.jira-tools a:focus-visible {
+  outline: 2px solid v-bind('themeVars.primaryColor');
+  outline-offset: 2px;
+}
+.jira-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+}
+.jira-header h1 {
+  margin: 0;
+  color: v-bind('themeVars.textColor1');
+  font-size: 24px;
+  font-weight: 600;
+}
+.connection-dot {
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: v-bind('themeVars.successColor');
+}
+.jira-panel {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 16px;
+  --jira-entry-width: 45rem;
+}
+@media (max-width: 760px) {
+  .jira-panel :deep(.n-tabs-tab) {
+    max-inline-size: 6rem;
+    white-space: normal;
+    text-align: center;
+  }
+  .jira-panel :deep(.n-tabs-tab-pad) {
+    width: 8px;
   }
 }
 </style>

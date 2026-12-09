@@ -66,14 +66,6 @@
     :input-props="{ 'aria-label': field.name }"
     @update:formatted-value="updateDateTimeValue"
   />
-  <n-search
-    v-else-if="inputType == 'person'"
-    :value="modelValueAsString"
-    :placeholder="field.name"
-    :input-props="{ 'aria-label': field.name }"
-    @update:value="updateValue"
-    @change="emitChange"
-  />
   <n-date-picker
     v-else-if="inputType == 'date'"
     :formatted-value="modelValueAsDate"
@@ -98,7 +90,7 @@
   <n-input
     v-else
     :value="modelValueAsString"
-    :placeholder="field.name"
+    :placeholder="inputType === 'person' ? 'Jira username' : field.name"
     :input-props="{ 'aria-label': field.name }"
     @update:value="updateValue"
     @change="emitChange"
@@ -108,7 +100,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { formatTurkishDateTime } from '@/shared/utils/time'
-import NSearch from '@/shared/components/NSearch.vue'
 import { IJiraField, JiraFieldValue } from '@/features/integrations/jira/models/jira'
 import { jiraInputToken, resolveJiraFieldInputType } from '@/shared/utils/jiraFieldInput'
 

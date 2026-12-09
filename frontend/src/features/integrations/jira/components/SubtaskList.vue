@@ -7,110 +7,138 @@
     <n-button v-else :disabled="saving" @click="reloadSavedLists">Reload saved lists</n-button>
   </n-alert>
   <p v-if="loadingContent" role="status">Loading saved lists…</p>
-  <n-tabs
-    v-model:value="activeListTab"
-    class="subtask-lists"
-    type="card"
-    size="small"
-    :addable="initialized && !saving"
-    :closable="initialized && !saving"
-    @add="handleTabAdd"
-    @close="handleTabClose"
-    @update:value="handleTabUpdate"
-  >
-    <template #prefix><n-h3 style="margin: 0">Subtask Lists</n-h3></template>
-    <n-tab-pane v-for="(item, index) in subtaskLists" :key="index" :name="index" :tab="item.title">
-      <template #tab>
-        <n-input-width
-          v-if="renamingListIndex == index"
-          v-model:value="listTitleDraft"
-          size="tiny"
-          :input-props="{ 'aria-label': 'List name', name: 'list-name', autocomplete: 'off' }"
-          autofocus
-          @blur="commitListTitle()"
-          @keydown.enter.prevent="commitListTitle(true)"
-          @keydown.esc.stop.prevent="cancelListTitleEdit(true)"
-          @click.stop
+  <section class="list-editor" aria-label="Subtask lists">
+    <div class="list-heading">
+      <h3>Subtask lists</h3>
+      <n-button
+        tertiary
+        :type="modified ? 'warning' : 'default'"
+        :disabled="
+          !initialized || loadingContent || saving || renamingListIndex !== null || !modified
+        "
+        aria-label="Save"
+        :aria-busy="saving"
+        :loading="saving"
+        @click="saveAllList"
+      >
+        <template #icon><Save24Regular /></template>Save
+      </n-button>
+    </div>
+    <div v-if="renamingListIndex !== null" class="list-controls">
+      <n-input
+        ref="titleInput"
+        v-model:value="listTitleDraft"
+        :input-props="{ 'aria-label': 'List name' }"
+        @keydown.enter.prevent="commitListTitle(true)"
+        @keydown.esc.prevent="cancelListTitleEdit(true)"
+      />
+      <n-flex :size="6"
+        ><n-button @click="cancelListTitleEdit(true)">Cancel</n-button
+        ><n-button secondary type="primary" @click="commitListTitle(true)">Rename</n-button></n-flex
+      >
+    </div>
+    <div v-else class="list-controls">
+      <n-select
+        filterable
+        :value="activeList ? activeListTab : null"
+        :options="listOptions"
+        :disabled="!subtaskLists.length"
+        placeholder="Choose a list"
+        class="list-picker"
+        :input-props="{ 'aria-label': 'Subtask list' }"
+        @update:value="handleTabUpdate"
+      />
+      <n-dropdown
+        v-model:show="actionsOpen"
+        trigger="click"
+        :options="listActions"
+        :node-props="() => ({ role: 'menuitem' })"
+        :menu-props="() => ({ role: 'menu', 'aria-label': 'List actions' })"
+        @select="selectAction"
+      >
+        <n-button
+          :disabled="!initialized || saving || loadingContent"
+          ref="actionsButton"
+          aria-haspopup="menu"
+          :aria-expanded="actionsOpen"
+          aria-label="List actions"
+          title="List actions"
+          ><template #icon><n-icon :component="MoreHorizontal20Regular" /></template
+          ><span class="list-actions-label">List actions</span></n-button
+        >
+      </n-dropdown>
+    </div>
+    <div v-if="activeList" :key="activeListTab" class="list-content">
+      <div class="subtask-tools">
+        <n-select
+          v-model:value="selectedFieldIdentifiers"
+          multiple
+          filterable
+          clearable
+          :options="fieldOptions"
+          placeholder="Add Jira fields"
+          :input-props="{ 'aria-label': 'Fields shown in this list' }"
+          @update:value="handleFieldSelection"
         />
-        <span v-else @dblclick.stop="startListTitleEdit(index)">{{ item.title }}</span>
-      </template>
-      <n-space vertical>
-        <n-button size="small" :disabled="!initialized || saving" @click="renameActiveList">
-          Rename list
-        </n-button>
-        <div class="subtask-tools">
-          <n-select
-            v-model:value="selectedFieldIdentifiers"
-            multiple
-            filterable
-            clearable
-            :options="fieldOptions"
-            placeholder="Search and add JIRA fields as dynamic columns"
-            :input-props="{ 'aria-label': 'Search and add JIRA fields as dynamic columns' }"
-            @update:value="handleFieldSelection"
-          />
-          <div class="subtask-bulk-fields">
+        <details v-if="activeList.list.length" class="bulk-panel">
+          <summary>Bulk edit</summary>
+          <div class="bulk-editor">
+            <div class="subtask-bulk-fields">
+              <n-input v-model:value="bulkValues.summary" placeholder="Summary" clearable />
+              <jira-field-input
+                v-for="field in activeFields"
+                :key="`bulk-${field.id}`"
+                :field="field"
+                :model-value="getBulkFieldValue(field.id)"
+                @update:model-value="setBulkFieldValue(field.id, $event)"
+              />
+            </div>
+            <n-button
+              class="subtask-tool-button"
+              secondary
+              :disabled="!Object.keys(bulkChanges).length"
+              @click="setBulkValues"
+            >
+              Apply to {{ activeList.list.length }}
+              {{ activeList.list.length === 1 ? 'row' : 'rows' }}
+            </n-button>
+          </div>
+        </details>
+      </div>
+      <n-divider style="margin: 4px 0 8px" />
+      <n-dynamic-input
+        :value="activeList.list"
+        :on-create="createListItem"
+        :on-remove="removeListItem"
+      >
+        <template #create-button-default>Add subtask row</template>
+        <template #default="{ value }">
+          <div class="subtask-row-fields">
             <n-input
-              v-model:value="bulkValues.summary"
-              :input-props="{ 'aria-label': 'Bulk summary' }"
+              v-model:value="value.summary"
               placeholder="Summary"
-              clearable
+              @update:value="activateSave"
             />
             <jira-field-input
               v-for="field in activeFields"
-              :key="`bulk-${field.id}`"
+              :key="field.id"
               :field="field"
-              :model-value="getBulkFieldValue(field.id)"
-              @update:model-value="setBulkFieldValue(field.id, $event)"
+              :model-value="getFieldValue(value, field.id)"
+              @update:model-value="setFieldValue(value, field.id, $event)"
+              @change="activateSave"
             />
           </div>
-          <n-button class="subtask-tool-button" type="primary" secondary @click="setBulkValues">
-            Set Values
-          </n-button>
-        </div>
-        <n-divider style="margin: 4px 0 8px" />
-        <n-dynamic-input :value="item.list" :on-create="createListItem" :on-remove="removeListItem">
-          <template #create-button-default>Add subtask row</template>
-          <template #default="{ value }">
-            <div class="subtask-row-fields">
-              <n-input
-                v-model:value="value.summary"
-                :input-props="{ 'aria-label': 'Subtask summary' }"
-                placeholder="Summary"
-                @change="activateSave"
-              />
-              <jira-field-input
-                v-for="field in activeFields"
-                :key="field.id"
-                :field="field"
-                :model-value="getFieldValue(value, field.id)"
-                @update:model-value="setFieldValue(value, field.id, $event)"
-                @change="activateSave"
-              />
-            </div>
-          </template>
-        </n-dynamic-input>
-      </n-space>
-    </n-tab-pane>
-    <template #suffix>
-      <n-button
-        tertiary
-        :type="saveButton.type"
-        :disabled="!initialized || loadingContent || saving || saveButton.type == 'default'"
-        @click="saveAllList"
-      >
-        <template #icon><Save24Regular /></template>
-        Save
-      </n-button>
-    </template>
-  </n-tabs>
+        </template>
+      </n-dynamic-input>
+    </div>
+    <n-button v-else-if="initialized" @click="handleTabAdd">New list</n-button>
+  </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { NAlert, NButton } from 'naive-ui'
-import { Save24Regular } from '@vicons/fluent'
-import NInputWidth from '@/shared/components/NInputWidth.vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { NAlert, NButton, useThemeVars, type InputInst } from 'naive-ui'
+import { MoreHorizontal20Regular, Save24Regular } from '@vicons/fluent'
 import JiraFieldInput from './JiraFieldInput.vue'
 import type {
   IJiraField,
@@ -122,6 +150,9 @@ import { useSessionStore } from '@/features/session/stores/session'
 import { fetchSavedJiraLists, saveJiraLists } from '../api/jiraSavedLists'
 import { formatApiError } from '@/shared/api/apiError'
 
+const theme = useThemeVars()
+const actionsOpen = ref(false)
+const titleInput = ref<InputInst | null>(null)
 const session = useSessionStore()
 const saving = ref(false)
 const loadingContent = ref(false)
@@ -137,13 +168,13 @@ onBeforeUnmount(() => {
 let editVersion = 0
 
 const activeListTab = ref(0)
-const saveButton = ref<{ type: 'default' | 'warning' }>({ type: 'default' })
+const modified = ref(false)
 const subtaskLists = ref<ISubtaskListItem[]>([])
 const selectedFieldIdentifiers = ref<string[]>([])
 const renamingListIndex = ref<number | null>(null)
 const listTitleDraft = ref('')
 let titleEditOwner: number | undefined
-let renameTrigger: HTMLElement | null = null
+const actionsButton = ref<{ $el: HTMLElement } | null>(null)
 const bulkValues = ref<ISubtaskItem>({ fields: {} })
 
 const props = defineProps<{
@@ -154,6 +185,7 @@ const props = defineProps<{
 const emits = defineEmits<{
   'update:list': [value: ISubtaskItem[]]
   change: []
+  dirty: [value: boolean]
 }>()
 
 const availableFields = computed(() => mergeFields(props.fields || [], activeFields.value))
@@ -162,7 +194,32 @@ const fieldOptions = computed(() =>
     .filter((field) => field.id != 'summary')
     .map((field) => ({ label: field.name, value: field.id }))
 )
-const activeFields = computed(() => subtaskLists.value[activeListTab.value]?.fields || [])
+const activeList = computed(() => subtaskLists.value[activeListTab.value])
+const unsaved = computed(
+  () =>
+    initialized.value &&
+    (modified.value ||
+      (renamingListIndex.value !== null && listTitleDraft.value !== activeList.value?.title))
+)
+watch(unsaved, (value) => emits('dirty', value), { flush: 'sync' })
+onBeforeUnmount(() => emits('dirty', false))
+
+const activeFields = computed(() => activeList.value?.fields || [])
+const listOptions = computed(() =>
+  subtaskLists.value.map((list, value) => ({ label: list.title, value }))
+)
+const listActions = computed(() => [
+  { label: 'New list', key: 'add' },
+  { label: 'Rename list', key: 'rename', disabled: !activeList.value },
+  { label: 'Remove list', key: 'remove', disabled: !activeList.value }
+])
+function selectAction(action: string) {
+  if (!initialized.value || saving.value) return
+  if (action === 'add') handleTabAdd()
+  if (!activeList.value) return
+  if (action === 'rename') startListTitleEdit(activeListTab.value)
+  if (action === 'remove') handleTabClose(activeListTab.value)
+}
 
 watch(
   () => props.fields,
@@ -183,7 +240,7 @@ async function saveAllList() {
     })
     if (disposed || sequence !== requestSequence || owner !== session.getUser.id) return
     contentVersion.value = result.version
-    if (savedVersion === editVersion) saveButton.value.type = 'default'
+    if (savedVersion === editVersion) modified.value = false
   } catch (error) {
     if (!disposed && sequence === requestSequence && owner === session.getUser.id)
       contentError.value = formatApiError(error)
@@ -195,7 +252,7 @@ async function saveAllList() {
 
 function activateSave() {
   editVersion += 1
-  saveButton.value.type = 'warning'
+  modified.value = true
   emits('change')
 }
 
@@ -229,11 +286,7 @@ function startListTitleEdit(index: number) {
   titleEditOwner = session.getUser.id
   renamingListIndex.value = index
   listTitleDraft.value = subtaskLists.value[index]?.title || ''
-}
-
-function renameActiveList(event: MouseEvent) {
-  renameTrigger = event.currentTarget as HTMLElement
-  startListTitleEdit(activeListTab.value)
+  void nextTick(() => titleInput.value?.focus())
 }
 
 function commitListTitle(restoreFocus = false) {
@@ -249,11 +302,9 @@ function commitListTitle(restoreFocus = false) {
 }
 
 function cancelListTitleEdit(restoreFocus = false) {
-  const trigger = renameTrigger
-  renameTrigger = null
   renamingListIndex.value = null
   listTitleDraft.value = ''
-  if (restoreFocus) trigger?.focus()
+  if (restoreFocus) void nextTick(() => actionsButton.value?.$el.focus())
 }
 
 function createListItem(index: number) {
@@ -286,25 +337,21 @@ function setBulkFieldValue(fieldIdentifier: string, fieldValue: JiraFieldValue) 
 }
 
 function setBulkValues() {
-  const values = collectBulkValues()
+  const values = bulkChanges.value
   if (Object.keys(values).length == 0) return
   subtaskLists.value[activeListTab.value]?.list.forEach((item) => applyBulkValues(item, values))
   activateSave()
 }
 
-function collectBulkValues() {
+const bulkChanges = computed(() => {
   const values: Record<string, JiraFieldValue> = {}
   if (hasBulkValue(bulkValues.value.summary)) values.summary = bulkValues.value.summary || ''
-  Object.entries(bulkValues.value.fields || {}).forEach(([key, value]) =>
-    setBulkValue(values, key, value)
-  )
-  if (hasBulkValue(bulkValues.value.assignee)) values.assignee = bulkValues.value.assignee || ''
+  for (const field of activeFields.value) {
+    const value = getBulkFieldValue(field.id)
+    if (value !== undefined && hasBulkValue(value)) values[field.id] = value
+  }
   return values
-}
-
-function setBulkValue(values: Record<string, JiraFieldValue>, key: string, value: JiraFieldValue) {
-  if (hasBulkValue(value)) values[key] = value
-}
+})
 
 function hasBulkValue(value: JiraFieldValue | undefined) {
   return value !== undefined && value !== null && String(value).trim() !== ''
@@ -364,8 +411,9 @@ async function loadSavedLists() {
     contentVersion.value = result.version
     initialized.value = true
     editVersion = 0
-    saveButton.value.type = 'default'
-    if (subtaskLists.value.length === 0) handleTabAdd()
+    modified.value = false
+    if (!subtaskLists.value.length)
+      subtaskLists.value.push({ title: 'New List', list: [], fields: [] })
     let storedTab = 0
     try {
       storedTab = parseInt(localStorage.getItem('jira>activetab>sglist') || '0')
@@ -411,56 +459,74 @@ onMounted(loadSavedLists)
 </script>
 
 <style scoped>
-.subtask-tools {
+.list-editor,
+.list-content,
+.subtask-tools,
+.bulk-editor {
   display: grid;
-  gap: 8px 12px;
-  grid-template-columns: minmax(0, 1fr) 120px;
+  min-width: 0;
+  gap: 12px;
 }
-
-.subtask-bulk-fields {
-  display: grid;
-  gap: 8px 12px;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+.list-editor {
+  container-type: inline-size;
 }
-
+@container (max-width: 430px) {
+  .list-actions-label {
+    display: none;
+  }
+  .list-controls > .list-picker {
+    flex: 1 1 100px;
+  }
+}
+.list-heading,
+.list-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+.list-heading h3 {
+  margin: 0;
+  color: v-bind('theme.textColor1');
+  font-size: 18px;
+  font-weight: 600;
+}
+.list-controls {
+  flex-wrap: wrap;
+}
+.list-controls > .n-input,
+.list-picker {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+.bulk-panel {
+  background: v-bind('theme.actionColor');
+  border: 1px solid v-bind('theme.dividerColor');
+  border-radius: v-bind('theme.borderRadius');
+}
+.bulk-panel summary {
+  cursor: pointer;
+  padding: 10px 12px;
+  color: v-bind('theme.textColor1');
+  font-weight: 500;
+}
+.bulk-panel summary:focus-visible {
+  outline: 2px solid v-bind('theme.primaryColor');
+}
+.bulk-editor {
+  padding: 0 12px 12px;
+}
+.subtask-tool-button {
+  justify-self: start;
+}
+.subtask-bulk-fields,
 .subtask-row-fields {
   display: grid;
-  flex: 1;
-  min-width: 0;
   gap: 8px 12px;
   grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
 }
-
-.subtask-tools > .n-select {
-  grid-column: 1 / -1;
-}
-
-.subtask-tool-button {
-  width: 120px;
-}
-
-@media (max-width: 640px) {
-  .subtask-lists :deep(.n-tabs-nav) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    row-gap: 8px;
-  }
-
-  .subtask-lists :deep(.n-tabs-nav__prefix) {
-    grid-column: 1 / -1;
-    padding-right: 0;
-  }
-
-  .subtask-lists :deep(.n-tabs-nav-scroll-wrapper) {
-    min-width: 0;
-  }
-
-  .subtask-tools {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .subtask-tool-button {
-    width: 100%;
-  }
+.subtask-row-fields {
+  flex: 1;
+  min-width: 0;
 }
 </style>

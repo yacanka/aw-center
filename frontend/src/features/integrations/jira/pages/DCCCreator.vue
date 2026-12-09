@@ -1,58 +1,50 @@
 <template>
-  <n-flex justify="center">
-    <n-card title="JIRA DCC Creator" class="app-page-container" size="small">
-      <n-space vertical size="large">
-        <n-alert type="info" :bordered="false">
-          JIRA is read with the account connected from Integration Hub. The captured source and
-          generated DOCX remain private in Job Center.
-        </n-alert>
-        <n-form label-placement="top" @submit.prevent="previewDcc">
-          <n-form-item label="JIRA task URL or issue key" :label-props="{ for: 'dcc-issue' }">
-            <n-input
-              v-model:value="generator.url"
-              :input-props="{
-                id: 'dcc-issue',
-                name: 'issue',
-                autocomplete: 'off',
-                spellcheck: false
-              }"
-              placeholder="e.g. DCC-123…"
-            />
-          </n-form-item>
-          <n-space justify="end">
-            <n-button
-              attr-type="submit"
-              type="primary"
-              :loading="submitting"
-              :disabled="!canSubmit"
-            >
-              Review snapshot
-            </n-button>
-          </n-space>
-        </n-form>
+  <n-card title="JIRA DCC Creator">
+    <n-space vertical size="large">
+      <n-text depth="2">
+        Preview the Jira issue before generating a DOCX. Your source and document stay private in
+        Job Center.
+      </n-text>
+      <n-form class="dcc-lookup" label-placement="top" @submit.prevent="previewDcc">
+        <n-form-item
+          :show-feedback="false"
+          :label-props="{ for: 'dcc-issue' }"
+          label="JIRA task URL or issue key"
+        >
+          <n-input
+            :input-props="{ id: 'dcc-issue' }"
+            v-model:value="generator.url"
+            placeholder="DCC-123 or JIRA browse URL"
+          />
+        </n-form-item>
+        <div>
+          <n-button attr-type="submit" type="primary" :loading="submitting" :disabled="!canSubmit">
+            Review document preview
+          </n-button>
+        </div>
+      </n-form>
 
-        <n-alert v-if="errorMessage" type="error" closable @close="errorMessage = ''">
-          {{ errorMessage }}
-        </n-alert>
+      <n-alert v-if="errorMessage" type="error" closable @close="errorMessage = ''">
+        {{ errorMessage }}
+      </n-alert>
 
-        <DccCreationPreview
-          v-if="currentJob"
-          :job="currentJob"
-          :confirming="confirming"
-          @confirm="confirmPreview"
-        />
-        <DccJobStatus
-          v-if="currentJob"
-          :job="currentJob"
-          :cancelling="cancelling"
-          :downloading="downloading"
-          @cancel="cancelCurrentJob"
-          @open="openJobCenter"
-          @download="downloadCurrentJob"
-        />
-      </n-space>
-    </n-card>
-  </n-flex>
+      <DccCreationPreview
+        v-if="currentJob"
+        :job="currentJob"
+        :confirming="confirming"
+        @confirm="confirmPreview"
+      />
+      <DccJobStatus
+        v-if="currentJob"
+        :job="currentJob"
+        :cancelling="cancelling"
+        :downloading="downloading"
+        @cancel="cancelCurrentJob"
+        @open="openJobCenter"
+        @download="downloadCurrentJob"
+      />
+    </n-space>
+  </n-card>
 </template>
 
 <script setup lang="ts">
@@ -111,7 +103,7 @@ async function previewDcc(): Promise<void> {
     setCurrentJob(job)
     window.$notification.success({
       title: 'DCC preview ready',
-      description: 'Review the exact immutable snapshot before queueing it.',
+      description: 'Review the captured issue details before generating the document.',
       duration: 3000
     })
   } catch (error) {
@@ -224,3 +216,16 @@ function openJobCenter(): void {
   if (currentJob.value) void router.push({ name: 'jobs', query: { job: currentJob.value.id } })
 }
 </script>
+<style scoped>
+.dcc-lookup {
+  max-width: var(--jira-entry-width);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+.dcc-lookup > .n-form-item {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+</style>

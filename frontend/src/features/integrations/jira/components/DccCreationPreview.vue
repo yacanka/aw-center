@@ -1,10 +1,5 @@
 <template>
-  <n-card
-    v-if="job.status === 'awaiting_confirmation'"
-    title="Review immutable snapshot"
-    size="small"
-    embedded
-  >
+  <n-card v-if="job.status === 'awaiting_confirmation'" title="Document preview" embedded>
     <n-space vertical size="large">
       <n-alert type="success" :bordered="false">
         The registered template successfully rendered this exact captured JIRA snapshot.

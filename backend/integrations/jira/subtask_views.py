@@ -48,7 +48,9 @@ def inspect_subtask_fields(request):
         return jira_session_error_response(error)
     except DccSnapshotError as error:
         return error_response(str(error), error.code, response_status=error.response_status)
-    except JIRAError:
+    except JIRAError as error:
+        if error.status_code == 401:
+            return error_response("Jira rejected the connected account.", "JIRA_SESSION_INVALID", response_status=409)
         return error_response(
             "JIRA could not inspect subtask fields.",
             "JIRA_SUBTASK_FIELDS_UNAVAILABLE",

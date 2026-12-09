@@ -207,8 +207,8 @@ test('ECR uses the reviewed durable workflow and keeps retired direct actions cl
   ])
 
   assert.match(container, /SubtaskGenerator/)
-  assert.match(container, /name: 'subtask', label: 'Subtask Generator \(List\)'/)
-  assert.match(container, /name: 'excelSubtask', label: 'Subtask Generator \(Excel\)'/)
+  assert.match(container, /<n-radio-button value="subtask">List<\/n-radio-button>/)
+  assert.match(container, /<n-radio-button value="excelSubtask">Excel<\/n-radio-button>/)
   assert.match(ecrTask, /api\/ecrWorkflows/)
   assert.match(ecrTask, /allowed_actions/)
   assert.match(ecrTask, /reconciliation_required/)
