@@ -127,7 +127,8 @@ for (const theme of ['light', 'dark'] as const) {
         'Havasoj',
         'Hürkuş-2',
         'Hürjet',
-        'MMU'
+        'MMU',
+        'OGM SAH / 10 TON GMH'
       ]) {
         const card = page.getByRole('button', { name, exact: true })
         await expect(card).toBeVisible()
@@ -154,9 +155,6 @@ for (const theme of ['light', 'dark'] as const) {
       await expect
         .poll(() => bkmPhoto.evaluate((image: HTMLImageElement) => image.naturalWidth))
         .toBeGreaterThan(0)
-      const ogm = page.getByRole('button', { name: 'OGM SAH / 10 TON GMH', exact: true })
-      await expect(ogm).toBeVisible()
-      await expect(ogm.locator('img')).toHaveCount(0)
       await expect(page.getByRole('link', { name: 'Görsel kaynakları' })).toHaveCount(0)
       const hasHorizontalOverflow = await page.evaluate(
         () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1

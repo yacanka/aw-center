@@ -5,6 +5,7 @@ import gokbey from '../assets/aircraft/gokbey.webp'
 import kaan from '../assets/aircraft/kaan.webp'
 import hurkus from '../assets/aircraft/hurkus.webp'
 import hurjet from '../assets/aircraft/hurjet.webp'
+import ogm from '../assets/aircraft/ogm.webp'
 import stc1 from '../assets/aircraft/stc1.webp'
 import ozgur from '../assets/aircraft/ozgur.webp'
 
@@ -17,6 +18,7 @@ const aircraft = new Map([
   ['mmu', kaan],
   ['hurkus', hurkus],
   ['hurjet', hurjet],
+  ['ogm_sah_10_ton_gmh', ogm],
   ['havasoj', stc1],
   ['ozgur', ozgur]
 ])

@@ -49,6 +49,11 @@ for (const [width, theme] of [
           slug: 'hrj',
           name: 'HRJ',
           selection: { order: 13, label: 'HRJ', group: { key: 'hurjet', label: 'Hürjet' } }
+        },
+        {
+          slug: 'ogm_sah_10_ton_gmh',
+          name: 'OGM SAH / 10 TON GMH',
+          selection: { order: 17, label: 'OGM SAH / 10 TON GMH', group: null }
         }
       ],
       source_kind: 'backup',
@@ -184,6 +189,13 @@ for (const [width, theme] of [
     const bkmArtwork = page.getByRole('button', { name: 'BKM', exact: true }).locator('img')
     await expect(bkmArtwork).toHaveCSS('object-fit', 'contain')
     await bkmArtwork.evaluate((image: HTMLImageElement) => image.decode())
+    const ogmArtwork = page
+      .getByRole('button', { name: 'OGM SAH / 10 TON GMH', exact: true })
+      .locator('img')
+    await expect(ogmArtwork).toBeVisible()
+    await expect(ogmArtwork).toHaveAttribute('alt', '')
+    await expect(ogmArtwork).toHaveAttribute('src', /ogm-.*\.webp$/)
+    await ogmArtwork.evaluate((image: HTMLImageElement) => image.decode())
     await page.getByRole('button', { name: 'Hürjet', exact: true }).click()
     const hurjetPicker = page.getByRole('dialog', { name: 'Hürjet' })
     await expect(hurjetPicker.getByRole('link', { name: 'HRJ' })).toHaveAttribute('href', /#\/hrj$/)
