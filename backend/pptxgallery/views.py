@@ -6,7 +6,7 @@ from pathlib import Path
 from django.core.files import File
 from django.core.files.base import ContentFile
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, OuterRef, Subquery
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import action
@@ -53,7 +53,11 @@ class PresentationViewSet(ModelViewSet):
             .order_by("-created_at", "-pk")
         )
         if self.action == "list":
-            return queryset.annotate(slide_count=Count("slides"))
+            thumbnails = Slide.objects.filter(presentation_id=OuterRef("pk")).exclude(thumb="")
+            return queryset.annotate(
+                slide_count=Count("slides"),
+                cover_slide_id=Subquery(thumbnails.order_by("index").values("pk")[:1]),
+            )
         return queryset.prefetch_related("slides")
 
     def create(self, request, *args, **kwargs):

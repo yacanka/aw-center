@@ -1,4 +1,4 @@
-"""Bounded Linux presentation rendering and image normalization."""
+"""Headless presentation rendering and image normalization for the local worker."""
 
 import subprocess
 from io import BytesIO
@@ -47,7 +47,10 @@ def normalized_slide_payloads(source) -> tuple[bytes, bytes]:
 def _soffice_command(source_path: Path, work_directory: Path) -> list[str]:
     return [
         settings.SOFFICE_BIN,
+        f"-env:UserInstallation={(work_directory / 'office-profile').resolve().as_uri()}",
         "--headless",
+        "--nologo",
+        "--norestore",
         "--convert-to",
         "pdf",
         "--outdir",
@@ -61,5 +64,6 @@ def _run_command(command: list[str]) -> None:
         command,
         check=True,
         capture_output=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         timeout=settings.PPTX_CONVERSION_TIMEOUT_SECONDS,
     )

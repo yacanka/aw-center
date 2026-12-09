@@ -270,6 +270,7 @@ test('presentation upload queues one idempotent job and downloads its private re
   })
 
   await page.goto('/app/pptxGallery')
+  await page.getByRole('button', { name: 'Upload presentation' }).click()
   await page.locator('input[type="file"]').setInputFiles({
     name: 'reviewed.pptx',
     mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
@@ -280,6 +281,71 @@ test('presentation upload queues one idempotent job and downloads its private re
   await page.getByRole('button', { name: 'Download result' }).click()
   await expect.poll(() => artifactRequested).toBe(true)
 })
+
+for (const width of [390, 1440]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`presentation gallery previews individual slides in ${theme} at ${width}px`, async ({
+      page
+    }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await routeAuthenticatedShell(page)
+      await page.route('**/api/users/preferences/', (route) =>
+        json(route, { theme, has_particles: false })
+      )
+      const deck = {
+        id: 1,
+        title: 'Flight review',
+        status: 'ready',
+        created_at: '2026-12-08T21:30:00Z',
+        slide_count: 2,
+        cover_url: '/api/gallery-test/thumb-1'
+      }
+      const slides = [1, 2].map((index) => ({
+        id: index,
+        index,
+        image_url: '/api/gallery-test/slide-' + index,
+        thumb_url: '/api/gallery-test/thumb-' + index,
+        updated_at: deck.created_at
+      }))
+      await page.route('**/api/tools/presentations/presentations/**', (route) =>
+        json(
+          route,
+          new URL(route.request().url()).pathname.endsWith('/1/')
+            ? { ...deck, slides }
+            : { count: 1, results: [deck], next: null, previous: null }
+        )
+      )
+      const images: string[] = []
+      await page.route('**/api/gallery-test/**', (route) => {
+        images.push(new URL(route.request().url()).pathname)
+        return route.fulfill({
+          contentType: 'image/png',
+          body: Buffer.from(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aTRkAAAAASUVORK5CYII=',
+            'base64'
+          )
+        })
+      })
+      await page.goto('/app/pptxGallery')
+      await expect(page.getByText('09.12.2026')).toBeVisible()
+      await page.getByRole('button', { name: 'Open Flight review' }).click()
+      const dialog = page.getByRole('dialog')
+      await expect(dialog.getByAltText('Flight review, slide 1')).toBeVisible()
+      expect(images).not.toContain('/api/gallery-test/slide-2')
+      await dialog.getByRole('button', { name: 'Go to slide 2' }).click()
+      await expect(dialog.getByAltText('Flight review, slide 2')).toBeVisible()
+      await page.keyboard.press('ArrowLeft')
+      await expect(dialog.getByText('1 of 2')).toBeVisible()
+      await dialog.getByRole('button', { name: 'Delete slide', exact: true }).click()
+      await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width
+      )
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+    })
+  }
+}
 
 test('PoC Linker queues a durable preview and renders the verified result', async ({ page }) => {
   await routeAuthenticatedShell(page)

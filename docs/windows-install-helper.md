@@ -104,6 +104,13 @@ kullanır. İzinli isimler `ffmpeg`, `libreoffice`, `poppler`; executable sıras
 `ffmpeg.exe`, `soffice.exe`, `pdftoppm.exe` ile biten arşiv içi göreli yoldur.
 Arbitrary installer komutu, MSI/admin kurulumu veya Office/DOORS lisansı çalıştırılmaz.
 
+PowerPoint Gallery, yüklenen PPTX dosyasını `presentations.convert` işi olarak
+mevcut yerel worker'a verir. Sekme kapatılsa da worker dönüşüme devam eder.
+Worker, her sunum için geçici ve ayrı bir LibreOffice profiliyle tek bir headless
+PDF dönüşümü çalıştırır. Poppler bu PDF'den slaytları toplu olarak üretir.
+Worker ortamında `SOFFICE_BIN` ve `PDFTOPPM_BIN` erişilebilir olmalıdır.
+Bu akış PowerPoint COM veya ayrı bir Windows hizmeti gerektirmez.
+
 ```bat
 AWCenter.cmd provision --profile dev --feature-catalog "%LOCALAPPDATA%\AWCenter\config\approved-tools.json"
 AWCenter.cmd provision --profile dev --assets "D:\approved-assets"

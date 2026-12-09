@@ -13,6 +13,7 @@ export interface PresentationSummary {
   created_at: string
   conversion_job_id: string | null
   slide_count: number
+  cover_url?: string | null
 }
 
 export interface Presentation extends Omit<PresentationSummary, 'slide_count'> {

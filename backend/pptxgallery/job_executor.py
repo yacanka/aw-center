@@ -27,7 +27,7 @@ def execute_presentation_conversion(job):
     result_ready = False
     try:
         presentation = _adopt_conversion_job(job)
-        update_progress(job.id, 10, "Presentation input verified.")
+        update_progress(job.id, 10, "Rendering the presentation in the background.")
         with TemporaryDirectory(prefix="aw-presentation-") as work_directory:
             image_paths = render_pptx_to_images(input_path, Path(work_directory))
             staged = _store_generated_slides(job, presentation, image_paths, staged_names)
@@ -94,6 +94,9 @@ def _adopt_conversion_job(job) -> Presentation:
 
 def _store_generated_slides(job, presentation, image_paths, staged_names):
     staged = []
+    total = len(image_paths)
+    last_progress = 35
+    update_progress(job.id, last_progress, f"Preparing {total} slides for the gallery.")
     for index, image_path in enumerate(image_paths, start=1):
         image_bytes, thumb_bytes = normalized_slide_payloads(image_path)
         base = (
@@ -119,6 +122,10 @@ def _store_generated_slides(job, presentation, image_paths, staged_names):
                 "thumb_sha256": hashlib.sha256(thumb_bytes).hexdigest(),
             }
         )
+        progress = 35 + 45 * index // total
+        if progress >= last_progress + 5 or index == total:
+            update_progress(job.id, progress, f"Prepared slide {index} of {total}.")
+            last_progress = progress
     return staged
 
 

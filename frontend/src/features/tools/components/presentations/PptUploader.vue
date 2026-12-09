@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { formatApiError } from '@/shared/api/apiError'
 import { usePresentationController } from '@/features/tools/composables/presentationController'
 import {
   useMessage,
@@ -41,9 +42,10 @@ async function handleUploadReq({ file, onFinish, onError }: UploadCustomRequestO
     window.$loadingBar.finish()
     msg.success('Presentation conversion queued.')
     emit('queued', job)
-  } catch {
+  } catch (cause) {
     onError()
     window.$loadingBar.error()
+    msg.error(formatApiError(cause))
   }
 }
 
@@ -52,7 +54,9 @@ const emit = defineEmits<{ queued: [job: Job] }>()
 
 <template>
   <n-space vertical>
-    <n-input v-model:value="title" placeholder="Presentation title (optional)" />
+    <n-form-item label="Presentation title (optional)">
+      <n-input v-model:value="title" placeholder="Defaults to the file name" :maxlength="255" />
+    </n-form-item>
     <n-upload
       directory-dnd
       :custom-request="handleUploadReq"
@@ -68,9 +72,12 @@ const emit = defineEmits<{ queued: [job: Job] }>()
           <div v-if="controller.loading.value">
             Please wait while the conversion job is queued...
           </div>
-          <div v-else>Click or drag a file to this area to upload</div>
+          <div v-else>Choose a PPTX file or drop it here</div>
         </div>
       </n-upload-dragger>
     </n-upload>
+    <n-text depth="3"
+      >Slides render in the background. You can leave this page after the upload.</n-text
+    >
   </n-space>
 </template>

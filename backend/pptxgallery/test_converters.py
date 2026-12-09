@@ -1,4 +1,4 @@
-"""Tests for bounded Linux PowerPoint conversion helpers."""
+"""Tests for the worker's headless presentation conversion helpers."""
 
 from io import BytesIO
 from pathlib import Path
@@ -21,6 +21,7 @@ class PresentationConverterTests(SimpleTestCase):
             ["soffice", "--headless"],
             check=True,
             capture_output=True,
+            creationflags=getattr(converters.subprocess, "CREATE_NO_WINDOW", 0),
             timeout=42,
         )
 
@@ -35,6 +36,22 @@ class PresentationConverterTests(SimpleTestCase):
             self.assertEqual(image.size, (1024, 768))
         with Image.open(BytesIO(thumb_data)) as thumb:
             self.assertLessEqual(max(thumb.size), 512)
+
+    @patch("pptxgallery.converters._run_command")
+    def test_one_headless_conversion_and_rasterization_per_deck(self, run):
+        with TemporaryDirectory(prefix="slides with spaces ") as directory:
+            work = Path(directory).resolve()
+            source = work / "deck.pptx"
+            (work / "deck.pdf").touch()
+            slides = [work / f"slide-{number}.png" for number in ("01", "02")]
+            for slide in slides:
+                slide.touch()
+            self.assertEqual(converters.render_pptx_to_images(source, work), slides)
+            office, raster = (call.args[0] for call in run.call_args_list)
+            self.assertIn("--headless", office)
+            self.assertIn(f"-env:UserInstallation={(work / 'office-profile').as_uri()}", office)
+            self.assertEqual(office[-1], str(source))
+            self.assertEqual(raster[-2:], [str(work / "deck.pdf"), str(work / "slide")])
 
     @patch("pptxgallery.converters._run_command")
     def test_renderer_rejects_missing_libreoffice_output(self, _run_command):

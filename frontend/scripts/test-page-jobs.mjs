@@ -78,7 +78,7 @@ test('presentation conversion uses durable jobs and refreshes owner-scoped galle
 
   assert.match(gallery, /usePageJob\('presentation_job'\)/)
   assert.match(gallery, /PageJobStatus/)
-  assert.match(gallery, /result_summary\.presentation_id/)
+  assert.match(gallery, /await refreshGallery\(\)/)
   assert.match(uploader, /crypto\.randomUUID\(\)/)
   assert.match(list, /reconvertAttempts/)
   assert.match(store, /Idempotency-Key/)

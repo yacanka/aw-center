@@ -100,6 +100,25 @@ class PresentationApiTests(JobTestCase):
         self.assertEqual(tampered.status_code, 409)
         self.assertEqual(tampered.data["code"], "SLIDE_INTEGRITY_FAILED")
 
+    def test_gallery_cover_uses_private_thumb_and_only_appears_when_ready(self):
+        deck = self._create_presentation(self.user, "Gallery cover")
+        payload = _png_bytes()
+        for index in (2, 1):
+            slide = Slide.objects.create(
+                presentation=deck, index=index,
+                thumb=ContentFile(payload, name="thumb.png"),
+                thumb_sha256=hashlib.sha256(payload).hexdigest(),
+            )
+        url = "/api/tools/presentations/presentations/"
+        self.assertIsNone(self.client.get(url).data["results"][0]["cover_url"])
+        deck.status = "ready"
+        deck.save(update_fields=["status"])
+        summary = self.client.get(url).data["results"][0]
+        self.assertEqual(summary["slide_count"], 2)
+        self.assertEqual(summary["cover_url"], f"/api/tools/presentations/slides/{slide.pk}/thumb/")
+        self.client.force_authenticate(self.other_user)
+        self.assertEqual(self.client.get(summary["cover_url"]).status_code, 404)
+
     def _create_presentation(self, owner, title):
         upload = _presentation_upload()
         digest = hashlib.sha256(upload.read()).hexdigest()

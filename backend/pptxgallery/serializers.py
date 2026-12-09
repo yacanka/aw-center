@@ -63,12 +63,18 @@ class PresentationSerializer(serializers.ModelSerializer):
 
 class PresentationSummarySerializer(PresentationSerializer):
     slide_count = serializers.SerializerMethodField()
+    cover_url = serializers.SerializerMethodField()
 
     class Meta(PresentationSerializer.Meta):
-        fields = ["id", "title", "status", "created_at", "conversion_job_id", "slide_count"]
+        fields = ["id", "title", "status", "created_at", "conversion_job_id", "slide_count", "cover_url"]
 
     def get_slide_count(self, presentation):
         return presentation.slide_count if self.get_status(presentation) == "ready" else 0
+
+    def get_cover_url(self, presentation):
+        if self.get_status(presentation) == "ready" and presentation.cover_slide_id:
+            return reverse("slides-thumb", kwargs={"pk": presentation.cover_slide_id})
+        return None
 
 
 class PresentationUploadSerializer(serializers.Serializer):

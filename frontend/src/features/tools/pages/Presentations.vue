@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { formatApiError } from '@/shared/api/apiError'
 import PptUploader from '@/features/tools/components/presentations/PptUploader.vue'
 import PptList from '@/features/tools/components/presentations/PptList.vue'
 import PptCarousel from '@/features/tools/components/presentations/PptCarousel.vue'
@@ -11,6 +12,7 @@ import { providePresentationController } from '@/features/tools/composables/pres
 const controller = providePresentationController()
 const selectedId = ref<string | null>(null)
 const selectedTitle = ref<string>('')
+const showUpload = ref(false)
 const refreshedJobs = new Set<string>()
 const {
   active,
@@ -30,6 +32,7 @@ function onSelect(p: { id: string; title: string }) {
 }
 
 function onQueued(queuedJob: Job): void {
+  showUpload.value = false
   setJob(queuedJob)
   void refreshGallery()
 }
@@ -45,26 +48,28 @@ watch(
       return
     }
     refreshedJobs.add(currentJob.id)
-    await refreshGallery(currentJob.result_summary.presentation_id)
+    await refreshGallery()
   }
 )
 
-async function refreshGallery(presentationId?: string | number): Promise<void> {
+async function refreshGallery(): Promise<void> {
   try {
-    const presentations = await controller.fetchPresentations()
-    const presentation = presentations.find((item) => item.id === String(presentationId || ''))
-    if (presentation) onSelect(presentation)
-    else if (presentationId) onSelect(await controller.loadPresentation(String(presentationId)))
-  } catch {
-    // The domain store already presents the refresh error.
+    await controller.fetchPresentations()
+  } catch (cause) {
+    errorMessage.value = formatApiError(cause)
   }
 }
 </script>
 
 <template>
-  <n-space vertical>
-    <h1>PowerPoint Gallery</h1>
-    <PptUploader @queued="onQueued" />
+  <section class="gallery">
+    <header>
+      <div>
+        <h1>PowerPoint Gallery</h1>
+        <n-text depth="3">Browse your presentations and review their slides.</n-text>
+      </div>
+      <n-button type="primary" @click="showUpload = true">Upload presentation</n-button>
+    </header>
     <n-alert v-if="errorMessage" type="error" closable @close="errorMessage = ''">
       {{ errorMessage }}
     </n-alert>
@@ -82,6 +87,54 @@ async function refreshGallery(presentationId?: string | number): Promise<void> {
       @queued="onQueued"
       @removed="onRemoved"
     />
-    <PptCarousel v-if="selectedId" :presentation-id="selectedId" :title="selectedTitle" />
-  </n-space>
+    <n-modal
+      v-model:show="showUpload"
+      preset="card"
+      title="Upload presentation"
+      class="app-modal app-modal--small"
+    >
+      <PptUploader @queued="onQueued" />
+    </n-modal>
+    <n-modal
+      :show="!!selectedId"
+      preset="card"
+      :title="selectedTitle"
+      class="app-modal gallery-preview"
+      @update:show="
+        (show: boolean) => {
+          if (!show) selectedId = null
+        }
+      "
+    >
+      <PptCarousel
+        v-if="selectedId"
+        :key="selectedId"
+        :presentation-id="selectedId"
+        :title="selectedTitle"
+        @changed="refreshGallery"
+      />
+    </n-modal>
+  </section>
 </template>
+<style scoped>
+.gallery {
+  display: grid;
+  gap: 1.25rem;
+  min-width: 0;
+}
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+h1 {
+  margin: 0;
+  font-size: clamp(1.6rem, 3vw, 2.25rem);
+  line-height: 1.2;
+}
+:global(.n-card.gallery-preview) {
+  width: min(64rem, calc(100% - 2rem));
+}
+</style>
