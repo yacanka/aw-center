@@ -23,7 +23,7 @@ class ProjectRegistryApiTests(TestCase):
         self.client = APIClient()
         self.user = get_user_model().objects.create_user("registry-user")
         self.hys = Project.objects.get(slug="hys")
-        self.hjt = Project.objects.get(slug="hjt")
+        self.hrj = Project.objects.get(slug="hrj")
 
     def test_catalog_requires_authentication_and_has_no_static_fallback(self):
         anonymous = self.client.get("/api/projects/")
@@ -131,7 +131,7 @@ class ProjectRegistryApiTests(TestCase):
         for slug in (
             "havasoj_stc1", "havasoj_stc2", "hyeu", "hurkus_2_tc",
             "gokbey_jandarma_mc_tei", "gokbey_sivil_mc_hems", "ogm_sah_10_ton_gmh",
-            "hjt", "hsp", "navy", "bkm", "mmu",
+            "hrj", "hsp", "navy", "bkm", "mmu",
         ):
             with self.subTest(slug=slug):
                 project = Project.objects.get(slug=slug)
@@ -154,9 +154,9 @@ class ProjectRegistryApiTests(TestCase):
                 self.assertEqual([item["value"] for item in statuses.data], ["unknown"])
                 assignment.delete()
 
-    def test_hjt_is_exposed_through_the_dynamic_project_catalog(self):
+    def test_hrj_is_exposed_through_the_dynamic_project_catalog(self):
         ProjectRoleAssignment.objects.create(
-            project=self.hjt, domain=ProjectRoleAssignment.Domain.ORGANIZATION,
+            project=self.hrj, domain=ProjectRoleAssignment.Domain.ORGANIZATION,
             role=ProjectRoleAssignment.Role.VIEWER, user=self.user,
         )
         self.client.force_authenticate(self.user)
@@ -164,9 +164,11 @@ class ProjectRegistryApiTests(TestCase):
         response = self.client.get("/api/projects/")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual([item["slug"] for item in response.data], ["hjt"])
-        self.assertEqual(response.data[0]["name"], "HJT")
+        self.assertEqual([item["slug"] for item in response.data], ["hrj"])
+        self.assertEqual(response.data[0]["name"], "HRJ")
+        self.assertEqual(response.data[0]["selection"]["label"], "HRJ")
         self.assertEqual(response.data[0]["selection"]["group"], {"key": "hurjet", "label": "Hürjet"})
+        self.assertEqual(self.client.get("/api/projects/hjt/compliance-documents/").status_code, 404)
 
     def test_retired_jira_project_is_hidden_even_with_an_existing_role(self):
         ProjectRoleAssignment.objects.create(

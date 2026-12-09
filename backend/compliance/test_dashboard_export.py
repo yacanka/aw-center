@@ -37,7 +37,7 @@ class DashboardExportTests(TestCase):
         dashboard_group = Group.objects.get(name=DASHBOARD_USER_GROUP)
         self.user.groups.add(dashboard_group)
         group_project = Project.objects.get(slug="aesa")
-        disabled = Project.objects.get(slug="hjt")
+        disabled = Project.objects.get(slug="hrj")
         disabled.enabled = False
         disabled.save(update_fields=["enabled"])
         self.grant(self.project, user=self.user)

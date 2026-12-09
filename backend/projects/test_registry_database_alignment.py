@@ -21,7 +21,7 @@ class ProjectRegistryDatabaseAlignmentTests(TestCase):
             "havasoj_stc2": "Havasoj STC2",
             "hyeu": "HYEU",
             "hurkus_2_tc": "Hürkuş-2 TC",
-            "hjt": "HJT",
+            "hrj": "HRJ",
             "hsp": "HSP",
             "navy": "Navy",
             "bkm": "BKM",

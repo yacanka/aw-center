@@ -40,7 +40,7 @@ class ProjectRegistryTests(TestCase):
                 "havasoj_stc2",
                 "hyeu",
                 "hurkus_aviyonik",
-                "hjt",
+                "hrj",
                 "hsp",
                 "navy",
                 "bkm",

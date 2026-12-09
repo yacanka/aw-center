@@ -181,6 +181,12 @@ paths readable from that Windows account. The EXE and the SQLite backup do not
 carry the JSON or the PDFs. The project picker shows certificates
 for the enabled Compliance projects in the selected SQLite source.
 
+The Hürjet branch now appears as **HRJ** with project slug `hrj`. Current Windows
+viewers also show the branch as HRJ when reading a SQLite backup created before
+the rename. If a private project configuration has a TC certificate entry for
+this branch, move its key from `projects.hjt` to `projects.hrj`. If a NumaraTör
+format is configured for the branch, use `hrj` as the key in `NUMARATOR_PROJECT_FORMATS`.
+
 ### Building the download template
 
 Build from one checkout on Windows x64 with CPython 3.11, in an isolated

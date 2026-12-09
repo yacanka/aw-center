@@ -206,6 +206,11 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page).toHaveURL(/compdocs\/hys\/dashboard$/)
       await projectSelection.press('Enter')
       await expect(page).toHaveURL(/compdocs\/home$/)
+      await page.getByRole('button', { name: 'Hürjet', exact: true }).click()
+      const hrj = page.getByRole('dialog', { name: 'Hürjet' }).getByRole('link', { name: 'HRJ' })
+      await expect(hrj).toHaveAttribute('href', /\/compdocs\/hrj\/dashboard$/)
+      await hrj.press('Enter')
+      await expect(page).toHaveURL(/compdocs\/hrj\/dashboard$/)
     })
   }
 }
@@ -480,7 +485,7 @@ function complianceProjects() {
       'hurjet',
       'Hürjet',
       [
-        ['hjt', 'HJT'],
+        ['hrj', 'HRJ'],
         ['hsp', 'HSP'],
         ['navy', 'Navy']
       ]

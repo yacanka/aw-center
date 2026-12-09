@@ -94,11 +94,18 @@ def _validate_schema(db):
     raise DashboardReadError("The selected file does not have a supported AW Center schema.")
 
 
+def _visible_projects(db):
+    rows = {row["slug"]: row for row in db.execute("SELECT id, slug, name, enabled FROM orgs_project ORDER BY name, id")}
+    legacy = rows.pop("hjt", None)
+    if legacy is not None:
+        # Prefer a migrated row even when it is disabled.
+        rows.setdefault("hrj", legacy)
+    return {slug: row for slug, row in rows.items() if slug in _COMPLIANCE_PROJECTS and row["enabled"] == 1}
+
+
 def _project_id(db, slug):
-    if slug in _COMPLIANCE_PROJECTS:
-        row = db.execute("SELECT id FROM orgs_project WHERE enabled = 1 AND slug = ?", (slug,)).fetchone()
-        if row is not None:
-            return row["id"]
+    if (row := _visible_projects(db).get(slug)) is not None:
+        return row["id"]
     raise ProjectNotFound("This Certification Dashboard project is unavailable.")
 
 
@@ -213,14 +220,13 @@ class DashboardReader:
                     result = db.execute(f"PRAGMA main.quick_check('{table}')").fetchone()
                     if result is None or result[0] != "ok":
                         raise DashboardReadError("The selected AW Center backup is damaged.")
-            rows = db.execute("SELECT slug, name FROM orgs_project WHERE enabled = 1 ORDER BY name, id")
             return [
                 {
-                    "slug": row["slug"],
-                    "name": LEGACY_PROJECT_NAMES.get((row["slug"], row["name"]), row["name"]),
-                    "selection": PROJECT_SELECTION[row["slug"]],
+                    "slug": slug,
+                    "name": LEGACY_PROJECT_NAMES.get((slug, row["name"]), row["name"]),
+                    "selection": PROJECT_SELECTION[slug],
                 }
-                for row in rows if row["slug"] in _COMPLIANCE_PROJECTS
+                for slug, row in _visible_projects(db).items()
             ]
 
     def dashboard(self, slug):

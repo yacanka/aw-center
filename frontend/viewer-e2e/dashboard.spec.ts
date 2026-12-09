@@ -41,6 +41,11 @@ for (const [width, theme] of [
           slug: 'bkm',
           name: 'BKM',
           selection: { order: 10, label: 'BKM', group: null }
+        },
+        {
+          slug: 'hrj',
+          name: 'HRJ',
+          selection: { order: 13, label: 'HRJ', group: { key: 'hurjet', label: 'Hürjet' } }
         }
       ],
       source_kind: 'backup',
@@ -157,6 +162,11 @@ for (const [width, theme] of [
     const bkmArtwork = page.getByRole('button', { name: 'BKM', exact: true }).locator('img')
     await expect(bkmArtwork).toHaveCSS('object-fit', 'contain')
     await bkmArtwork.evaluate((image: HTMLImageElement) => image.decode())
+    await page.getByRole('button', { name: 'Hürjet', exact: true }).click()
+    const hurjetPicker = page.getByRole('dialog', { name: 'Hürjet' })
+    await expect(hurjetPicker.getByRole('link', { name: 'HRJ' })).toHaveAttribute('href', /#\/hrj$/)
+    await page.keyboard.press('Escape')
+    await expect(hurjetPicker).toBeHidden()
     await expect(page.getByText('Son okuma', { exact: false })).toContainText('25.11.2026 12:00:00')
     const family = page.getByRole('button', { name: 'Özgür', exact: true })
     await expect(family).toBeVisible()

@@ -162,6 +162,31 @@ class OfflineParityTests(TestCase):
         self.assertEqual(projects["gokbey_jandarma"]["name"], "Gökbey Jandarma TC")
         self.assertEqual(projects["gokbey_sivil"]["name"], "Local title")
 
+    def test_hrj_reads_legacy_snapshot_without_exposing_the_old_slug(self):
+        project = Project.objects.get(slug__in=("hjt", "hrj"))
+        cover = CoverPage.objects.create(project=project, number="HRJ-COVER")
+        document = ComplianceDocument.objects.create(project=project, cover_page=cover, document_name="HRJ record")
+        self.path.write_bytes(connection.connection.serialize())
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE orgs_project SET slug = 'hjt', name = 'HJT' WHERE id = ?", (project.pk,))
+
+        before = self.path.read_bytes()
+        projects = {row["slug"]: row for row in self.reader.projects()}
+        self.assertNotIn("hjt", projects)
+        self.assertEqual(projects["hrj"]["name"], "HRJ")
+        self.assertEqual(projects["hrj"]["selection"]["label"], "HRJ")
+        self.assertEqual(self.reader.dashboard("hrj")["total"], 1)
+        self.assertEqual([row["id"] for row in self.reader.documents("hrj")], [str(document.pk)])
+        with self.assertRaises(ProjectNotFound):
+            self.reader.documents("hjt")
+        self.assertEqual(self.path.read_bytes(), before)
+
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("INSERT INTO orgs_project (slug, name, enabled) VALUES ('hrj', 'HRJ', 0)")
+        self.assertNotIn("hrj", [row["slug"] for row in self.reader.projects()])
+        with self.assertRaises(ProjectNotFound):
+            self.reader.documents("hrj")
+
     def test_real_changes_visible_at_next_read_and_source_is_query_only(self):
         with self.reader._snapshot() as (db, _):
             self.assertEqual(db.execute("PRAGMA trusted_schema").fetchone()[0], 0)

@@ -13,7 +13,7 @@ PROJECT_CARDS = (
     ("havasoj", "Havasoj", (("havasoj_stc1", "STC1"), ("havasoj_stc2", "STC2"))),
     ("bkm", "BKM", ()),
     ("hurkus", "Hürkuş-2", (("hurkus_2_tc", "TC"), ("hyeu", "HYEU"))),
-    ("hurjet", "Hürjet", (("hjt", "HJT"), ("hsp", "HSP"), ("navy", "Navy"))),
+    ("hurjet", "Hürjet", (("hrj", "HRJ"), ("hsp", "HSP"), ("navy", "Navy"))),
     ("mmu", "MMU", ()),
     ("ogm_sah_10_ton_gmh", "OGM SAH / 10 TON GMH", ()),
 )
@@ -30,8 +30,9 @@ def _selection_entries():
 
 PROJECT_SELECTION = dict(_selection_entries())
 
-# Pre-migration copies still contain the original names for these two TC branches.
+# Pre-migration copies can contain the original project names.
 LEGACY_PROJECT_NAMES = {
     ("gokbey_jandarma", "Gökbey Jandarma"): "Gökbey Jandarma TC",
     ("gokbey_sivil", "Gökbey Sivil"): "Gökbey Sivil TC",
+    ("hrj", "HJT"): "HRJ",
 }

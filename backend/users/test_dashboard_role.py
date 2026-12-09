@@ -23,7 +23,7 @@ class DashboardRoleTests(TestCase):
         self.group = Group.objects.filter(name="Dashboard User").first()
         self.user = get_user_model().objects.create_user(username="d12345", password="StrongPass!123")
         self.project = Project.objects.get(slug="hys")
-        self.other_project = Project.objects.get(slug="hjt")
+        self.other_project = Project.objects.get(slug="hrj")
         self.client = APIClient(enforce_csrf_checks=True)
 
     def login(self, *, dashboard_only=True):
@@ -79,7 +79,7 @@ class DashboardRoleTests(TestCase):
         self.assertEqual(self.client.get("/api/projects/?capability=jira").data, [])
         for suffix in ("", "dashboard/"):
             self.assertEqual(self.client.get(f"/api/projects/hys/compliance-documents/{suffix}").status_code, 200)
-            denied = self.client.get(f"/api/projects/hjt/compliance-documents/{suffix}")
+            denied = self.client.get(f"/api/projects/{self.other_project.slug}/compliance-documents/{suffix}")
             self.assertEqual(denied.status_code, 403)
             self.assertEqual(denied.data["code"], "PROJECT_ROLE_REQUIRED")
 
