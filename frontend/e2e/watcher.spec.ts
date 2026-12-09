@@ -18,6 +18,22 @@ async function shell(page: Page, theme: string) {
     checks: 0,
     importGate: null as Promise<void> | null,
     importStarted: false,
+    subtasks: [
+      {
+        issue: 'CHN-43',
+        title: 'Safety review',
+        status: 'In Review',
+        completed: false,
+        jira_issue_url: 'https://jira.example.test/browse/CHN-43'
+      },
+      {
+        issue: 'CHN-44',
+        title: 'Software review',
+        status: 'Done',
+        completed: true,
+        jira_issue_url: 'https://jira.example.test/browse/CHN-44'
+      }
+    ],
     role: 'operator',
     jiraTitle: 'Change document',
     issueStatus: 'In Progress',
@@ -89,24 +105,7 @@ async function shell(page: Page, theme: string) {
         ecd_number: 'ECD-1',
         ecd_revision: 'A',
         dcc_number: 'DCC-1',
-        subtasks: state.hasSubtasks
-          ? [
-              {
-                issue: 'CHN-43',
-                title: 'Safety review',
-                status: 'In Review',
-                completed: false,
-                jira_issue_url: 'https://jira.example.test/browse/CHN-43'
-              },
-              {
-                issue: 'CHN-44',
-                title: 'Software review',
-                status: 'Done',
-                completed: true,
-                jira_issue_url: 'https://jira.example.test/browse/CHN-44'
-              }
-            ]
-          : []
+        subtasks: state.hasSubtasks ? state.subtasks : []
       }
     } else if (path === '/api/integrations/jira/records/record-1/') {
       const values = route.request().postDataJSON()
@@ -162,6 +161,19 @@ async function shell(page: Page, theme: string) {
   })
   return state
 }
+test('operator can open the ECR link in another tab', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await shell(page, 'light')
+  await page.goto('/app/jira')
+  const link = page.getByRole('link', { name: 'Create from ECR' })
+  await expect(link).toHaveAttribute('href', '/app/task/ecr')
+  const opened = page.context().waitForEvent('page')
+  await link.click({ button: 'middle' })
+  const tab = await opened
+  await expect(tab).toHaveURL(/\/app\/task\/ecr$/)
+  await expect(page).toHaveURL(/\/app\/jira$/)
+})
+
 for (const theme of ['light', 'dark']) {
   for (const width of [375, 1440]) {
     test(`Watcher workflow ${theme} ${width}px`, async ({ page }) => {
@@ -170,13 +182,17 @@ for (const theme of ['light', 'dark']) {
       page.on('pageerror', (error) => errors.push(error.message))
       const state = await shell(page, theme)
       await page.goto('/app/jira')
+      await expect(page.getByText('Your watchlist is empty')).toBeVisible()
+      await expect(page.getByText(/^(Total: 0|0 issues|0 of 0)/)).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Clear filters' })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Sync this page' })).toHaveCount(0)
       await page.getByRole('button', { name: 'Add JIRA issue', exact: true }).click()
       const modal = page.locator('.n-modal:visible')
       await modal.locator('input').fill('https://jira.example.test/browse/CHN-42')
       await modal.getByRole('button', { name: 'Add issue', exact: true }).click()
       await expect(page.locator('.n-modal-mask')).toHaveCount(0)
       await expect(page.getByText('Progressing', { exact: true })).toBeVisible()
-      await expect(page.getByText(/^Total: 1\./)).toBeVisible()
+      await expect(page.getByText('1 issue', { exact: true })).toBeVisible()
       await page.screenshot({
         path: test.info().outputPath('watchlist.png'),
         fullPage: true,
@@ -218,7 +234,12 @@ for (const theme of ['light', 'dark']) {
       await modal.getByRole('button', { name: 'Queue reminder', exact: true }).click()
       await expect.poll(() => state.reminders).toBe(1)
       await expect(page.locator('.n-modal-mask')).toHaveCount(0)
-      await page.getByRole('button', { name: 'Assessment', exact: true }).click()
+      if (width < 900) {
+        await page.getByRole('button', { name: 'More tools' }).click()
+        await page.getByRole('menuitem', { name: 'Assessment', exact: true }).click()
+      } else {
+        await page.getByRole('button', { name: 'Assessment', exact: true }).click()
+      }
       await expect(
         modal.getByText('including names and technical descriptions', { exact: false })
       ).toBeVisible()
@@ -304,7 +325,7 @@ test('filters, retries and keyboard details work in landscape with reduced motio
   await expect(page.getByText('Could not load tracked issues')).toBeVisible()
   state.failList = false
   await page.getByRole('button', { name: 'Try again', exact: true }).click()
-  await expect(page.getByText(/^Total: 1\./)).toBeVisible()
+  await expect(page.getByText('1 issue', { exact: true })).toBeVisible()
   const dimensions = await page.evaluate(() => ({
     width: document.documentElement.clientWidth,
     scroll: document.documentElement.scrollWidth
@@ -435,7 +456,7 @@ test('live filters reset pagination and ignore a response that arrives during de
   release()
   await expect(page.getByText('Change document 12', { exact: true })).toBeVisible()
   await expect(page.getByText('Change document 0', { exact: true })).toBeVisible()
-  await expect(page.getByText(/^Total: 25\./)).toBeVisible()
+  await expect(page.getByText('25 issues', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
   await expect.poll(() => state.queries.at(-1)?.has('title')).toBe(false)
   expect(state.queries.at(-1)?.get('page')).toBe('1')
@@ -477,9 +498,70 @@ test('a delayed list cannot undo metadata synchronized through settings', async 
   await expect(page.locator('.n-select[aria-label="Watcher detail fields"]')).toBeVisible()
   await page.keyboard.press('Escape')
   releaseList()
-  await expect(page.getByText(/^Total: 1\./)).toBeVisible()
+  await expect(page.getByText('1 issue', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'More actions for CHN-42' }).click()
   await page.getByRole('menuitem', { name: 'Remove', exact: true }).click()
   await page.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect.poll(() => state.records).toEqual([])
+})
+
+for (const theme of ['light', 'dark']) {
+  test(`laptop issue review with keyboard in ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 768 })
+    const state = await shell(page, theme)
+    state.records = [state.seed]
+    const example = state.subtasks[0]
+    state.subtasks = Array.from({ length: 12 }, (_, i) => ({
+      ...example,
+      issue: 'CHN-' + (43 + i),
+      title: 'Review aircraft configuration ' + (i + 1),
+      jira_issue_url: 'https://jira.example.test/browse/CHN-' + (43 + i)
+    }))
+    await page.goto('/app/jira?jira_tab=watcher', { waitUntil: 'networkidle' })
+    const toggle = page.getByRole('button', { name: 'Filters', exact: true })
+    await toggle.press('Enter')
+    const key = page.getByRole('textbox', { name: 'Filter by issue key' })
+    await expect(key).toBeFocused()
+    await key.fill('CHN-42')
+    await expect.poll(() => state.queries.at(-1)?.get('issue')).toBe('CHN-42')
+    await key.press('Tab')
+    await page.keyboard.press('Escape')
+    await expect(toggle).toBeFocused()
+    await expect(page.getByText('Issue key: CHN-42', { exact: true })).toBeVisible()
+    const details = page.getByRole('button', { name: 'Details', exact: true })
+    await details.press('Enter')
+    const drawer = page.getByRole('dialog')
+    await expect(
+      drawer.getByText('Review aircraft configuration 12', { exact: true })
+    ).toBeAttached()
+    const first = drawer.locator('.subtask-list li').first()
+    expect((await first.boundingBox())!.height).toBeLessThan(56)
+    const sixth = drawer.locator('.subtask-list li').nth(5)
+    const footer = drawer.getByRole('button', { name: 'Close details' })
+    const sixthBox = (await sixth.boundingBox())!
+    expect(sixthBox.y + sixthBox.height).toBeLessThan((await footer.boundingBox())!.y)
+    await page.screenshot({
+      path: test.info().outputPath('laptop-review.png'),
+      animations: 'disabled'
+    })
+    await page.keyboard.press('Escape')
+    await expect(drawer).toHaveCount(0)
+    await expect(details).toBeFocused()
+  })
+}
+
+test('outstanding filter distinguishes an empty issue from completed subtasks', async ({
+  page
+}) => {
+  const state = await shell(page, 'light')
+  state.records = [state.seed]
+  state.preferences.outstanding_only = true
+  state.subtasks = state.subtasks.filter((task) => task.completed)
+  await page.goto('/app/jira?jira_tab=watcher')
+  await page.getByRole('button', { name: 'Details', exact: true }).click()
+  await expect(page.getByText('All subtasks are complete')).toBeVisible()
+  state.subtasks = []
+  await page.getByRole('button', { name: 'Refresh status' }).click()
+  await expect(page.getByText('No subtasks on this issue')).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'Outstanding only' })).toHaveCount(0)
 })

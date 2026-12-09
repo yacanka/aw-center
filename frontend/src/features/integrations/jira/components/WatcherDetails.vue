@@ -48,10 +48,12 @@ const style = computed(() => ({
     </dl>
     <section aria-label="Subtasks">
       <n-flex justify="space-between" align="center">
-        <h3>
-          Subtasks
-          <n-text depth="2">{{ completedCount }} of {{ status.subtasks.length }} complete</n-text>
-        </h3>
+        <n-flex align="baseline" :size="8">
+          <h3>Subtasks</h3>
+          <n-text v-if="status.subtasks.length" depth="2"
+            >{{ completedCount }} of {{ status.subtasks.length }} complete</n-text
+          >
+        </n-flex>
         <n-checkbox
           v-if="status.subtasks.length"
           :checked="showOutstanding"
@@ -68,20 +70,25 @@ const style = computed(() => ({
       />
       <ul v-else class="subtask-list">
         <li v-for="task in displayed" :key="task.issue">
-          <n-flex justify="space-between" align="center">
-            <n-button
-              text
-              tag="a"
-              :href="task.jira_issue_url"
-              target="_blank"
-              rel="noopener noreferrer"
-              >{{ task.issue }}</n-button
-            >
-            <n-tag :type="task.completed ? 'success' : 'warning'" :bordered="false" size="small">{{
-              task.status || 'Unknown'
-            }}</n-tag>
-          </n-flex>
-          <n-text>{{ task.title }}</n-text>
+          <n-button
+            class="subtask-key"
+            text
+            tag="a"
+            type="primary"
+            :href="task.jira_issue_url"
+            target="_blank"
+            rel="noopener noreferrer"
+            >{{ task.issue }}</n-button
+          >
+          <n-text class="subtask-title">{{ task.title }}</n-text>
+          <n-tag
+            class="subtask-status"
+            :type="task.completed ? 'success' : 'warning'"
+            :bordered="false"
+            size="small"
+          >
+            {{ task.status || 'Unknown' }}
+          </n-tag>
         </li>
       </ul>
     </section>
@@ -90,7 +97,8 @@ const style = computed(() => ({
 <style scoped>
 .details {
   display: grid;
-  gap: 24px;
+  container-type: inline-size;
+  gap: 16px;
 }
 .issue-title {
   font-size: 18px;
@@ -122,19 +130,46 @@ dd {
 .subtask-list {
   list-style: none;
   padding: 0;
-  margin: 16px 0 0;
-  display: grid;
-  gap: 12px;
+  margin: 8px 0 0;
+  border-top: 1px solid var(--detail-border);
 }
 .subtask-list li {
-  border: 1px solid var(--detail-border);
-  border-radius: var(--detail-radius);
-  padding: 12px 16px;
   display: grid;
-  gap: 4px;
+  grid-template-columns: minmax(0, 6rem) minmax(0, 1fr) fit-content(32%);
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 40px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--detail-border);
   overflow-wrap: anywhere;
 }
-.subtask-list :deep(.n-button) {
-  min-height: 44px;
+.subtask-key {
+  justify-self: start;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+.subtask-status {
+  justify-self: end;
+  max-width: 100%;
+  height: auto;
+  min-height: 22px;
+  white-space: normal;
+}
+.subtask-status :deep(.n-tag__content) {
+  min-width: 0;
+}
+@container (max-width: 440px) {
+  .subtask-list li {
+    grid-template-columns: minmax(0, 1fr) fit-content(48%);
+    padding: 8px 0;
+  }
+  .subtask-title {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .subtask-key {
+    min-height: 34px;
+  }
 }
 </style>

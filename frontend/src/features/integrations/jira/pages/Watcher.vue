@@ -1,7 +1,16 @@
 <script setup lang="ts">
-import { computed, h, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, h, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { Settings20Regular } from '@vicons/fluent'
 import { useRouter } from 'vue-router'
-import { NButton, NFlex, NTag, NText, type DataTableColumns, useThemeVars } from 'naive-ui'
+import {
+  NButton,
+  NFlex,
+  NTag,
+  NText,
+  type DataTableColumns,
+  type InputInst,
+  useThemeVars
+} from 'naive-ui'
 import type { IJiraTrackedIssue } from '@/features/integrations/jira/models/records'
 import { fetchJiraTrackedIssues } from '@/features/integrations/jira/api/jiraRecords'
 import {
@@ -28,7 +37,21 @@ import { hasProjectJiraRole } from '@/features/projects/models/projectRegistry'
 const router = useRouter()
 const watcherElement = ref<HTMLElement | null>(null)
 const compactLayout = ref(true)
+const toolsOpen = ref(false)
 const filtersVisible = ref(false)
+const filterToggle = ref<InstanceType<typeof NButton> | null>(null)
+const issueFilterInput = ref<InputInst | null>(null)
+async function toggleFilters() {
+  filtersVisible.value = !filtersVisible.value
+  if (filtersVisible.value && !compactLayout.value) {
+    await nextTick()
+    issueFilterInput.value?.focus()
+  }
+}
+function closeFilters() {
+  filtersVisible.value = false
+  filterToggle.value?.$el.focus()
+}
 let resizeObserver: ResizeObserver | undefined
 let resizeFrame = 0
 onMounted(() => {
@@ -106,6 +129,7 @@ const selectedRecord = ref<IJiraTrackedIssue | null>(null)
 const detailsVisible = ref(false)
 const checkedCount = computed(() => records.value.filter((row) => statuses.value[row.id]).length)
 const hasFilters = computed(() => Boolean(issueFilter.value || titleFilter.value))
+const showListTools = computed(() => records.value.length > 0 || hasFilters.value)
 const syncFinished = ref(0)
 const syncTotal = ref(0)
 const columns = computed<DataTableColumns<IJiraTrackedIssue>>(() => [
@@ -193,6 +217,11 @@ const columns = computed<DataTableColumns<IJiraTrackedIssue>>(() => [
       })
   }
 ])
+function openTool(tool: string) {
+  if (!canOperate.value) return
+  if (tool === 'assessment') assessmentDialog.value?.open()
+  if (tool === 'ecr') void router.push({ name: 'ecrTask' })
+}
 function projectName(slug: string): string {
   return projectCatalog.projects.find((project) => project.slug === slug)?.name || slug
 }
@@ -423,10 +452,24 @@ onMounted(() => {
         <p>Track JIRA issues and follow up on open subtasks.</p>
       </div>
       <n-flex :size="8">
-        <n-button type="primary" size="large" :disabled="!canOperate" @click="openImport"
+        <n-button
+          v-if="showListTools || listError"
+          type="primary"
+          size="large"
+          :disabled="!canOperate"
+          @click="openImport"
           >Add JIRA issue</n-button
         >
-        <n-button size="large" @click="settingsVisible = true">Watcher settings</n-button>
+        <n-button
+          :circle="compactLayout"
+          size="large"
+          aria-label="Watcher settings"
+          title="Watcher settings"
+          @click="settingsVisible = true"
+        >
+          <template v-if="compactLayout" #icon><n-icon :component="Settings20Regular" /></template>
+          <span v-if="!compactLayout">Watcher settings</span>
+        </n-button>
       </n-flex>
     </header>
     <n-modal
@@ -443,47 +486,92 @@ onMounted(() => {
     </n-modal>
     <div class="watcher-toolbar">
       <n-flex :size="8">
-        <n-button :loading="syncing" :disabled="loading || !records.length" @click="syncPage"
+        <n-button
+          v-if="showListTools"
+          :loading="syncing"
+          :disabled="loading || !records.length"
+          @click="syncPage"
           >Sync this page</n-button
         >
-        <n-button :disabled="!canOperate" @click="assessmentDialog?.open()">Assessment</n-button>
-        <n-button :disabled="!canOperate" @click="router.push({ name: 'ecrTask' })"
-          >Create from ECR</n-button
+        <n-dropdown
+          v-if="compactLayout && canOperate"
+          v-model:show="toolsOpen"
+          trigger="click"
+          :options="[
+            { key: 'assessment', label: 'Assessment' },
+            { key: 'ecr', label: 'Create from ECR' }
+          ]"
+          :node-props="() => ({ role: 'menuitem' })"
+          :menu-props="() => ({ role: 'menu', 'aria-label': 'Watcher tools' })"
+          @select="openTool"
         >
+          <n-button aria-haspopup="menu" :aria-expanded="toolsOpen">More tools</n-button>
+        </n-dropdown>
+        <template v-else-if="!compactLayout">
+          <n-button :disabled="!canOperate" @click="assessmentDialog?.open()">Assessment</n-button>
+          <router-link
+            v-if="canOperate"
+            :to="{ name: 'ecrTask' }"
+            custom
+            v-slot="{ href, navigate }"
+          >
+            <n-button tag="a" :href="href" @click="navigate">Create from ECR</n-button>
+          </router-link>
+          <n-button v-else disabled>Create from ECR</n-button>
+        </template>
         <n-button
-          v-if="compactLayout"
+          v-if="showListTools"
+          ref="filterToggle"
           :aria-expanded="filtersVisible"
           aria-controls="watcher-filters"
           :type="filtersVisible ? 'primary' : 'default'"
-          @click="filtersVisible = !filtersVisible"
+          @click="toggleFilters"
           >Filters</n-button
         >
       </n-flex>
-      <span class="check-summary" role="status" aria-live="polite">{{
-        syncing
-          ? `Checking ${syncFinished} of ${syncTotal} issues…`
-          : `${checkedCount} of ${records.length} shown issues checked`
-      }}</span>
+      <n-flex v-if="showListTools" align="center" :size="8">
+        <strong>{{ pageMeta.count }} {{ pageMeta.count === 1 ? 'issue' : 'issues' }}</strong>
+        <template v-if="hasFilters && !filtersVisible">
+          <n-text v-if="issueFilter" class="filter-summary" depth="2"
+            >Issue key: {{ issueFilter }}</n-text
+          >
+          <n-text v-if="titleFilter" class="filter-summary" depth="2"
+            >Title: {{ titleFilter }}</n-text
+          >
+        </template>
+        <n-button v-if="hasFilters" size="small" @click="clearFilters">Clear filters</n-button>
+        <span v-if="records.length" class="check-summary" role="status" aria-live="polite">{{
+          syncing
+            ? `Checking ${syncFinished} of ${syncTotal} issues…`
+            : `${checkedCount} of ${records.length} checked on this page`
+        }}</span></n-flex
+      >
     </div>
     <n-form
-      v-if="compactLayout && filtersVisible"
+      v-if="showListTools && filtersVisible"
       id="watcher-filters"
       class="watcher-filters"
       label-placement="top"
       :show-feedback="false"
       @submit.prevent
+      @keydown.esc.stop.prevent="closeFilters"
     >
-      <n-form-item label="Issue key"
+      <n-form-item label="Issue key" :label-props="{ for: 'watcher-issue-filter' }"
         ><n-input
           v-model:value="issueFilter"
-          :input-props="{ 'aria-label': 'Filter by issue key' }"
+          ref="issueFilterInput"
+          :input-props="{
+            id: 'watcher-issue-filter',
+            'aria-label': 'Filter by issue key',
+            spellcheck: false
+          }"
           placeholder="e.g. CHN-42"
           clearable
       /></n-form-item>
-      <n-form-item label="Title"
+      <n-form-item label="Title" :label-props="{ for: 'watcher-title-filter' }"
         ><n-input
           v-model:value="titleFilter"
-          :input-props="{ 'aria-label': 'Filter by title' }"
+          :input-props="{ id: 'watcher-title-filter', 'aria-label': 'Filter by title' }"
           placeholder="Search titles"
           clearable
       /></n-form-item>
@@ -494,10 +582,6 @@ onMounted(() => {
         ><n-button @click="fetchDcc">Try again</n-button></n-space
       >
     </n-alert>
-    <div class="results-heading">
-      <strong>Total: {{ pageMeta.count }}.</strong
-      ><n-button :disabled="!hasFilters" @click="clearFilters">Clear filters</n-button>
-    </div>
     <n-spin :show="loading">
       <n-empty
         v-if="!records.length && !loading && !listError"
@@ -509,10 +593,12 @@ onMounted(() => {
             ><n-text>{{
               hasFilters
                 ? 'Try a different issue key or title, or clear the filters.'
-                : 'Add an existing JIRA issue to follow its progress here.'
+                : canOperate
+                  ? 'Add an existing JIRA issue to follow its progress here.'
+                  : 'Issues added by a project operator will appear here.'
             }}</n-text
-            ><n-button v-if="!hasFilters" :disabled="!canOperate" @click="openImport"
-              >Add your first issue</n-button
+            ><n-button v-if="!hasFilters && canOperate" type="primary" @click="openImport"
+              >Add JIRA issue</n-button
             ></n-space
           ></template
         >
@@ -559,7 +645,6 @@ onMounted(() => {
               >
               <n-text v-else>Not checked</n-text>
             </n-flex>
-            <n-text depth="2">Subtasks status</n-text>
             <WatcherStatusSummary
               :status="statuses[row.id]"
               :error="statusErrors[row.id]"
@@ -675,8 +760,7 @@ onMounted(() => {
   font-family: var(--watcher-font);
 }
 .watcher-header,
-.watcher-toolbar,
-.results-heading {
+.watcher-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -696,13 +780,12 @@ h2 {
 .watcher-header {
   padding: 8px 0;
 }
-.check-summary,
-.results-heading span {
+.check-summary {
   color: var(--watcher-muted);
 }
 .watcher-filters {
   display: grid;
-  grid-template-columns: minmax(130px, 1fr) minmax(180px, 2fr);
+  grid-template-columns: minmax(8rem, 14rem) minmax(12rem, 30rem);
   gap: 12px;
   align-items: end;
   padding: 16px;
@@ -713,12 +796,14 @@ h2 {
 .watcher-filters :deep(.n-form-item) {
   min-width: 0;
 }
+.filter-summary {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
 .watcher-toolbar :deep(.n-button) {
   min-height: 40px;
 }
-.results-heading {
-  font-size: 13px;
-}
+
 .watcher :deep(.issue-cell) {
   display: grid;
   gap: 6px;
@@ -757,7 +842,14 @@ h2 {
   overflow-x: auto;
   padding: 8px 0;
 }
+.watcher-empty :deep(.n-empty__description) {
+  color: var(--watcher-muted);
+  font-weight: 600;
+}
 .watcher-empty {
+  border: 1px solid var(--watcher-border);
+  border-radius: var(--watcher-radius);
+  background: var(--watcher-surface);
   padding: 40px 16px;
   text-align: center;
 }
