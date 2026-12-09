@@ -1,63 +1,60 @@
 <template>
-  <n-tabs v-model:value="activeProject" @update:value="selectProject">
-    <n-tab-pane
-      v-for="project in store.getEnabledProjects"
-      :key="project.slug"
-      :name="project.slug"
-      :tab="project.name"
-    />
-  </n-tabs>
-  <n-search
-    v-model:value="searchText"
-    default-mod="name"
-    placeholder="Search"
-    style="width: min(500px, 100%); margin-bottom: 12px"
-    @search="handleDirectorySearch"
-  />
-  <n-card title="People List" class="app-table-container">
-    <n-button
-      v-if="canManageDirectory"
-      @click="peopleUpload.openModal()"
-      :focusable="false"
-      style="margin: 0 8px 8px 0"
-    >
-      <template #icon>
-        <n-icon size="24">
-          <Add24Regular />
-        </n-icon>
-      </template>
-      Import People
-    </n-button>
-    <n-button
-      v-if="canManageDirectory"
-      @click="peoplePopup.openModal({ project: activeProject }, 'new')"
-      :focusable="false"
-      style="margin: 0 0 8px 0"
-    >
-      <template #icon>
-        <n-icon size="24">
-          <Add24Regular />
-        </n-icon>
-      </template>
-      New Person
-    </n-button>
-
-    <n-data-table
-      :loading="store.isLoading"
-      striped
-      :columns="columns"
-      :data="store.getPeople"
-      :pagination="pagination"
-      :remote="true"
-      @update:page="handlePageUpdate"
-      @update:page-size="handlePageSizeUpdate"
-      ref="table"
-      :row-key="rowKey"
-      :scroll-x="940"
-      size="tiny"
-      max-height="800"
-    />
-  </n-card>
+  <OrganizationDirectory
+    title="People"
+    description="Shared directory across projects. Open a person’s assignments to see their project responsibilities."
+    :count="store.getPeople.length"
+    :loading="store.isLoading"
+    :error="error"
+    :empty="search ? 'No people match your search.' : 'No people in the directory.'"
+    @retry="load"
+  >
+    <template v-if="canManageDirectory" #actions>
+      <n-button @click="peopleUpload?.openModal()">Import people</n-button>
+      <n-button
+        type="primary"
+        @click="peoplePopup?.openModal({ person_id: '', name: '', email: '' }, 'new')"
+        >New person</n-button
+      >
+    </template>
+    <template #filters
+      ><n-input
+        v-model:value="search"
+        clearable
+        :maxlength="100"
+        placeholder="Find by name, ID or email"
+        :input-props="{ 'aria-label': 'Find people' }"
+    /></template>
+    <n-list-item v-for="person in store.getPeople" :key="person.id">
+      <div class="record">
+        <div>
+          <strong>{{ person.name }}</strong
+          ><small>{{ person.person_id }}</small>
+        </div>
+        <span>{{ person.email }}</span>
+        <n-flex size="small"
+          ><n-button secondary size="small" @click="showPersonAssignments(person)"
+            >View assignments</n-button
+          >
+          <template v-if="canManageDirectory"
+            ><n-button size="small" @click="peoplePopup?.openModal(person, 'update')">Edit</n-button
+            ><n-button size="small" quaternary type="error" @click="deletePerson(person)"
+              >Delete</n-button
+            ></template
+          ></n-flex
+        >
+      </div>
+    </n-list-item>
+    <template #pagination
+      ><n-pagination
+        v-model:page="page"
+        :page-size="pageSize"
+        :item-count="store.peoplePagination.count"
+        :page-slot="3"
+        show-size-picker
+        :page-sizes="[24, 50, 100]"
+        @update:page-size="changeSize"
+    /></template>
+  </OrganizationDirectory>
   <n-modal
     v-model:show="showAssignments"
     preset="card"
@@ -95,51 +92,90 @@
       />
     </n-spin>
   </n-modal>
-  <PeoplePopup ref="peoplePopup" />
-  <PeopleUpload ref="peopleUpload" />
+  <PeoplePopup ref="peoplePopup" @saved="load" />
+  <PeopleUpload ref="peopleUpload" :query="query" />
 </template>
-
-<script setup>
-import { computed, ref, onMounted, h } from 'vue'
-import { NSpace, NButton } from 'naive-ui'
-
+<script setup lang="ts">
+import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import {
   fetchPersonAssignments,
-  removePersonAssignment
-} from '@/features/organization/api/organizationPeople'
+  removePersonAssignment,
+  type PersonAssignment
+} from '../api/organizationPeople'
 import { formatApiError } from '@/shared/api/apiError'
-import { Edit24Regular, Delete24Regular, Add24Regular } from '@vicons/fluent'
-import { useOrganizationController } from '@/features/organization/composables/organizationController'
+import { provideOrganizationDirectory } from '../composables/organizationController'
 import { useSessionStore } from '@/features/session/stores/session'
-import PeoplePopup from '@/features/organization/components/PeoplePopup.vue'
-import PeopleUpload from '@/features/organization/components/PeopleUpload.vue'
-import NSearch from '@/shared/components/NSearch.vue'
+import type { IPerson } from '../models/orgs'
+import PeoplePopup from '../components/PeoplePopup.vue'
+import PeopleUpload from '../components/PeopleUpload.vue'
+import OrganizationDirectory from '../components/OrganizationDirectory.vue'
 
-const store = useOrganizationController()
+const props = defineProps<{ project: string }>()
+const emit = defineEmits<{ 'open-assignment': [item: PersonAssignment] }>()
+const store = provideOrganizationDirectory(props.project)
 const session = useSessionStore()
 const canManageDirectory = computed(
   () =>
-    session.hasEffectiveRole('orgs', 'manage_people_directory') &&
-    store.canManageProject(activeProject.value)
+    store.canManageProject(props.project) &&
+    session.hasEffectiveRole('orgs', 'manage_people_directory')
 )
-const peoplePopup = ref(null)
-const peopleUpload = ref(null)
-
-const searchText = ref('')
-const directorySearch = ref('')
-const currentPage = ref(1)
-const currentPageSize = ref(24)
-const pagination = computed(() => ({
-  page: currentPage.value,
-  pageSize: currentPageSize.value,
-  itemCount: store.peoplePagination.count,
-  showSizePicker: true,
-  pageSizes: [24, 50, 100]
+const peoplePopup = ref<InstanceType<typeof PeoplePopup>>()
+const peopleUpload = ref<InstanceType<typeof PeopleUpload>>()
+const search = ref('')
+const appliedSearch = ref('')
+const page = ref(1)
+const pageSize = ref(24)
+const query = computed(() => ({
+  page: page.value,
+  page_size: pageSize.value,
+  search: appliedSearch.value
 }))
-
-const emit = defineEmits(['open-assignment'])
-const selectedPerson = ref(null)
-const assignments = ref([])
+const error = ref('')
+async function load() {
+  const requested = query.value
+  error.value = ''
+  try {
+    await store.fetchPeople(true, requested)
+  } catch (e) {
+    if (requested === query.value) error.value = formatApiError(e)
+  }
+}
+let timer: ReturnType<typeof setTimeout> | undefined
+watch(search, (value) => {
+  clearTimeout(timer)
+  timer = setTimeout(() => {
+    appliedSearch.value = value.trim()
+    page.value = 1
+  }, 250)
+})
+watch(query, load)
+function changeSize(size: number) {
+  pageSize.value = size
+  page.value = 1
+}
+onMounted(load)
+onBeforeUnmount(() => clearTimeout(timer))
+function deletePerson(person: IPerson) {
+  if (person.id === undefined) return
+  const id = person.id
+  window.$dialog.warning({
+    title: 'Delete from shared directory?',
+    content: `Delete ${person.name} from the shared people directory? Remove their project assignments first.`,
+    positiveText: 'Delete person',
+    negativeText: 'Cancel',
+    onPositiveClick: async () => {
+      try {
+        await store.deletePerson(id)
+        if (!store.getPeople.length && page.value > 1) page.value--
+        else await load()
+      } catch {
+        return false
+      }
+    }
+  })
+}
+const selectedPerson = ref<IPerson | null>(null)
+const assignments = ref<PersonAssignment[]>([])
 const showAssignments = ref(false)
 const assignmentError = ref('')
 const assignmentPage = ref(1)
@@ -148,13 +184,14 @@ const assignmentLoading = ref(false)
 let assignmentRevision = 0
 
 async function loadAssignments() {
+  if (!selectedPerson.value?.id) return
   const request = ++assignmentRevision
   assignmentLoading.value = true
   assignmentError.value = ''
   assignments.value = []
   try {
     const result = await fetchPersonAssignments(
-      activeProject.value,
+      props.project,
       selectedPerson.value.id,
       assignmentPage.value
     )
@@ -169,7 +206,7 @@ async function loadAssignments() {
   }
 }
 
-function showPersonAssignments(person) {
+function showPersonAssignments(person: IPerson) {
   selectedPerson.value = person
   assignmentPage.value = 1
   assignmentCount.value = 0
@@ -177,15 +214,15 @@ function showPersonAssignments(person) {
   void loadAssignments()
 }
 
-function openProjectAssignment(item) {
+function openProjectAssignment(item: PersonAssignment) {
   showAssignments.value = false
   emit('open-assignment', item)
 }
 
-function confirmRemove(item) {
+function confirmRemove(item: PersonAssignment) {
   window.$dialog.warning({
     title: 'Remove project assignment?',
-    content: `${selectedPerson.value.name} · ${item.project_name} · ${item.panel_name} · ${item.panel_ata || 'Panel-wide'} · ${item.role}. The person stays in the shared directory.`,
+    content: `${selectedPerson.value?.name} · ${item.project_name} · ${item.panel_name} · ${item.panel_ata || 'Panel-wide'} · ${item.role}. The person stays in the shared directory.`,
     positiveText: 'Remove assignment',
     negativeText: 'Cancel',
     onPositiveClick: async () => {
@@ -200,147 +237,4 @@ function confirmRemove(item) {
     }
   })
 }
-
-const columns = [
-  {
-    width: 48
-  },
-  {
-    title: 'ID',
-    key: 'person_id',
-    width: 180
-  },
-  {
-    title: 'Name',
-    key: 'name',
-    ellipsis: {
-      tooltip: true
-    },
-    width: 320
-  },
-  {
-    title: 'Email',
-    key: 'email',
-    ellipsis: {
-      tooltip: true
-    },
-    width: 320
-  },
-  {
-    title: 'Project responsibilities',
-    key: 'assignments',
-    width: 150,
-    render: (row) =>
-      h(
-        NButton,
-        { size: 'tiny', onClick: () => showPersonAssignments(row) },
-        () => 'View assignments'
-      )
-  },
-  {
-    title: 'Action',
-    key: 'actions',
-    width: 120,
-    render(row, index) {
-      if (!canManageDirectory.value) return null
-      return h(
-        NSpace,
-        {},
-        {
-          default: () => [
-            h(
-              NButton,
-              {
-                ghost: true,
-                size: 'tiny',
-                type: 'warning',
-                focusable: false,
-                renderIcon: () => h(Edit24Regular),
-                onClick: () => {
-                  peoplePopup.value.openModal(row, 'update')
-                }
-              },
-              { default: () => null }
-            ),
-            h(
-              NButton,
-              {
-                ghost: true,
-                size: 'tiny',
-                type: 'error',
-                focusable: false,
-                renderIcon: () => h(Delete24Regular),
-                onClick: () => {
-                  window.$dialog.error({
-                    title: 'Delete from shared directory?',
-                    content: `Delete ${row.name} from the shared people directory. Remove their project assignments first.`,
-                    positiveText: 'Yes',
-                    negativeText: 'No',
-                    onPositiveClick: () => {
-                      store.deletePerson(row.id)
-                    }
-                  })
-                }
-              },
-              { default: () => null }
-            )
-          ]
-        }
-      )
-    }
-  }
-]
-
-function rowKey(row) {
-  return row.id
-}
-
-const ACTIVE_PROJECT_KEY = 'peopleActiveProject'
-const activeProject = ref(null)
-
-function fetchPeoplePage() {
-  void store
-    .fetchPeople(true, {
-      page: currentPage.value,
-      page_size: currentPageSize.value,
-      search: directorySearch.value
-    })
-    .catch(() => undefined)
-}
-
-function handleDirectorySearch(query) {
-  const normalizedQuery = query.trim()
-  if (normalizedQuery == directorySearch.value) return
-  directorySearch.value = normalizedQuery
-  currentPage.value = 1
-  fetchPeoplePage()
-}
-
-function handlePageUpdate(page) {
-  currentPage.value = page
-  fetchPeoplePage()
-}
-
-function handlePageSizeUpdate(pageSize) {
-  currentPageSize.value = pageSize
-  currentPage.value = 1
-  fetchPeoplePage()
-}
-
-async function selectProject(projectSlug) {
-  activeProject.value = projectSlug
-  store.setProject(projectSlug)
-  localStorage.setItem(ACTIVE_PROJECT_KEY, projectSlug)
-  currentPage.value = 1
-  await fetchPeoplePage()
-}
-
-onMounted(async () => {
-  await store.fetchProjects()
-  const savedProject = localStorage.getItem(ACTIVE_PROJECT_KEY)
-  const projectSlug = store.getEnabledProjects.some((project) => project.slug === savedProject)
-    ? savedProject
-    : store.getEnabledProjects[0]?.slug
-  if (projectSlug) await selectProject(projectSlug)
-})
 </script>

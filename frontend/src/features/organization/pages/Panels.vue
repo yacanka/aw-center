@@ -1,148 +1,106 @@
-<template>
-  <n-card title="Panel Management">
-    <n-tabs v-model:value="activeProject" @update:value="selectProject">
-      <n-tab-pane
-        v-for="project in store.getEnabledProjects"
-        :key="project.slug"
-        :name="project.slug"
-        :tab="project.name"
-      />
-    </n-tabs>
-
-    <n-space style="margin-bottom: 12px">
-      <n-button
-        :disabled="!activeProject || !canManage"
-        :focusable="false"
-        @click="panelUpload?.openModal()"
-      >
-        <template #icon
-          ><n-icon size="24"><ArrowUpload24Regular /></n-icon
-        ></template>
-        Import Excel
-      </n-button>
-      <n-button :disabled="!activeProject || !canManage" :focusable="false" @click="openNewPanel">
-        <template #icon
-          ><n-icon size="24"><Add24Regular /></n-icon
-        ></template>
-        New Panel
-      </n-button>
-    </n-space>
-
-    <n-empty
-      v-if="!activeProject && !store.isLoading"
-      description="No active project is registered."
-    />
-    <n-data-table
-      v-else
-      :loading="store.isLoading"
-      :columns="columns"
-      :data="store.getPanels"
-      :pagination="pagination"
-      :row-key="panelRowKey"
-      :scroll-x="620"
-      striped
-    />
-  </n-card>
-  <PanelsPopup ref="panelPopup" />
-  <PanelUpload ref="panelUpload" />
-</template>
-
 <script setup lang="ts">
-import { computed, h, onMounted, ref } from 'vue'
-import { NButton, NSpace, type DataTableColumns } from 'naive-ui'
-import { Add24Regular, ArrowUpload24Regular, Delete24Regular, Edit24Regular } from '@vicons/fluent'
-import PanelsPopup from '@/features/organization/components/PanelsPopup.vue'
-import PanelUpload from '@/features/organization/components/PanelUpload.vue'
-import type { IPanel } from '@/features/organization/models/orgs'
-import { useOrganizationController } from '@/features/organization/composables/organizationController'
+import { computed, onMounted, ref, watch } from 'vue'
+import { formatApiError } from '@/shared/api/apiError'
+import { provideOrganizationDirectory } from '../composables/organizationController'
+import type { IPanel } from '../models/orgs'
+import OrganizationDirectory from '../components/OrganizationDirectory.vue'
+import PanelsPopup from '../components/PanelsPopup.vue'
+import PanelUpload from '../components/PanelUpload.vue'
 
-type PanelPopup = { openModal: (panel: Partial<IPanel>, mode: 'new' | 'update') => void }
-type PanelUploadRef = { openModal: () => void }
-
-const ACTIVE_PROJECT_KEY = 'panelsActiveTab'
-const store = useOrganizationController()
-const panelPopup = ref<PanelPopup | null>(null)
-const panelUpload = ref<PanelUploadRef | null>(null)
-const activeProject = ref<string | null>(null)
-const canManage = computed(() =>
-  Boolean(activeProject.value && store.canManageProject(activeProject.value))
-)
-const pagination = { pageSize: 8 }
-
-const columns: DataTableColumns<IPanel> = [
-  {
-    title: 'ATA chapters',
-    key: 'ata_chapters',
-    minWidth: 130,
-    render: (panel) =>
-      panel.ata_chapters?.map((chapter) => chapter.ata).join(', ') || panel.ata || '—'
-  },
-  { title: 'Name', key: 'name', minWidth: 180 },
-  { title: 'Discipline', key: 'discipline', minWidth: 180 },
-  {
-    title: 'Actions',
-    key: 'actions',
-    width: 120,
-    render: (panel) =>
-      canManage.value
-        ? h(NSpace, null, {
-            default: () => [
-              actionButton('warning', Edit24Regular, () =>
-                panelPopup.value?.openModal(panel, 'update')
-              ),
-              actionButton('error', Delete24Regular, () => confirmDelete(panel))
-            ]
-          })
-        : null
-  }
-]
-
-function actionButton(type: 'warning' | 'error', icon: object, onClick: () => void) {
-  return h(NButton, {
-    ghost: true,
-    size: 'small',
-    type,
-    focusable: false,
-    renderIcon: () => h(icon),
-    onClick
-  })
+const props = defineProps<{ project: string }>()
+const store = provideOrganizationDirectory(props.project)
+const canManage = computed(() => store.canManageProject(props.project))
+const editor = ref<InstanceType<typeof PanelsPopup>>()
+const upload = ref<InstanceType<typeof PanelUpload>>()
+const search = ref('')
+const page = ref(1)
+const pageSize = 12
+const error = ref('')
+function chapters(panel: IPanel) {
+  return panel.ata_chapters?.map((item) => item.ata).join(', ') || panel.ata
 }
-
-function confirmDelete(panel: IPanel): void {
-  const panelId = panel.id
-  if (panelId === undefined) return
-  window.$dialog.error({
-    title: 'Delete Panel',
-    content: `Delete ${panel.name}? Its responsible assignments may also be removed.`,
-    positiveText: 'Delete',
-    negativeText: 'Cancel',
-    onPositiveClick: () => store.deletePanel(panelId)
-  })
-}
-
-function openNewPanel(): void {
-  if (!activeProject.value || !canManage.value) return
-  panelPopup.value?.openModal({ project: activeProject.value }, 'new')
-}
-
-function panelRowKey(panel: IPanel): number | string {
-  return panel.id ?? panel.ata
-}
-
-async function selectProject(projectSlug: string): Promise<void> {
-  activeProject.value = projectSlug
-  store.setProject(projectSlug)
-  localStorage.setItem(ACTIVE_PROJECT_KEY, projectSlug)
-  await store.fetchPanels()
-}
-
-onMounted(async () => {
-  await store.fetchProjects()
-  const projects = store.getEnabledProjects
-  const savedSlug = localStorage.getItem(ACTIVE_PROJECT_KEY)
-  const initialSlug = projects.some((project) => project.slug === savedSlug)
-    ? savedSlug
-    : projects[0]?.slug
-  if (initialSlug) await selectProject(initialSlug)
+const matches = computed(() => {
+  const query = search.value.trim().toLocaleLowerCase()
+  return store.getPanels.filter((panel) =>
+    [panel.name, chapters(panel)].some((field) => field?.toLocaleLowerCase().includes(query))
+  )
 })
+watch(search, () => {
+  page.value = 1
+})
+watch(
+  () => matches.value.length,
+  (count) => {
+    page.value = Math.min(page.value, Math.max(1, Math.ceil(count / pageSize)))
+  }
+)
+async function load() {
+  error.value = ''
+  try {
+    await store.fetchPanels()
+  } catch (e) {
+    error.value = formatApiError(e)
+  }
+}
+function remove(panel: IPanel) {
+  if (panel.id === undefined) return
+  const id = panel.id
+  window.$dialog.warning({
+    title: 'Delete panel?',
+    content: `Delete ${panel.name} and its responsible assignments?`,
+    positiveText: 'Delete panel',
+    negativeText: 'Cancel',
+    onPositiveClick: () => store.deletePanel(id).catch(() => false)
+  })
+}
+onMounted(load)
 </script>
+<template>
+  <OrganizationDirectory
+    title="Panels"
+    description="Manage panels and their ATA chapters for this project."
+    :loading="store.isLoading"
+    :error="error"
+    :count="matches.length"
+    :empty="search ? 'No panels match your search.' : 'No panels in this project.'"
+    @retry="load"
+  >
+    <template v-if="canManage" #actions
+      ><n-button @click="upload?.openModal()">Import Excel</n-button
+      ><n-button type="primary" @click="editor?.openModal({ project, name: '', ata: '' }, 'new')"
+        >New panel</n-button
+      ></template
+    >
+    <template #filters
+      ><n-input
+        v-model:value="search"
+        clearable
+        placeholder="Find a panel or ATA chapter"
+        :input-props="{ 'aria-label': 'Find panels' }"
+    /></template>
+    <n-list-item
+      v-for="panel in matches.slice((page - 1) * pageSize, page * pageSize)"
+      :key="panel.id"
+    >
+      <div class="record">
+        <strong>{{ panel.name }}</strong>
+        <span>{{ chapters(panel) ? 'ATA ' + chapters(panel) : 'No ATA chapters' }}</span>
+        <n-flex v-if="canManage" size="small"
+          ><n-button size="small" @click="editor?.openModal(panel, 'update')">Edit</n-button
+          ><n-button size="small" quaternary type="error" @click="remove(panel)"
+            >Delete</n-button
+          ></n-flex
+        >
+      </div>
+    </n-list-item>
+    <template #pagination
+      ><n-pagination
+        v-if="matches.length > pageSize"
+        v-model:page="page"
+        :item-count="matches.length"
+        :page-size="pageSize"
+        :page-slot="3"
+    /></template>
+  </OrganizationDirectory>
+  <PanelsPopup ref="editor" /><PanelUpload ref="upload" />
+</template>

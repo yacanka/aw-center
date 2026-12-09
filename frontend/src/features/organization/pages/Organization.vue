@@ -1,78 +1,131 @@
 <script setup lang="ts">
-import { computed, ref, onMounted } from 'vue'
-
-import type { PersonAssignment } from '@/features/organization/api/organizationPeople'
-import People from '@/features/organization/pages/People.vue'
-import Responsibles from '@/features/organization/pages/Responsibles.vue'
-import Panels from '@/features/organization/pages/Panels.vue'
-import Projects from '@/features/organization/pages/Projects.vue'
-import Unauthorized from '@/features/session/pages/Unauthorized.vue'
+import { computed, onMounted, ref } from 'vue'
+import { useThemeVars } from 'naive-ui'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
-import { provideOrganizationController } from '@/features/organization/composables/organizationController'
-import { useMediaQuery } from '@/shared/composables/mediaQuery'
+import Unauthorized from '@/features/session/pages/Unauthorized.vue'
+import type { PersonAssignment } from '../api/organizationPeople'
+import People from './People.vue'
+import Responsibles from './Responsibles.vue'
+import Panels from './Panels.vue'
 
-const projectCatalog = useProjectCatalogStore()
-provideOrganizationController()
-const selectedAssignment = ref<PersonAssignment | null>(null)
-const activeTab = ref('people')
-const initializing = ref(true)
-const compactTabs = useMediaQuery('(max-width: 900px)')
-const tabPlacement = computed(() => (compactTabs.value ? 'top' : 'left'))
-const canAccessOrganization = computed(() => projectCatalog.hasAnyRole('organization'))
+const catalog = useProjectCatalogStore()
+const theme = useThemeVars()
+const sections = ['People', 'Responsibles', 'Panels'] as const
+type Section = (typeof sections)[number]
+const section = ref<Section>(
+  sections.find((s) => s.toLowerCase() === localStorage.getItem('orgActiveTab')) || 'People'
+)
+const preferred = ref(
+  localStorage.getItem('organizationProject') || localStorage.getItem('peopleActiveProject')
+)
+const initialPanel = ref<number | null>(null)
+const projects = computed(() =>
+  catalog.projects.filter((p) => p.capabilities.includes('organization') && p.roles.organization)
+)
+const project = computed(
+  () => projects.value.find((p) => p.slug === preferred.value) || projects.value[0]
+)
+const options = computed(() => projects.value.map((p) => ({ label: p.name, value: p.slug })))
 
-onMounted(async () => {
-  try {
-    await projectCatalog.load()
-    if (canAccessOrganization.value) {
-      const savedTab = localStorage.getItem('orgActiveTab')
-      activeTab.value = ['people', 'responsibles', 'panels', 'project'].includes(savedTab || '')
-        ? savedTab!
-        : 'people'
-    }
-  } catch {
-    // The catalog store owns the sanitized error; project features stay closed.
-  } finally {
-    initializing.value = false
-  }
-})
-
-const handleTabChange = (tab: string) => {
-  selectedAssignment.value = null
-  localStorage.setItem('orgActiveTab', tab)
-  activeTab.value = tab
+function selectProject(slug: string) {
+  initialPanel.value = null
+  preferred.value = slug
+  localStorage.setItem('organizationProject', slug)
 }
+function selectSection(value: Section) {
+  initialPanel.value = null
+  section.value = value
+  localStorage.setItem('orgActiveTab', value.toLowerCase())
+}
+function openAssignment(item: PersonAssignment) {
+  selectProject(item.project)
+  selectSection('Responsibles')
+  initialPanel.value = item.panel
+}
+function load() {
+  void catalog.load().catch(() => {
+    /* The catalog publishes its error state. */
+  })
+}
+onMounted(load)
 </script>
-
 <template>
-  <n-spin v-if="initializing" size="small" />
+  <n-spin
+    v-if="catalog.status === 'unknown' || catalog.status === 'loading'"
+    aria-label="Loading organization projects"
+  />
   <n-result
-    v-else-if="projectCatalog.status === 'error'"
+    v-else-if="catalog.status === 'error'"
     status="warning"
     title="Project catalog unavailable"
-    description="Organization data remains disabled until project roles can be verified."
-  />
-  <div v-else-if="canAccessOrganization">
-    <n-tabs :placement="tabPlacement" v-model:value="activeTab" @update:value="handleTabChange">
-      <n-tab-pane name="people" tab="People">
-        <People
-          @open-assignment="
-            (item: PersonAssignment) => {
-              selectedAssignment = item
-              activeTab = 'responsibles'
-            }
-          "
+  >
+    <template #footer><n-button @click="load">Retry</n-button></template>
+  </n-result>
+  <section v-else-if="project" class="organization">
+    <header class="workspace-heading">
+      <h1>Organization</h1>
+      <label class="project-picker"
+        >Project
+        <n-select
+          :value="project.slug"
+          :options="options"
+          filterable
+          :input-props="{ 'aria-label': 'Organization project' }"
+          @update:value="selectProject"
         />
-      </n-tab-pane>
-      <n-tab-pane name="responsibles" tab="Responsibles">
-        <Responsibles :key="selectedAssignment?.id" :initial-assignment="selectedAssignment" />
-      </n-tab-pane>
-      <n-tab-pane name="panels" tab="Panels">
-        <Panels />
-      </n-tab-pane>
-      <n-tab-pane name="project" tab="Projects">
-        <Projects />
-      </n-tab-pane>
-    </n-tabs>
-  </div>
+      </label>
+    </header>
+    <n-radio-group
+      :value="section"
+      name="organization-section"
+      aria-label="Organization section"
+      @update:value="selectSection"
+    >
+      <n-radio-button v-for="item in sections" :key="item" :value="item">{{ item }}</n-radio-button>
+    </n-radio-group>
+    <div :key="project.slug">
+      <People
+        v-if="section === 'People'"
+        :project="project.slug"
+        @open-assignment="openAssignment"
+      />
+      <Responsibles
+        v-else-if="section === 'Responsibles'"
+        :project="project.slug"
+        :initial-panel="initialPanel"
+      />
+      <Panels v-else :project="project.slug" />
+    </div>
+  </section>
   <Unauthorized v-else />
 </template>
+<style scoped>
+.organization {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.workspace-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+h1 {
+  margin: 0;
+  font-size: clamp(24px, 3vw, 32px);
+  color: v-bind('theme.textColor1');
+}
+.project-picker {
+  display: grid;
+  gap: 4px;
+  width: min(100%, 280px);
+  color: v-bind('theme.textColor2');
+}
+@media (max-width: 600px) {
+  .organization :deep(.n-radio-button) {
+    padding-inline: 8px;
+  }
+}
+</style>

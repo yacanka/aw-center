@@ -37,6 +37,7 @@ const COMMAND_ALIASES: Record<string, string> = {
   '/mermaid': 'mermaid diyagram diagram sema şema akis akış flowchart sequence gantt',
   '/ddfAssistant': 'ddf asistan excel jira',
   '/pptxGallery': 'powerpoint sunum slayt galeri',
+  '/projects': 'projeler proje katalog',
   '/organization': 'organizasyon kisi panel proje sorumlu',
   '/users': 'kullanici uye davet invitation yetki rol grup',
   '/settings': 'ayar tercih sifre password tema'

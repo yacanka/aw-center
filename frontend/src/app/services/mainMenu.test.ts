@@ -11,11 +11,11 @@ const project: ProjectRegistryItem = {
 }
 
 describe('project-aware main navigation', () => {
-  it('groups Projeler under Developer for authenticated users', () => {
+  it('groups Projects under Developer for authenticated users', () => {
     const options = createMainMenuOptions([], { id: 2, is_active: true })
 
     expect(options.find((option) => option.key === '/developer')?.children).toMatchObject([
-      { key: '/projects', label: 'Projeler' }
+      { key: '/projects', label: 'Projects' }
     ])
     expect(options.some((option) => option.key === '/projects')).toBe(false)
   })

@@ -111,7 +111,7 @@ function doorsGroup(): ProjectMenuOption {
 
 function developerGroup(): ProjectMenuOption {
   return groupItem('Developer', '/developer', 'developer', Code24Regular, [
-    menuItem('Projeler', '/projects', 'projects', Book24Regular),
+    menuItem('Projects', '/projects', 'projects', Book24Regular),
     menuItem('DOORS', '/developer/doors', 'developerDoors', Door20Regular),
     menuItem('Test Data', '/developer/test-data', 'developerTestData', Code24Regular)
   ])

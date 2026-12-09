@@ -51,7 +51,7 @@ onMounted(() => load())
 </script>
 
 <template>
-  <n-card title="Projeler">
+  <n-card title="Projects">
     <template #header-extra>
       <n-button
         aria-label="Yenile"

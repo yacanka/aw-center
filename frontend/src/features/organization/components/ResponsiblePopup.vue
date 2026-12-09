@@ -1,21 +1,14 @@
 <template>
-  <n-modal v-model:show="showModal" preset="card" title="Responsible Information" class="app-modal">
-    <template #header-extra>
-      <n-button
-        v-if="popupMode == 'view'"
-        ghost
-        type="warning"
-        @click="setPopupMode('update')"
-        size="small"
-        style="margin: 10px"
-      >
-        <template #icon>
-          <Edit24Regular />
-        </template>
-      </n-button>
-    </template>
-
-    <n-form ref="formRef" :model="person" :rules="rules">
+  <n-modal
+    v-model:show="showModal"
+    preset="card"
+    :title="popupMode === 'new' ? 'New assignment' : 'Edit assignment'"
+    class="app-modal"
+    :closable="!saving"
+    :mask-closable="!saving"
+    :close-on-esc="!saving"
+  >
+    <n-form :disabled="saving" ref="formRef" :model="person" :rules="rules">
       <n-grid responsive="self" item-responsive :x-gap="12" :cols="12">
         <n-form-item-gi span="0:12 640:4" path="project" label="Project">
           <n-select
@@ -37,7 +30,7 @@
           <n-select
             v-model:value="person.responsibility_role"
             :options="titleOptions"
-            placeholder="Select Title"
+            placeholder="Select role"
           />
         </n-form-item-gi>
         <n-form-item-gi span="12" path="ata_chapter" label="ATA scope">
@@ -60,48 +53,43 @@
       </n-grid>
     </n-form>
 
-    <template #action>
-      <n-flex justify="center">
-        <n-button v-if="popupMode == 'new'" type="success" @click="addDatabase">Add</n-button>
-        <n-button v-else-if="popupMode == 'update'" type="warning" @click="updateDatabase"
-          >Update</n-button
-        >
-      </n-flex>
-    </template>
+    <template #action
+      ><n-flex justify="end"
+        ><n-button :disabled="saving" @click="showModal = false">Cancel</n-button
+        ><n-button type="primary" :loading="saving" @click="save">Save</n-button></n-flex
+      ></template
+    >
   </n-modal>
 </template>
-
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import {
-  IPanel,
-  IProject,
-  IResponsible,
-  type IPerson,
-  type OrganizationOption
-} from '@/features/organization/models/orgs'
-import { FormRules, NModal } from 'naive-ui'
-import { Edit24Regular } from '@vicons/fluent'
+import { type FormInst, type FormRules } from 'naive-ui'
+import type { IResponsible, IPerson } from '../models/orgs'
+import { useOrganizationController } from '../composables/organizationController'
 import { validateForm } from '@/shared/composables/forms'
 import NSearch from '@/shared/components/NSearch.vue'
-import { useOrganizationController } from '@/features/organization/composables/organizationController'
 
 const orgsStore = useOrganizationController()
-
+const emit = defineEmits<{ saved: [] }>()
+const saving = ref(false)
+const showModal = ref(false)
+const popupMode = ref<'new' | 'update'>('new')
+const formRef = ref<FormInst | null>(null)
 const requiredRule = { required: true, trigger: 'blur' } as const
 const rules = ref<FormRules>({
-  panel: [requiredRule],
+  panel: [{ ...requiredRule, type: 'number' }],
   responsibility_role: [requiredRule],
   person_id: [requiredRule]
 })
 
-const formRef = ref()
-const showModal = ref(false)
 const person = ref<IResponsible>({} as IResponsible)
+const projectOptions = computed(() =>
+  orgsStore.getProjects.map((p) => ({ label: p.name, value: p.slug }))
+)
 const personSearchText = ref('')
-const popupMode = ref()
-const projectOptions = ref<OrganizationOption[]>([])
-const panelOptions = ref<OrganizationOption[]>([])
+const panelOptions = computed(() =>
+  orgsStore.getPanels.flatMap((p) => (p.id === undefined ? [] : [{ label: p.name, value: p.id }]))
+)
 const chapterOptions = computed(
   () =>
     orgsStore.getPanels
@@ -121,54 +109,31 @@ const titleOptions = [
   { value: 'PCE', label: 'PCE' }
 ]
 
-function openModal(value: IResponsible, mode: string) {
-  popupMode.value = mode
-  const dummy = JSON.parse(JSON.stringify(value))
-  person.value = dummy
-  personSearchText.value = mode == 'new' ? '' : dummy.name
-  showModal.value = true
-  projectOptions.value = orgsStore.getProjects.map((project: IProject) => {
-    return { label: project.name, value: project.slug }
-  })
-  panelOptions.value = orgsStore.getPanels.map((panel: IPanel) => {
-    return { label: panel.name, value: panel.id || 0 }
-  })
-}
-
 function selectDirectoryPerson(selectedPerson: IPerson | null): void {
   person.value.person_id = selectedPerson?.person_id ?? ''
 }
 
-function closeModal() {
-  showModal.value = false
-}
-
-async function addDatabase() {
-  if (!(await validateForm(formRef.value))) return
-  try {
-    await orgsStore.createResponsible(person.value)
-    closeModal()
-  } catch (err) {
-    console.error(err)
-  }
-}
-
-async function updateDatabase() {
-  if (!(await validateForm(formRef.value))) return
-  if (person.value.id === undefined) {
-    throw new Error('Cannot update a responsible person without an ID.')
-  }
-  try {
-    await orgsStore.updateResponsible(person.value.id, person.value)
-    closeModal()
-  } catch (err) {
-    console.error(err)
-  }
-}
-
-function setPopupMode(mode: string) {
+function openModal(value: IResponsible, mode: 'new' | 'update') {
   popupMode.value = mode
+  person.value = { ...value }
+  personSearchText.value = value.name
+  showModal.value = true
 }
-
+async function save() {
+  if (saving.value) return
+  saving.value = true
+  try {
+    if (!(await validateForm(formRef.value))) return
+    if (popupMode.value === 'new') await orgsStore.createResponsible(person.value)
+    else if (person.value.id !== undefined)
+      await orgsStore.updateResponsible(person.value.id, person.value)
+    showModal.value = false
+    emit('saved')
+  } catch {
+    /* The API reports the error and the draft stays open. */
+  } finally {
+    saving.value = false
+  }
+}
 defineExpose({ openModal })
 </script>

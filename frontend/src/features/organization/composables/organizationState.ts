@@ -7,6 +7,7 @@ export interface OrganizationState {
   projects: IProject[]
   panels: IPanel[]
   responsibles: IResponsible[]
+  responsiblesCount: number
   responsiblesRequestId: number
   people: IPerson[]
   peoplePagination: PaginationMeta
@@ -23,6 +24,7 @@ export function createOrganizationState(): OrganizationState {
     projects: [],
     panels: [],
     responsibles: [],
+    responsiblesCount: 0,
     responsiblesRequestId: 0,
     people: [],
     peoplePagination: { count: 0, next: null, previous: null },

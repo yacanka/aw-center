@@ -5,7 +5,6 @@ export type IProject = ProjectRegistryItem
 export interface PanelAtaChapter {
   id?: number
   ata: string
-  discipline: string
 }
 
 export interface IPanel {
@@ -16,7 +15,6 @@ export interface IPanel {
   project_slug?: string
   ata: string
   ata_chapters?: PanelAtaChapter[]
-  discipline?: string
 }
 
 export interface IResponsible {

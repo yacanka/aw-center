@@ -1,5 +1,6 @@
-import { inject, provide, reactive, type InjectionKey } from 'vue'
+import { inject, provide, reactive, watchEffect, type InjectionKey } from 'vue'
 import type { IPerson, IPanel, IProject, IResponsible } from '@/features/organization/models/orgs'
+import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import { toTitleCase } from '@/shared/utils/text'
 import type { PaginationMeta, PaginationQuery } from '@/shared/services/pagination'
 import {
@@ -16,7 +17,6 @@ import type {
 export interface OrganizationController extends OrganizationState {
   readonly isLoading: boolean
   readonly getProjects: IProject[]
-  readonly getEnabledProjects: IProject[]
   readonly getPanels: IPanel[]
   readonly getPanelOptions: Array<{ label: string; value: string }>
   readonly getCompdocPanelOptions: Array<{ label: string; value: number }>
@@ -27,12 +27,11 @@ export interface OrganizationController extends OrganizationState {
   readonly peoplePagination: PaginationMeta
   canManageProject(slug: string): boolean
   setProject(projectName: string): void
-  fetchProjects(): Promise<void>
   fetchPanels(): Promise<void>
   createPanel(data: IPanel): Promise<void>
   updatePanel(id: number, data: IPanel): Promise<void>
   deletePanel(id: number): Promise<void>
-  fetchResponsibles(panel: string): Promise<void>
+  fetchResponsibles(panel: string, page: number): Promise<void>
   createResponsible(data: IResponsible): Promise<void>
   updateResponsible(id: number, data: IResponsible): Promise<void>
   deleteResponsible(id: number): Promise<void>
@@ -60,13 +59,12 @@ export function createOrganizationController(): OrganizationController {
   Object.defineProperties(controller, {
     isLoading: { get: () => state.loading },
     getProjects: { get: () => state.projects },
-    getEnabledProjects: { get: () => state.projects },
     getPanels: { get: () => sortedByName(state.panels) },
     getPanelOptions: { get: () => panelOptions(state.panels) },
     getCompdocPanelOptions: { get: () => compdocPanelOptions(state.panels) },
     getAtaOptions: { get: () => ataOptions(state.panels) },
-    getResponsibles: { get: () => sortedByName(state.responsibles) },
-    getPeople: { get: () => sortedByName(state.people) },
+    getResponsibles: { get: () => state.responsibles },
+    getPeople: { get: () => state.people },
     hasFetchedPeople: { get: () => state.peopleFetched }
   })
 
@@ -78,12 +76,11 @@ export function createOrganizationController(): OrganizationController {
     state.panels = []
     state.responsibles = []
   }
-  controller.fetchProjects = () => projects.fetchProjects(state)
   controller.fetchPanels = () => projects.fetchPanels(state)
   controller.createPanel = (data) => projects.createPanel(state, data)
   controller.updatePanel = (id, data) => projects.updatePanel(state, id, data)
   controller.deletePanel = (id) => projects.deletePanel(state, id)
-  controller.fetchResponsibles = (panel) => projects.fetchResponsibles(state, panel)
+  controller.fetchResponsibles = (panel, page) => projects.fetchResponsibles(state, panel, page)
   controller.createResponsible = (data) => projects.createResponsible(state, data)
   controller.updateResponsible = (id, data) => projects.updateResponsible(state, id, data)
   controller.deleteResponsible = (id) => projects.deleteResponsible(state, id)
@@ -101,6 +98,17 @@ export function provideOrganizationController(
   controller = createOrganizationController()
 ): OrganizationController {
   provide(organizationControllerKey, controller)
+  return controller
+}
+
+/** A mounted directory owns its requests and dialogs for one project. */
+export function provideOrganizationDirectory(slug: string): OrganizationController {
+  const controller = provideOrganizationController()
+  const catalog = useProjectCatalogStore()
+  controller.setProject(slug)
+  watchEffect(() => {
+    controller.projects = catalog.projects
+  })
   return controller
 }
 

@@ -73,11 +73,11 @@ test('people API keeps DRF page metadata and sends the requested page', async ()
   assert.match(store, /requestId == state\.peopleRequestId/)
 })
 
-test('People directory applies NSearch queries to remote table pagination', async () => {
+test('People directory applies search queries to server pagination', async () => {
   const view = await readFile(peopleViewUrl, 'utf8')
 
-  assert.match(view, /@search="handleDirectorySearch"/)
-  assert.match(view, /:remote="true"/)
-  assert.match(view, /search: directorySearch\.value/)
-  assert.match(view, /currentPage\.value = 1/)
+  assert.match(view, /store.fetchPeople\(true, requested\)/)
+  assert.match(view, /page_size: pageSize\.value/)
+  assert.match(view, /search: appliedSearch\.value/)
+  assert.match(view, /page\.value = 1/)
 })

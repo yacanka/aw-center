@@ -27,8 +27,7 @@ describe('organization project API', () => {
     await updatePanel(state, 2, panel)
     expect(http.put.mock.calls[0][1]).toEqual({
       name: 'Systems',
-      discipline: '',
-      ata_chapters: chapters
+      ata_chapters: [{ ata: '21-00' }, { ata: '24-00' }]
     })
     const assignment = {
       panel: 2,
@@ -55,9 +54,9 @@ describe('organization project API', () => {
     })
     const state = createOrganizationState()
     state.project = 'demo'
-    await fetchResponsibles(state, '11')
+    await fetchResponsibles(state, '11', 2)
     expect(http.get).toHaveBeenCalledWith('projects/demo/organization/responsible-assignments/', {
-      params: { panel_id: '11', page_size: 200 }
+      params: { panel_id: '11', page: 2, page_size: 12 }
     })
     expect(state.responsibles).toEqual([{ id: 3, panel: 11 }])
   })

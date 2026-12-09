@@ -38,6 +38,7 @@ import { NModal, NUpload, UploadCustomRequestOptions } from 'naive-ui'
 import { useOrganizationController } from '@/features/organization/composables/organizationController'
 import { popupStore } from '@/app/stores/popupStore'
 
+const props = defineProps<{ query?: import('@/shared/services/pagination').PaginationQuery }>()
 const showModal = ref(false)
 const upload = ref<File | null>(null)
 const preview = ref<Awaited<ReturnType<typeof store.uploadPeople>> | null>(null)
@@ -94,7 +95,7 @@ async function submit(isPreview = false) {
       popup.open(`${res.accepted_count} accepted · ${res.rejected_count} rejected`, result)
     }
     if (!isPreview) {
-      await store.fetchPeople(true)
+      await store.fetchPeople(true, props.query)
       closeModal()
     }
     window.$loadingBar.finish()

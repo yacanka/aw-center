@@ -1,32 +1,11 @@
 import { apiClient as axios } from '@/shared/api/http'
 import type { AxiosResponse } from 'axios'
-import type { IPanel, IProject, IResponsible } from '@/features/organization/models/orgs'
-import { notifyError, notifySuccess } from '@/shared/services/notify'
-import { getPaginatedResults } from '@/shared/services/pagination'
+import type { IPanel, IResponsible } from '@/features/organization/models/orgs'
+import { notifySuccess } from '@/shared/services/notify'
+import { getPaginationMeta, getPaginatedResults } from '@/shared/services/pagination'
 import { organizationPath } from '@/shared/api/apiPaths'
 import { runOrganizationRequest } from '@/features/organization/api/organizationRequest'
 import type { OrganizationState } from '@/features/organization/composables/organizationState'
-import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
-
-/** Load registered organization projects. */
-export async function fetchProjects(state: OrganizationState): Promise<void> {
-  state.loading = true
-  try {
-    const catalog = useProjectCatalogStore()
-    await catalog.load()
-    state.projects = catalog.projects.filter(
-      (project) =>
-        project.capabilities.includes('organization') && project.roles.organization !== null
-    ) as IProject[]
-  } catch (error) {
-    state.projects = []
-    notifyError(error instanceof Error ? error.message : 'Project catalog is unavailable.')
-    throw error
-  } finally {
-    state.loading = false
-  }
-}
-
 /** Load panels for the selected project. */
 export async function fetchPanels(state: OrganizationState): Promise<void> {
   if (!state.project) {
@@ -110,17 +89,21 @@ export async function deletePanel(state: OrganizationState, id: number): Promise
 }
 
 /** Load responsibles for one panel. */
-export async function fetchResponsibles(state: OrganizationState, panelId: string): Promise<void> {
+export async function fetchResponsibles(
+  state: OrganizationState,
+  panelId: string,
+  page: number
+): Promise<void> {
   if (!state.project) {
     state.responsibles = []
     return
   }
   const requestedProject = state.project
   const requestId = ++state.responsiblesRequestId
-  await runOrganizationRequest<IResponsible[]>(
+  const result = await runOrganizationRequest<IResponsible[]>(
     state,
     axios.get(organizationPath(state.project, 'responsible-assignments'), {
-      params: { panel_id: panelId || undefined, page_size: 200 }
+      params: { panel_id: panelId || undefined, page, page_size: 12 }
     }),
     (data) => {
       if (state.project === requestedProject && state.responsiblesRequestId === requestId) {
@@ -128,6 +111,8 @@ export async function fetchResponsibles(state: OrganizationState, panelId: strin
       }
     }
   )
+  if (state.project === requestedProject && state.responsiblesRequestId === requestId)
+    state.responsiblesCount = getPaginationMeta(result)?.count ?? state.responsibles.length
 }
 
 /** Create a project responsible. */
@@ -187,8 +172,9 @@ function replaceById<T extends { id?: number }>(items: T[], id: number, updated:
 function panelPayload(panel: IPanel) {
   return {
     name: panel.name,
-    discipline: panel.discipline || '',
-    ...(panel.ata_chapters ? { ata_chapters: panel.ata_chapters } : { ata: panel.ata })
+    ...(panel.ata_chapters
+      ? { ata_chapters: panel.ata_chapters.map(({ ata }) => ({ ata })) }
+      : { ata: panel.ata })
   }
 }
 
