@@ -2,12 +2,13 @@
   <div class="mermaid-workshop" @dragover.prevent @drop.prevent="dropFile">
     <n-card title="Mermaid Atölyesi">
       <template #header-extra><n-button @click="helpVisible = true">Yardım</n-button></template>
-      <n-flex align="center" justify="space-between">
+      <n-flex align="center" justify="space-between" class="project-toolbar">
         <n-flex align="center" class="project-name">
+          <label for="mermaid-project-name">Proje adı</label>
           <n-input
             v-model:value="projectName"
             :maxlength="180"
-            :input-props="{ 'aria-label': 'Proje adı' }"
+            :input-props="{ id: 'mermaid-project-name' }"
             @update:value="renameProject"
             @blur="projectName = project.name"
           />
@@ -18,18 +19,8 @@
         <n-flex>
           <n-button @click="newProject">Yeni proje</n-button>
           <n-button @click="fileInput?.click()">Proje aç</n-button>
-          <n-button @click="saveProject">Projeyi kaydet</n-button>
-          <n-button
-            type="primary"
-            :disabled="!previewStatus.canExport"
-            @click="exportVisible = true"
-            >Görsel aktar</n-button
-          >
+          <n-button type="primary" @click="saveProject">Projeyi kaydet</n-button>
         </n-flex>
-      </n-flex>
-      <n-flex align="center" justify="space-between" class="toolbar">
-        <n-button @click="templatesVisible = true">Şablon ekle</n-button>
-        <n-text depth="3">Kod ve çizimler bu tarayıcıda işlenir.</n-text>
       </n-flex>
       <n-alert v-if="storageError" type="warning" :bordered="false" class="storage-warning"
         >{{ storageError }}
@@ -37,42 +28,47 @@
           >Diğer sürümü indir</n-button
         ></n-alert
       >
-      <n-flex align="center" :wrap="false">
-        <div role="tablist" aria-label="Şema sekmeleri" class="diagram-tabs" @keydown="tabKeydown">
-          <div v-for="diagram in project.diagrams" :key="diagram.id" class="diagram-tab">
-            <n-button
-              :id="`mermaid-tab-${diagram.id}`"
-              role="tab"
-              :aria-selected="diagram.id === active.id"
-              aria-controls="mermaid-workspace"
-              :tabindex="diagram.id === active.id ? 0 : -1"
-              :type="diagram.id === active.id ? 'primary' : 'default'"
-              secondary
-              @click="selectDiagram(diagram.id)"
-              @dblclick="titleInput?.focus()"
-              >{{ diagram.title }}</n-button
-            >
-            <n-button
-              size="small"
-              :aria-label="`${diagram.title} şemasını kaldır`"
-              @click="confirmRemove(diagram.id)"
-              >×</n-button
-            >
-          </div>
-        </div>
-        <n-button @click="addDiagram()">Şema ekle</n-button>
-      </n-flex>
+      <n-tabs
+        type="card"
+        closable
+        class="diagram-tabs"
+        role="tablist"
+        aria-label="Şema sekmeleri"
+        :value="active.id"
+        @update:value="selectDiagram"
+        @close="confirmRemove"
+        @keydown="tabKeydown"
+      >
+        <n-tab
+          v-for="diagram in project.diagrams"
+          :id="`mermaid-tab-${diagram.id}`"
+          :key="diagram.id"
+          v-close-label="diagram.title"
+          :name="diagram.id"
+          role="tab"
+          :aria-label="diagram.title"
+          :aria-selected="diagram.id === active.id"
+          aria-controls="mermaid-workspace"
+          :tabindex="diagram.id === active.id ? 0 : -1"
+          @dblclick="titleInput?.focus()"
+          ><span class="tab-title" :title="diagram.title">{{ diagram.title }}</span></n-tab
+        >
+        <template #suffix>
+          <n-button size="small" secondary @click="addDiagram()">Şema ekle</n-button>
+        </template>
+      </n-tabs>
       <n-flex align="center" justify="space-between" class="diagram-toolbar">
-        <n-input
-          ref="titleInput"
-          v-model:value="diagramTitle"
-          class="diagram-title"
-          :input-props="{ 'aria-label': 'Şema başlığı' }"
-          :maxlength="180"
-          @update:value="renameDiagram"
-          @blur="diagramTitle = active.title"
-        />
         <n-flex align="center">
+          <label for="mermaid-diagram-title">Şema başlığı</label>
+          <n-input
+            ref="titleInput"
+            v-model:value="diagramTitle"
+            class="diagram-title"
+            :input-props="{ id: 'mermaid-diagram-title' }"
+            :maxlength="180"
+            @update:value="renameDiagram"
+            @blur="diagramTitle = active.title"
+          />
           <n-select
             :value="active.theme"
             filterable
@@ -82,13 +78,16 @@
             class="theme-select"
             @update:value="state.setTheme"
           />
+        </n-flex>
+        <n-flex align="center">
+          <n-button @click="templatesVisible = true">Şablon ekle</n-button>
           <n-switch v-model:value="live" aria-label="Canlı önizleme"
             ><template #checked>Canlı</template><template #unchecked>Elle</template></n-switch
           >
           <n-button :loading="previewStatus.busy" @click="preview?.render()">Çiz</n-button>
-          <n-button @click="copyCode">Kodu kopyala</n-button>
-          <n-button :disabled="!canUndo" aria-label="Geri al" @click="state.undo">Geri al</n-button>
-          <n-button :disabled="!canRedo" aria-label="Yinele" @click="state.redo">Yinele</n-button>
+          <n-button :disabled="!previewStatus.canExport" @click="exportVisible = true"
+            >Görsel aktar</n-button
+          >
         </n-flex>
       </n-flex>
       <div
@@ -107,7 +106,15 @@
           @update:model-value="editCode"
           @undo="state.undo"
           @redo="state.redo"
-        />
+        >
+          <template #actions>
+            <n-flex :size="4">
+              <n-button size="small" :disabled="!canUndo" @click="state.undo">Geri al</n-button>
+              <n-button size="small" :disabled="!canRedo" @click="state.redo">Yinele</n-button>
+              <n-button size="small" @click="copyCode">Kodu kopyala</n-button>
+            </n-flex>
+          </template>
+        </MermaidEditor>
         <div
           class="resizer"
           role="separator"
@@ -263,7 +270,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch, type FunctionDirective } from 'vue'
 import { useDialog, useMessage, useThemeVars, type DialogReactive, type InputInst } from 'naive-ui'
 import MermaidEditor from '../components/MermaidEditor.vue'
 import MermaidPreview from '../components/MermaidPreview.vue'
@@ -365,13 +372,25 @@ function renameDiagram(value: string) {
 function selectDiagram(id: string | number) {
   state.selectDiagram(String(id))
 }
+// NTab exposes the close event, but its built-in button only has a generic English label.
+const vCloseLabel: FunctionDirective<HTMLElement, string> = (element, { value }) => {
+  element.querySelector('button')?.setAttribute('aria-label', `${value} şemasını kaldır`)
+}
+async function focusActiveTab() {
+  await nextTick()
+  document.getElementById(`mermaid-tab-${active.value.id}`)?.focus()
+}
 async function tabKeydown(event: KeyboardEvent) {
   if (
     (event.target as HTMLElement).getAttribute('role') !== 'tab' ||
-    !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)
+    !['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Delete'].includes(event.key)
   )
     return
   event.preventDefault()
+  if (event.key === 'Delete') {
+    confirmRemove(active.value.id)
+    return
+  }
   const diagrams = project.value.diagrams,
     index = diagrams.findIndex((item) => item.id === active.value.id)
   const next =
@@ -381,12 +400,12 @@ async function tabKeydown(event: KeyboardEvent) {
         ? diagrams.length - 1
         : (index + (event.key === 'ArrowRight' ? 1 : -1) + diagrams.length) % diagrams.length
   selectDiagram(diagrams[next].id)
-  await nextTick()
-  document.getElementById(`mermaid-tab-${active.value.id}`)?.focus()
+  await focusActiveTab()
 }
 function addDiagram(code = '', title?: string) {
   try {
     state.addDiagram(code, title)
+    void focusActiveTab()
   } catch (error) {
     report(error)
   }
@@ -402,23 +421,35 @@ function confirmRemove(id: string | number) {
     'Şema kaldırılsın mı?',
     `“${item.title}” ve içindeki kod projeden kaldırılacak.`,
     'Kaldır',
-    () => state.removeDiagram(item.id)
+    () => state.removeDiagram(item.id),
+    focusActiveTab
   )
 }
 function cancelConfirmations() {
   confirmations.forEach((confirmation) => confirmation.destroy())
   confirmations.clear()
 }
-function confirmAction(title: string, content: string, positiveText: string, action: () => void) {
+function confirmAction(
+  title: string,
+  content: string,
+  positiveText: string,
+  action: () => void,
+  afterConfirmedLeave?: () => void
+) {
   const owner = userId.value,
     currentProject = project.value,
     revision = state.revision.value
+  let confirmed = false
   const confirmation = dialog.warning({
     title,
     content,
     positiveText,
     negativeText: 'İptal',
-    onAfterLeave: () => confirmations.delete(confirmation),
+    onAfterLeave: () => {
+      confirmations.delete(confirmation)
+      if (confirmed && !disposed && owner === userId.value && currentProject === project.value)
+        afterConfirmedLeave?.()
+    },
     onPositiveClick: () => {
       confirmations.delete(confirmation)
       if (
@@ -429,6 +460,7 @@ function confirmAction(title: string, content: string, positiveText: string, act
       )
         return
       action()
+      confirmed = true
     }
   })
   confirmations.add(confirmation)
@@ -578,26 +610,30 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 120px;
 }
-.toolbar,
+.diagram-tabs,
 .diagram-toolbar {
   margin-block: 16px;
+}
+.project-toolbar {
+  border-bottom: 1px solid v-bind('themeVars.dividerColor');
+  padding-bottom: 16px;
+}
+.project-name label,
+.diagram-toolbar label {
+  color: v-bind('themeVars.textColor2');
 }
 .diagram-title {
   width: min(100%, 250px);
 }
-.diagram-tabs {
-  display: flex;
-  gap: 8px;
-  flex: 1;
-  min-width: 0;
-  overflow-x: auto;
-  padding-block: 4px;
+.tab-title {
+  max-width: min(30vw, 24ch);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.diagram-tab {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
+.diagram-tabs :deep([role='tab']:focus-visible) {
+  outline: 2px solid v-bind('themeVars.primaryColor');
+  outline-offset: -2px;
 }
 .theme-select {
   width: 130px;

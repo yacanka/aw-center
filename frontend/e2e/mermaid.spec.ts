@@ -31,12 +31,16 @@ const code = (page: Page) => page.getByRole('textbox', { name: 'Mermaid kodu', e
 const rendered = (page: Page) => page.getByRole('status').filter({ hasText: /^Çizim hazır$/ })
 
 test('all ten templates render in the opaque sandbox without runtime network dependencies', async ({
-  page
+  page,
+  baseURL
 }) => {
   await sessionApi(page)
   const external: string[] = []
   page.on('request', (request) => {
-    if (!request.url().startsWith('http://127.0.0.1:4173') && !/^(data:|blob:)/.test(request.url()))
+    if (
+      new URL(request.url()).origin !== new URL(baseURL!).origin &&
+      !/^(data:|blob:)/.test(request.url())
+    )
       external.push(request.url())
   })
   await page.goto('/app/mermaid')
@@ -178,6 +182,32 @@ test('confirms destructive project actions and keeps a usable blank last tab', a
   await expect(page.getByRole('button', { name: 'Görsel aktar' })).toBeDisabled()
 })
 
+test('supports keyboard tab navigation and confirms removal of the requested diagram', async ({
+  page
+}) => {
+  await sessionApi(page)
+  await page.goto('/app/mermaid')
+  const tabs = page.getByRole('tablist', { name: 'Şema sekmeleri' })
+  const first = tabs.getByRole('tab', { name: 'Akış şeması', exact: true })
+  const second = tabs.getByRole('tab', { name: 'Şema 1', exact: true })
+  await tabs.getByRole('button', { name: 'Şema ekle' }).click()
+  await expect(second).toBeFocused()
+  await second.press('Home')
+  await expect(first).toBeFocused()
+  await first.press('ArrowRight')
+  await expect(second).toHaveAttribute('aria-selected', 'true')
+  await code(page).fill('flowchart LR\n B --> C')
+  await first.getByRole('button', { name: 'Akış şeması şemasını kaldır' }).click()
+  await page.getByRole('button', { name: 'İptal', exact: true }).click()
+  await expect(first).toBeVisible()
+  await expect(second).toHaveAttribute('aria-selected', 'true')
+  await first.getByRole('button', { name: 'Akış şeması şemasını kaldır' }).click()
+  await page.getByRole('button', { name: 'Kaldır', exact: true }).click()
+  await expect(tabs.getByRole('tab')).toHaveCount(1)
+  await expect(second).toBeFocused()
+  await expect(code(page)).toHaveValue('flowchart LR\n B --> C')
+})
+
 test('cancels pending project confirmations when navigating away', async ({ page }) => {
   await sessionApi(page)
   await page.goto('/app/home')
@@ -307,6 +337,8 @@ for (const theme of ['light', 'dark'] as const)
         await separator.press('ArrowRight')
         await expect(separator).toHaveAttribute('aria-valuenow', '42')
       }
+      await page.getByRole('button', { name: 'Yardım', exact: true }).scrollIntoViewIfNeeded()
+      await expect(page.getByRole('tab', { name: 'Akış şeması' })).toBeInViewport()
       await page.screenshot({
         path: testInfo.outputPath(`mermaid-page-${theme}-${width}.png`),
         animations: 'disabled',

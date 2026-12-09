@@ -1,5 +1,9 @@
 <template>
   <section class="editor-panel" aria-label="Kod düzenleyici">
+    <n-flex align="center" justify="space-between" class="editor-tools">
+      <strong>Mermaid kodu</strong>
+      <slot name="actions" />
+    </n-flex>
     <div class="editor-body">
       <pre
         class="gutter"
@@ -198,6 +202,11 @@ defineExpose({ goToLine, resetInput })
   flex: 1;
   min-height: 380px;
   overflow: hidden;
+}
+.editor-tools {
+  padding: 10px;
+  border-bottom: 1px solid v-bind('themeVars.borderColor');
+  background: v-bind('themeVars.cardColor');
 }
 .gutter {
   flex: 0 0 44px;
