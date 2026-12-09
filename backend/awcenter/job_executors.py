@@ -82,9 +82,7 @@ def resolve_worker_preparation(kind):
     """Prepare the DOORS desktop client in the worker before executor containment."""
     metadata = executor_metadata(kind)
     if metadata is not None and metadata.queue == DOORS_QUEUE:
-        from integrations.doors.job_executor import prepare_doors_client
-
-        return prepare_doors_client
+        return import_string("integrations.doors.job_executor.prepare_doors_client")
     return None
 
 

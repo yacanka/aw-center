@@ -45,6 +45,9 @@ python-docx
 # Soup Sieve 4 contains the security fixes and requires CPython 3.11.5 or newer.
 soupsieve>=4,<5
 
+# Security floor for the file-locking dependency of Hugging Face Hub and PyTorch.
+filelock>=4.3.0
+
 # Approved NLP set for CPython 3.11 and the corporate package repository.
 sentence-transformers==5.6.0
 transformers[sentencepiece]==5.22.1

@@ -60,6 +60,14 @@ class WindowsCommandSmokeTests(unittest.TestCase):
         return subprocess.run(command, cwd=ROOT, env=self.environment, capture_output=True,
                               text=True, errors='replace', check=False, timeout=timeout)
 
+    def write_config_with_inherited_acl(self, path, content):
+        path.write_bytes(content)
+        # An elevated runner can create files owned by Administrators. Start
+        # with the owner used for real profiles, then restore inheritance only.
+        secure_path(path)
+        icacls = str(self.system / 'System32/icacls.exe')
+        subprocess.run([icacls, str(path), '/reset'], capture_output=True, check=True, timeout=30)
+
     def test_help_has_no_runtime_or_private_home_side_effects(self):
         result = self.command('--help')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -180,7 +188,7 @@ class WindowsCommandSmokeTests(unittest.TestCase):
         operator_input = config / 'operator.env'
         files = {profile: b'{"fixture":true}', env: b'FIXTURE=true\n', operator_input: b'unchanged'}
         for path, content in files.items():
-            path.write_bytes(content)
+            self.write_config_with_inherited_acl(path, content)
             with self.assertRaises(PermissionCheckError) as caught:
                 require_private(path)
             self.assertEqual(caught.exception.code, 'storage_acl_inheritance')
@@ -199,7 +207,7 @@ class WindowsCommandSmokeTests(unittest.TestCase):
         home = private_directory(self.home)
         config = private_directory(home / 'config')
         env = config / 'prod.env'
-        env.write_bytes(b'FIXTURE=true\n')
+        self.write_config_with_inherited_acl(env, b'FIXTURE=true\n')
         icacls = str(self.system / 'System32/icacls.exe')
         subprocess.run([icacls, str(env), '/grant', '*S-1-1-0:(W)'], capture_output=True, check=True, timeout=30)
         before = subprocess.run([icacls, str(env)], capture_output=True, check=True, timeout=30).stdout
@@ -325,26 +333,28 @@ class WindowsCommandSmokeTests(unittest.TestCase):
 
 class ReadinessTeardownSmokeTests(unittest.TestCase):
     def test_failed_readiness_terminates_owned_real_child(self):
-        from scripts.launcher.installation_readiness import wait_until_ready
+        from scripts.launcher.installation_readiness import StartupReadinessError, wait_until_ready
         from scripts.launcher.process import start, terminate
         from scripts.launcher.runtime import dev
         from scripts.launcher.model import Scope
-        from scripts.test_launcher import create_project
+        from scripts.launcher_test_support import create_project
 
         process = start([sys.executable, '-c', 'import time; time.sleep(30)'], ROOT)
         try:
             profile = {'name': 'dev', 'host': '127.0.0.1', 'backend_port': 8000,
                        'frontend_port': 5173}
             with tempfile.TemporaryDirectory() as temporary:
-                project = create_project(Path(temporary))
-                with mock.patch('scripts.launcher.installation_readiness.probe_http', return_value=False), \
+                scratch = Path(temporary)
+                project = create_project(scratch)
+                with mock.patch('scripts.launcher.installation_profiles.installation_home', return_value=scratch / 'installation'), \
+                     mock.patch('scripts.launcher.installation_readiness.probe_http', return_value=False), \
                      mock.patch('scripts.launcher.runtime.require_runtime_ports'), \
                      mock.patch('scripts.launcher.runtime.start_backend', return_value=process), \
                      mock.patch('scripts.launcher.runtime.start_job_workers', return_value=[]):
-                    with self.assertRaises(LauncherError):
+                    with self.assertRaises(StartupReadinessError):
                         dev(project, Scope(frontend=False), host='127.0.0.1', backend_port=8000,
                             frontend_port=5173, no_backend_reload=True, migrate=False,
-                            ready=lambda owned: wait_until_ready(owned, profile, Path(temporary), timeout=0.01))
+                            ready=lambda owned: wait_until_ready(owned, profile, scratch, timeout=0.01))
                 self.assertIsNotNone(process.poll(), 'Runtime readiness failure leaked its owned child')
         finally:
             if process.poll() is None:
