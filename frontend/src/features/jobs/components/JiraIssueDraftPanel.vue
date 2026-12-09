@@ -1,9 +1,14 @@
 <template>
-  <n-card v-if="eligible" title="JIRA review bridge" size="small">
+  <n-card v-if="eligible" :title="meeting ? 'Meeting task' : 'JIRA review bridge'" size="small">
     <n-space v-if="!draft" vertical>
       <n-alert type="info" :bordered="false">
-        Turn the verified private report into a reviewable JIRA Task draft. Nothing is published
-        until a permitted user explicitly approves and confirms it.
+        <template v-if="meeting"
+          >Choose the projects for the meeting task, then prepare a draft for review.</template
+        >
+        <template v-else
+          >Turn the verified private report into a reviewable JIRA Task draft. Nothing is published
+          until a permitted user explicitly approves and confirms it.</template
+        >
       </n-alert>
       <n-select
         v-model:value="selectedProjectSlugs"
@@ -24,11 +29,13 @@
       </n-button>
     </n-space>
     <n-space v-else vertical size="large">
-      <n-flex justify="space-between" align="center">
+      <n-flex :justify="meeting ? 'start' : 'space-between'" align="center">
         <n-tag :type="statusType">{{ draft.status }}</n-tag>
         <n-text depth="3">Version {{ draft.version }}</n-text>
       </n-flex>
-      <n-text depth="3">Source job {{ job.id }} · Draft {{ draft.id }}</n-text>
+      <n-text v-if="!publishedMeeting" depth="3"
+        >Source job {{ job.id }} · Draft {{ draft.id }}</n-text
+      >
       <router-link
         v-if="draft.publication_job"
         :to="{ name: 'jobs', query: { job: draft.publication_job } }"
@@ -63,11 +70,7 @@
         <template v-else>{{ draft.jira_issue_key }}</template>
         .
       </n-alert>
-      <MeetingActions
-        v-if="job.kind === 'jira.read_meeting_minutes' && draft.status === 'published'"
-        :key="draft.id"
-        :draft-id="draft.id"
-      />
+      <MeetingActions v-if="publishedMeeting" :key="draft.id" :draft-id="draft.id" />
       <n-button
         v-if="draft.status === 'publishing' || requiresReconciliation"
         :loading="busy"
@@ -96,7 +99,11 @@
                   type="textarea"
                   readonly
                   :autosize="{ minRows: 3, maxRows: 12 }"
-                  :input-props="{ 'aria-label': 'Latest saved explainable findings' }"
+                  :input-props="{
+                    'aria-label': meeting
+                      ? 'Latest saved task description'
+                      : 'Latest saved explainable findings'
+                  }"
                 />
                 <n-text v-for="(value, field) in draft.extra_fields" :key="field">
                   {{ field }}: {{ value }}
@@ -112,7 +119,19 @@
           </n-space>
         </n-space>
       </n-alert>
-      <n-form label-placement="top" :disabled="locked || !canEdit">
+      <n-collapse v-if="publishedMeeting">
+        <n-collapse-item title="Published task details" name="published-details">
+          <n-space vertical>
+            <n-text strong>{{ draft.summary }}</n-text>
+            <n-text class="published-description">{{ draft.description }}</n-text>
+            <n-text depth="2">Jira project: {{ draft.project_key }}</n-text>
+            <n-text class="published-description" depth="3"
+              >Source job {{ job.id }} · Draft {{ draft.id }}</n-text
+            >
+          </n-space>
+        </n-collapse-item>
+      </n-collapse>
+      <n-form v-else label-placement="top" :disabled="locked || !canEdit">
         <n-form-item label="JIRA project key">
           <n-input
             v-model:value="form.project_key"
@@ -132,14 +151,14 @@
             :input-props="{ 'aria-label': 'Summary' }"
           />
         </n-form-item>
-        <n-form-item label="Explainable findings">
+        <n-form-item :label="meeting ? 'Task description' : 'Explainable findings'">
           <n-input
             v-model:value="form.description"
             type="textarea"
             maxlength="30000"
             show-count
             :autosize="{ minRows: 8, maxRows: 16 }"
-            :input-props="{ 'aria-label': 'Explainable findings' }"
+            :input-props="{ 'aria-label': meeting ? 'Task description' : 'Explainable findings' }"
           />
         </n-form-item>
       </n-form>
@@ -250,6 +269,7 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { useJiraIssueDraft } from '@/features/integrations/jira/composables/useJiraIssueDraft'
 import type { Job } from '@/features/jobs/api/jobs'
@@ -258,6 +278,7 @@ import JiraDraftPreflightPanel from './JiraDraftPreflightPanel.vue'
 import { useJiraConnectionNavigation } from '@/features/integrations/jira/composables/useJiraConnectionNavigation'
 
 const props = defineProps<{ job: Job }>()
+const meeting = computed(() => props.job.kind === 'jira.read_meeting_minutes')
 const { openJiraConnection } = useJiraConnectionNavigation()
 const {
   draft,
@@ -291,4 +312,12 @@ const {
   setExtraField,
   publishDraft
 } = useJiraIssueDraft(() => props.job)
+const publishedMeeting = computed(() => meeting.value && draft.value?.status === 'published')
 </script>
+
+<style scoped>
+.published-description {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+</style>
