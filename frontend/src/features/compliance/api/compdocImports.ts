@@ -1,16 +1,27 @@
 import { apiClient as axios } from '@/shared/api/http'
-import type { InvalidDocument } from '@/features/compliance/models/compdocs'
 
 export interface ImportMappingRow {
   source: string
   target: string
 }
 
-export interface ImportInvalidDocument extends InvalidDocument {
-  row?: number
+interface DoorsObjectReference {
+  absolute_number: number | null
+  identifier: string | null
+}
+
+export interface ImportDiagnostic {
+  row?: number | null
+  source_rows?: number[]
+  positions?: Array<{ row: number; line: number }>
+  doors_object?: DoorsObjectReference
+  doors_objects?: DoorsObjectReference[]
+  document_name?: string
+  document_no?: string
+  name?: string
   code: string
-  fields: Record<string, unknown>
-  doors_object?: { absolute_number: number | null; identifier: string | null }
+  detail?: string
+  fields?: Record<string, unknown>
 }
 
 export interface ImportPanelChange {
@@ -20,13 +31,20 @@ export interface ImportPanelChange {
   action: 'create' | 'update'
 }
 
-export interface ImportWarning {
+export interface ImportWarning extends ImportDiagnostic {
   row: number
-  code: string
   fields: Record<string, unknown>
 }
 
-export interface ImportPreview {
+export interface ImportCounts {
+  total_rows: number
+  created_count: number
+  updated_count: number
+  unchanged_count: number
+  rejected_count: number
+}
+
+export interface ImportPreview extends ImportCounts {
   warnings?: ImportWarning[]
   warning_count?: number
   status_changes?: Array<{ value: string; label: string }>
@@ -37,29 +55,21 @@ export interface ImportPreview {
   mapped_columns: ImportMappingRow[]
   unmapped_columns: string[]
   missing_columns: string[]
-  invalid_documents: ImportInvalidDocument[]
-  created_count: number
-  updated_count: number
-  unchanged_count: number
-  rejected_count: number
+  invalid_documents: ImportDiagnostic[]
   panel_changes: ImportPanelChange[]
   confirmation_token: string
   database_state_protected: boolean
 }
 
-export interface ImportResult {
+export interface ImportResult extends ImportCounts {
   warnings?: ImportWarning[]
   warning_count?: number
   detail: string
   code: string
   audit_id: string
   status: 'success' | 'partial' | 'failed'
-  created_count: number
-  updated_count: number
-  unchanged_count: number
-  rejected_count: number
   panel_changes: ImportPanelChange[]
-  invalid_documents: ImportInvalidDocument[]
+  invalid_documents: ImportDiagnostic[]
 }
 
 export interface DoorsImportTargetField {

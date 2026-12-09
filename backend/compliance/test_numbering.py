@@ -89,13 +89,18 @@ class CoverPageNumberingTests(TestCase):
             },
         }
 
-    def test_numbering_draft_does_not_conflict_with_a_real_placeholder_named_cover(self):
+    def test_duplicate_draft_identity_is_rejected_before_allocating_a_number(self):
         cover = CoverPage.objects.create(project=self.project, number="NUMARATOR-PENDING")
         ComplianceDocument.objects.create(
             project=self.project, cover_page=cover, document_name="Generated document",
         )
         response = self.client.post(self.url, self.payload(), format="json")
-        self.assertEqual(response.status_code, 202, response.data)
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(CoverPageNumberAllocation.objects.exists())
+        self.assertFalse(Job.objects.exists())
+        payload = self.payload()
+        payload["document"]["document_no"] = "TD-2"
+        self.assertEqual(self.client.post(self.url, payload, format="json").status_code, 202)
 
     def test_editor_can_enqueue_idempotently_but_viewer_cannot(self):
         payload = self.payload()

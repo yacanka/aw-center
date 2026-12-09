@@ -21,7 +21,7 @@ from orgs.models import Panel
 from .reset_guard import reset_sensitive_write
 from .models import CoverPageNumberAllocation
 from .panel_assignments import document_panel_data, normalize_document_ata
-from .serializers import ComplianceDocumentSerializer
+from .serializers import ComplianceDocumentSerializer, validate_document_identity
 from .services import VersionConflict
 
 
@@ -95,7 +95,7 @@ class CoverPageAllocationRequestSerializer(serializers.Serializer):
         if not isinstance(cover_page, dict):
             raise serializers.ValidationError({"cover_page": "Use a cover page object."})
         candidate = json.loads(encoded)
-        candidate["cover_page"] = {**cover_page, "number": "NUMARATOR-PENDING"}
+        candidate["cover_page"] = {**cover_page, "number": ""}
         document_serializer = ComplianceDocumentSerializer(
             data=candidate,
             context={**self.context, "numbering_draft": True},
@@ -120,20 +120,21 @@ class CoverPageAllocationRequestSerializer(serializers.Serializer):
         attrs["format_code"] = format_code
         attrs["request_document"] = self.initial_data["document"]
         document_id = attrs.get("document_id")
-        if document_id is None:
-            return attrs
-        document = self.context["project"].compliance_documents.select_related(
-            "cover_page"
-        ).filter(pk=document_id).first()
-        if document is None:
-            raise serializers.ValidationError({"document_id": "Document not found."})
-        attrs["existing_document"] = document
+        document = None
+        if document_id is not None:
+            document = project.compliance_documents.select_related("cover_page").filter(pk=document_id).first()
+            if document is None:
+                raise serializers.ValidationError({"document_id": "Document not found."})
+            attrs["existing_document"] = document
         # A successful replay must survive the original document becoming numbered.
         if CoverPageNumberAllocation.objects.filter(
             project=project,
             actor=self.context["request"].user,
             client_operation_id=attrs["client_operation_id"],
         ).exists():
+            return attrs
+        validate_document_identity(project, attrs["document"], document)
+        if document is None:
             return attrs
         if document.is_archived:
             raise serializers.ValidationError(

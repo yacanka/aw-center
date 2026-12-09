@@ -22,7 +22,7 @@ from awcenter.file_security import OOXML_WORKBOOK_POLICY, validate_request_uploa
 from awcenter.api_errors import error_response
 from awcenter.pagination import StandardResultsSetPagination
 from awcenter.private_configuration import private_path_allowed
-from awcenter.spreadsheet_security import spreadsheet_safe_rows
+from awcenter.spreadsheet_security import FORMULA_PREFIXES
 from jobs.models import Job, JobStatus
 from orgs.access_policy import has_project_role, require_project_role
 from orgs.models import PanelAtaChapter, Project, ProjectRoleAssignment
@@ -450,7 +450,7 @@ class DocumentHistoryView(ProjectComplianceMixin, APIView):
 class DocumentFieldsView(ProjectComplianceMixin, APIView):
     def get(self, request, project_slug):
         options = status_options(self.project)
-        excluded = {"project", "history", "version", "document_name_key", "cover_page_no_key", "document_no_key", "panel_snapshot"}
+        excluded = {"project", "history", "version", "document_name_key", "document_no_key", "panel_snapshot"}
         fields = [
             {
                 "key": field.name,
@@ -889,6 +889,7 @@ class ImportPreviewView(ProjectComplianceMixin, APIView):
             {
                 **plan.mapping,
                 **plan.counts,
+                "total_rows": plan.total_rows,
                 "panel_changes": list(plan.panel_changes),
                 "status_changes": list(plan.status_changes),
                 "unknown_status_rows": list(plan.unknown_status_rows),
@@ -930,6 +931,7 @@ class ImportConfirmView(ProjectComplianceMixin, APIView):
                 "audit_id": audit.pk,
                 "status": audit.status,
                 **plan.counts,
+                "total_rows": plan.total_rows,
                 "panel_changes": list(plan.panel_changes),
                 "status_changes": list(plan.status_changes),
                 "unknown_status_rows": list(plan.unknown_status_rows),
@@ -1002,6 +1004,7 @@ class DoorsImportPreviewView(ProjectComplianceMixin, APIView):
             {
                 **plan.mapping,
                 **plan.counts,
+                "total_rows": plan.total_rows,
                 "panel_changes": list(plan.panel_changes),
                 "status_changes": list(plan.status_changes),
                 "unknown_status_rows": list(plan.unknown_status_rows),
@@ -1053,6 +1056,7 @@ class DoorsImportConfirmView(ProjectComplianceMixin, APIView):
                 "audit_id": audit.pk,
                 "status": audit.status,
                 **plan.counts,
+                "total_rows": plan.total_rows,
                 "panel_changes": list(plan.panel_changes),
                 "status_changes": list(plan.status_changes),
                 "unknown_status_rows": list(plan.unknown_status_rows),
@@ -1097,7 +1101,8 @@ class ImportAuditDetailView(ProjectComplianceMixin, APIView):
 
 class ExportView(ProjectComplianceMixin, APIView):
     def get(self, request, project_slug):
-        import pandas as pd
+        from datetime import date
+        from openpyxl import Workbook
 
         queryset = ComplianceDocument.objects.filter(
             project=self.project,
@@ -1116,22 +1121,41 @@ class ExportView(ProjectComplianceMixin, APIView):
         documents = with_document_panels(queryset.select_related("panel", "cover_page").annotate(
             current_effective_date=Subquery(latest_effective_date)
         ))
-        rows = spreadsheet_safe_rows([_export_document_row(document) for document in documents])
         response = HttpResponse(
             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         )
         response["Content-Disposition"] = (
             f'attachment; filename="{self.project.slug}-compliance-documents.xlsx"'
         )
-        with pd.ExcelWriter(response, engine="openpyxl") as writer:
-            pd.DataFrame(rows).to_excel(writer, index=False, sheet_name="Compliance Documents")
-            # The openpyxl pandas writer ignores its date_format argument. Keep
-            # native Excel dates sortable while applying the visible date contract.
-            for row in writer.sheets["Compliance Documents"].iter_rows(min_row=2):
-                for cell in row:
-                    if cell.is_date:
-                        cell.number_format = "DD.MM.YYYY"
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "Compliance Documents"
+        for index, document in enumerate(documents):
+            record = _export_document_row(document)
+            if index == 0:
+                sheet.append(list(record))
+            for column, (field, value) in enumerate(record.items(), 1):
+                if isinstance(value, str) and len(value) > 32767:
+                    return error_response(
+                        f"The {field} field of document {document.pk} exceeds the Excel cell limit.",
+                        "COMPDOC_EXPORT_CELL_LIMIT", response_status=422,
+                    )
+                cell = sheet.cell(index + 2, column, value)
+                if isinstance(cell.value, str):
+                    # Explicit OOXML text also preserves literal Excel error strings.
+                    cell.data_type = "s"
+                    if cell.value.lstrip()[:1] in FORMULA_PREFIXES:
+                        cell.quotePrefix = True
+                elif isinstance(cell.value, date):
+                    cell.number_format = "DD.MM.YYYY"
+        workbook.save(response)
         return response
+
+
+def _export_list(items):
+    if any(any(char in value for char in ";,\n") or value.startswith("[") for value in items or ()):
+        return json.dumps(items, ensure_ascii=False)
+    return "; ".join(items or ())
 
 
 def _export_document_row(document):
@@ -1147,11 +1171,12 @@ def _export_document_row(document):
     }
     return {
         "id": str(document.pk),
+        "record_version": document.version,
         "document_name": document.document_name,
         "panel": "\n".join(item["name"] for item in assignments),
         "ata": "\n".join(sorted(chapters)),
         "panel_assignments": json.dumps(exported_state, ensure_ascii=False, separators=(",", ":")),
-        "signature_panel": "; ".join(document.signature_panel or ()),
+        "signature_panel": _export_list(document.signature_panel),
         "cover_page_no": document.cover_page.number,
         "cover_page_issue": document.cover_page.issue,
         "document_no": document.document_no,
@@ -1160,7 +1185,7 @@ def _export_document_row(document):
         "cat": document.cat,
         "moc": document.moc,
         "mom_no": document.mom_no,
-        "requirements": "; ".join(document.requirements or ()),
+        "requirements": _export_list(document.requirements),
         "status": document.status,
         "effective_date": document.current_effective_date,
         "target_date": document.target_date,

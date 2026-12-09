@@ -4,6 +4,9 @@ import hashlib
 import json
 import shutil
 import tempfile
+from io import BytesIO
+
+from openpyxl import Workbook, load_workbook
 from datetime import date
 from pathlib import Path
 
@@ -16,7 +19,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from jobs.models import Job, JobStatus
-from orgs.models import Panel, Project, ProjectRoleAssignment
+from orgs.models import Panel, PanelAtaChapter, Project, ProjectRoleAssignment
 
 from .doors_imports import DOORS_CONFIRMATION_SALT
 from .models import ComplianceDocument, CoverPage, DoorsImportMapping, ImportAudit, WorkflowEvent
@@ -90,6 +93,200 @@ class ComplianceDoorsImportTests(TestCase):
         remembered = self.client.get("/api/projects/hys/compliance-documents/imports/doors/settings/")
         self.assertEqual(remembered.status_code, 200)
         self.assertEqual(remembered.data["module_path"], "/Project/Compliance")
+
+    def test_invalid_identity_text_only_rejects_its_own_document(self):
+        job = self.export_job([
+            {"Name": "First", "No": "D\x001"},
+            {"Name": "Second", "No": "D2"},
+        ])
+        values = {"job_id": job.pk, "mapping": {"Name": "document_name", "No": "document_no"}}
+        preview = self.client.post(self.preview_url(), values, format="json")
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertEqual(preview.data["invalid_documents"][0]["source_rows"], [1])
+        self.assertIn("document_no", preview.data["invalid_documents"][0]["fields"])
+        values["confirmation_token"] = preview.data["confirmation_token"]
+        confirmed = self.client.post(self.confirm_url(), values, format="json")
+        self.assertEqual(confirmed.status_code, 201, confirmed.data)
+        self.assertEqual(list(ComplianceDocument.objects.values_list("document_no", flat=True)), ["D2"])
+
+    def test_excel_and_doors_expand_and_merge_the_same_documents(self):
+        columns = ["Document Name", "Document No", "Issue", "Panel", "ATA", "MoC", "Cover Page No"]
+        records = [
+            ["Report", "001\n002", "", "06-Hydraulics", "27", "1", "CP-1"],
+            ["", "001", "Issue 2", "10- Electrical", "29", "2", "CP-1"],
+            ["A\nB", "", "3\n4", "Systems", "Hardware\nSoftware", "", ""],
+        ]
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(columns)
+        for record in records:
+            sheet.append(record)
+        content = BytesIO()
+        workbook.save(content)
+        def upload():
+            return SimpleUploadedFile("records.xlsx", content.getvalue(),
+                                      content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        root = "/api/projects/hys/compliance-documents/imports/"
+        excel = self.client.post(root + "preview/", {"file": upload()})
+        job = self.export_job([dict(zip(columns, record)) for record in reversed(records)])
+        values = {"job_id": job.pk, "mapping": dict(zip(columns, [
+            "document_name", "document_no", "document_issue", "panel", "ata", "moc", "cover_page_no",
+        ]))}
+        doors = self.client.post(self.preview_url(), values, format="json")
+        for preview in (excel, doors):
+            self.assertEqual(preview.data["created_count"], 4, preview.data)
+            self.assertEqual(preview.data["total_rows"], 3)
+            self.assertEqual(preview.data["invalid_documents"], [])
+            self.assertEqual([w["code"] for w in preview.data["warnings"]], ["IMPORT_SHARED_COVER_NUMBER"])
+        response = self.client.post(root + "confirm/", {"file": upload(), "confirmation_token": excel.data["confirmation_token"]})
+        self.assertEqual(response.status_code, 201, response.data)
+        first = ComplianceDocument.objects.get(document_no="001")
+        self.assertEqual((first.document_issue, first.moc), ("2", "M"))
+        self.assertCountEqual(first.ata_links.values_list("panel_chapter__panel__name", "ata"), [
+            ("Hydraulics", "27-00"), ("Electrical", "29-00"),
+        ])
+        self.assertEqual(ComplianceDocument.objects.get(document_name="A").document_issue, "3")
+        self.assertCountEqual(ComplianceDocument.objects.get(document_name="A").ata_links.values_list(
+            "panel_chapter__panel__name", "ata",
+        ), [("Systems", "Hardware"), ("Systems", "Software")])
+        rerun = self.client.post(self.preview_url(), values, format="json")
+        self.assertEqual(rerun.data["unchanged_count"], 4, rerun.data)
+        result = self.client.post(self.confirm_url(), {**values, "confirmation_token": rerun.data["confirmation_token"]}, format="json")
+        self.assertEqual(result.status_code, 201)
+        first.refresh_from_db()
+        self.assertEqual(first.version, 1)
+
+    def test_excel_mixed_ata_assignments_and_ambiguity_on_one_document(self):
+        def submit(rows):
+            book = Workbook()
+            book.active.append(["Document Name", "Document No", "Panel", "ATA"])
+            for panels, chapters in rows:
+                book.active.append(["System report", "MIX-1", panels, chapters])
+            content = BytesIO()
+            book.save(content)
+            book.close()
+
+            def post(stage, **extra):
+                upload = SimpleUploadedFile("mixed.xlsx", content.getvalue(),
+                    content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                url = f"/api/projects/hys/compliance-documents/imports/{stage}/"
+                return self.client.post(url, {"file": upload, **extra})
+
+            return post
+
+        self.check_mixed_ata_assignments(submit)
+
+    def test_doors_mixed_ata_assignments_and_ambiguity_on_one_document(self):
+        def submit(rows):
+            job = self.export_job([
+                {"Title": "System report", "No": "MIX-1", "Panel": panel, "ATA": ata}
+                for panel, ata in reversed(rows)
+            ])
+            mapping = {"Title": "document_name", "No": "document_no", "Panel": "panel", "ATA": "ata"}
+
+            def post(stage, **extra):
+                url = f"/api/projects/hys/compliance-documents/imports/doors/{stage}/"
+                return self.client.post(url, {"job_id": job.pk, "mapping": mapping, **extra}, format="json")
+
+            return post
+
+        self.check_mixed_ata_assignments(submit)
+
+    def check_mixed_ata_assignments(self, submit):
+        Panel.objects.create(project=self.project, name="Flight Controls", ata="27-00")
+        mixed = ("Avionics\nFlight Controls\nElectronics", "Software\n24\n27\nHardware")
+        ambiguous = [mixed, ("Electronics", "Hardware"), ("Avionics", "Hardware")]
+        resolved = [mixed, ("Electronics", "Hardware\n24"), ("Avionics", "Software")]
+        partial = {"27-00": "Flight Controls", "24-00": None, "Hardware": None, "Software": None}
+        complete = {**partial, "24-00": "Electronics", "Hardware": "Electronics", "Software": "Avionics"}
+
+        # Once catalogued, a chapter with contradictory source rows stays
+        # unassigned on this document while its catalog owner stays intact.
+        catalog_conflict = {**complete, "Hardware": None}
+        for outcome, rows, links, catalog_links in [
+            ("created_count", ambiguous, partial, partial),
+            ("updated_count", resolved, complete, complete),
+            ("unchanged_count", resolved, complete, complete),
+            ("updated_count", ambiguous, catalog_conflict, complete),
+        ]:
+            with self.subTest(outcome=outcome, expected_links=links):
+                post = submit(rows)
+                preview = post("preview")
+                self.assertEqual(preview.status_code, 200, preview.data)
+                self.assertEqual(preview.data[outcome], 1, preview.data)
+                self.assertEqual(preview.data["invalid_documents"], [])
+                warnings = [(w["code"], w["fields"]["ata"]) for w in preview.data["warnings"]]
+                unassigned = sorted(ata for ata, panel in links.items() if panel is None)
+                self.assertEqual(warnings, [("IMPORT_ATA_UNASSIGNED", unassigned)] if unassigned else [])
+
+                confirmed = post("confirm", confirmation_token=preview.data["confirmation_token"])
+                self.assertEqual(confirmed.status_code, 201, confirmed.data)
+                self.assertEqual(confirmed.data["warnings"], preview.data["warnings"])
+                doc = ComplianceDocument.objects.get(project=self.project, document_no="MIX-1")
+                self.assertCountEqual(doc.ata_links.values_list("ata", "panel_chapter__panel__name"), links.items())
+                catalog = PanelAtaChapter.objects.filter(project=self.project)
+                self.assertCountEqual(catalog.values_list("ata", "panel__name"),
+                                      [(ata, name) for ata, name in catalog_links.items() if name is not None])
+
+    def test_doors_to_excel_round_trip_preserves_mixed_and_unassigned_ata(self):
+        project_docs = ComplianceDocument.objects.filter(project=self.project)
+        # Both source panels claim 24. A flat Excel import could wrongly
+        # reattach it to Electronics because the catalog already has that pair.
+        electronics = Panel.objects.create(project=self.project, name="Electronics", ata="24-00")
+        job = self.export_job([
+            {"Title": "System report", "No": "MIX-1", "Panel": panel, "ATA": ata}
+            for panel, ata in [
+                ("Flight Controls", "27"), ("Electronics", "Hardware\n24"), ("Avionics", "Software\n24"),
+            ]
+        ])
+        source = {"job_id": job.pk, "mapping": {
+            "Title": "document_name", "No": "document_no", "Panel": "panel", "ATA": "ata",
+        }}
+        preview = self.client.post(self.preview_url(), source, format="json")
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertEqual([(w["code"], w["fields"]["ata"]) for w in preview.data["warnings"]],
+                         [("IMPORT_ATA_UNASSIGNED", ["24-00"])])
+        confirmed = self.client.post(self.confirm_url(), {
+            **source, "confirmation_token": preview.data["confirmation_token"],
+        }, format="json")
+        self.assertEqual(confirmed.status_code, 201, confirmed.data)
+        doc = project_docs.get()
+        version = doc.version
+        assigned = {"Flight Controls": ["27-00"], "Electronics": ["Hardware"], "Avionics": ["Software"]}
+        expected_links = [(code, panel) for panel, codes in assigned.items() for code in codes] + [("24-00", None)]
+        self.assertCountEqual(doc.ata_links.values_list("ata", "panel_chapter__panel__name"), expected_links)
+
+        root = "/api/projects/hys/compliance-documents/"
+        exported = self.client.get(root + "export/")
+        self.assertEqual(exported.status_code, 200)
+        book = load_workbook(BytesIO(exported.content), read_only=True)
+        try:
+            header, values = book.active.values
+            record = dict(zip(header, values))
+            self.assertEqual(record["id"], str(doc.pk))
+            state = json.loads(record["panel_assignments"])
+            self.assertEqual({p["name"]: p["ata_chapters"] for p in state["panel_assignments"]}, assigned)
+            self.assertEqual(state["unassigned_ata_chapters"], ["24-00"])
+        finally:
+            book.close()
+
+        def upload():
+            return SimpleUploadedFile("export.xlsx", exported.content,
+                content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+        preview = self.client.post(root + "imports/preview/", {"file": upload()})
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertEqual(preview.data["unchanged_count"], 1, preview.data)
+        self.assertEqual(preview.data["panel_changes"], [])
+        confirmed = self.client.post(root + "imports/confirm/", {
+            "file": upload(), "confirmation_token": preview.data["confirmation_token"],
+        })
+        self.assertEqual(confirmed.status_code, 201, confirmed.data)
+        self.assertEqual(confirmed.data["unchanged_count"], 1)
+        after = project_docs.get()
+        self.assertEqual((after.pk, after.version), (doc.pk, version))
+        self.assertCountEqual(after.ata_links.values_list("ata", "panel_chapter__panel__name"), expected_links)
+        self.assertEqual(PanelAtaChapter.objects.get(project=self.project, ata="24-00").panel_id, electronics.pk)
 
     def test_source_suggests_bilingual_document_fields_and_omits_removed_path(self):
         job = self.export_job([{
@@ -219,10 +416,12 @@ class ComplianceDoorsImportTests(TestCase):
         self.assertEqual(preview.status_code, 200, preview.data)
         self.assertEqual(preview.data["created_count"], 2)
         self.assertEqual(preview.data["rejected_count"], 0)
-        self.assertEqual(preview.data["warning_count"], 1)
-        self.assertEqual(preview.data["warnings"], [
-            {"row": 2, "code": "IMPORT_ATA_UNASSIGNED", "fields": {"ata": ["27-00"]}},
-        ])
+        self.assertEqual(preview.data["warning_count"], 2)
+        ata_warning, repeat_warning = preview.data["warnings"]
+        self.assertEqual(ata_warning["fields"], {"ata": ["27-00"]})
+        self.assertEqual(ata_warning["source_rows"], [2])
+        self.assertEqual(repeat_warning["code"], "IMPORT_SHARED_COVER_NUMBER")
+        self.assertEqual(len(repeat_warning["doors_objects"]), 2)
         self.assertEqual(len(preview.data["panel_changes"]), 2)
         self.assertFalse(Panel.objects.filter(project=self.project, ata="29-00").exists())
         response = self.client.post(self.confirm_url(), {

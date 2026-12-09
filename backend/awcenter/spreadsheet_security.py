@@ -16,7 +16,7 @@ class SpreadsheetLimitError(ValueError):
 
 
 def validate_worksheet_bounds(workbook, *, max_columns, max_rows=None, sheet_name=0,
-                              max_characters=None, max_cells=None, header_rows=1, scan_rows=None):
+                              max_characters=None, max_cells=None, header_rows=1, scan_rows=None, unreadable_cells=None):
     """Validate the selected sheet before pandas allocates a rectangular frame.
 
     ``workbook`` is an open pandas ExcelFile. OOXML dimension hints cannot be
@@ -47,6 +47,7 @@ def validate_worksheet_bounds(workbook, *, max_columns, max_rows=None, sheet_nam
     namespace = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
     rows = current_row = current_column = last_row = width = characters = 0
     parents = []
+    formula = cached = False
     # openpyxl retains the resolved archive member on read-only worksheets.
     # Using that member also respects workbook relationship/sheet ordering.
     with workbook.book._archive.open(sheet._worksheet_path) as stream:
@@ -63,14 +64,25 @@ def validate_worksheet_bounds(workbook, *, max_columns, max_rows=None, sheet_nam
                 _check_dimensions(last_row, width, max_rows, max_columns, max_cells, header_rows)
             elif event == "start" and element.tag == namespace + "c":
                 coordinate = element.attrib.get("r")
+                cell_row = current_row
+                cell_type = element.get("t")
+                formula = cached = False
                 if coordinate:
                     column, row = coordinate_from_string(coordinate)
+                    cell_row = row
                     current_column = column_index_from_string(column)
                     last_row = max(last_row, row)
                 else:
                     current_column += 1
                 width = max(width, current_column)
                 _check_dimensions(last_row, width, max_rows, max_columns, max_cells, header_rows)
+            elif unreadable_cells is not None and event == "end" and element.tag == namespace + "f":
+                formula = True
+            elif unreadable_cells is not None and event == "end" and element.tag == namespace + "v":
+                cached = element.text is not None or cell_type == "str"
+            elif unreadable_cells is not None and event == "end" and element.tag == namespace + "c":
+                if cell_type == "e" or (formula and not cached):
+                    unreadable_cells.setdefault(cell_row, set()).add(current_column)
             elif event == "end" and element.tag == namespace + "t":
                 characters += len(element.text or "")
                 if max_characters is not None and characters > max_characters:

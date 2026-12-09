@@ -406,6 +406,16 @@ for (const theme of ['light', 'dark'] as const) {
         buffer: Buffer.from('mocked-workbook')
       })
       await expect(page.getByText('Confirm Excel Import')).toBeVisible()
+      await expect(page.getByText('Source rows: 4', { exact: true })).toBeVisible()
+      await expect(page.getByText('Documents to update: 1', { exact: true })).toBeVisible()
+      await expect(page.getByText('Rejected groups: 1', { exact: true })).toBeVisible()
+      await expect(page.getByText('Rows 4 (line 1), 5 (line 2)', { exact: true })).toBeVisible()
+      await expect(page.getByRole('cell', { name: 'DOC-24', exact: true })).toBeVisible()
+      await expect(
+        page.getByRole('cell', {
+          name: 'Document issue: 2, 3 · Target date: 08.12.2026, 10.12.2026'
+        })
+      ).toBeVisible()
       await page.getByText('Project panel changes', { exact: true }).click()
       await expect(page.getByText('Create 29-00: Hydraulics')).toBeVisible()
       await expect(page.getByText('Update 27-00: Old name → Flight Controls')).toBeVisible()
@@ -662,15 +672,28 @@ function completedLinkerJob() {
 
 function importPreview(confirmationToken: string, updatedCount: number) {
   return {
+    total_rows: 4,
     header_row: 1,
     mapped_columns: [{ source: 'Name', target: 'document_name' }],
     unmapped_columns: [],
     missing_columns: [],
-    invalid_documents: [],
+    invalid_documents: [
+      {
+        row: 4,
+        source_rows: [4, 5],
+        positions: [
+          { row: 4, line: 1 },
+          { row: 5, line: 2 }
+        ],
+        code: 'IMPORT_FIELD_CONFLICT',
+        document_no: 'DOC-24',
+        fields: { document_issue: ['2', '3'], target_date: ['2026-12-08', '2026-12-10'] }
+      }
+    ],
     created_count: 0,
     updated_count: updatedCount,
     unchanged_count: 0,
-    rejected_count: 0,
+    rejected_count: 1,
     panel_changes: [
       { ata: '29-00', old_name: null, new_name: 'Hydraulics', action: 'create' },
       { ata: '27-00', old_name: 'Old name', new_name: 'Flight Controls', action: 'update' }

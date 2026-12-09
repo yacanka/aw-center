@@ -28,7 +28,7 @@
       :data="audits"
       :pagination="pagination"
       :row-key="(row: ImportAudit) => row.id"
-      :scroll-x="1220"
+      :scroll-x="1350"
       @update:page="updatePage"
       @update:page-size="updatePageSize"
     />
@@ -91,15 +91,15 @@ const columns: DataTableColumns<ImportAudit> = [
     width: 110,
     render: (row) => h(NTag, { type: statusTypes[row.status] }, () => titleCase(row.status))
   },
-  { title: 'Rows', key: 'total_rows', width: 70 },
+  { title: 'Source rows', key: 'total_rows', width: 100 },
   { title: 'Warnings', key: 'warning_count', width: 100, render: (row) => row.warning_count || 0 },
   {
-    title: 'Created / Updated / Unchanged / Rejected',
+    title: 'Documents created / updated / unchanged',
     key: 'result',
     width: 280,
-    render: (row) =>
-      `${row.created_count} / ${row.updated_count} / ${row.unchanged_count} / ${row.rejected_count}`
+    render: (row) => `${row.created_count} / ${row.updated_count} / ${row.unchanged_count}`
   },
+  { title: 'Rejected groups', key: 'rejected_count', width: 130 },
   { title: 'Started', key: 'started_at', width: 170, render: (row) => formatDate(row.started_at) },
   {
     title: '',

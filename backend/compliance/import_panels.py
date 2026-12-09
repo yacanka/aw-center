@@ -20,10 +20,7 @@ _EMBEDDED_ATA = re.compile(r"(?<!\w)(?<!\d[-./])(?:\d{2}-\d{2}|\d{4}|\d{2})(?!\w
 
 def _import_ata(value):
     try:
-        normalized = normalize_document_ata(value)
-        if re.fullmatch(r"\d{2}-\d{2}", normalized):
-            return normalized
-        raise ValidationError({"ata": "Use an ATA chapter such as 27, 27-00, or 27-10."})
+        return normalize_document_ata(value)
     except ValidationError:
         if not isinstance(value, str):
             raise
@@ -55,17 +52,23 @@ class SourcePanels:
     exact: tuple[tuple[str, tuple[str, ...]], ...] = ()
     unassigned: tuple[str, ...] = ()
     explicit: bool = False
+    parts: tuple = ()
 
     @classmethod
     def parse(cls, source):
         raw = source.get("panel_assignments")
         if raw not in (None, ""):
             return cls._parse_explicit(raw)
-        names = tuple(dict.fromkeys(_panel_name(value) for value in _parts(source.get("panel"))))
+        names = tuple(dict.fromkeys(
+            _panel_name(re.sub(r"^[0-9]+ *- *", "", str(value).strip(), count=1))
+            for value in _parts(source.get("panel"))
+        ))
         chapters = tuple(dict.fromkeys(_import_ata(value) for value in _parts(source.get("ata"))))
         if len(names) > MAX_DOCUMENT_PANELS or len(chapters) > MAX_DOCUMENT_ATA_CHAPTERS:
             raise ValidationError({"panel": "Use at most 100 panel names and 100 ATA chapters per row."})
-        return cls(names if "panel" in source else None, chapters if "ata" in source else None)
+        structured = "panel_assignments" in source
+        return cls(names if structured or "panel" in source else None,
+                   chapters if structured or "ata" in source else None)
 
     @classmethod
     def _parse_explicit(cls, raw):
@@ -98,6 +101,21 @@ class SourcePanels:
             raise ValidationError({"panel_assignments": "Use valid exported panel and ATA assignments."}) from error
         return cls(names, tuple(codes), tuple(exact), blanks, explicit=True)
 
+    @classmethod
+    def combine(cls, selections):
+        if len(selections) == 1:
+            return selections[0]
+        def union(field):
+            values = [getattr(item, field) for item in selections if getattr(item, field) is not None]
+            return tuple(sorted({v for value in values for v in value})) if values else None
+        names, codes = union("names"), union("chapters")
+        explicit_unassigned = set(union("unassigned") or ()) - set(codes or ())
+        if (len({normalize_panel_name(v) for v in names or ()}) > MAX_DOCUMENT_PANELS
+                or len(set(codes or ()) | explicit_unassigned) > MAX_DOCUMENT_ATA_CHAPTERS):
+            raise ValidationError({"panel": "Use at most 100 panels and 100 ATA chapters per document."})
+        evidence = tuple(pair for selection in selections for pair in selection.evidence())
+        return cls(names, codes, evidence, tuple(sorted(explicit_unassigned)), explicit=True, parts=tuple(selections))
+
     def evidence(self):
         if self.explicit:
             return self.exact
@@ -126,11 +144,12 @@ class ImportPanels:
         display_names = defaultdict(set)
         known = {code: self.by_id[panel_id] for code, panel_id in self.catalog.items()}
         for selection in selections:
+            for name in selection.names or ():
+                display_names[normalize_panel_name(name)].add(name)
             for name, codes in selection.evidence():
                 key = normalize_panel_name(name)
                 for code in codes:
                     suggestions[code].add(key)
-                    display_names[key].add(name)
         blocked = set()
         for code, owners in suggestions.items():
             if code in known:
@@ -141,10 +160,46 @@ class ImportPanels:
                 blocked.add(code)
         return known, blocked, {key: min(names) for key, names in display_names.items()}
 
+    def resolve_all(self, inputs):
+        known, blocked, displays = self.confirmed_pairs(selection for selection, _ in inputs)
+        # Pairs inferred by elimination will enter the catalog on confirmation.
+        # Use them in this preview too, revisiting only documents that cite them.
+        references = defaultdict(set)
+        for index, (selection, _) in enumerate(inputs):
+            for code in selection.chapters or ():
+                references[code].add(index)
+        choices = [None] * len(inputs)
+        pending = range(len(inputs))
+        while pending:
+            inferred = defaultdict(set)
+            for index in pending:
+                selection, old = inputs[index]
+                state, unresolved = self.resolve(selection, old, known, blocked, displays)
+                choices[index] = old, state, unresolved
+                if state is None:
+                    continue
+                for item in state["panel_assignments"]:
+                    key = normalize_panel_name(item["name"])
+                    for code in item["ata_chapters"]:
+                        if code not in known and code not in blocked:
+                            inferred[code].add(key)
+            pending = set()
+            for code, owners in inferred.items():
+                if len(owners) == 1:
+                    known[code] = next(iter(owners))
+                else:
+                    blocked.add(code)
+                pending.update(references[code])
+        return choices
+
     def resolve(self, selection, prior, known, blocked, displays):
+        if selection.parts:
+            return self._resolve_parts(selection.parts, prior, known, blocked, displays)
         if selection.names is None and selection.chapters is None:
             return None, ()
-        prior_panels = {normalize_panel_name(item["name"]): item for item in prior["panel_assignments"]}
+        prior_panels = {
+            normalize_panel_name(item["name"]): item for item in prior["panel_assignments"]
+        } if prior is not None else {}
         names = {normalize_panel_name(name): name for name in selection.names} if selection.names is not None else {
             key: item["name"] for key, item in prior_panels.items()
         }
@@ -152,7 +207,8 @@ class ImportPanels:
         unassigned = set(selection.unassigned)
         warnings = []
         if selection.chapters is None:
-            unassigned.update(prior["unassigned_ata_chapters"])
+            if prior is not None:
+                unassigned.update(prior["unassigned_ata_chapters"])
             for key, item in prior_panels.items():
                 (assigned[key] if key in assigned else unassigned).update(item["ata_chapters"])
         else:
@@ -163,8 +219,8 @@ class ImportPanels:
             for code in selection.chapters:
                 confirmed = known.get(code)
                 owner = configured.get(code, confirmed)
-                if selection.names is None and not prior_panels and owner in self.panels:
-                    names[owner] = self.panels[owner].name
+                if selection.names is None and prior is None and owner is not None:
+                    names[owner] = self.panels[owner].name if owner in self.panels else displays[owner]
                     assigned.setdefault(owner, set())
                 if owner in assigned and (confirmed is None or confirmed == owner) and code not in blocked:
                     assigned[owner].add(code)
@@ -188,6 +244,44 @@ class ImportPanels:
             }
             for key, name in names.items()
         ], unassigned), tuple(sorted(set(warnings)))
+
+    def _resolve_parts(self, selections, prior, known, blocked, displays):
+        memberships = {}
+        owners = defaultdict(set)
+        allowed = {}
+        explicitly_unassigned = set()
+        unassigned = set()
+        warnings = set()
+        present = False
+        for selection in selections:
+            state, unresolved = self.resolve(selection, prior, known, blocked, displays)
+            if state is None:
+                continue
+            present = True
+            warnings.update(unresolved)
+            explicitly_unassigned.update(selection.unassigned)
+            if selection.names:
+                keys = {normalize_panel_name(name) for name in selection.names}
+                for code in unresolved:
+                    allowed[code] = allowed[code] & keys if code in allowed else keys
+            unassigned.update(state["unassigned_ata_chapters"])
+            for item in state["panel_assignments"]:
+                key = normalize_panel_name(item["name"])
+                membership = memberships.setdefault(key, {**item, "ata_chapters": []})
+                membership["name"] = min(item["name"], membership["name"])
+                for code in item["ata_chapters"]:
+                    owners[code].add(key)
+        if not present:
+            return None, ()
+        for code, keys in owners.items():
+            if len(keys) == 1 and keys <= allowed.get(code, keys) and code not in explicitly_unassigned:
+                memberships[next(iter(keys))]["ata_chapters"].append(code)
+                unassigned.discard(code)
+                warnings.discard(code)
+            else:
+                unassigned.add(code)
+                warnings.add(code)
+        return ordered_panel_data(list(memberships.values()), unassigned), tuple(sorted(warnings))
 
     def changes(self, states):
         names = {}

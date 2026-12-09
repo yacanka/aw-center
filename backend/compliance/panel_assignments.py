@@ -4,7 +4,7 @@ from django.db.models import Prefetch, Q
 from rest_framework.exceptions import ValidationError
 
 from orgs.ata import normalize_ata_chapter
-from orgs.models import Panel, PanelAtaChapter, Person, normalize_panel_name
+from orgs.models import Panel, PanelAtaChapter, Person, ResponsibleAssignment, normalize_panel_name
 
 from .models import DocumentAtaChapter, DocumentPanel
 
@@ -63,7 +63,7 @@ def normalize_document_ata(value):
     try:
         normalized = normalize_ata_chapter(value)
     except ValueError as error:
-        raise ValidationError({"ata": "Use an ATA chapter such as 27, 27-00, or 27-10."}) from error
+        raise ValidationError({"ata": "Use an ATA code such as 27-00 or a digit-free label such as Hardware."}) from error
     if len(normalized) > 128 or any(ord(character) < 32 or ord(character) == 127 for character in normalized):
         raise ValidationError({"ata": "Use a single ATA chapter of at most 128 characters."})
     return normalized
@@ -145,17 +145,20 @@ def store_panel_data(document, state):
             document._prefetched_objects_cache.pop(related, None)
 
 
+def recipient_assignments(panel_ids):
+    return ResponsibleAssignment.objects.filter(panel_id__in=panel_ids).exclude(person__email="")
+
+
 def eligible_responsibles(document=None, assignments=None):
     if assignments is None:
         assignments = document_panel_data(document)["panel_assignments"]
     panel_ids = {item["panel"] for item in assignments if item["panel"] is not None}
     if not panel_ids:
         return Person.objects.none()
-    scope = Q(responsible_assignments__panel_id__in=panel_ids, responsible_assignments__ata_chapter__isnull=True)
+    scope = Q(ata_chapter__isnull=True)
     for item in assignments:
         if item["panel"] is not None and item["ata_chapters"]:
             scope |= Q(
-                responsible_assignments__panel_id=item["panel"],
-                responsible_assignments__ata_chapter__ata__in=item["ata_chapters"],
+                panel_id=item["panel"], ata_chapter__ata__in=item["ata_chapters"],
             )
-    return Person.objects.filter(scope).exclude(email="").distinct()
+    return Person.objects.filter(pk__in=recipient_assignments(panel_ids).filter(scope).values("person_id"))

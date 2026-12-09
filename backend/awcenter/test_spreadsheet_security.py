@@ -76,3 +76,13 @@ class WorksheetScannerTests(SimpleTestCase):
                 with self.assertRaises(SpreadsheetLimitError) as rejected:
                     validate_worksheet_bounds(workbook, **bounds)
                 self.assertEqual(rejected.exception.limit_kind, kind)
+
+    def test_error_detection_distinguishes_a_cached_formula_from_a_missing_result(self):
+        rows = ('<row r="2"><c r="A2"><f>1+1</f><v>2</v></c>'
+                '<c r="B2"><f>1+1</f><v/></c><c r="C2" t="e"><v>#REF!</v></c>'
+                '<c r="D2" t="str"><f>IF(1,"","")</f><v/></c>'
+                '<c r="E2" t="inlineStr"><is><t>#REF!</t></is></c></row>')
+        unreadable = {}
+        with pd.ExcelFile(self.worksheet_package(rows)) as workbook:
+            validate_worksheet_bounds(workbook, max_columns=5, unreadable_cells=unreadable)
+        self.assertEqual(unreadable, {2: {2, 3}})

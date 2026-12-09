@@ -1,34 +1,20 @@
 import { apiClient as axios } from '@/shared/api/http'
 import { compdocCollectionPath } from '@/shared/api/apiPaths'
-import type { ImportWarning } from './compdocImports'
+import type { ImportCounts, ImportDiagnostic, ImportWarning } from './compdocImports'
 
 export type ImportAuditStatus = 'processing' | 'success' | 'partial' | 'failed'
 
-export interface ImportAudit {
+export interface ImportAudit extends ImportCounts {
   id: string
   project: number
   source_filename: string
   imported_by: number
   imported_by_username: string
   status: ImportAuditStatus
-  total_rows: number
-  created_count: number
-  updated_count: number
-  unchanged_count: number
-  rejected_count: number
   warning_count?: number
   started_at: string
   completed_at: string | null
   duration_ms: number | null
-}
-
-export interface ImportAuditError {
-  row?: number
-  document_name?: string
-  name?: string
-  code: string
-  detail?: string
-  fields?: Record<string, unknown>
 }
 
 export interface ImportAuditDetail extends ImportAudit {
@@ -39,7 +25,7 @@ export interface ImportAuditDetail extends ImportAudit {
   mapped_columns: Array<{ source: string; target: string }>
   unmapped_columns: string[]
   missing_columns: string[]
-  error_summary: ImportAuditError[]
+  error_summary: ImportDiagnostic[]
   warning_summary?: ImportWarning[]
 }
 

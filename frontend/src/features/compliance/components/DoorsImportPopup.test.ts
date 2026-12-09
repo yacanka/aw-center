@@ -85,6 +85,7 @@ describe('DOORS import field linking', () => {
       }
     })
     mocks.preview.mockResolvedValue({
+      total_rows: 2,
       created_count: 1,
       updated_count: 0,
       unchanged_count: 0,
@@ -97,10 +98,16 @@ describe('DOORS import field linking', () => {
       ],
       invalid_documents: [
         {
-          row: 2,
-          code: 'VALIDATION_ERROR',
-          fields: { document_name: 'Required' },
-          doors_object: { absolute_number: 42, identifier: 'REQ-42' }
+          row: 1,
+          source_rows: [1, 2],
+          code: 'IMPORT_FIELD_CONFLICT',
+          document_no: 'DOC-47',
+          document_name: 'Control plan',
+          fields: { document_issue: ['2', '3'], effective_date: ['2026-11-30', '2026-12-01'] },
+          doors_objects: [
+            { absolute_number: 42, identifier: 'REQ-42' },
+            { absolute_number: 55, identifier: 'REQ-55' }
+          ]
         }
       ]
     })
@@ -152,8 +159,12 @@ describe('DOORS import field linking', () => {
       expect(mocks.preview).toHaveBeenCalledWith('projects/ozgur/compliance-documents/', 'job-1', {
         ' Başlık ': 'document_name'
       })
-      expect(wrapper.text()).toContain('REQ-42')
-      expect(wrapper.get('summary').text()).toContain('Accepted row warnings (1)')
+      expect(wrapper.text()).toContain('Rows 1, 2')
+      expect(wrapper.text()).toContain('REQ-42 #42, REQ-55 #55')
+      expect(wrapper.text()).toContain('Document issue: 2, 3')
+      expect(wrapper.text()).toContain('DOC-47 · Control plan')
+      expect(wrapper.text()).toContain('Effective date: 30.11.2026, 01.12.2026')
+      expect(wrapper.get('summary').text()).toContain('Import warnings (1)')
       expect(wrapper.text()).not.toContain('Hydraulics')
       await wrapper.find('.n-collapse-item__header-main').trigger('click')
       await flushPromises()

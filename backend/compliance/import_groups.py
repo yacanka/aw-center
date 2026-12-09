@@ -1,0 +1,294 @@
+"""Expand tabular sources and resolve project-local document groups before validation."""
+
+from collections import defaultdict
+from dataclasses import dataclass
+import re
+from uuid import UUID
+
+from django.db.models import OuterRef, Subquery
+from rest_framework.exceptions import ValidationError
+
+from .identity import identity_value
+from .models import ComplianceDocument, CoverPage, WorkflowEvent
+from .panel_assignments import with_document_panels
+
+
+# A mapped Excel error or formula with no cached result. A genuine blank is None.
+UNREADABLE_CELL = object()
+
+
+@dataclass
+class Fragment:
+    row: int
+    line: int
+    values: dict
+    problem: dict | None
+    error_code: str = "IMPORT_ROW_INVALID"
+
+    def reject_identity(self, field, message, code="IMPORT_IDENTITY_CONFLICT"):
+        self.problem = {**(self.problem or {}), field: message}
+        self.error_code = code
+
+    def key(self, field):
+        return identity_value(self.values.get(field))
+
+
+def provenance(parts):
+    location = {
+        "row": min(p.row for p in parts),
+        "source_rows": sorted({p.row for p in parts}),
+        "positions": [{"row": p.row, "line": p.line} for p in parts],
+    }
+    for field in ("document_name", "document_no"):
+        values = {str(p.values[field]).strip() for p in parts if p.key(field)}
+        if len({identity_value(value) for value in values}) == 1:
+            location[field] = min(values)
+    return location
+
+
+def number_text(value):
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return value
+
+
+def normalize_number_label(value):
+    value = number_text(value)
+    if not isinstance(value, str):
+        return value
+    value = value.strip()
+    if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", value):
+        return value
+    match = re.search(r"\d+", value)
+    return match[0] if match else value
+
+
+def lines(value):
+    if isinstance(value, str):
+        if not value.strip():
+            return [None]
+        return [line.strip() or None for line in value.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    return [number_text(value)]
+
+
+def expand(number, source, remaining):
+    problem = {field: "Resolve the spreadsheet error or recalculate and save the formula before import."
+               for field, value in source.items() if value is UNREADABLE_CELL}
+    for field, value in source.items():
+        if isinstance(value, str) and "\x00" in value:
+            problem[field] = "Remove the null character from this field before import."
+    if problem:
+        source = {field: None if field in problem else value for field, value in source.items()}
+    names = lines(source.get("document_name"))
+    numbers = lines(source.get("document_no"))
+    issues = lines(source.get("document_issue"))
+    numbered = numbers != [None]
+    count = len(numbers) if numbered else len(names)
+    if max(count, len(names), len(issues)) > remaining:
+        raise ValidationError({"file": "Document import limit exceeded."}, code="IMPORT_ROW_LIMIT")
+    if numbered and (None in numbers or len(names) not in (1, count)):
+        problem["document_no"] = "Provide consecutive numbers and one shared name or one name per number."
+    number_limit = ComplianceDocument._meta.get_field("document_no").max_length
+    if any(len(str(value)) > number_limit for value in numbers):
+        problem["document_no"] = "A document number exceeds the maximum length."
+    if not numbered and count > 1 and None in names:
+        problem["document_name"] = "Provide consecutive names for unnumbered documents."
+    if issues != [None] and (len(issues) != count or None in issues):
+        problem["document_issue"] = "Provide one issue per document or leave the entire cell empty."
+    uuid_text = identity_value(source.get("id"))
+    if count > 1 and uuid_text:
+        problem["id"] = "A UUID identifies one document."
+    if len(names) == 1:
+        names = names * count
+    common = dict(source)
+    common["id"] = ""
+    if uuid_text:
+        try:
+            common["id"] = str(UUID(uuid_text))
+        except ValueError:
+            problem["id"] = "Use a valid document UUID."
+    if "cover_page_no" in common:
+        common["cover_page_no"] = number_text(common["cover_page_no"])
+    for field in ("cover_page_no", "cover_page_issue"):
+        if len(lines(common.get(field))) > 1:
+            problem[field] = "Use one shared cover per source row."
+    result = []
+    for index in range(count):
+        values = dict(common)
+        values["document_no"] = numbers[index] if numbered else None
+        values["document_name"] = names[index] if index < len(names) else None
+        if "document_issue" in source:
+            values["document_issue"] = issues[index] if index < len(issues) else None
+        result.append(Fragment(number, index + 1, values, problem or None))
+    return result
+
+
+def batches(values):
+    ordered = sorted(values)
+    for start in range(0, len(ordered), 400):
+        yield ordered[start:start + 400]
+
+
+def load_targets(parts, project, lock):
+    base = ComplianceDocument.objects.filter(project=project)
+    ids = set()
+    for field, column in (("document_name_key", "document_name"), ("document_no_key", "document_no"), ("pk", "id")):
+        values = {part.key(column) for part in parts} - {""}
+        candidates = base.exclude(document_no_key="") if field == "document_no_key" else base
+        for batch in batches(values):
+            ids.update(candidates.filter(**{field + "__in": batch}).values_list("pk", flat=True))
+    latest = WorkflowEvent.objects.filter(document_id=OuterRef("pk")).order_by("-sequence")
+    docs = with_document_panels(base.select_related("cover_page", "panel")).annotate(
+        latest_workflow_date=Subquery(latest.values("effective_date")[:1])
+    )
+    cover_query = CoverPage.objects.filter(project=project)
+    if lock:
+        docs = docs.select_for_update(of=("self",))
+        cover_query = cover_query.select_for_update()
+    documents = [doc for batch in batches(ids) for doc in docs.filter(pk__in=batch).order_by("pk")]
+    covers = defaultdict(list)
+    for batch in batches({p.key("cover_page_no") for p in parts} - {""}):
+        for cover in cover_query.filter(number_key__in=batch).order_by("pk"):
+            covers[cover.number_key].append(cover)
+    return documents, covers
+
+
+def _valid_references(parts, by_id):
+    references = []
+    for part in parts:
+        uid = part.key("id")
+        if uid and uid not in by_id:
+            part.reject_identity("id", "Document UUID does not exist in this project.", "IMPORT_DOCUMENT_NOT_FOUND")
+        if not part.problem or "id" not in part.problem:
+            references.append(part)
+    return references
+
+
+def _number_targets(references, by_id, by_number, unnumbered):
+    """An explicit UUID or existing number takes precedence over draft promotion."""
+    claimed = defaultdict(set)
+    explicitly_numbered = set()
+    for part in references:
+        number = part.key("document_no")
+        if not number:
+            continue
+        if number in by_number:
+            claimed[number].add(by_number[number])
+        uid = part.key("id")
+        if uid in by_id:
+            claimed[number].add(by_id[uid])
+            explicitly_numbered.add(uid)
+
+    promotion_drafts = defaultdict(set)
+    for name, draft in unnumbered.items():
+        promotion_drafts[name].add(draft)
+    for part in references:
+        uid, name = part.key("id"), part.key("document_name")
+        draft = by_id.get(uid)
+        if draft and not draft.document_no_key and uid not in explicitly_numbered and name:
+            promotion_drafts[name].add(draft)
+    invalid_numbers = set()
+    promotion_candidates = defaultdict(set)
+    for part in references:
+        number = part.key("document_no")
+        if not number or number in claimed:
+            continue
+        drafts = promotion_drafts.get(part.key("document_name"), ())
+        if len(drafts) > 1:
+            invalid_numbers.add(number)
+        elif drafts:
+            promotion_candidates[number].update(drafts)
+
+    number_targets = {}
+    invalid_targets = set()
+    for number, matches in (claimed | promotion_candidates).items():
+        if len(matches) == 1 and number not in invalid_numbers:
+            number_targets[number] = next(iter(matches))
+        else:
+            invalid_numbers.add(number)
+            invalid_targets.update(doc.pk for doc in matches)
+    return number_targets, invalid_numbers, invalid_targets
+
+
+def document_groups(parts, documents):
+    """Match the entire source, so promotions and sparse rows never depend on order."""
+    by_id = {str(doc.pk): doc for doc in documents}
+    by_number = {doc.document_no_key: doc for doc in documents if doc.document_no_key}
+    unnumbered = {doc.document_name_key: doc for doc in documents if not doc.document_no_key}
+    references = _valid_references(parts, by_id)
+    number_targets, invalid_numbers, invalid_targets = _number_targets(references, by_id, by_number, unnumbered)
+    name_candidates = defaultdict(set)
+    for doc in documents:
+        name_candidates[doc.document_name_key].add(("id", doc.pk))
+    proposed_numbers = defaultdict(set)
+    draft_names = defaultdict(set)
+    for part in references:
+        name, number = part.key("document_name"), part.key("document_no")
+        target = by_id.get(part.key("id")) or number_targets.get(number)
+        if target:
+            name_candidates[name].add(("id", target.pk))
+            if number:
+                proposed_numbers[target.pk].add(number)
+            if name and not target.document_no_key:
+                draft_names[target.pk].add(name)
+        elif number:
+            name_candidates[name].add(("number", number))
+
+    # A promoted record loses its priority over numbered namesakes. Resolve
+    # sparse rows the same way before and after applying that promotion.
+    drafts_by_name = defaultdict(set)
+    for name, draft in unnumbered.items():
+        if draft.pk not in proposed_numbers:
+            for alias in draft_names[draft.pk] | {name}:
+                drafts_by_name[alias].add(draft.pk)
+    competing_drafts = set()
+    for name, proposed in drafts_by_name.items():
+        owners = proposed.copy()
+        if name in unnumbered:
+            owners.add(unnumbered[name].pk)
+        if len(owners) > 1:
+            competing_drafts.update(owners)
+    by_pk = {doc.pk: doc for doc in documents}
+    ambiguous_names = set()
+    groups = defaultdict(list)
+    for part in parts:
+        name, number, uid = part.key("document_name"), part.key("document_no"), part.key("id")
+        invalid_uuid = part.problem and "id" in part.problem
+        target = number_targets.get(number) if invalid_uuid else by_id.get(uid) or number_targets.get(number)
+        if number in invalid_numbers:
+            part.reject_identity("document", "This number identifies multiple records in the source.")
+            key = ("number", number)
+        elif target:
+            key = ("id", target.pk)
+        elif number:
+            key = ("number", number)
+        elif invalid_uuid:
+            key = ("row", part.row, part.line)
+        elif len(drafts_by_name.get(name, ())) == 1:
+            key = ("id", next(iter(drafts_by_name[name])))
+        elif name and len(name_candidates[name]) == 1:
+            key = next(iter(name_candidates[name]))
+        elif name:
+            key = ("name", name)
+            if name_candidates[name]:
+                part.reject_identity("document", "Multiple documents have this name. Provide a number or UUID.")
+                ambiguous_names.add(name)
+        else:
+            key = ("row", part.row, part.line)
+        groups[key].append(part)
+
+    result = []
+    for key, group in groups.items():
+        target = by_pk[key[1]] if key[0] == "id" else None
+        if target and target.pk in competing_drafts:
+            group[0].reject_identity("document", "Multiple unnumbered documents would have the same name.")
+        elif target and target.document_name_key in ambiguous_names and any(
+            part.key("document_name") and part.key("document_name") != target.document_name_key for part in group
+        ):
+            # Moving this candidate away could make a rejected sparse fragment
+            # overwrite its namesake on the next import of the same source.
+            group[0].reject_identity("document", "Resolve the rows using this document's old name before renaming it.")
+        elif target and (target.pk in invalid_targets or len(proposed_numbers[target.pk]) > 1):
+            group[0].reject_identity("document", "Conflicting document numbers or UUIDs would update this record.")
+        result.append((group, target))
+    return result

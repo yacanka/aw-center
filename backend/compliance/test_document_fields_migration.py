@@ -1,6 +1,8 @@
+from io import StringIO
 from uuid import uuid4
 
 from django.conf import settings
+from django.core.management import call_command, CommandError
 from django.db import IntegrityError, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TransactionTestCase
@@ -8,6 +10,39 @@ from django.utils import timezone
 
 
 class ComplianceDocumentFieldsMigrationTests(TransactionTestCase):
+    def test_number_identity_migration_and_preflight_report_legacy_conflicts(self):
+        previous = [("compliance", "0007_document_panels")]
+        executor = MigrationExecutor(connection)
+        latest = executor.loader.graph.leaf_nodes()
+        self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
+        executor.migrate(previous)
+        apps = executor.loader.project_state(previous).apps
+        project, _ = apps.get_model("orgs", "Project").objects.get_or_create(slug="hys", defaults={"name": "HYS"})
+        cover = apps.get_model("compliance", "CoverPage").objects.create(project=project, number="CP")
+        documents = apps.get_model("compliance", "ComplianceDocument").objects
+        original = documents.create(
+            project=project, cover_page=cover, document_name="First", document_name_key="first",
+            document_no="TD-1", document_no_key="td-1",
+        )
+        duplicate = documents.create(
+            project=project, cover_page=cover, document_name="Other", document_name_key="other",
+            document_no=" td-1 ", document_no_key="td-1",
+        )
+        try:
+            stderr = StringIO()
+            with self.assertRaises(CommandError):
+                call_command("check_compliance_identity", stderr=stderr)
+            for pk in (original.pk, duplicate.pk):
+                self.assertIn(str(pk), stderr.getvalue())
+            with self.assertRaisesRegex(RuntimeError, "duplicate number"):
+                MigrationExecutor(connection).migrate(latest)
+        finally:
+            duplicate.delete()
+        # Historical model writes bypass normalized keys. Migration repairs these keys as well.
+        documents.filter(pk=original.pk).update(document_no_key="")
+        migrated = MigrationExecutor(connection).migrate(latest).apps
+        self.assertEqual(migrated.get_model("compliance", "ComplianceDocument").objects.get(pk=original.pk).document_no_key, "td-1")
+
     def test_upgrade_preserves_documents_history_and_active_import_configuration(self):
         previous = [("compliance", "0004_revision_notification_identity")]
         executor = MigrationExecutor(connection)
@@ -74,7 +109,7 @@ class ComplianceDocumentFieldsMigrationTests(TransactionTestCase):
         with self.assertRaises(IntegrityError), transaction.atomic():
             documents.objects.create(
                 project_id=project.pk, cover_page_id=cover.pk, document_name="Canlı belge", document_no="TD-9",
-                document_name_key=migrated.document_name_key, cover_page_no_key=migrated.cover_page_no_key,
+                document_name_key=migrated.document_name_key,
                 document_no_key=migrated.document_no_key,
             )
 

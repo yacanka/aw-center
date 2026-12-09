@@ -68,8 +68,12 @@ def require_tracking_panel_compatibility(document, assignments):
         return
     allowed_ids = set(eligible_responsibles(assignments=assignments).values_list("pk", flat=True))
     selected_ids = set(profile.responsible_people.values_list("pk", flat=True))
+    require_tracking_recipients(profile.responsible_mode, profile.notification_enabled, selected_ids, allowed_ids)
+
+
+def require_tracking_recipients(mode, notifications_enabled, selected_ids, allowed_ids):
     if (
-        profile.responsible_mode == TrackingProfile.ResponsibleMode.CUSTOM
+        mode == TrackingProfile.ResponsibleMode.CUSTOM
         and not selected_ids.issubset(allowed_ids)
     ):
         raise ValidationError(
@@ -77,10 +81,10 @@ def require_tracking_panel_compatibility(document, assignments):
         )
     recipients = (
         allowed_ids
-        if profile.responsible_mode == TrackingProfile.ResponsibleMode.AUTOMATIC
+        if mode == TrackingProfile.ResponsibleMode.AUTOMATIC
         else selected_ids
     )
-    if profile.notification_enabled and not recipients:
+    if notifications_enabled and not recipients:
         raise ValidationError(
             {"panel": "Disable notifications or assign recipients before changing the panel."}
         )

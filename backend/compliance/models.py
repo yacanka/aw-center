@@ -12,7 +12,7 @@ from simple_history.models import HistoricalRecords
 
 from orgs.models import Panel, Project
 
-from .identity import document_identity, identity_value
+from .identity import identity_value
 
 class DocumentStatus(models.Model):
     """Assignable vocabulary shared by users of one compliance project."""
@@ -175,7 +175,6 @@ class ComplianceDocument(models.Model):
     signature_panel = models.JSONField(default=list, blank=True)
     document_no = models.CharField(max_length=64, null=True, blank=True)
     document_name_key = models.CharField(max_length=768, blank=True, default="", editable=False)
-    cover_page_no_key = models.CharField(max_length=96, blank=True, default="", editable=False)
     document_no_key = models.CharField(max_length=192, blank=True, default="", editable=False)
     document_issue = models.CharField(max_length=255, null=True, blank=True)
     responsible = models.CharField(max_length=64, null=True, blank=True)
@@ -222,18 +221,25 @@ class ComplianceDocument(models.Model):
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
     panel_snapshot = models.JSONField(default=dict, blank=True, editable=False)
-    history = HistoricalRecords(excluded_fields=["document_name_key", "cover_page_no_key", "document_no_key"])
+    history = HistoricalRecords(excluded_fields=["document_name_key", "document_no_key"])
     objects = ComplianceDocumentQuerySet.as_manager()
 
     class Meta:
         ordering = ["-created_at", "document_name", "id"]
         constraints = [
             models.UniqueConstraint(
-                fields=["project", "document_name_key", "cover_page_no_key", "document_no_key"],
-                name="compliance_unique_document_identity",
+                fields=["project", "document_no_key"],
+                condition=~Q(document_no_key=""),
+                name="compliance_unique_doc_number",
+            ),
+            models.UniqueConstraint(
+                fields=["project", "document_name_key"],
+                condition=Q(document_no_key=""),
+                name="compliance_uniq_unnumbered_name",
             ),
         ]
         indexes = [
+            models.Index(fields=["project", "document_name_key"], name="compliance_doc_name_lookup"),
             models.Index(fields=["project", "is_archived", "status"]),
             models.Index(fields=["project", "next_action_due_date"]),
         ]
@@ -254,9 +260,8 @@ class ComplianceDocument(models.Model):
         self._set_identity_keys()
 
     def _set_identity_keys(self):
-        self.document_name_key, self.cover_page_no_key, self.document_no_key = document_identity(
-            self.document_name, self.cover_page.number if self.cover_page_id else None, self.document_no,
-        )
+        self.document_name_key = identity_value(self.document_name)
+        self.document_no_key = identity_value(self.document_no)
 
     def save(self, *args, **kwargs):
         update_fields = kwargs.get("update_fields")
@@ -270,9 +275,6 @@ class ComplianceDocument(models.Model):
             if "document_no" in fields:
                 self.document_no_key = identity_value(self.document_no)
                 fields.add("document_no_key")
-            if fields & {"cover_page", "cover_page_id"}:
-                self.cover_page_no_key = identity_value(self.cover_page.number if self.cover_page_id else None)
-                fields.add("cover_page_no_key")
             kwargs["update_fields"] = fields
         return super().save(*args, **kwargs)
 

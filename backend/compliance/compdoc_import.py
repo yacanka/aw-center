@@ -145,7 +145,9 @@ def find_fuzzy_field(normalized_header: str, alias_lookup: dict[str, str]) -> st
 
     best_alias = ""
     best_score = 0.0
-    for alias in alias_lookup:
+    for alias, field in alias_lookup.items():
+        if field == "record_version":
+            continue
         score = SequenceMatcher(None, normalized_header, alias).ratio()
         if score > best_score:
             best_alias, best_score = alias, score

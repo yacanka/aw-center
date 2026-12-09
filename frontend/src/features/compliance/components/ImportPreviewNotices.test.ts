@@ -3,22 +3,47 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { expect, it } from 'vitest'
 import ImportPreviewNotices from './ImportPreviewNotices.vue'
 
+const counts = {
+  total_rows: 5,
+  created_count: 1,
+  updated_count: 1,
+  unchanged_count: 0,
+  rejected_count: 1
+}
+
 it('shows accepted row warnings separately from rejected rows', async () => {
   const wrapper = mount(ImportPreviewNotices, {
     props: {
       preview: {
-        warnings: [{ row: 4, code: 'IMPORT_ATA_UNASSIGNED', fields: { ata: ['27-00'] } }],
-        warning_count: 1
+        ...counts,
+        warnings: [
+          { row: 4, code: 'IMPORT_ATA_UNASSIGNED', fields: { ata: ['27-00'] } },
+          {
+            row: 4,
+            source_rows: [4, 7],
+            code: 'IMPORT_SHARED_COVER_NUMBER',
+            fields: { cover_page_no: 'CP-15' }
+          }
+        ],
+        warning_count: 2
       }
     }
   })
-  expect(wrapper.get('summary').text()).toBe('Accepted row warnings (1)')
+  expect(wrapper.get('summary').text()).toBe('Import warnings (2)')
+  expect(wrapper.text()).toContain('Source rows: 5')
+  expect(wrapper.text()).toContain('Documents to create: 1')
+  expect(wrapper.text()).toContain('Rejected groups: 1')
   const details = wrapper.get('details')
   details.element.open = true
   await details.trigger('toggle')
   expect(wrapper.get('details').text()).toContain('Row 4')
   expect(wrapper.get('li').text()).toMatch(/accepted.*no panel assignment/i)
   expect(wrapper.get('details').text()).toContain('27-00')
+  expect(wrapper.get('details').text()).toContain('Rows 4, 7')
+  expect(wrapper.get('details').text()).toContain(
+    'This cover page number appears on multiple source rows.'
+  )
+  expect(wrapper.get('details').text()).toContain('Cover page number: CP-15')
   wrapper.unmount()
 })
 
@@ -26,6 +51,7 @@ it('keeps long import notices closed until requested and lists each entry separa
   const wrapper = mount(ImportPreviewNotices, {
     props: {
       preview: {
+        ...counts,
         unmapped_columns: ['Unused 1', 'Unused 2'],
         status_changes: [
           { value: 'new_1', label: 'New status 1' },
@@ -63,6 +89,7 @@ it('lists different ATA-less panels with an explicit missing ATA label', async (
   const wrapper = mount(ImportPreviewNotices, {
     props: {
       preview: {
+        ...counts,
         panel_changes: [
           { ata: '', old_name: null, new_name: 'Systems', action: 'create' },
           { ata: '', old_name: null, new_name: 'Structures', action: 'create' }

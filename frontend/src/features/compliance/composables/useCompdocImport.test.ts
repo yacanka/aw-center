@@ -26,6 +26,7 @@ import { useCompdocImport } from './useCompdocImport'
 const path = 'projects/ozgur/compliance-documents/'
 const file = new File(['workbook'], 'documents.xlsx')
 const result: ImportPreview = {
+  total_rows: 1,
   header_row: 1,
   source_columns: ['Custom title'],
   target_fields: [{ key: 'document_name', label: 'Document Name', required: true }],

@@ -195,14 +195,13 @@ def prepare_doors_plan(job, project, request, mapping, *, lock_existing=False):
         mapping=preview_mapping,
         lock_existing=lock_existing,
     )
-    errors = []
-    for error in plan.errors:
-        row_index = error["row"] - 1
-        errors.append({
-            **error,
-            "doors_object": source["objects"][row_index],
-        })
-    return replace(plan, errors=tuple(errors))
+    def with_objects(item):
+        rows = item.get("source_rows") or [item["row"]]
+        return {**item, "doors_object": source["objects"][item["row"] - 1],
+                "doors_objects": [source["objects"][row - 1] for row in rows]}
+
+    return replace(plan, errors=tuple(map(with_objects, plan.errors)),
+                   warnings=tuple(map(with_objects, plan.warnings)))
 
 
 def create_doors_confirmation(job, mapping, user, project, plan):

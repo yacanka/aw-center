@@ -1,19 +1,23 @@
 <script setup lang="ts">
-import { NAlert, NCollapse, NCollapseItem } from 'naive-ui'
-import type { ImportPreview } from '../api/compdocImports'
+import { NAlert, NCollapse, NCollapseItem, NSpace, NTag } from 'naive-ui'
+import type { ImportCounts, ImportPreview } from '../api/compdocImports'
 import ImportWarnings from './ImportWarnings.vue'
 
 defineProps<{
-  preview: Partial<
-    Pick<
-      ImportPreview,
-      'warnings' | 'warning_count' | 'unmapped_columns' | 'status_changes' | 'panel_changes'
-    >
-  >
+  preview: ImportCounts & Partial<ImportPreview>
 }>()
 </script>
 
 <template>
+  <n-space style="margin: 12px 0">
+    <n-tag>Source rows: {{ preview.total_rows }}</n-tag>
+    <n-tag type="success">Documents to create: {{ preview.created_count }}</n-tag>
+    <n-tag type="warning">Documents to update: {{ preview.updated_count }}</n-tag>
+    <n-tag>Unchanged documents: {{ preview.unchanged_count }}</n-tag>
+    <n-tag :type="preview.rejected_count ? 'error' : 'default'"
+      >Rejected groups: {{ preview.rejected_count }}</n-tag
+    >
+  </n-space>
   <ImportWarnings :warnings="preview.warnings" :count="preview.warning_count" />
   <n-collapse class="import-notices">
     <n-collapse-item

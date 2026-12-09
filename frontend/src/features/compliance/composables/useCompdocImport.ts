@@ -4,12 +4,16 @@ import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
 import {
   confirmCompdocImport,
   previewCompdocImport,
-  type ImportInvalidDocument,
+  type ImportDiagnostic,
   type ImportPreview
 } from '@/features/compliance/api/compdocImports'
 import { useCompdocController } from '@/features/compliance/composables/compdocController'
 import { popupStore } from '@/app/stores/popupStore'
-import { isPlainObject } from '@/shared/utils/general'
+import {
+  diagnosticDetails,
+  diagnosticDocument,
+  diagnosticSource
+} from '../models/importDiagnostics'
 import { notifyImportResult } from './importNotification'
 
 const REFRESHABLE_CODES = new Set(['VERSION_CONFLICT', 'COMPDOC_IMPORT_PREVIEW_EXPIRED'])
@@ -188,17 +192,18 @@ function showUploadError(error: unknown) {
   })
 }
 
-function showInvalidDocuments(documents: ImportInvalidDocument[]) {
-  const result = documents.map(formatInvalidDocument).join('\n')
-  popupStore().open('Some documents cannot be imported', result)
-}
-
-function formatInvalidDocument(document: ImportInvalidDocument) {
-  const errorText = isPlainObject(document.fields)
-    ? Object.entries(document.fields)
-        .map(([key, value]) => `${key}: ${value}`)
+function showInvalidDocuments(documents: ImportDiagnostic[]) {
+  const result = documents
+    .map((document) =>
+      [
+        diagnosticSource(document),
+        diagnosticDocument(document),
+        document.code,
+        ...diagnosticDetails(document)
+      ]
+        .filter(Boolean)
         .join('\n')
-    : String(document.fields)
-  const rowLabel = document.row ? `[Row] ${document.row}\n` : ''
-  return `${rowLabel}[Code] ${document.code}\n[Error] ${errorText}\n`
+    )
+    .join('\n\n')
+  popupStore().open('Some documents cannot be imported', result)
 }

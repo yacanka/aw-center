@@ -1,5 +1,6 @@
-"""Project-scoped document identity with independently optional numbers."""
+"""Project-scoped technical numbers and fallback identities for unnumbered documents."""
 from io import BytesIO
+from uuid import uuid4
 
 import pandas as pd
 from django.contrib.auth import get_user_model
@@ -62,13 +63,16 @@ class DocumentIdentityTests(TestCase):
         exact = self.preview([{"Document Name": "By cover", "Document No": "002"}])
         self.assertEqual(exact.data["unchanged_count"], 1, exact.data)
 
-    def test_database_uses_normalized_group_even_with_independent_blank_covers(self):
+    def test_database_rejects_duplicate_number_or_unnumbered_name_across_covers(self):
         first = CoverPage.objects.create(project=self.project, number="")
         second = CoverPage.objects.create(project=self.project, number="")
         ComplianceDocument.objects.create(project=self.project, cover_page=first, document_name="Straße", document_no=" A ")
         with self.assertRaises(IntegrityError), transaction.atomic():
-            ComplianceDocument.objects.create(project=self.project, cover_page=second, document_name=" STRASSE ", document_no="a")
+            ComplianceDocument.objects.create(project=self.project, cover_page=second, document_name="Other", document_no="a")
         ComplianceDocument.objects.create(project=self.project, cover_page=second, document_name="STRASSE", document_no="b")
+        ComplianceDocument.objects.create(project=self.project, cover_page=first, document_name="Straße")
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ComplianceDocument.objects.create(project=self.project, cover_page=second, document_name=" STRASSE ", document_no="   ")
 
     def test_case_variants_of_a_numbered_cover_reuse_one_cover(self):
         preview = self.preview([
@@ -109,17 +113,17 @@ class DocumentIdentityTests(TestCase):
             self.assertEqual(self.client.post(self.base, payload, format="json").status_code, 201)
         self.assertEqual(self.client.post(self.base, {"cover_page": {"number": "CP-3"}}, format="json").status_code, 400)
 
-    def test_identity_is_a_project_scoped_triple_and_technical_numbers_may_repeat(self):
+    def test_numbers_are_project_unique_independent_of_name_and_cover(self):
         self.assertEqual(self.create(document_no="TD-SHARED").status_code, 201)
-        self.assertEqual(self.create(name="Other", document_no="TD-SHARED").status_code, 201)
-        self.assertEqual(self.create(cover="CP-2", document_no="TD-SHARED").status_code, 201)
+        self.assertEqual(self.create(name="Other", document_no=" td-shared ").status_code, 400)
+        self.assertEqual(self.create(cover="CP-2", document_no="TD-SHARED").status_code, 400)
         self.assertEqual(self.create(document_no="TD-OTHER").status_code, 201)
-        duplicate = self.create(document_no="TD-SHARED")
-        self.assertEqual(duplicate.status_code, 400, duplicate.data)
+        self.assertEqual(self.create().status_code, 201)
+        self.assertEqual(self.create(name=" DOCUMENT ", cover="CP-2").status_code, 400)
         other = Project.objects.get(slug="aesa")
         ProjectRoleAssignment.objects.create(project=other, user=self.user, domain="compliance", role="editor")
         response = self.client.post("/api/projects/aesa/compliance-documents/", {
-            "document_name": "Document", "cover_page": {"number": "CP-1"},
+            "document_name": "Document", "document_no": "TD-SHARED", "cover_page": {"number": "CP-1"},
         }, format="json")
         self.assertEqual(response.status_code, 201, response.data)
 
@@ -143,6 +147,18 @@ class DocumentIdentityTests(TestCase):
         with self.assertRaises(ValidationError):
             document.full_clean()
 
+    def test_patch_rejects_number_conflicts_and_can_clear_to_an_unused_name(self):
+        numbered = self.create(name="Shared", document_no="N-1").data
+        second = self.create(name="Shared", document_no="N-2").data
+        self.create(name="Shared")
+        url = self.base + second["id"] + "/"
+        for number in (numbered["document_no"].lower(), "", None):
+            rejected = self.client.patch(url, {"version": 1, "document_no": number}, format="json")
+            self.assertEqual(rejected.status_code, 400, rejected.data)
+        accepted = self.client.patch(url, {"version": 1, "document_no": None, "document_name": "New name"}, format="json")
+        self.assertEqual(accepted.status_code, 200, accepted.data)
+        self.assertEqual(accepted.data["version"], 2)
+
     def test_import_accepts_name_only_and_rejects_missing_name(self):
         preview = self.preview([{"Document Name": "Document"}])
         self.assertEqual(preview.data["missing_columns"], [])
@@ -157,16 +173,113 @@ class DocumentIdentityTests(TestCase):
         self.assertEqual(self.confirm(preview).status_code, 201)
         self.assertEqual(ComplianceDocument.objects.count(), 2)
 
-    def test_import_creates_a_distinct_group_for_different_populated_technical_number(self):
-        self.create(name="Existing", document_no="TD-SHARED")
+    def test_import_renames_by_number_and_creates_a_distinct_document_for_a_new_number(self):
+        original = self.create(name="Existing", document_no="TD-SHARED").data
         preview = self.preview([
             {"Document Name": "New", "Cover Page Number": "CP-1", "Technical Document No": "TD-SHARED"},
             {"Document Name": "Existing", "Cover Page Number": "CP-1", "Technical Document No": "TD-UPDATED"},
         ])
-        self.assertEqual(preview.data["created_count"], 2, preview.data)
-        self.assertEqual(preview.data["updated_count"], 0, preview.data)
+        self.assertEqual(preview.data["created_count"], 1, preview.data)
+        self.assertEqual(preview.data["updated_count"], 1, preview.data)
         self.assertEqual(self.confirm(preview).status_code, 201)
-        self.assertEqual(ComplianceDocument.objects.count(), 3)
-        self.assertEqual(set(ComplianceDocument.objects.filter(document_name="Existing").values_list(
-            "document_no", flat=True,
-        )), {"TD-SHARED", "TD-UPDATED"})
+        self.assertEqual(ComplianceDocument.objects.count(), 2)
+        renamed = ComplianceDocument.objects.get(pk=original["id"])
+        self.assertEqual((renamed.document_name, renamed.document_no, renamed.version), ("New", "TD-SHARED", 2))
+        self.assertEqual(ComplianceDocument.objects.get(document_name="Existing").document_no, "TD-UPDATED")
+
+    def test_two_unnumbered_uuid_renames_cannot_claim_one_name_in_the_same_import(self):
+        first = self.create(name="First").data
+        second = self.create(name="Second").data
+        rows = [
+            {"Document Name": "Free name", "Record ID": first["id"]},
+            {"Document Name": " FREE NAME ", "Record ID": second["id"]},
+            {"Document Name": "Independent"},
+        ]
+        preview = self.preview(rows)
+        self.assertEqual(preview.data["updated_count"], 0, preview.data)
+        self.assertEqual(preview.data["rejected_count"], 2)
+        self.assertEqual(self.confirm(preview).status_code, 201)
+        self.assertCountEqual(ComplianceDocument.objects.values_list("document_name", flat=True),
+                              ["First", "Second", "Independent"])
+
+    def test_sparse_fragment_stays_ambiguous_when_its_draft_becomes_numbered(self):
+        first = self.create(name="Shared", document_no="D1", notes="Existing").data
+        draft = self.create(name="Shared", notes="Draft").data
+        rows = [
+            {"Document Name": "Shared", "Document No": "D2"},
+            {"Document Name": "Shared", "Notes": "Unattributed text"},
+        ]
+        for expected_updates in (1, 0):
+            preview = self.preview(rows)
+            self.assertEqual(preview.data["updated_count"], expected_updates, preview.data)
+            self.assertEqual(preview.data["rejected_count"], 1, preview.data)
+            self.assertEqual(preview.data["invalid_documents"][0]["code"], "IMPORT_IDENTITY_CONFLICT")
+            self.assertEqual(self.confirm(preview).status_code, 201)
+        promoted = ComplianceDocument.objects.get(pk=draft["id"])
+        self.assertEqual((promoted.document_no, promoted.notes), ("D2", "Draft"))
+        self.assertEqual(ComplianceDocument.objects.get(pk=first["id"]).notes, "Existing")
+
+    def test_ambiguous_old_name_cannot_be_redirected_by_renaming_a_candidate(self):
+        first = self.create(name="Shared", document_no="N1", notes="First").data
+        second = self.create(name="Shared", document_no="N2", notes="Second").data
+        rows = [
+            {"Document Name": "Shared", "Notes": "Unknown recipient"},
+            {"Document Name": "Renamed", "Document No": "N2"},
+            {"Document Name": "Independent", "Document No": "N3"},
+        ]
+        for order in (rows, list(reversed(rows))):
+            preview = self.preview(order)
+            self.assertEqual(preview.data["updated_count"], 0, preview.data)
+            self.assertEqual(preview.data["rejected_count"], 2, preview.data)
+            self.assertEqual(self.confirm(preview).status_code, 201)
+        for original in (first, second):
+            persisted = ComplianceDocument.objects.get(pk=original["id"])
+            self.assertEqual((persisted.document_name, persisted.notes, persisted.version),
+                             ("Shared", original["notes"], 1))
+
+    def test_one_draft_cannot_take_another_drafts_name_while_it_is_being_promoted(self):
+        original = self.create(name="Shared").data
+        other = self.create(name="Other").data
+        rows = [
+            {"Document Name": "Shared", "Document No": "D1"},
+            {"Document Name": "Shared", "Record ID": other["id"]},
+            {"Document Name": "Shared", "Notes": "Original draft's note"},
+            {"Document Name": "Independent"},
+        ]
+        for order in (rows, list(reversed(rows))):
+            preview = self.preview(order)
+            self.assertEqual((preview.data["updated_count"], preview.data["rejected_count"]), (0, 3), preview.data)
+            self.assertEqual(self.confirm(preview).status_code, 201)
+        for before in (original, other):
+            document = ComplianceDocument.objects.get(pk=before["id"])
+            self.assertEqual((document.document_name, document.document_no, document.notes, document.version),
+                             (before["document_name"], None, None, 1))
+
+    def test_unresolved_uuid_cannot_promote_a_namesake_or_change_replay(self):
+        renamed = self.create(name="Before").data
+        rows = [
+            {"Document Name": "After", "Record ID": renamed["id"]},
+            {"Document Name": "After", "Record ID": str(uuid4()), "Document No": "BAD"},
+        ]
+        for expected in ("updated_count", "unchanged_count"):
+            preview = self.preview(rows)
+            self.assertEqual(preview.data[expected], 1, preview.data)
+            self.assertEqual(preview.data["rejected_count"], 1)
+            self.assertEqual(self.confirm(preview).status_code, 201)
+        document = ComplianceDocument.objects.get()
+        self.assertEqual((document.document_name, document.document_no, document.version), ("After", None, 2))
+
+    def test_uuid_renames_a_draft_and_its_numbered_fragment_promotes_the_same_document(self):
+        draft = self.create(name="Old name").data
+        rows = [
+            {"Document Name": "New name", "Record ID": draft["id"], "Notes": "Draft note"},
+            {"Document Name": "New name", "Document No": "Assigned", "Document Issue": "A"},
+        ]
+        for order, expected in ((rows, "updated_count"), (list(reversed(rows)), "unchanged_count")):
+            preview = self.preview(order)
+            self.assertEqual((preview.data[expected], preview.data["created_count"], preview.data["rejected_count"]),
+                             (1, 0, 0), preview.data)
+            self.assertEqual(self.confirm(preview).status_code, 201)
+        document = ComplianceDocument.objects.get()
+        self.assertEqual(str(document.pk), draft["id"])
+        self.assertEqual((document.document_no, document.document_issue, document.notes), ("Assigned", "A", "Draft note"))

@@ -341,7 +341,7 @@ def _build_plan(source_rows, project, mapping, *, lock_existing, entry_limit):
                 _row_error(
                     row_number,
                     "ata",
-                    "Use an ATA chapter such as 27, 27-00, or 27-10.",
+                    "Use an ATA code such as 27-00 or a digit-free label such as Hardware.",
                 )
             )
             continue

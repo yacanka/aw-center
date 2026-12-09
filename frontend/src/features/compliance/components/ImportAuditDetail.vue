@@ -12,11 +12,14 @@
           {{ audit.imported_by_username || `User ${audit.imported_by}` }}
         </n-descriptions-item>
         <n-descriptions-item label="Status">{{ titleCase(audit.status) }}</n-descriptions-item>
-        <n-descriptions-item label="Rows">{{ audit.total_rows }}</n-descriptions-item>
-        <n-descriptions-item label="Result">
-          +{{ audit.created_count }} / ~{{ audit.updated_count }} / ={{ audit.unchanged_count }} /
-          !{{ audit.rejected_count }}
+        <n-descriptions-item label="Source rows">{{ audit.total_rows }}</n-descriptions-item>
+        <n-descriptions-item label="Documents">
+          {{ audit.created_count }} created · {{ audit.updated_count }} updated ·
+          {{ audit.unchanged_count }} unchanged
         </n-descriptions-item>
+        <n-descriptions-item label="Rejected groups">{{
+          audit.rejected_count
+        }}</n-descriptions-item>
         <n-descriptions-item label="Duration">{{
           formatDuration(audit.duration_ms)
         }}</n-descriptions-item>
@@ -44,31 +47,23 @@
       </n-alert>
       <ImportWarnings v-if="audit" :warnings="audit.warning_summary" :count="audit.warning_count" />
       <n-divider v-if="audit && audit.rejected_count > 0" title-placement="left"
-        >Rejected rows · showing {{ audit.error_summary.length }} of
+        >Rejected groups · showing {{ audit.error_summary.length }} of
         {{ audit.rejected_count }}</n-divider
       >
-      <n-data-table
-        v-if="audit?.error_summary.length"
-        size="small"
-        :columns="errorColumns"
-        :data="audit.error_summary"
-        :pagination="false"
-        :scroll-x="920"
-      />
+      <ImportValidationErrors v-if="audit" :errors="audit.error_summary" />
     </n-spin>
   </n-modal>
 </template>
 
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
-import type { DataTableColumns } from 'naive-ui'
 import { formatApiError } from '@/shared/api/apiError'
 import { useMediaQuery } from '@/shared/composables/mediaQuery'
 import ImportWarnings from './ImportWarnings.vue'
+import ImportValidationErrors from './ImportValidationErrors.vue'
 import {
   getImportAudit,
-  type ImportAuditDetail,
-  type ImportAuditError
+  type ImportAuditDetail
 } from '@/features/compliance/api/compdocImportAudits'
 
 const props = defineProps<{ project: string }>()
@@ -80,34 +75,6 @@ const mappingColumns = [
   { title: 'Source column', key: 'source', minWidth: 240 },
   { title: 'Model field', key: 'target', minWidth: 280 }
 ]
-const errorColumns: DataTableColumns<ImportAuditError> = [
-  { title: 'Row', key: 'row', width: 70 },
-  {
-    title: 'Document Name',
-    key: 'document_name',
-    minWidth: 240,
-    ellipsis: { tooltip: true },
-    render: (row) => row.document_name || row.name || '—'
-  },
-  { title: 'Code', key: 'code', width: 190 },
-  {
-    title: 'Detail',
-    key: 'detail',
-    minWidth: 420,
-    ellipsis: { tooltip: true },
-    render: renderErrorDetail
-  }
-]
-
-function renderErrorDetail(row: ImportAuditError): string {
-  if (row.detail) return row.detail
-  return Object.entries(row.fields || {})
-    .map(([field, value]) => {
-      const detail = Array.isArray(value) ? value.map(String).join(', ') : String(value)
-      return `${field}: ${detail}`
-    })
-    .join(' · ')
-}
 
 let requestSequence = 0
 function invalidate() {

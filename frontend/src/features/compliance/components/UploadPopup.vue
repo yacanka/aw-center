@@ -62,14 +62,6 @@
       </n-form-item>
     </div>
     <template v-if="preview">
-      <n-space style="margin: 12px 0">
-        <n-tag type="success">Create: {{ preview?.created_count || 0 }}</n-tag>
-        <n-tag type="warning">Update: {{ preview?.updated_count || 0 }}</n-tag>
-        <n-tag>Unchanged: {{ preview?.unchanged_count || 0 }}</n-tag>
-        <n-tag :type="preview?.rejected_count ? 'error' : 'default'">
-          Reject: {{ preview?.rejected_count || 0 }}
-        </n-tag>
-      </n-space>
       <ImportPreviewNotices :preview="preview" />
       <n-alert v-if="preview.unknown_status_rows?.length" type="info" title="Unknown status">
         Rows {{ preview.unknown_status_rows.join(', ') }} will use Unknown, including existing
@@ -86,14 +78,7 @@
         Missing required columns: {{ preview.missing_columns.join(', ') }}
       </n-alert>
 
-      <n-data-table
-        v-if="preview?.invalid_documents.length"
-        :columns="validationColumns"
-        :data="preview.invalid_documents"
-        :scroll-x="760"
-        size="small"
-        style="margin-top: 12px"
-      />
+      <ImportValidationErrors :errors="preview.invalid_documents" style="margin-top: 12px" />
     </template>
     <template #footer>
       <n-space justify="end">
@@ -115,6 +100,7 @@
 
 <script setup lang="ts">
 import ImportPreviewNotices from './ImportPreviewNotices.vue'
+import ImportValidationErrors from './ImportValidationErrors.vue'
 import {
   NModal,
   NUpload,
@@ -122,7 +108,6 @@ import {
   NDataTable,
   NSpace,
   NAlert,
-  NTag,
   NTabs,
   NTab,
   NSelect,
@@ -130,27 +115,11 @@ import {
   NP
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
-import type {
-  ImportInvalidDocument,
-  ImportMappingRow
-} from '@/features/compliance/api/compdocImports'
+import type { ImportMappingRow } from '@/features/compliance/api/compdocImports'
 import { useCompdocImport } from '@/features/compliance/composables/useCompdocImport'
 const mappingColumns: DataTableColumns<ImportMappingRow> = [
   { title: 'Excel Column', key: 'source', minWidth: 240 },
   { title: 'Mapped Model Field', key: 'target', minWidth: 280 }
-]
-const validationColumns: DataTableColumns<ImportInvalidDocument> = [
-  { title: 'Row', key: 'row', width: 80 },
-  { title: 'Document Name', key: 'document_name', minWidth: 240 },
-  {
-    title: 'Validation Error',
-    key: 'fields',
-    minWidth: 440,
-    render: (row) =>
-      Object.entries(row.fields || {})
-        .map(([field, value]) => `${field}: ${Array.isArray(value) ? value.join(', ') : value}`)
-        .join(' · ')
-  }
 ]
 
 const props = defineProps<{

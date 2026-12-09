@@ -72,27 +72,13 @@
         <n-alert v-if="previewNotice" type="warning" style="margin-top: 12px">
           {{ previewNotice }}
         </n-alert>
-        <n-space style="margin: 12px 0">
-          <n-tag type="success">Create: {{ preview.created_count }}</n-tag>
-          <n-tag type="warning">Update: {{ preview.updated_count }}</n-tag>
-          <n-tag>Unchanged: {{ preview.unchanged_count }}</n-tag>
-          <n-tag :type="preview.rejected_count ? 'error' : 'default'">
-            Reject: {{ preview.rejected_count }}
-          </n-tag>
-        </n-space>
         <ImportPreviewNotices :preview="preview" />
         <n-alert v-if="preview.unknown_status_rows?.length" type="info" title="Unknown status">
           Rows {{ preview.unknown_status_rows.join(', ') }} will use Unknown, including existing
           documents.
         </n-alert>
 
-        <n-data-table
-          v-if="preview.invalid_documents.length"
-          :columns="validationColumns"
-          :data="preview.invalid_documents"
-          :scroll-x="760"
-          size="small"
-        />
+        <ImportValidationErrors :errors="preview.invalid_documents" />
         <n-space justify="end" style="margin-top: 16px">
           <n-button :disabled="busy" @click="preview = null">Back to mapping</n-button>
           <n-button type="primary" :loading="confirming" :disabled="busy" @click="confirmImport">
@@ -106,6 +92,7 @@
 
 <script setup lang="ts">
 import ImportPreviewNotices from './ImportPreviewNotices.vue'
+import ImportValidationErrors from './ImportValidationErrors.vue'
 import { notifyImportResult } from '../composables/importNotification'
 import { computed, h, ref, onBeforeUnmount } from 'vue'
 import { NSelect, type DataTableColumns } from 'naive-ui'
@@ -118,8 +105,7 @@ import {
   fetchDoorsImportSettings,
   previewDoorsImport,
   type DoorsImportPreview,
-  type DoorsImportSource,
-  type ImportInvalidDocument
+  type DoorsImportSource
 } from '@/features/compliance/api/compdocImports'
 import { useCompdocController } from '@/features/compliance/composables/compdocController'
 
@@ -205,20 +191,6 @@ const linkColumns: DataTableColumns<LinkRow> = [
     key: 'examples',
     width: 320,
     render: (row) => source.value?.column_summaries?.[row.source]?.examples.join(' · ') || '—'
-  }
-]
-const validationColumns: DataTableColumns<ImportInvalidDocument> = [
-  { title: 'DOORS object row', key: 'row' },
-  {
-    title: 'DOORS object',
-    key: 'doors_object',
-    render: (row) => row.doors_object?.identifier || row.doors_object?.absolute_number || '—'
-  },
-  { title: 'Code', key: 'code' },
-  {
-    title: 'Validation error',
-    key: 'fields',
-    render: (row) => JSON.stringify(row.fields)
   }
 ]
 

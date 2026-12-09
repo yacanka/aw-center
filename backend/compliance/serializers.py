@@ -11,7 +11,7 @@ from orgs.models import Panel, Person
 from integrations.docproof import normalize_document_number
 
 from .notifications import SUPPORTED_EVENTS
-from .identity import document_identity, identity_value
+from .identity import identity_key, identity_value
 from .panel_assignments import (
     MAX_DOCUMENT_ATA_CHAPTERS, MAX_DOCUMENT_PANELS,
     document_panel_data, eligible_responsibles, materialize_panel_data, store_panel_data, validate_panel_data,
@@ -103,6 +103,25 @@ class DocumentPanelInput(serializers.Serializer):
     ata_chapters = serializers.ListField(
         child=serializers.CharField(max_length=128), max_length=MAX_DOCUMENT_ATA_CHAPTERS, default=list,
     )
+
+
+def validate_document_identity(project, attributes, instance=None, identity_ids=None):
+    name = attributes.get("document_name", instance.document_name if instance else "")
+    number = attributes.get("document_no", instance.document_no if instance else None)
+    key = identity_key(name, number)
+    own_id = instance.pk if instance else None
+    if identity_ids is None:
+        candidates = ComplianceDocument.objects.filter(project=project).exclude(pk=own_id)
+        if key[0] == "number":
+            duplicate = candidates.exclude(document_no_key="").filter(document_no_key=key[1]).exists()
+        else:
+            duplicate = candidates.filter(document_no_key="", document_name_key=key[1]).exists()
+    else:
+        duplicate = bool(identity_ids.get(key, set()) - {own_id})
+    if duplicate:
+        if key[0] == "number":
+            raise serializers.ValidationError({"document_no": "This document number already exists in the project."})
+        raise serializers.ValidationError({"document_name": "An unnumbered document with this name already exists in the project."})
 
 
 class ComplianceDocumentSerializer(serializers.ModelSerializer):
@@ -255,8 +274,9 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
                 {**cover_page, "number": cover_page.get("number", old_number) or ""}
                 if cover_page is not None else {"number": ""}
             )
-        number = attributes.get("cover_page", {}).get("number", old_number)
-        self._validate_identity(attributes, number, project)
+        # Numbering resolves the target document and idempotent replays after validating the form.
+        if not self.context.get("numbering_draft"):
+            validate_document_identity(project, attributes, self.instance, self.context.get("import_identity_ids"))
         attributes.pop("change_reason", None)
         self._normalize_lists(attributes)
         self._reject_control_characters(attributes)
@@ -264,28 +284,6 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
         if notes is not None and len(notes) > 5000:
             raise serializers.ValidationError({"notes": "Use at most 5000 characters."})
         return attributes
-
-    def _validate_identity(self, attributes, number, project):
-        # Allocation drafts have no real cover number yet; binding validates it later.
-        if self.context.get("numbering_draft", False):
-            return
-        document_name = attributes.get(
-            "document_name", self.instance.document_name if self.instance is not None else "",
-        )
-        document_no = attributes.get("document_no", self.instance.document_no if self.instance else None)
-        identity = document_identity(document_name, number, document_no)
-        identity_ids = self.context.get("import_identity_ids")
-        own_id = self.instance.pk if self.instance else None
-        duplicate = bool(identity_ids.get(identity, set()) - {own_id}) if identity_ids is not None else (
-            ComplianceDocument.objects.filter(
-                project=project, document_name_key=identity[0],
-                cover_page_no_key=identity[1], document_no_key=identity[2],
-            ).exclude(pk=own_id).exists()
-        )
-        if duplicate:
-            raise serializers.ValidationError({
-                "document_name": "A document with this name, cover page number and document number already exists.",
-            })
 
     @staticmethod
     def _normalize_lists(attributes):
@@ -354,7 +352,7 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
             return CoverPage.objects.create(
                 project=self.context["project"],
                 number=number,
-                issue=issue,
+                issue=current.issue if current and not current.number and not issue_provided else issue,
             )
         if self.instance is None and expected_version is None and issue in (None, ""):
             return cover_page
@@ -380,7 +378,7 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
         with lock_status_project(self.context["project"]):
             ensure_status(self.context["project"], "unknown", "Unknown")
             cover_data = validated_data.pop("cover_page", {})
-            self._validate_identity(validated_data, cover_data.get("number", ""), self.context["project"])
+            validate_document_identity(self.context["project"], validated_data)
             state = self._take_panels(validated_data)
             cover_page = self._resolve_cover_page(cover_data)
             document = ComplianceDocument(
@@ -400,8 +398,7 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         previous_number, previous_issue = instance.document_no, instance.document_issue
         cover_page_data = validated_data.pop("cover_page", None)
-        number = cover_page_data["number"] if cover_page_data is not None else instance.cover_page.number
-        self._validate_identity(validated_data, number, self.context["project"])
+        validate_document_identity(self.context["project"], validated_data, instance)
         state = self._take_panels(validated_data, instance)
         if cover_page_data is not None:
             instance.cover_page = self._resolve_cover_page(cover_page_data)

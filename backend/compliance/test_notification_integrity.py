@@ -144,7 +144,7 @@ class NotificationIdentityMigrationTests(TransactionTestCase):
         logs = old_apps.get_model("compliance", "NotificationLog")
         saved = []
         for status in ("sent", "pending", "claimed", "failed", "cancelled"):
-            document = documents.objects.create(project_id=project.pk, cover_page_id=cover.pk, name=status, number="DOC-OLD")
+            document = documents.objects.create(project_id=project.pk, cover_page_id=cover.pk, name=status, number=f"DOC-OLD-{status}")
             profile = profiles.objects.create(
                 document_id=document.pk, notification_enabled=True,
                 notification_events=["revision_available"], docproof_status="revision_available", docproof_issue="B",

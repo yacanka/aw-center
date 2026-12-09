@@ -24,7 +24,7 @@ from rest_framework.exceptions import ValidationError
 
 from orgs.models import Panel, PanelAtaChapter, Person, Project, ProjectRoleAssignment, ResponsibleAssignment
 
-from .models import ComplianceDocument, CoverPage, ImportAudit, ReviewTask, TrackingProfile, WorkflowEvent
+from .models import ComplianceDocument, CoverPage, DocumentStatus, ImportAudit, ReviewTask, TrackingProfile, WorkflowEvent
 from .serializers import ComplianceDocumentSerializer
 from .imports import CONFIRMATION_SALT, execute_plan, plan_fingerprint, prepare_plan, prepare_tabular_plan, read_workbook
 
@@ -325,7 +325,7 @@ class ComplianceImportTests(TestCase):
                  "ESKİ HEDEF", "Teslim Tarihi", "Teslim", "Durum", "Gecikme", "Statü2", "MoC", "CAT", "Remarks AW"],
                 [1, True, "Systems", "First document", "00041", "A", "To be Updated", date(2026, 8, 1),
                  date(2026, 7, 1), date(2026, 8, 3), "Evet", "Gecikti", "5 gün", "Wrong status", "M", "CAT 2", "NA"],
-                [1, True, "Systems", "Second document", "00041", None, "To be Issued", date(2026, 8, 2)],
+                [1, True, "Systems", "Second document", "00042", None, "To be Issued", date(2026, 8, 2)],
                 [None] * 8 + ["."],
                 [1, True, "Systems", "Document missing a number"],
             ]),
@@ -376,11 +376,106 @@ class ComplianceImportTests(TestCase):
         ])])
         preview = self.preview(content)
         self.assertEqual(preview.data["created_count"], 2, preview.data)
-        self.assertEqual([error["row"] for error in preview.data["invalid_documents"]], [3, 4])
+        self.assertEqual([(error["row"], error["positions"][0]["line"]) for error in preview.data["invalid_documents"]],
+                         [(3, 1), (3, 2), (4, 1), (4, 2)])
         self.assertEqual(self.confirm(content, preview.data["confirmation_token"]).status_code, 201)
         self.assertEqual(list(ComplianceDocument.objects.order_by("document_name").values_list(
             "document_name", "document_no", "document_issue", "cover_page__issue", "cat", "notes",
         )), [("First", "001", "5", "7", "2", "shared"), ("Second", "002", "A", "7", "2", "shared")])
+
+    def test_rejected_groups_keep_all_source_positions_and_do_not_seed_catalog(self):
+        content = workbook_bytes([("Docs", [
+            ["Document Name", "Document No", "Issue", "Panel", "Status"],
+            ["Shared", "D1\nD2", "1", "Invalid panel", "Invalid status"],
+            ["Shared", "D1", "1", "Also invalid", "Invalid status"],
+            ["Valid", "D3", "2", "Accepted", "Issued"],
+        ])])
+        preview = self.preview(content)
+        self.assertEqual(preview.data["created_count"], 1)
+        self.assertEqual(preview.data["rejected_count"], 2)
+        first, second = preview.data["invalid_documents"]
+        self.assertEqual(first["source_rows"], [2, 3])
+        self.assertEqual(second["positions"], [{"row": 2, "line": 2}])
+        result = self.confirm(content, preview.data["confirmation_token"])
+        self.assertEqual(result.data["status"], "partial")
+        self.assertEqual(ComplianceDocument.objects.get().document_no, "D3")
+        self.assertFalse(Panel.objects.filter(name__icontains="invalid").exists())
+        self.assertFalse(DocumentStatus.objects.filter(value="invalid_status").exists())
+
+    def test_mixed_blank_number_and_multiline_cover_or_date_are_rejected(self):
+        content = workbook_bytes([("Docs", [
+            ["Document Name", "Document No", "Cover Page No", "Target Date"],
+            ["A\nB\nC", "1\n\n3", "", ""],
+            ["D", "4", "CP1\nCP2", ""],
+            ["E", "5", "", "2026-01-01\n2026-01-02"],
+        ])])
+        preview = self.preview(content)
+        self.assertEqual(preview.data["created_count"], 0)
+        self.assertEqual({key for error in preview.data["invalid_documents"] for key in error["fields"]},
+                         {"document_no", "cover_page_no", "target_date"})
+
+    def test_blank_cover_ata_and_issue_clear_only_mapped_fields(self):
+        header = ["Document Name", "Document No", "Issue", "Panel", "ATA", "Cover Page No"]
+        initial = workbook_bytes([("Docs", [header, ["Report", "D1", "2", "06- Systems", "27", "CP-1"]])])
+        self.confirm(initial, self.preview(initial).data["confirmation_token"])
+        keep = workbook_bytes([("Docs", [header[:2], ["Report", "D1"]])])
+        self.assertEqual(self.preview(keep).data["unchanged_count"], 1)
+        clear = workbook_bytes([("Docs", [header, ["Renamed", "D1", "", "01- New", "", ""]])])
+        self.confirm(clear, self.preview(clear).data["confirmation_token"])
+        doc = ComplianceDocument.objects.get()
+        self.assertEqual((doc.document_name, doc.document_issue, doc.cover_page.number), ("Renamed", None, ""))
+        self.assertEqual(list(doc.panel_links.values_list("panel__name", flat=True)), ["New"])
+        self.assertFalse(doc.ata_links.exists())
+        self.assertEqual(self.preview(clear).data["unchanged_count"], 1)
+
+    def test_uuid_can_correct_a_free_number_and_collision_rejects_both_targets(self):
+        page = CoverPage.objects.create(project=self.project, number="")
+        first = ComplianceDocument.objects.create(project=self.project, cover_page=page, document_name="A", document_no="D1")
+        second = ComplianceDocument.objects.create(project=self.project, cover_page=page, document_name="B", document_no="D2")
+        header = ["Document Name", "Document No", "Record ID", "Notes"]
+        change = workbook_bytes([("Docs", [header, ["A", "D9", str(first.pk), "corrected"]])])
+        self.assertEqual(self.confirm(change, self.preview(change).data["confirmation_token"]).status_code, 201)
+        first.refresh_from_db()
+        self.assertEqual((first.document_no, first.notes), ("D9", "corrected"))
+        collision = workbook_bytes([("Docs", [header, ["A", "D2", str(first.pk), "bad"],
+                                                ["B", "", str(second.pk), "other proposal"]])])
+        preview = self.preview(collision)
+        self.assertEqual(preview.data["updated_count"], 0, preview.data)
+        self.assertEqual(preview.data["rejected_count"], 2)
+
+    def test_uuid_correction_groups_sparse_rows_and_takes_priority_over_draft_promotion(self):
+        cover = CoverPage.objects.create(project=self.project, number="")
+        numbered = ComplianceDocument.objects.create(project=self.project, cover_page=cover, document_name="A", document_no="D1")
+        header = ["Document Name", "Document No", "Record ID", "Panel"]
+        records = [["A", "D9", str(numbered.pk), "Systems"], ["A", "", "", "Hydraulics"]]
+        content = workbook_bytes([("Docs", [header, *records])])
+        preview = self.preview(content)
+        self.assertEqual((preview.data["updated_count"], preview.data["rejected_count"]), (1, 0))
+        draft = ComplianceDocument.objects.create(project=self.project, cover_page=cover, document_name="A")
+        records[1][1] = "D9"
+        content = workbook_bytes([("Docs", [header, *reversed(records)])])
+        confirmed = self.confirm(content, self.preview(content).data["confirmation_token"])
+        self.assertEqual(confirmed.data["updated_count"], 1)
+        draft.refresh_from_db()
+        numbered.refresh_from_db()
+        self.assertIsNone(draft.document_no)
+        self.assertEqual(numbered.document_no, "D9")
+        self.assertCountEqual(numbered.panel_links.values_list("panel__name", flat=True), ["Systems", "Hydraulics"])
+
+    def test_promotion_considers_all_new_numbers_before_writing(self):
+        page = CoverPage.objects.create(project=self.project, number="")
+        document = ComplianceDocument.objects.create(project=self.project, cover_page=page, document_name="Shared")
+        header = ["Document Name", "Document No"]
+        ambiguous = workbook_bytes([("Docs", [header, ["Shared", "D1"], ["Shared", "D2"]])])
+        preview = self.preview(ambiguous)
+        self.assertEqual(preview.data["updated_count"], 0)
+        self.assertEqual(preview.data["invalid_documents"][0]["source_rows"], [2, 3])
+        single = workbook_bytes([("Docs", [header, ["Shared", ""], ["Shared", "D1"]])])
+        preview = self.preview(single)
+        self.assertEqual(preview.data["updated_count"], 1, preview.data)
+        self.confirm(single, preview.data["confirmation_token"])
+        document.refresh_from_db()
+        self.assertEqual(document.document_no, "D1")
 
     def test_confirmed_import_returns_integer_quality_counts_in_single_document_scopes(self):
         content = self.workbook(cover="", panel=self.panel.name, ata="27")
@@ -810,7 +905,7 @@ class ComplianceImportTests(TestCase):
             ("1,2", "M"), ("1;2", "M"), ("1 2", "M"),
             ("1\t2", "M"), ("1\n2", "M"), ("1\r\n2", "M"),
             ("1/2", "M"), ("1|2", "M"), ("1-2", "M"),
-            (" 1 / 2;\n3 ", "M"), ("1,,  2", "M"), ("1,1", "M"),
+            (" 1 / 2;\n3 ", "M"), ("1,,  2", "M"), ("1,1", "1"),
         ]
         for value, expected in cases:
             with self.subTest(moc=value):
@@ -1135,7 +1230,7 @@ class ComplianceImportTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn(response.data["code"], {"IMPORT_PREVIEW_MISMATCH", "VALIDATION_ERROR"})
 
-    def test_preview_rejects_duplicate_explicit_document_ids(self):
+    def test_preview_rejects_conflicting_names_for_one_document_id(self):
         cover = CoverPage.objects.create(project=self.project, number="CP-DUP")
         document = ComplianceDocument.objects.create(
             project=self.project,
@@ -1163,11 +1258,11 @@ class ComplianceImportTests(TestCase):
 
         self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.data["updated_count"], 0)
-        self.assertEqual(preview.data["rejected_count"], 2)
-        self.assertEqual(
-            {item["code"] for item in preview.data["invalid_documents"]},
-            {"IMPORT_DUPLICATE_DOCUMENT_ID"},
-        )
+        self.assertEqual(preview.data["rejected_count"], 1)
+        error, = preview.data["invalid_documents"]
+        self.assertEqual(error["code"], "IMPORT_FIELD_CONFLICT")
+        self.assertEqual(error["source_rows"], [2, 3])
+        self.assertEqual(error["fields"]["document_name"], ["First update", "Second update"])
 
     def test_preview_rejects_conflicting_issues_for_a_shared_cover_page(self):
         output = BytesIO()
@@ -1366,9 +1461,20 @@ class ComplianceImportTests(TestCase):
                 self.assertEqual(self.confirm(content, preview.data["confirmation_token"]).status_code, 201)
                 self.assertEqual(ComplianceDocument.objects.get().ata_links.get().ata, expected)
 
-    def test_rejects_descriptions_without_one_unambiguous_ata_code(self):
-        for value in ("Not applicable", "part A1234B", "invalid 27-100", "12-34-56",
-                      "12-34 and 56-78"):
+    def test_digit_free_ata_labels_keep_their_spelling_and_panel(self):
+        content = self.workbook(panel="Systems", ata=" Hardware \nSoftware\nNot applicable")
+        preview = self.preview(content)
+        self.assertEqual(preview.data["rejected_count"], 0, preview.data)
+        self.assertEqual(self.confirm(content, preview.data["confirmation_token"]).status_code, 201)
+        links = ComplianceDocument.objects.get().ata_links
+        self.assertCountEqual(links.values_list("ata", "panel_chapter__panel__name"), [
+            ("Hardware", "Systems"), ("Software", "Systems"), ("Not applicable", "Systems"),
+        ])
+        self.assertEqual(self.preview(content).data["unchanged_count"], 1)
+
+    def test_rejects_invalid_or_ambiguous_ata_values(self):
+        for value in ("part A1234B", "invalid 27-100", "12-34-56", "12-34 and 56-78",
+                      "Hardware2", "a" * 129):
             with self.subTest(value=value):
                 content = self.workbook(panel="Invalid panel", ata=value)
                 preview = self.preview(content)

@@ -465,7 +465,8 @@ class ComplianceApiTests(TestCase):
         headers = {cell.value: cell.column for cell in worksheet[1]}
         name_cell = worksheet.cell(row=2, column=headers["document_name"])
         self.assertEqual(name_cell.data_type, "s")
-        self.assertEqual(name_cell.value, "'=1+1")
+        self.assertEqual(name_cell.value, "=1+1")
+        self.assertTrue(name_cell.quotePrefix)
 
     def test_export_includes_all_independent_dates(self):
         document = self.create_document()

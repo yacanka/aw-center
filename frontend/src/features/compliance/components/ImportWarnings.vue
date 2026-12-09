@@ -1,6 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { ImportWarning } from '../api/compdocImports'
+import { diagnosticDetails, diagnosticSource } from '../models/importDiagnostics'
+
+const descriptions: Record<string, string> = {
+  IMPORT_ATA_UNASSIGNED: 'Document accepted. The listed ATA chapters have no panel assignment.',
+  IMPORT_SHARED_COVER_NUMBER: 'This cover page number appears on multiple source rows.',
+  IMPORT_SHARED_COVER_IMPACT:
+    'Changing the shared cover issue increments this linked document’s version and supersedes its pending reviews.'
+}
 
 const props = defineProps<{ warnings?: ImportWarning[]; count?: number }>()
 const total = computed(() => props.count ?? props.warnings?.length ?? 0)
@@ -12,22 +20,21 @@ function toggle(event: Event) {
 
 <template>
   <details v-if="total" class="import-warnings" @toggle="toggle">
-    <summary>Accepted row warnings ({{ total }})</summary>
+    <summary>
+      Import warnings ({{ total }})<span
+        v-if="warnings?.some((warning) => warning.code === 'IMPORT_SHARED_COVER_IMPACT')"
+      >
+        · Shared cover changes affect linked documents</span
+      >
+    </summary>
     <p v-if="(warnings?.length || 0) < total">
       Showing {{ warnings?.length || 0 }} of {{ total }} warnings.
     </p>
     <ul v-if="expanded">
       <li v-for="(warning, index) in warnings" :key="index">
-        <strong>Row {{ warning.row }}</strong> ·
-        {{
-          warning.code === 'IMPORT_ATA_UNASSIGNED'
-            ? 'Row accepted. The listed ATA chapters have no panel assignment.'
-            : warning.code
-        }}
-        <div v-for="(value, field) in warning.fields" :key="field">
-          {{ field === 'ata' ? 'ATA' : field }}:
-          {{ Array.isArray(value) ? value.join(', ') : value }}
-        </div>
+        <strong>{{ diagnosticSource(warning) }}</strong> ·
+        {{ descriptions[warning.code] || warning.code }}
+        <div v-for="detail in diagnosticDetails(warning)" :key="detail">{{ detail }}</div>
       </li>
     </ul>
   </details>

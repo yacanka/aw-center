@@ -1,7 +1,7 @@
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DEFAULT_DB_ALIAS, connections
 
-from compliance.identity import document_identity
+from compliance.identity import identity_key
 from compliance.models import ComplianceDocument
 
 
@@ -15,15 +15,15 @@ class Command(BaseCommand):
         seen = {}
         count = 0
         documents = ComplianceDocument.objects.using(options["database"]).order_by("project_id", "pk")
-        for pk, project_id, name, cover, number in documents.values_list(
-            "pk", "project_id", "document_name", "cover_page__number", "document_no",
+        for pk, project_id, name, number in documents.values_list(
+            "pk", "project_id", "document_name", "document_no",
         ).iterator(chunk_size=1000):
-            key = (project_id, *document_identity(name, cover, number))
+            key = (project_id, *identity_key(name, number))
             previous = seen.setdefault(key, pk)
             if previous != pk:
                 count += 1
                 if count <= 20:
-                    self.stderr.write(f"Duplicate identity: {previous} / {pk}")
+                    self.stderr.write(f"Project {project_id}, duplicate {key[1]}: {previous} / {pk}")
         if count:
             raise CommandError(f"Resolve {count} duplicate document identities before migrating.")
         self.stdout.write("No conflicting compliance document identities found.")
