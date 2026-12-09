@@ -16,6 +16,8 @@
 
 ## Arayüz ve tema sözleşmesi
 
+- AW Center’ın birincil kullanım ortamı Windows masaüstüdür. Arayüz tasarımında ve kullanıcı akışlarını değerlendirirken önce masaüstü pencere boyutlarını, klavye ve fare kullanımını esas al. Mobil görünümü ikincil uyumluluk kapsamında doğrula.
+
 - Yeni bir arayüz tasarlamadan veya mevcut bir arayüzü değiştirmeden önce [Naive UI ajan rehberindeki](docs/naive-ui-component-guide.md) seçim akışını kullan. Önce projedeki ortak bileşenleri ve kilitli Naive UI sürümünün hazır bileşenlerini incele. İhtiyacı karşılayan hazır çözümü kullan. Özel bir bileşen gerektiren durumda hazır seçeneklerin karşılayamadığı gereksinimi değişiklik özetinde belirt.
 
 - Certification Dashboard değişikliklerinde AW Center Vue arayüzünü ve Windows EXE’nin `frontend/src/viewer/` altındaki Vue arayüzünü aynı değişiklikte değerlendir ve ilgili davranışları senkron tut. Proje seçimi, dashboard bileşenleri, filtreler, grafikler, detay ve belge geçişleri için mümkün olduğunda ortak Compliance bileşenlerini ve modellerini kullan. EXE’nin ayrı SQLite veri kaynağı ve salt okunur yetki sınırını koru. Her iki arayüzü de ilgili testlerle doğrula ve EXE arayüzü değiştiğinde `build:viewer` ile Windows EXE şablonunu yeniden derle.
