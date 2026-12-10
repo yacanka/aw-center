@@ -489,6 +489,67 @@ class ComplianceApiTests(TestCase):
             self.assertEqual(worksheet.cell(row=2, column=headers[field]).value.date(), expected)
             self.assertEqual(worksheet.cell(row=2, column=headers[field]).number_format, "DD.MM.YYYY")
 
+    def test_export_formats_the_register_and_summarizes_only_active_documents(self):
+        document = self.create_document()
+        DocumentStatus.objects.create(project=self.project, value="custom_review", label="=QA review")
+        document.status = "custom_review"
+        document.notes = "First review finding.\nSecond review finding."
+        document.save(update_fields=["status", "notes"])
+        ComplianceDocument.objects.create(
+            project=self.project, cover_page=document.cover_page,
+            document_name="Second active document", status="authority_review",
+        )
+        ComplianceDocument.objects.create(
+            project=self.project, cover_page=document.cover_page,
+            document_name="Archived document", is_archived=True,
+        )
+        self.client.force_authenticate(self.viewer)
+
+        response = self.client.get(f"{self.collection_url}export/")
+
+        self.assertEqual(response.status_code, 200)
+        workbook = load_workbook(BytesIO(response.content))
+        self.addCleanup(workbook.close)
+        register = workbook.active
+        self.assertEqual(register.title, "Compliance Documents")
+        self.assertEqual(register.freeze_panes, "D2")
+        self.assertEqual(register.auto_filter.ref, "A1:V3")
+        self.assertEqual(register.print_title_rows, "$1:$1")
+        self.assertFalse(register.sheet_view.showGridLines)
+        for column in ("A", "B", "F"):
+            self.assertTrue(register.column_dimensions[column].hidden)
+        self.assertNotEqual(register["C2"].fill.fgColor.rgb, register["C3"].fill.fgColor.rgb)
+        self.assertTrue(all(
+            rule.dxf.fill.bgColor.rgb != "00000000"
+            for rule in register.conditional_formatting["Q2:Q3"]
+        ))
+        notes_cell = next(cell for cell in register["V"] if cell.value == document.notes)
+        self.assertTrue(notes_cell.alignment.wrap_text)
+        self.assertGreater(register.row_dimensions[notes_cell.row].height, 18)
+
+        overview = workbook["Overview"]
+        self.assertEqual(overview["C3"].value, self.project.name)
+        self.assertEqual(overview["C4"].number_format, "DD.MM.YYYY HH:MM")
+        self.assertEqual(overview["C6"].value, 2)
+        self.assertEqual(tuple(cell.value for cell in overview["B9:D9"][0]), ("=QA review", 1, 0.5))
+        self.assertEqual(tuple(cell.value for cell in overview["B10:D10"][0]), ("authority review", 1, 0.5))
+        self.assertEqual(overview["D9"].number_format, "0.0%")
+        self.assertEqual(overview["B9"].data_type, "s")
+        self.assertTrue(overview["B9"].quotePrefix)
+        self.assertTrue(overview.print_area)
+
+    def test_empty_export_preserves_the_register_headers_and_shows_zero_documents(self):
+        self.client.force_authenticate(self.viewer)
+
+        response = self.client.get(f"{self.collection_url}export/")
+
+        self.assertEqual(response.status_code, 200)
+        workbook = load_workbook(BytesIO(response.content))
+        self.addCleanup(workbook.close)
+        self.assertEqual(workbook.active["C1"].value, "document_name")
+        self.assertEqual(workbook.active.max_row, 1)
+        self.assertEqual(workbook["Overview"]["C6"].value, 0)
+
     @override_settings(AWCENTER_MAX_COMPDOC_EXPORT_ROWS=1)
     def test_export_fails_closed_above_configured_row_limit(self):
         self.create_document()
