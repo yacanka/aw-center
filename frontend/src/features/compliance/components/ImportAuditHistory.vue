@@ -28,7 +28,7 @@
       :data="audits"
       :pagination="pagination"
       :row-key="(row: ImportAudit) => row.id"
-      :scroll-x="1350"
+      :scroll-x="1380"
       @update:page="updatePage"
       @update:page-size="updatePageSize"
     />
@@ -78,6 +78,14 @@ const pagination = computed<Partial<PaginationInfo>>(() => ({
   pageSizes: [12, 25, 50, 100]
 }))
 const columns: DataTableColumns<ImportAudit> = [
+  {
+    title: '',
+    key: 'actions',
+    width: 90,
+    fixed: 'left',
+    render: (row) =>
+      h(NButton, { size: 'small', onClick: () => detail.value?.open(row.id) }, () => 'Details')
+  },
   { title: 'File', key: 'source_filename', width: 240, ellipsis: { tooltip: true } },
   {
     title: 'Importer',
@@ -100,14 +108,7 @@ const columns: DataTableColumns<ImportAudit> = [
     render: (row) => `${row.created_count} / ${row.updated_count} / ${row.unchanged_count}`
   },
   { title: 'Rejected groups', key: 'rejected_count', width: 130 },
-  { title: 'Started', key: 'started_at', width: 170, render: (row) => formatDate(row.started_at) },
-  {
-    title: '',
-    key: 'actions',
-    width: 90,
-    render: (row) =>
-      h(NButton, { size: 'small', onClick: () => detail.value?.open(row.id) }, () => 'Details')
-  }
+  { title: 'Started', key: 'started_at', width: 170, render: (row) => formatDate(row.started_at) }
 ]
 
 let requestSequence = 0

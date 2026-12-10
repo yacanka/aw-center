@@ -532,18 +532,63 @@ for (const theme of ['light', 'dark'] as const) {
   }
 }
 
-test('a compliance viewer can open import history from the Import menu', async ({ page }) => {
-  await routeAuthenticatedShell(page)
-  await routeComplianceImportProject(page, 'viewer')
-  await page.goto('/app/compdocs/aesa')
-
-  await page.getByRole('button', { name: 'Import', exact: true }).press('Enter')
-  const actions = page.getByRole('menu', { name: 'Import', exact: true }).getByRole('menuitem')
-  await expect(actions).toHaveText(['Import history'])
-  await page.keyboard.press('ArrowDown')
-  await page.keyboard.press('Enter')
-  await expect(page.getByText('CompDoc import history', { exact: true })).toBeVisible()
-})
+for (const [theme, width] of [
+  ['light', 1100],
+  ['dark', 390]
+] as const) {
+  test(`a compliance viewer can open an import audit in ${theme} at ${width}px`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 850 })
+    await page.emulateMedia({ colorScheme: theme })
+    await routeAuthenticatedShell(page)
+    await routeComplianceImportProject(page, 'viewer')
+    const audit = {
+      id: 'eb91bc1a-87e0-4f5a-955b-244931ad1790',
+      source_filename: 'compliance.xlsx',
+      imported_by_username: 'editor',
+      started_at: '2026-12-09T12:00:00Z',
+      duration_ms: 42,
+      status: 'partial',
+      total_rows: 800,
+      created_count: 799,
+      updated_count: 0,
+      unchanged_count: 0,
+      rejected_count: 1,
+      mapped_columns: [{ source: 'Name', target: 'document_name' }],
+      missing_columns: [],
+      unmapped_columns: [],
+      error_summary: [{ row: 12, code: 'IMPORT_ROW_INVALID', fields: { moc: 'Invalid MoC' } }]
+    }
+    const collection = '**/api/projects/aesa/compliance-documents/import-audits/'
+    await page.route(`${collection}?*`, (route) =>
+      json(route, { count: 1, next: null, previous: null, results: [audit] })
+    )
+    await page.route(`${collection}${audit.id}/`, (route) => json(route, audit))
+    await page.goto('/app/compdocs/aesa')
+    await page.getByRole('button', { name: 'Import', exact: true }).press('Enter')
+    const actions = page.getByRole('menu', { name: 'Import', exact: true }).getByRole('menuitem')
+    await expect(actions).toHaveText(['Import history'])
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Enter')
+    await expect(page.getByText('CompDoc import history', { exact: true })).toBeVisible()
+    const details = page.getByRole('button', { name: 'Details', exact: true })
+    await expect(details).toBeInViewport({ ratio: 1 })
+    const scrollLeft = await details.evaluate((button) => {
+      const container = button.closest<HTMLElement>('.n-scrollbar-container')!
+      container.scrollLeft = container.scrollWidth
+      return container.scrollLeft
+    })
+    expect(scrollLeft).toBeGreaterThan(0)
+    await expect(details).toBeInViewport({ ratio: 1 })
+    await details.click()
+    await expect(page.getByText('Import audit details', { exact: true })).toBeVisible()
+    await expect(page.getByText('Invalid MoC', { exact: false })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByText('Import audit details', { exact: true })).toBeHidden()
+    await expect(details).toBeFocused()
+  })
+}
 
 test('ECR reviewers can recheck an edited plan before approving it', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 })
