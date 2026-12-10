@@ -7,12 +7,14 @@ from datetime import date
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 from zipfile import ZipFile
 
 import pandas as pd
 from openpyxl import Workbook, load_workbook
 from django.contrib.auth import get_user_model
 from django.core import signing
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.db.models.signals import post_init
@@ -315,6 +317,43 @@ class ComplianceImportTests(TestCase):
         self.assertEqual(document.cover_page.number, "CP-SELECTED")
         self.assertEqual(document.notes, "Imported note")
         self.assertEqual(ImportAudit.objects.get().header_row, 5)
+
+    def test_excel_import_reports_document_progress_to_its_owner(self):
+        base = "/api/projects/hys/compliance-documents/imports/"
+        preview_id, confirm_id = uuid4(), uuid4()
+        content = workbook_bytes([("Documents", [
+            ["Document Name", "Document No"],
+            ["First", "DOC-1"],
+            ["Second", "DOC-2"],
+        ])])
+        with patch.object(cache, "set", wraps=cache.set) as publish:
+            preview = self.client.post(
+                base + "preview/", {"file": self.upload(content), "progress_id": str(preview_id)},
+            )
+            self.assertEqual(preview.status_code, 200, preview.data)
+            confirmed = self.client.post(base + "confirm/", {
+                "file": self.upload(content),
+                "confirmation_token": preview.data["confirmation_token"],
+                "progress_id": str(confirm_id),
+            })
+        self.assertEqual(confirmed.status_code, 201, confirmed.data)
+        updates = [call.args[1] for call in publish.call_args_list if ":import-progress:" in call.args[0]]
+        self.assertTrue(any(
+            p["phase"] == "validating" and p["processed"] == p["total"] == 2 for p in updates
+        ))
+        self.assertTrue(any(
+            p["phase"] == "saving" and p["processed"] == p["total"] == 2 for p in updates
+        ))
+
+        url = base + f"progress/{confirm_id}/"
+        self.assertEqual(self.client.get(url).data["progress"]["percentage"], 100)
+        colleague = get_user_model().objects.create_user("other-import-editor")
+        ProjectRoleAssignment.objects.create(
+            project=self.project, domain=ProjectRoleAssignment.Domain.COMPLIANCE,
+            role=ProjectRoleAssignment.Role.EDITOR, user=colleague,
+        )
+        self.client.force_authenticate(colleague)
+        self.assertIsNone(self.client.get(url).data["progress"])
 
     def test_tracking_dashboard_previews_confirms_and_reimports_unnumbered_documents(self):
         content = workbook_bytes([

@@ -9,6 +9,7 @@ from io import BytesIO
 from openpyxl import Workbook, load_workbook
 from datetime import date
 from pathlib import Path
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.core import signing
@@ -93,6 +94,23 @@ class ComplianceDoorsImportTests(TestCase):
         remembered = self.client.get("/api/projects/hys/compliance-documents/imports/doors/settings/")
         self.assertEqual(remembered.status_code, 200)
         self.assertEqual(remembered.data["module_path"], "/Project/Compliance")
+
+    def test_doors_import_uses_the_same_project_progress_endpoint(self):
+        job = self.export_job([{"Title": "A"}, {"Title": "B"}])
+        preview_id, confirm_id = str(uuid4()), str(uuid4())
+        values = {"job_id": job.pk, "mapping": {"Title": "document_name"}, "progress_id": preview_id}
+        preview = self.client.post(self.preview_url(), values, format="json")
+        self.assertEqual(preview.status_code, 200, preview.data)
+
+        values.update(confirmation_token=preview.data["confirmation_token"], progress_id=confirm_id)
+        confirmed = self.client.post(self.confirm_url(), values, format="json")
+        self.assertEqual(confirmed.status_code, 201, confirmed.data)
+        base = "/api/projects/hys/compliance-documents/imports/progress/"
+        for progress_id in (preview_id, confirm_id):
+            progress = self.client.get(base + progress_id + "/")
+            self.assertEqual(progress.status_code, 200)
+            self.assertEqual(progress.data["progress"]["phase"], "complete")
+            self.assertEqual(progress.data["progress"]["percentage"], 100)
 
     def test_invalid_identity_text_only_rejects_its_own_document(self):
         job = self.export_job([

@@ -24,6 +24,7 @@ from .api import (
     ImportAuditDetailView,
     ImportConfirmView,
     ImportPreviewView,
+    ImportProgressView,
     NotificationPolicyView,
     NumberingOptionsView,
     CoverPageAllocationCollectionView,
@@ -69,6 +70,7 @@ urlpatterns = [
     path("imports/doors/settings/", DoorsImportSettingsView.as_view(), name="compliance-doors-import-settings"),
     path("imports/preview/", ImportPreviewView.as_view(), name="compliance-import-preview"),
     path("imports/confirm/", ImportConfirmView.as_view(), name="compliance-import-confirm"),
+    path("imports/progress/<uuid:progress_id>/", ImportProgressView.as_view(), name="compliance-import-progress"),
     path(
         "imports/doors/sources/<uuid:job_id>/",
         DoorsImportSourceView.as_view(),

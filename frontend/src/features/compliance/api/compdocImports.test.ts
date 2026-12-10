@@ -25,13 +25,17 @@ describe('compliance DOORS import API', () => {
     await confirmDoorsImport(collection, 'job-1', mapping, 'signed')
 
     expect(http.get).toHaveBeenCalledWith(
-      'projects/ozgur/compliance-documents/imports/doors/sources/job-1/'
+      'projects/ozgur/compliance-documents/imports/doors/sources/job-1/',
+      { timeout: expect.any(Number) }
     )
-    expect(http.post.mock.calls).toEqual([
-      ['projects/ozgur/compliance-documents/imports/doors/preview/', { job_id: 'job-1', mapping }],
+    expect(http.post.mock.calls.map(([url, body]) => [url, body])).toEqual([
+      [
+        'projects/ozgur/compliance-documents/imports/doors/preview/',
+        { job_id: 'job-1', mapping, progress_id: undefined }
+      ],
       [
         'projects/ozgur/compliance-documents/imports/doors/confirm/',
-        { job_id: 'job-1', mapping, confirmation_token: 'signed' }
+        { job_id: 'job-1', mapping, confirmation_token: 'signed', progress_id: undefined }
       ]
     ])
   })
@@ -51,5 +55,45 @@ describe('Excel manual mapping API', () => {
     expect(confirm.get('mapping')).toBe(JSON.stringify(mapping))
     expect(confirm.get('confirmation_token')).toBe('reviewed')
     expect(preview.has('confirmation_token')).toBe(false)
+  })
+
+  it('reports actual progress while the import is still pending after 10 seconds', async () => {
+    vi.useFakeTimers()
+    try {
+      const file = new File(['workbook'], 'documents.xlsx')
+      const observer = vi.fn()
+      let finish!: (value: { data: object }) => void
+      http.post.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+      http.get.mockResolvedValue({
+        data: { progress: { phase: 'validating', percentage: 52, processed: 400, total: 800 } }
+      })
+
+      const pending = previewCompdocImport('collection/', file, undefined, observer)
+      const [, data, options] = http.post.mock.lastCall!
+      expect(options.timeout).toBeGreaterThan(10_000)
+      options.onUploadProgress({ loaded: 50, total: 100 })
+      expect(observer).toHaveBeenLastCalledWith(
+        expect.objectContaining({ phase: 'uploading', percentage: 5 })
+      )
+      await vi.advanceTimersByTimeAsync(11_000)
+      expect(http.get).toHaveBeenCalledWith(
+        `collection/imports/progress/${data.get('progress_id')}/`,
+        expect.objectContaining({ signal: expect.any(AbortSignal) })
+      )
+      expect(observer).toHaveBeenLastCalledWith({
+        phase: 'validating',
+        percentage: 52,
+        processed: 400,
+        total: 800
+      })
+      finish({ data: {} })
+      await pending
+      expect(observer).toHaveBeenLastCalledWith({ phase: 'complete', percentage: 100 })
+      const polls = http.get.mock.calls.length
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(http.get).toHaveBeenCalledTimes(polls)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

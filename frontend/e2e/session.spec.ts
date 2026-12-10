@@ -426,8 +426,24 @@ for (const theme of ['light', 'dark'] as const) {
         json(route, { theme, has_particles: false })
       )
       let previewCount = 0
+      let finishPreview!: () => void
+      let finishConfirm!: () => void
+      const firstPreview = new Promise<void>((resolve) => (finishPreview = resolve))
+      const confirmation = new Promise<void>((resolve) => (finishConfirm = resolve))
       await page.route('**/api/projects/aesa/compliance-documents/imports/**', async (route) => {
-        if (route.request().url().endsWith('/confirm/')) {
+        const url = route.request().url()
+        if (url.includes('/imports/progress/')) {
+          return json(route, {
+            progress: {
+              phase: previewCount === 0 ? 'validating' : 'saving',
+              percentage: previewCount === 0 ? 53 : 75,
+              processed: 400,
+              total: 800
+            }
+          })
+        }
+        if (url.endsWith('/confirm/')) {
+          await confirmation
           return route.fulfill({
             status: 409,
             contentType: 'application/json',
@@ -437,6 +453,7 @@ for (const theme of ['light', 'dark'] as const) {
             })
           })
         }
+        if (previewCount === 0) await firstPreview
         previewCount += 1
         return json(route, importPreview(`preview-${previewCount}`, previewCount))
       })
@@ -476,6 +493,13 @@ for (const theme of ['light', 'dark'] as const) {
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         buffer: Buffer.from('mocked-workbook')
       })
+      const progress = page.getByRole('progressbar', { name: 'Import progress' })
+      await expect(progress).toHaveAttribute('aria-valuenow', '53')
+      await expect(page.getByText('Validating documents…', { exact: true })).toBeVisible()
+      await expect(page.getByText('400 / 800 documents', { exact: true })).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(progress).toBeVisible()
+      finishPreview()
       await expect(page.getByText('Confirm Excel Import')).toBeVisible()
       await expect(page.getByText('Source rows: 4', { exact: true })).toBeVisible()
       await expect(page.getByText('Documents to update: 1', { exact: true })).toBeVisible()
@@ -496,6 +520,9 @@ for (const theme of ['light', 'dark'] as const) {
         animations: 'disabled'
       })
       await page.getByRole('button', { name: 'Confirm Import' }).click()
+      await expect(progress).toHaveAttribute('aria-valuenow', '75')
+      await expect(page.getByText('Saving documents…', { exact: true })).toBeVisible()
+      finishConfirm()
 
       await expect(
         page.getByText('The preview was refreshed; review it again.', { exact: false })

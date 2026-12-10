@@ -5,6 +5,7 @@ import json
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.conf import settings
+from django.core.cache import cache
 from django.db.models import Case, Exists, F, Min, OuterRef, Q, Subquery, When
 from django.db.models.functions import Coalesce
 from django.db.models.fields.json import KeyTextTransform
@@ -56,6 +57,7 @@ from .imports import (
     parse_excel_mapping,
     verify_confirmation,
 )
+from .import_progress import ImportProgress, progress_key
 from .models import (
     ComplianceDocument,
     CoverPageNumberAllocation,
@@ -887,10 +889,31 @@ class NotificationPolicyView(ProjectComplianceMixin, APIView):
         return Response(_notification_policy_payload(policy, can_manage=True))
 
 
-class ImportPreviewView(ProjectComplianceMixin, APIView):
+class ImportProgressView(ProjectComplianceMixin, APIView):
     minimum_role = ProjectRoleAssignment.Role.EDITOR
 
+    def get(self, request, project_slug, progress_id):
+        progress = cache.get(progress_key(self.project, request.user, progress_id))
+        return Response({"progress": progress}, headers={"Cache-Control": "private, no-store"})
+
+
+class TrackedImportView(ProjectComplianceMixin, APIView):
+    minimum_role = ProjectRoleAssignment.Role.EDITOR
+    confirming = False
+
     def post(self, request, project_slug):
+        request.import_progress = ImportProgress(request, self.project, confirming=self.confirming)
+        try:
+            response = self.import_documents(request)
+        except Exception:
+            request.import_progress("failed")
+            raise
+        request.import_progress("complete")
+        return response
+
+
+class ImportPreviewView(TrackedImportView):
+    def import_documents(self, request):
         uploaded_file = validate_request_upload(request, "file", OOXML_WORKBOOK_POLICY)
         column_mapping = parse_excel_mapping(request)
         plan = prepare_plan(uploaded_file, self.project, request, column_mapping=column_mapping)
@@ -917,10 +940,10 @@ class ImportPreviewView(ProjectComplianceMixin, APIView):
         )
 
 
-class ImportConfirmView(ProjectComplianceMixin, APIView):
-    minimum_role = ProjectRoleAssignment.Role.EDITOR
+class ImportConfirmView(TrackedImportView):
+    confirming = True
 
-    def post(self, request, project_slug):
+    def import_documents(self, request):
         uploaded_file = validate_request_upload(request, "file", OOXML_WORKBOOK_POLICY)
         column_mapping = parse_excel_mapping(request)
         fingerprint = verify_confirmation(
@@ -998,10 +1021,8 @@ class DoorsImportSourceView(ProjectComplianceMixin, APIView):
         )
 
 
-class DoorsImportPreviewView(ProjectComplianceMixin, APIView):
-    minimum_role = ProjectRoleAssignment.Role.EDITOR
-
-    def post(self, request, project_slug):
+class DoorsImportPreviewView(TrackedImportView):
+    def import_documents(self, request):
         serializer = DoorsImportInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         values = serializer.validated_data
@@ -1034,10 +1055,10 @@ class DoorsImportPreviewView(ProjectComplianceMixin, APIView):
         )
 
 
-class DoorsImportConfirmView(ProjectComplianceMixin, APIView):
-    minimum_role = ProjectRoleAssignment.Role.EDITOR
+class DoorsImportConfirmView(TrackedImportView):
+    confirming = True
 
-    def post(self, request, project_slug):
+    def import_documents(self, request):
         serializer = DoorsImportInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         values = serializer.validated_data

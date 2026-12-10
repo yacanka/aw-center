@@ -32,6 +32,7 @@ from .identity import identity_key, identity_value
 from .import_groups import UNREADABLE_CELL, document_groups, expand, load_targets, normalize_number_label, number_text, provenance
 from .import_covers import plan_covers
 from .import_panels import ImportPanels, SourcePanels, apply_panel_changes
+from .import_progress import report_import_progress
 from .import_tracking import tracking_panel_errors
 from .models import ComplianceDocument, DocumentStatus, ImportAudit, WorkflowEvent
 from .panel_assignments import document_panel_data, with_document_panels
@@ -414,7 +415,9 @@ def _prepare_candidates(parts, project, request, errors, *, lock_existing):
     for doc in documents:
         identities[identity_key(doc.document_name, doc.document_no)].add(doc.pk)
     planned = []
-    for group, target in document_groups(parts, documents):
+    groups = document_groups(parts, documents)
+    for index, (group, target) in enumerate(groups):
+        report_import_progress(request, "validating", index, len(groups))
         location = provenance(group)
         invalid = [part for part in group if part.problem]
         try:
@@ -455,6 +458,7 @@ def _prepare_candidates(parts, project, request, errors, *, lock_existing):
             errors.append({**error.at(location["row"]), **location})
         except ValidationError as error:
             errors.append({**_row_error(location["row"], error), **location})
+    report_import_progress(request, "validating", len(groups), len(groups))
     return sorted(planned, key=lambda item: _payload_identity(item[0].payload))
 
 
@@ -502,6 +506,7 @@ def prepare_tabular_plan(
     source_rows, project, request, *, mapping, lock_existing=False,
 ) -> ImportPlan:
     """Validate, match and plan an immutable source before applying any writes."""
+    report_import_progress(request, "matching")
     panels = ImportPanels(project, lock_existing=lock_existing)
     parts = []
     errors = []
@@ -519,6 +524,7 @@ def prepare_tabular_plan(
             label = str(expanded[0].values["cover_page_no"]).strip()
             cover_labels[cover] = min(label, cover_labels.get(cover, label))
     candidates = _prepare_candidates(parts, project, request, errors, lock_existing=lock_existing)
+    report_import_progress(request, "checking")
     while True:
         panel_errors = []
         planned, panel_warnings = _plan_panel_states(panels, candidates, panel_errors)
@@ -811,6 +817,7 @@ def execute_source_plan(
             if plan_fingerprint(plan) != expected_fingerprint:
                 raise VersionConflict("Import targets changed after preview.")
             _apply_plan(plan, project, request, audit)
+            report_import_progress(request, "finalizing")
             _finish_plan_audit(audit, plan)
     except IntegrityError as error:
         _finish_failed_audit(audit, "IMPORT_TARGET_CONFLICT")
@@ -851,6 +858,8 @@ def _finish_plan_audit(audit, plan):
 
 
 def _apply_plan(plan, project, request, audit):
+    changes = tuple(row for row in plan.rows if row.action != "unchanged")
+    report_import_progress(request, "saving", 0, len(changes))
     panels = apply_panel_changes(plan.panel_changes, project)
     statuses = {}
     for row in plan.rows:
@@ -859,9 +868,9 @@ def _apply_plan(plan, project, request, audit):
             statuses.setdefault(event.status, event.status.replace("_", " ").title())
     for value, label in statuses.items():
         ensure_status(project, value, label)
-    for row in plan.rows:
-        if row.action == "unchanged":
-            continue
+    for index, row in enumerate(changes):
+        if index:
+            report_import_progress(request, "saving", index, len(changes))
         payload = dict(row.payload)
         if row.panel_state is not None:
             payload.update(row.panel_state)
@@ -901,6 +910,7 @@ def _apply_plan(plan, project, request, audit):
                 user=request.user,
                 source=WorkflowEvent.Source.IMPORT,
             )
+    report_import_progress(request, "saving", len(changes), len(changes))
 
 
 def _finish_failed_audit(audit, code):

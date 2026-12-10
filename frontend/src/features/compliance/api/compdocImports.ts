@@ -1,4 +1,29 @@
 import { apiClient as axios } from '@/shared/api/http'
+import type { AxiosRequestConfig } from 'axios'
+
+const IMPORT_TIMEOUT_MS = 10 * 60 * 1000
+const PROGRESS_POLL_MS = 750
+
+export interface ImportProgress {
+  phase:
+    | 'uploading'
+    | 'reading'
+    | 'matching'
+    | 'validating'
+    | 'checking'
+    | 'saving'
+    | 'finalizing'
+    | 'complete'
+    | 'failed'
+    | 'doors_queued'
+    | 'doors_export'
+    | 'doors_fields'
+  percentage: number
+  processed?: number
+  total?: number
+}
+
+type ProgressObserver = (progress: ImportProgress) => void
 
 export interface ImportMappingRow {
   source: string
@@ -97,13 +122,16 @@ export interface DoorsImportPreview extends ImportPreview {
 export async function previewCompdocImport(
   collectionPath: string,
   file: File,
-  mapping?: Record<string, string>
+  mapping?: Record<string, string>,
+  onProgress?: ProgressObserver
 ) {
-  const response = await axios.post<ImportPreview>(
-    `${collectionPath}imports/preview/`,
-    formData(file, undefined, mapping)
+  return postImport<ImportPreview>(
+    collectionPath,
+    'preview/',
+    (id) => formData(file, undefined, mapping, id),
+    onProgress,
+    true
   )
-  return response.data
 }
 
 /** Apply only the exact workbook approved by its signed preview token. */
@@ -111,13 +139,16 @@ export async function confirmCompdocImport(
   collectionPath: string,
   file: File,
   confirmationToken: string,
-  mapping?: Record<string, string>
+  mapping?: Record<string, string>,
+  onProgress?: ProgressObserver
 ) {
-  const response = await axios.post<ImportResult>(
-    `${collectionPath}imports/confirm/`,
-    formData(file, confirmationToken, mapping)
+  return postImport<ImportResult>(
+    collectionPath,
+    'confirm/',
+    (id) => formData(file, confirmationToken, mapping, id),
+    onProgress,
+    true
   )
-  return response.data
 }
 
 /** Restore the latest successful module path within the authorized project. */
@@ -128,7 +159,8 @@ export async function fetchDoorsImportSettings(collectionPath: string) {
 /** Load verified DOORS source metadata without exposing its private job artifact. */
 export async function fetchDoorsImportSource(collectionPath: string, jobId: string) {
   const response = await axios.get<DoorsImportSource>(
-    `${collectionPath}imports/doors/sources/${jobId}/`
+    `${collectionPath}imports/doors/sources/${jobId}/`,
+    { timeout: IMPORT_TIMEOUT_MS }
   )
   return response.data
 }
@@ -137,13 +169,15 @@ export async function fetchDoorsImportSource(collectionPath: string, jobId: stri
 export async function previewDoorsImport(
   collectionPath: string,
   jobId: string,
-  mapping: Record<string, string>
+  mapping: Record<string, string>,
+  onProgress?: ProgressObserver
 ) {
-  const response = await axios.post<DoorsImportPreview>(`${collectionPath}imports/doors/preview/`, {
-    job_id: jobId,
-    mapping
-  })
-  return response.data
+  return postImport<DoorsImportPreview>(
+    collectionPath,
+    'doors/preview/',
+    (progress_id) => ({ job_id: jobId, mapping, progress_id }),
+    onProgress
+  )
 }
 
 /** Confirm only the DOORS source, mapping, and database state shown in preview. */
@@ -151,20 +185,96 @@ export async function confirmDoorsImport(
   collectionPath: string,
   jobId: string,
   mapping: Record<string, string>,
-  confirmationToken: string
+  confirmationToken: string,
+  onProgress?: ProgressObserver
 ) {
-  const response = await axios.post<ImportResult>(`${collectionPath}imports/doors/confirm/`, {
-    job_id: jobId,
-    mapping,
-    confirmation_token: confirmationToken
-  })
-  return response.data
+  return postImport<ImportResult>(
+    collectionPath,
+    'doors/confirm/',
+    (progress_id) => ({
+      job_id: jobId,
+      mapping,
+      confirmation_token: confirmationToken,
+      progress_id
+    }),
+    onProgress
+  )
 }
 
-function formData(file: File, confirmationToken?: string, mapping?: Record<string, string>) {
+async function postImport<T>(
+  collectionPath: string,
+  action: string,
+  data: (progressId?: string) => FormData | object,
+  onProgress?: ProgressObserver,
+  isUpload = false
+): Promise<T> {
+  const url = `${collectionPath}imports/`
+  const config: AxiosRequestConfig = { timeout: IMPORT_TIMEOUT_MS }
+  if (!onProgress) return (await axios.post<T>(url + action, data(), config)).data
+
+  const id = crypto.randomUUID()
+  const polling = new AbortController()
+  let timer: ReturnType<typeof setTimeout>
+  let latest: ImportProgress = { phase: isUpload ? 'uploading' : 'reading', percentage: 0 }
+  let serverStarted = false
+  onProgress(latest)
+
+  function update(progress: ImportProgress) {
+    if (polling.signal.aborted || progress.percentage < latest.percentage) return
+    latest = progress
+    onProgress?.(progress)
+  }
+
+  async function poll() {
+    try {
+      const response = await axios.get<{ progress: ImportProgress | null }>(
+        `${url}progress/${id}/`,
+        {
+          signal: polling.signal
+        }
+      )
+      const progress = response.data.progress
+      if (progress) {
+        serverStarted = true
+        update(progress)
+      }
+    } catch {
+      // Polling is advisory. The import request owns errors and its final result.
+    } finally {
+      if (!polling.signal.aborted) timer = setTimeout(poll, PROGRESS_POLL_MS)
+    }
+  }
+
+  if (isUpload) {
+    config.onUploadProgress = ({ loaded, total }) => {
+      if (serverStarted || !total) return
+      update({
+        phase: loaded >= total ? 'reading' : 'uploading',
+        percentage: Math.min(10, Math.floor((10 * loaded) / total))
+      })
+    }
+  }
+  timer = setTimeout(poll, PROGRESS_POLL_MS)
+  try {
+    const response = await axios.post<T>(url + action, data(id), config)
+    update({ phase: 'complete', percentage: 100 })
+    return response.data
+  } finally {
+    clearTimeout(timer)
+    polling.abort()
+  }
+}
+
+function formData(
+  file: File,
+  confirmationToken?: string,
+  mapping?: Record<string, string>,
+  progressId?: string
+) {
   const data = new FormData()
   data.append('file', file)
   if (mapping !== undefined) data.append('mapping', JSON.stringify(mapping))
   if (confirmationToken) data.append('confirmation_token', confirmationToken)
+  if (progressId) data.append('progress_id', progressId)
   return data
 }

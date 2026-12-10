@@ -3,11 +3,16 @@
     v-model:show="showModal"
     preset="dialog"
     title="Upload Excel"
+    :mask-closable="!busy"
+    :close-on-esc="!busy"
+    :closable="!busy"
     centered
     class="app-modal app-modal--small"
   >
     <div class="modal-content">
       <n-upload
+        v-show="!busy"
+        :disabled="busy"
         directory-dnd
         :show-file-list="false"
         :max="1"
@@ -19,6 +24,7 @@
           <n-p depth="3" style="margin: 8px 0 0 0"> Upload compliance document Excel file </n-p>
         </n-upload-dragger>
       </n-upload>
+      <ImportProgressIndicator :progress="progress" />
     </div>
   </n-modal>
 
@@ -81,18 +87,21 @@
       <ImportValidationErrors :errors="preview.invalid_documents" style="margin-top: 12px" />
     </template>
     <template #footer>
-      <n-space justify="end">
-        <n-button :disabled="busy" @click="cancelPreview">Cancel</n-button>
-        <n-button :loading="validating" :disabled="busy" @click="validateImport"
-          >Validate import</n-button
-        >
-        <n-button
-          type="primary"
-          :loading="confirmingImport"
-          :disabled="!canConfirm"
-          @click="confirmImport"
-          >Confirm Import</n-button
-        >
+      <n-space vertical>
+        <ImportProgressIndicator v-if="progress" :progress="progress" />
+        <n-space justify="end">
+          <n-button :disabled="busy" @click="cancelPreview">Cancel</n-button>
+          <n-button :loading="validating" :disabled="busy" @click="validateImport"
+            >Validate import</n-button
+          >
+          <n-button
+            type="primary"
+            :loading="confirmingImport"
+            :disabled="!canConfirm"
+            @click="confirmImport"
+            >Confirm Import</n-button
+          >
+        </n-space>
       </n-space>
     </template>
   </n-modal>
@@ -100,6 +109,7 @@
 
 <script setup lang="ts">
 import ImportPreviewNotices from './ImportPreviewNotices.vue'
+import ImportProgressIndicator from './ImportProgressIndicator.vue'
 import ImportValidationErrors from './ImportValidationErrors.vue'
 import {
   NModal,
@@ -139,6 +149,7 @@ const {
   confirmingImport,
   previewNotice,
   preview,
+  progress,
   setActive,
   handleUploadReq,
   confirmImport,

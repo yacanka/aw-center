@@ -2,6 +2,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
+import type { ImportProgress } from '../api/compdocImports'
 
 const mocks = vi.hoisted(() => ({
   source: vi.fn(),
@@ -84,7 +85,7 @@ describe('DOORS import field linking', () => {
         Other: { populated_count: 0, examples: [] }
       }
     })
-    mocks.preview.mockResolvedValue({
+    const previewResult = {
       total_rows: 2,
       created_count: 1,
       updated_count: 0,
@@ -110,7 +111,19 @@ describe('DOORS import field linking', () => {
           ]
         }
       ]
-    })
+    }
+    let finishPreview!: (preview: typeof previewResult) => void
+    mocks.preview.mockImplementationOnce(
+      (
+        _path: string,
+        _job: string,
+        _mapping: Record<string, string>,
+        report: (progress: ImportProgress) => void
+      ) => {
+        report({ phase: 'validating', percentage: 50, processed: 1, total: 2 })
+        return new Promise((resolve) => (finishPreview = resolve))
+      }
+    )
     const wrapper = mount(DoorsImportPopup, {
       props: { collectionPath: 'projects/ozgur/compliance-documents/' },
       global: {
@@ -156,9 +169,17 @@ describe('DOORS import field linking', () => {
         .find((button) => button.text() === 'Validate import')!
         .trigger('click')
       await flushPromises()
-      expect(mocks.preview).toHaveBeenCalledWith('projects/ozgur/compliance-documents/', 'job-1', {
-        ' Başlık ': 'document_name'
-      })
+      expect(mocks.preview).toHaveBeenCalledWith(
+        'projects/ozgur/compliance-documents/',
+        'job-1',
+        { ' Başlık ': 'document_name' },
+        expect.any(Function)
+      )
+      expect(wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBe('50')
+      expect(wrapper.text()).toContain('1 / 2 documents')
+      finishPreview(previewResult)
+      await flushPromises()
+      expect(wrapper.find('[role="progressbar"]').exists()).toBe(false)
       expect(wrapper.text()).toContain('Rows 1, 2')
       expect(wrapper.text()).toContain('REQ-42 #42, REQ-55 #55')
       expect(wrapper.text()).toContain('Document issue: 2, 3')

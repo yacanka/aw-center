@@ -67,6 +67,17 @@ beforeEach(() => {
 afterEach(() => scope.stop())
 
 describe('Excel linking preview workflow', () => {
+  it('keeps a confirmed import successful if the register takes too long to refresh', async () => {
+    mocks.fetch.mockRejectedValueOnce(new Error('Register refresh timed out'))
+    const flow = setup()
+    const callbacks = upload()
+    await flow.handleUploadReq(callbacks)
+    await flow.confirmImport()
+    expect(callbacks.onFinish).toHaveBeenCalledOnce()
+    expect(callbacks.onError).not.toHaveBeenCalled()
+    expect(flow.showPreviewModal.value).toBe(false)
+  })
+
   it('confirms a name-only import with accepted row warnings and retains the warning details', async () => {
     const warnings = [{ row: 2, code: 'IMPORT_ATA_UNASSIGNED', fields: { ata: ['27-00'] } }]
     mocks.preview.mockResolvedValue({ ...result, warnings, warning_count: 1 })
@@ -80,7 +91,13 @@ describe('Excel linking preview workflow', () => {
     await flow.handleUploadReq(upload())
     expect(flow.canConfirm.value).toBe(true)
     await flow.confirmImport()
-    expect(mocks.confirm).toHaveBeenCalledWith(path, file, 'reviewed', undefined)
+    expect(mocks.confirm).toHaveBeenCalledWith(
+      path,
+      file,
+      'reviewed',
+      undefined,
+      expect.any(Function)
+    )
     expect(window.$notification.success).toHaveBeenCalledWith(
       expect.objectContaining({ content: expect.any(Function) })
     )
@@ -88,7 +105,7 @@ describe('Excel linking preview workflow', () => {
   it('starts automatically, requires validation after edits, then confirms exact links', async () => {
     const flow = setup()
     await flow.handleUploadReq(upload())
-    expect(mocks.preview).toHaveBeenLastCalledWith(path, file, undefined)
+    expect(mocks.preview).toHaveBeenLastCalledWith(path, file, undefined, expect.any(Function))
     expect(flow.showPreviewModal.value).toBe(true)
     expect(flow.canConfirm.value).toBe(true)
     flow.mode.value = 'manual'
@@ -96,7 +113,12 @@ describe('Excel linking preview workflow', () => {
     await flow.confirmImport()
     expect(mocks.confirm).not.toHaveBeenCalled()
     await flow.validateImport()
-    expect(mocks.preview).toHaveBeenLastCalledWith(path, file, { 'Custom title': 'document_name' })
+    expect(mocks.preview).toHaveBeenLastCalledWith(
+      path,
+      file,
+      { 'Custom title': 'document_name' },
+      expect.any(Function)
+    )
     expect(flow.canConfirm.value).toBe(true)
     flow.mapping.value = { 'Custom title': 'notes' }
     expect(flow.preview.value).toBeNull()
@@ -104,9 +126,13 @@ describe('Excel linking preview workflow', () => {
     flow.mapping.value = { 'Custom title': 'document_name' }
     await flow.validateImport()
     await flow.confirmImport()
-    expect(mocks.confirm).toHaveBeenLastCalledWith(path, file, 'reviewed', {
-      'Custom title': 'document_name'
-    })
+    expect(mocks.confirm).toHaveBeenLastCalledWith(
+      path,
+      file,
+      'reviewed',
+      { 'Custom title': 'document_name' },
+      expect.any(Function)
+    )
     expect(mocks.fetch).toHaveBeenCalledOnce()
     expect(mocks.panels).toHaveBeenCalledOnce()
     expect(flow.showPreviewModal.value).toBe(false)
@@ -151,7 +177,7 @@ describe('Excel linking preview workflow', () => {
     expect(flow.canConfirm.value).toBe(false)
     flow.mode.value = 'automatic'
     await flow.validateImport()
-    expect(mocks.preview).toHaveBeenLastCalledWith(path, file, undefined)
+    expect(mocks.preview).toHaveBeenLastCalledWith(path, file, undefined, expect.any(Function))
     expect(flow.canConfirm.value).toBe(true)
   })
 })

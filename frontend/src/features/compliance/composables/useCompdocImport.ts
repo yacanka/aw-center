@@ -5,7 +5,8 @@ import {
   confirmCompdocImport,
   previewCompdocImport,
   type ImportDiagnostic,
-  type ImportPreview
+  type ImportPreview,
+  type ImportProgress
 } from '@/features/compliance/api/compdocImports'
 import { useCompdocController } from '@/features/compliance/composables/compdocController'
 import { popupStore } from '@/app/stores/popupStore'
@@ -30,6 +31,7 @@ export function useCompdocImport(uploadUrl: () => string) {
   const previewNotice = ref('')
   const pendingFile = ref<File | null>(null)
   const preview = ref<ImportPreview | null>(null)
+  const progress = ref<ImportProgress | null>(null)
   let requestSequence = 0
   const busy = computed(() => validating.value || confirmingImport.value)
   const canConfirm = computed(
@@ -44,6 +46,7 @@ export function useCompdocImport(uploadUrl: () => string) {
       if (!source.value) return
       requestSequence++
       validating.value = false
+      progress.value = null
       preview.value = null
       previewNotice.value = 'Linking changed. Validate the import to review the updated preview.'
     },
@@ -74,7 +77,9 @@ export function useCompdocImport(uploadUrl: () => string) {
     preview.value = null
     window.$loadingBar.start()
     try {
-      const result = await previewCompdocImport(path, file, selectedMapping)
+      const result = await previewCompdocImport(path, file, selectedMapping, (update) => {
+        if (sequence === requestSequence && path === uploadUrl()) progress.value = update
+      })
       if (sequence !== requestSequence || path !== uploadUrl()) return
       if (!source.value) {
         mapping.value = Object.fromEntries(
@@ -94,7 +99,10 @@ export function useCompdocImport(uploadUrl: () => string) {
       if (!source.value) callbacks.value?.onError()
       showUploadError(error)
     } finally {
-      if (sequence === requestSequence) validating.value = false
+      if (sequence === requestSequence) {
+        validating.value = false
+        progress.value = null
+      }
     }
   }
 
@@ -113,6 +121,7 @@ export function useCompdocImport(uploadUrl: () => string) {
       await recoverConfirmation(error)
     } finally {
       confirmingImport.value = false
+      progress.value = null
     }
   }
 
@@ -121,13 +130,14 @@ export function useCompdocImport(uploadUrl: () => string) {
       uploadUrl(),
       file,
       token,
-      mode.value === 'manual' ? { ...mapping.value } : undefined
+      mode.value === 'manual' ? { ...mapping.value } : undefined,
+      (update) => (progress.value = update)
     )
     window.$loadingBar.finish()
     callbacks.value?.onFinish()
     notifyImportResult(result)
     if (result.invalid_documents?.length) showInvalidDocuments(result.invalid_documents)
-    await Promise.all([
+    await Promise.allSettled([
       store.fetchCompdocs(),
       store.fetchReferencePanels(),
       store.fetchCompDocFields()
@@ -158,6 +168,7 @@ export function useCompdocImport(uploadUrl: () => string) {
     validating.value = false
     pendingFile.value = null
     preview.value = null
+    progress.value = null
     previewNotice.value = ''
     callbacks.value = null
     showPreviewModal.value = false
@@ -177,6 +188,7 @@ export function useCompdocImport(uploadUrl: () => string) {
     confirmingImport,
     previewNotice,
     preview,
+    progress,
     setActive,
     handleUploadReq,
     confirmImport,

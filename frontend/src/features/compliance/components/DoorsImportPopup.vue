@@ -4,6 +4,8 @@
     preset="card"
     title="Import from DOORS"
     :mask-closable="!busy"
+    :close-on-esc="!busy"
+    :closable="!busy"
     class="app-modal app-modal--xlarge"
   >
     <n-space vertical size="large">
@@ -29,8 +31,8 @@
         >
           Load module fields
         </n-button>
-        <n-text v-if="job" depth="3"> Worker job: {{ job.status }} · {{ job.progress }}% </n-text>
       </n-space>
+      <ImportProgressIndicator v-if="loadingSource" :progress="sourceProgress" />
 
       <template v-if="source">
         <n-alert type="success" :bordered="false">
@@ -51,12 +53,13 @@
         />
         <n-alert v-if="mappingProblem" type="warning">{{ mappingProblem }}</n-alert>
 
+        <ImportProgressIndicator v-if="previewing" :progress="progress" />
         <n-space justify="end">
           <n-button
             type="primary"
             :loading="previewing"
             :disabled="Boolean(mappingProblem) || busy"
-            @click="loadPreview"
+            @click="loadPreview()"
           >
             Validate import
           </n-button>
@@ -79,6 +82,7 @@
         </n-alert>
 
         <ImportValidationErrors :errors="preview.invalid_documents" />
+        <ImportProgressIndicator v-if="confirming && !previewing" :progress="progress" />
         <n-space justify="end" style="margin-top: 16px">
           <n-button :disabled="busy" @click="preview = null">Back to mapping</n-button>
           <n-button type="primary" :loading="confirming" :disabled="busy" @click="confirmImport">
@@ -92,6 +96,7 @@
 
 <script setup lang="ts">
 import ImportPreviewNotices from './ImportPreviewNotices.vue'
+import ImportProgressIndicator from './ImportProgressIndicator.vue'
 import ImportValidationErrors from './ImportValidationErrors.vue'
 import { notifyImportResult } from '../composables/importNotification'
 import { computed, h, ref, onBeforeUnmount } from 'vue'
@@ -105,7 +110,8 @@ import {
   fetchDoorsImportSettings,
   previewDoorsImport,
   type DoorsImportPreview,
-  type DoorsImportSource
+  type DoorsImportSource,
+  type ImportProgress
 } from '@/features/compliance/api/compdocImports'
 import { useCompdocController } from '@/features/compliance/composables/compdocController'
 
@@ -122,11 +128,17 @@ const job = ref<Job | null>(null)
 const source = ref<DoorsImportSource | null>(null)
 const mapping = ref<Record<string, string | null>>({})
 const preview = ref<DoorsImportPreview | null>(null)
+const progress = ref<ImportProgress | null>(null)
 const previewNotice = ref('')
 const loadingSource = ref(false)
 const previewing = ref(false)
 const confirming = ref(false)
 const busy = computed(() => loadingSource.value || previewing.value || confirming.value)
+const sourceProgress = computed<ImportProgress>(() => {
+  if (!job.value || job.value.status === 'queued') return { phase: 'doors_queued', percentage: 0 }
+  if (job.value.status === 'succeeded') return { phase: 'doors_fields', percentage: 98 }
+  return { phase: 'doors_export', percentage: Math.floor(job.value.progress * 0.95) }
+})
 const linkRows = computed<LinkRow[]>(() =>
   (source.value?.columns || []).map((column) => ({
     source: column,
@@ -228,6 +240,7 @@ async function loadModule() {
   const path = modulePath.value.trim()
   if (!path || loadingSource.value) return
   loadingSource.value = true
+  job.value = null
   preview.value = null
   source.value = null
   try {
@@ -262,10 +275,15 @@ async function waitForJob() {
 }
 
 async function loadPreview(refreshed = false) {
-  if (!source.value || !job.value || mappingProblem.value) return
+  if (!source.value || !job.value || mappingProblem.value || previewing.value) return
   previewing.value = true
   try {
-    preview.value = await previewDoorsImport(props.collectionPath, job.value.id, activeMapping())
+    preview.value = await previewDoorsImport(
+      props.collectionPath,
+      job.value.id,
+      activeMapping(),
+      (update) => (progress.value = update)
+    )
     previewNotice.value = refreshed
       ? 'Database records changed after your review. The preview was refreshed; review it again.'
       : ''
@@ -276,21 +294,23 @@ async function loadPreview(refreshed = false) {
     })
   } finally {
     previewing.value = false
+    progress.value = null
   }
 }
 
 async function confirmImport() {
-  if (!job.value || !preview.value) return
+  if (!job.value || !preview.value || busy.value) return
   confirming.value = true
   try {
     const result = await confirmDoorsImport(
       props.collectionPath,
       job.value.id,
       activeMapping(),
-      preview.value.confirmation_token
+      preview.value.confirmation_token,
+      (update) => (progress.value = update)
     )
     notifyImportResult(result)
-    await Promise.all([
+    await Promise.allSettled([
       store.fetchCompdocs(),
       store.fetchReferencePanels(),
       store.fetchCompDocFields()
@@ -310,6 +330,7 @@ async function confirmImport() {
     }
   } finally {
     confirming.value = false
+    progress.value = null
   }
 }
 
