@@ -14,6 +14,7 @@ import {
 } from '@vicons/fluent'
 import { NIcon, type DropdownOption } from 'naive-ui'
 import { computed, h, ref, watch, type Component } from 'vue'
+import CompDocOpenAllocations from '@/features/compliance/components/CompDocOpenAllocations.vue'
 import ImportAuditHistory from '@/features/compliance/components/ImportAuditHistory.vue'
 
 const props = defineProps<{
@@ -22,6 +23,7 @@ const props = defineProps<{
   project: string
   canImport: boolean
   canCreate: boolean
+  canOpenAllocations: boolean
   numberingDisabled?: boolean
   canDelete: boolean
   canViewAudits: boolean
@@ -46,6 +48,8 @@ const emit = defineEmits<{
 }>()
 const importMenuOpen = ref(false)
 const importHistory = ref<InstanceType<typeof ImportAuditHistory>>()
+const numberingMenuOpen = ref(false)
+const openAllocations = ref<InstanceType<typeof CompDocOpenAllocations>>()
 const importOptions = computed<DropdownOption[]>(() => {
   const options: DropdownOption[] = []
   if (props.canImport) {
@@ -58,6 +62,18 @@ const importOptions = computed<DropdownOption[]>(() => {
     if (options.length) options.push({ key: 'history-divider', type: 'divider' })
     options.push({ key: 'history', label: t('Import history'), icon: importIcon(History20Regular) })
   }
+  return options
+})
+const numberingOptions = computed<DropdownOption[]>(() => {
+  const options: DropdownOption[] = []
+  if (props.canOpenAllocations)
+    options.push({ key: 'unfinished', label: t('Unfinished allocations') })
+  if (props.canCreate)
+    options.push({
+      key: 'assign',
+      label: t('Assign missing numbers'),
+      disabled: props.numberingDisabled
+    })
   return options
 })
 const search = ref(props.searchValue)
@@ -76,6 +92,11 @@ function selectImportAction(key: string) {
   if (key === 'excel') emit('import')
   if (key === 'doors') emit('importDoors')
   if (key === 'history') importHistory.value?.openModal()
+}
+
+function selectNumberingAction(key: string) {
+  if (key === 'unfinished' && props.canOpenAllocations) openAllocations.value?.openModal()
+  if (key === 'assign' && props.canCreate && !props.numberingDisabled) emit('numberMissing')
 }
 
 function updatePageSize(value: number | null) {
@@ -106,7 +127,6 @@ function updatePageSize(value: number | null) {
           {{ t('Import') }}
         </n-button>
       </n-dropdown>
-      <slot name="allocations" />
       <ImportAuditHistory ref="importHistory" :allowed="canViewAudits" :project="project" />
       <n-button v-if="canCreate" @click="emit('create')">
         <template #icon
@@ -114,9 +134,37 @@ function updatePageSize(value: number | null) {
         ></template>
         {{ t('New') }}
       </n-button>
-      <n-button v-if="canCreate" :disabled="numberingDisabled" @click="emit('numberMissing')">
-        {{ t('Assign missing numbers') }}
-      </n-button>
+      <n-dropdown
+        v-if="numberingOptions.length"
+        v-model:show="numberingMenuOpen"
+        trigger="click"
+        placement="bottom-start"
+        :options="numberingOptions"
+        :menu-props="() => ({ role: 'menu', 'aria-label': 'Numarator' })"
+        :node-props="
+          (option: DropdownOption) => ({
+            role: 'menuitem',
+            'aria-disabled': option.disabled || undefined
+          })
+        "
+        @select="selectNumberingAction"
+      >
+        <n-button
+          icon-placement="right"
+          aria-haspopup="menu"
+          :aria-expanded="numberingMenuOpen"
+          @keydown.tab="numberingMenuOpen = false"
+        >
+          <template #icon><ChevronDown20Regular aria-hidden="true" /></template>
+          Numarator
+        </n-button>
+      </n-dropdown>
+      <CompDocOpenAllocations
+        v-if="canOpenAllocations"
+        :key="project"
+        ref="openAllocations"
+        :project="project"
+      />
       <n-button @click="emit('summary')">
         <template #icon
           ><n-icon size="24"><DataBarVertical24Regular /></n-icon

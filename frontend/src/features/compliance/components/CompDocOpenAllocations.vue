@@ -83,9 +83,14 @@ async function resume(row: OpenAllocation) {
     if (request === sequence) await load()
   }
 }
+
+function openModal() {
+  open.value = true
+}
+
+defineExpose({ openModal })
 </script>
 <template>
-  <n-button @click="open = true">Unfinished allocations</n-button>
   <n-modal
     v-model:show="open"
     preset="card"

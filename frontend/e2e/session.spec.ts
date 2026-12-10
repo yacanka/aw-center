@@ -532,6 +532,46 @@ for (const theme of ['light', 'dark'] as const) {
   }
 }
 
+test('Numarator groups both numbering actions and keeps unfinished allocations available while loading', async ({
+  page
+}) => {
+  await routeAuthenticatedShell(page)
+  await routeComplianceImportProject(page, 'editor')
+  const collection = '**/api/projects/aesa/compliance-documents/'
+  const emptyPage = { count: 0, next: null, previous: null, results: [] }
+  let finishLoading!: () => void
+  const loading = new Promise<void>((resolve) => (finishLoading = resolve))
+  await page.route(`${collection}?*`, async (route) => {
+    await loading
+    return json(route, emptyPage)
+  })
+  await page.route(`${collection}number-allocations/?*`, (route) => json(route, emptyPage))
+  await page.route(`${collection}numbering-options/`, (route) =>
+    json(route, { provider: 'numarator', configured: false, available: false, formats: [] })
+  )
+
+  await page.goto('/app/compdocs/aesa')
+  const trigger = page.getByRole('button', { name: 'Numarator', exact: true })
+  await expect(page.getByRole('button', { name: 'Unfinished allocations' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Assign missing numbers' })).toHaveCount(0)
+  await trigger.press('Enter')
+  const menu = page.getByRole('menu', { name: 'Numarator', exact: true })
+  const assign = menu.getByRole('menuitem', { name: 'Assign missing numbers' })
+  await expect(assign).toBeDisabled()
+  await menu.getByRole('menuitem', { name: 'Unfinished allocations' }).click()
+  const unfinished = page.getByText('Unfinished number allocations', { exact: true })
+  await expect(unfinished).toBeVisible()
+  await expect(page.getByText('No unfinished allocations in this scope.')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(unfinished).toBeHidden()
+
+  finishLoading()
+  await trigger.click()
+  await expect(assign).toBeEnabled()
+  await assign.click()
+  await expect(page.getByText('Assign cover page numbers', { exact: true })).toBeVisible()
+})
+
 for (const [theme, width] of [
   ['light', 1100],
   ['dark', 390]
@@ -569,6 +609,7 @@ for (const [theme, width] of [
     await page.getByRole('button', { name: 'Import', exact: true }).press('Enter')
     const actions = page.getByRole('menu', { name: 'Import', exact: true }).getByRole('menuitem')
     await expect(actions).toHaveText(['Import history'])
+    await expect(page.getByRole('button', { name: 'Numarator', exact: true })).toHaveCount(0)
     await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Enter')
     await expect(page.getByText('CompDoc import history', { exact: true })).toBeVisible()

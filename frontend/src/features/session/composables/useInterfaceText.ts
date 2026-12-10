@@ -10,6 +10,7 @@ const turkish = {
   'Import DOORS': 'DOORS’tan içe aktar',
   'Import history': 'İçe aktarma geçmişi',
   New: 'Yeni',
+  'Unfinished allocations': 'Tamamlanmamış numara tahsisleri',
   'Assign missing numbers': 'Eksik numaraları ata',
   Summary: 'Özet',
   'Check Issues': 'Revizyonları kontrol et',

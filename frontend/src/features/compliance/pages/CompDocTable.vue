@@ -7,7 +7,6 @@ import UploadPopup from '@/features/compliance/components/UploadPopup.vue'
 import DoorsImportPopup from '@/features/compliance/components/DoorsImportPopup.vue'
 import CompDocTableToolbar from '@/features/compliance/components/CompDocTableToolbar.vue'
 import CompDocSavedViews from '@/features/compliance/components/CompDocSavedViews.vue'
-import CompDocOpenAllocations from '@/features/compliance/components/CompDocOpenAllocations.vue'
 import CompDocBulkNumbering from '@/features/compliance/components/CompDocBulkNumbering.vue'
 import GraphComponent from '@/features/compliance/components/Graph.vue'
 import DownloadComponent from '@/features/compliance/components/Downloader.vue'
@@ -228,6 +227,7 @@ void projectCatalog.load().catch(() => undefined)
       :project="project"
       :can-import="canImport"
       :can-create="canAdd"
+      :can-open-allocations="canChange"
       :numbering-disabled="store.isLoading"
       :can-delete="canDelete"
       :can-view-audits="canViewAudits"
@@ -250,9 +250,6 @@ void projectCatalog.load().catch(() => undefined)
       @quick-filter="applyQuickFilter"
     >
       <template #saved-views><CompDocSavedViews :project="project" :table="table" /></template>
-      <template #allocations
-        ><CompDocOpenAllocations v-if="canChange" :key="project" :project="project"
-      /></template>
     </CompDocTableToolbar>
     <n-flex v-if="dashboardFilterLabel" align="center">
       <n-tag type="info">{{ dashboardFilterLabel }}</n-tag>
