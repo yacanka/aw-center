@@ -6,7 +6,7 @@ import {
 } from '../src/features/compliance/models/compdocDashboard.fixtures'
 
 for (const theme of ['light', 'dark'] as const) {
-  for (const width of [390, 1440]) {
+  for (const width of [390, 1280, 1440]) {
     test(`panel breakdown modes inherit ${theme} theme at ${width}px`, async ({
       page: picker
     }, testInfo) => {
@@ -284,6 +284,22 @@ for (const theme of ['light', 'dark'] as const) {
       expect(flowBox!.x).toBeCloseTo(burndownBox!.x, 0)
       expect(riskBox!.y).toBeGreaterThanOrEqual(graphBox!.y + graphBox!.height)
       expect(riskBox!.width).toBeCloseTo(graphBox!.width, 0)
+      if (width === 1280) {
+        const grid = page.locator('.dashboard-grid')
+        await grid.evaluate((element) => {
+          element.parentElement!.style.maxWidth = '900px'
+        })
+        await expect
+          .poll(async () => {
+            const status = (await distributions.first().boundingBox())!
+            const burndown = (await page.locator('.timeline-stack .chart-card').boundingBox())!
+            return burndown.y > status.y
+          })
+          .toBe(true)
+        await grid.evaluate((element) => {
+          element.parentElement!.style.removeProperty('max-width')
+        })
+      }
       await expect(card).toHaveCSS(
         'background-color',
         theme === 'dark' ? 'rgb(24, 24, 28)' : 'rgb(255, 255, 255)'

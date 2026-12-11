@@ -6,7 +6,7 @@
     >
   </n-alert>
 
-  <n-spin :show="loading">
+  <n-spin :show="loading" content-style="container: certification-dashboard / inline-size">
     <n-empty v-if="!summary && !loading" description="No dashboard data is available." />
     <template v-else-if="summary && focusedAnalytics">
       <n-flex justify="space-between" align="center" class="summary-meta">
@@ -323,7 +323,7 @@ function sliceRoute(query: Record<string, string>): RouteLocationRaw {
 
 .dashboard-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-items: start;
   margin-bottom: 16px;
@@ -348,9 +348,9 @@ function sliceRoute(query: Record<string, string>): RouteLocationRaw {
   font-variant-numeric: tabular-nums;
 }
 
-@media (max-width: 1380px) {
+@container certification-dashboard (min-width: 960px) {
   .dashboard-grid {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
   }
 }
 </style>

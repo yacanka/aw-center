@@ -11,6 +11,8 @@ import type { ViewerDocument } from '../src/viewer/api'
 for (const [width, theme] of [
   [1440, 'light'],
   [1440, 'dark'],
+  [1280, 'light'],
+  [1280, 'dark'],
   [390, 'light'],
   [390, 'dark']
 ] as const) {
