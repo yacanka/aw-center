@@ -8,6 +8,7 @@ export type IntegrationHealthStatus =
 export type IntegrationHealth = {
   status: IntegrationHealthStatus
   detail: string
+  stage?: string
   checked_at: string | null
   latency_ms: number | null
   source: 'live' | 'cache' | 'circuit' | 'busy'

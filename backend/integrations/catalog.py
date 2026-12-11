@@ -32,7 +32,7 @@ def _jira_integration():
         "jira",
         "JIRA",
         configured,
-        "Change control, issue creation, subtasks, attachments and traceability.",
+        "Issues, subtasks and change control.",
         ["change-control", "issues", "attachments", "workflow"],
         "/jira",
         details=(
@@ -48,7 +48,7 @@ def _teamcenter_integration():
         "teamcenter",
         "Teamcenter",
         status["configured"],
-        "PLM saved queries, object properties and controlled updates.",
+        "PLM queries and object properties.",
         ["plm", "saved-queries", "objects", "properties"],
         "/teamcenter/agent",
         details=(
@@ -66,7 +66,7 @@ def _doors_integration():
         "doors",
         "IBM Rational DOORS",
         status["available"],
-        "Requirements modules, object discovery and controlled DXL automation.",
+        "Requirements and DXL automation.",
         ["requirements", "dxl", "objects", "traceability"],
         "/doors/agent",
         details=(
@@ -83,7 +83,7 @@ def _docproof_integration():
         "docproof",
         "DocProof",
         configured,
-        "Published document issue lookup for compliance workflows.",
+        "Published document issue lookup.",
         ["documents", "published-issue", "compliance"],
         None,
         details=(
@@ -104,7 +104,7 @@ def _numarator_integration():
         "numarator",
         "Numarator",
         configured,
-        "Controlled number allocation for compliance cover pages.",
+        "Controlled document numbering.",
         ["document-numbering", "cover-pages", "compliance"],
         None,
         details=(
@@ -125,7 +125,7 @@ def _office_integration():
         "office",
         "Office Document Toolkit",
         ready,
-        "Excel, Word, PDF and Outlook parsing, comparison and generation.",
+        "Excel, Word, PDF and Outlook tools.",
         ["excel", "word", "pdf", "outlook"],
         "/compare/excel",
         details=(
@@ -142,7 +142,7 @@ def _media_integration():
         "media",
         "Media Toolkit",
         ready,
-        "Bounded FFmpeg conversion and output-size estimation.",
+        "Audio and video conversion.",
         ["video", "audio", "images", "conversion"],
         "/media-converter",
         details=(
@@ -167,7 +167,7 @@ def _ai_integration():
         "ai",
         "Local AI Toolkit",
         ready,
-        "Private local-model Word translation and explainable compliance analysis.",
+        "Local translation and document analysis.",
         ["translation", "document-analysis", "local-models", "document-privacy"],
         "/accelerator",
         details=(
@@ -181,11 +181,12 @@ def _ai_chat_integration():
     configured = configuration_status() == "configured"
     return _item(
         "ai-chat", "AI Chat Service", configured,
-        "Configured remote chat access; availability and response quality are not checked.",
+        "Assistant and application guidance.",
         ["chat", "application-guidance"], None,
         details=(
             "Open Assistant to ask how to navigate AW Center or complete a workflow. "
-            "It can point you to tools available to your account."
+            "It can point you to tools available to your account. Live availability and "
+            "response quality are not checked."
         ),
     )
 

@@ -64,6 +64,7 @@ const integrations = [
 
 const officeHealth = {
   status: 'degraded',
+  stage: 'Preview tools',
   detail: 'Core parsers are ready; presentation preview tools are missing.',
   checked_at: '2026-12-07T08:00:00Z',
   latency_ms: 37,
@@ -80,6 +81,7 @@ const docproofHealth = {
 
 const mediaHealth = {
   status: 'unavailable',
+  stage: 'FFmpeg',
   detail: 'The configured media converter was not found.',
   checked_at: '2026-12-07T08:00:00Z',
   latency_ms: 0,
@@ -175,7 +177,7 @@ for (const { theme, width } of [
     const docproofStatus = docproofCard.getByRole('status')
     await expect(docproofStatus.getByText('Configured', { exact: true })).toBeVisible()
     await expect(docproofStatus.getByText('Connection required', { exact: true })).toBeVisible()
-    const docproofHeight = (await docproofCard.boundingBox())!.height
+    await expect(docproofCard.getByRole('img', { name: /Sign-in.*DocProof/ })).toBeVisible()
     await docproof.getByLabel('JSESSIONID').fill('test-docproof-cookie')
     await docproof.getByRole('button', { name: 'Connect', exact: true }).click()
     await expect(
@@ -184,10 +186,9 @@ for (const { theme, width } of [
     await expect(docproofCard.getByRole('button', { name: /^Open/ })).toHaveCount(0)
     await expect(docproofStatus.getByText('Configured', { exact: true })).toBeVisible()
     await expect(docproofStatus.getByText('Connected', { exact: true })).toBeVisible()
-    expect((await docproofCard.boundingBox())!.height).toBeCloseTo(docproofHeight, 0)
+    await expect(docproofCard.getByRole('img', { name: /Sign-in.*DocProof/ })).toHaveCount(0)
 
     const numaratorCard = page.locator('.integration-card').filter({ hasText: 'Numarator' })
-    const numaratorHeight = (await numaratorCard.boundingBox())!.height
     await numaratorCard.getByRole('button', { name: 'Connect to Numarator' }).click()
     const numarator = page.getByRole('dialog', { name: 'Connect to Numarator' })
     await numarator.getByLabel('API token').fill('test-numbering-token')
@@ -201,7 +202,7 @@ for (const { theme, width } of [
     await disconnect.click()
     await confirmation.getByRole('button', { name: 'Disconnect', exact: true }).click()
     await expect(numaratorCard.getByRole('button', { name: 'Connect to Numarator' })).toBeVisible()
-    expect((await numaratorCard.boundingBox())!.height).toBeCloseTo(numaratorHeight, 0)
+    await expect(numaratorCard.getByRole('img', { name: /Sign-in.*Numarator/ })).toBeVisible()
 
     for (const name of ['AI Chat Service', 'JIRA']) {
       const card = page.locator('.integration-card').filter({ hasText: name })
@@ -272,16 +273,83 @@ test('Teamcenter opens and verifies its configured account from the Hub', async 
   let verified = false
   await page.route('**/api/integrations/teamcenter/probe/', (route) => {
     expect(route.request().method()).toBe('POST')
-    verified = true
+    if (!verified) {
+      verified = true
+      return route.fulfill({ json: { connected: false } })
+    }
     return route.fulfill({ json: { connected: true } })
   })
   await page.goto('/app/integrations')
   await page.getByRole('button', { name: 'Verify connection' }).click()
+  const fault = page.getByRole('img', { name: /Verification.*Teamcenter/ })
+  await expect(fault).toBeVisible()
+  await page.getByRole('button', { name: 'Verify connection' }).click()
+  await expect(fault).toHaveCount(0)
   await expect(page.getByText('Teamcenter connection verified.')).toBeVisible()
   expect(verified).toBe(true)
   await expect(page.getByRole('button', { name: /^Connect to Teamcenter/ })).toHaveCount(0)
   await page.getByRole('button', { name: 'Open Teamcenter' }).click()
   await expect(page).toHaveURL(/\/app\/teamcenter\/agent$/)
+})
+
+test('desktop catalog keeps all nine services in three rows and marks the offline worker', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await mockHub(page, 'light')
+  const services = [
+    ['jira', 'JIRA', 'Issues, subtasks and change control.', '/jira'],
+    ['teamcenter', 'Teamcenter', 'PLM queries and object properties.', '/teamcenter/agent'],
+    ['doors', 'IBM Rational DOORS', 'Requirements and DXL automation.', '/doors/agent'],
+    ['docproof', 'DocProof', 'Published document issue lookup.', null],
+    ['numarator', 'Numarator', 'Controlled document numbering.', null],
+    ['office', 'Office Document Toolkit', 'Excel, Word, PDF and Outlook tools.', '/compare/excel'],
+    ['ai', 'Local AI Toolkit', 'Local translation and document analysis.', '/accelerator'],
+    ['ai-chat', 'AI Chat Service', 'Assistant and application guidance.', null],
+    ['media', 'Media Toolkit', 'Audio and video conversion.', '/media-converter']
+  ]
+  await page.route('**/api/integrations/jira/session/', (route) =>
+    route.fulfill({ json: { state: 'connected', user: null } })
+  )
+  await page.route('**/api/integrations/?*', (route) =>
+    route.fulfill({
+      json: {
+        integrations: services.map(([id, name, description, path]) => ({
+          id,
+          name,
+          description,
+          route: path,
+          configured: true,
+          status: id === 'doors' ? 'attention' : 'ready',
+          connection:
+            path === null
+              ? { mode: 'personal', state: 'connected', can_connect: true, version: 1 }
+              : undefined,
+          health:
+            id === 'ai-chat'
+              ? undefined
+              : { status: id === 'doors' ? 'unavailable' : 'available', source: 'live' }
+        }))
+      }
+    })
+  )
+  await page.goto('/app/integrations')
+  await page.getByRole('button', { name: 'Run live checks' }).click()
+  await expect(page.getByText('7 / 9 available')).toBeVisible()
+  const cards = page.locator('.integration-card')
+  await expect(cards).toHaveCount(9)
+  await expect(cards.getByRole('img', { name: /needs attention/ })).toHaveCount(1)
+  const tops = await cards.evaluateAll((items) =>
+    items.map((item) => item.getBoundingClientRect().top)
+  )
+  expect(new Set(tops).size).toBe(3)
+  await expect(cards.last().getByRole('button', { name: 'Open Media Toolkit' })).toBeInViewport({
+    ratio: 1
+  })
+  await page.screenshot({
+    path: 'test-results/integration-hub-desktop.png',
+    animations: 'disabled'
+  })
 })
 
 for (const theme of ['light', 'dark']) {
@@ -327,17 +395,17 @@ for (const theme of ['light', 'dark']) {
           0
         )
       }
-      const originalHeight = (await office.boundingBox())!.height
-      const originalDocproofHeight = (await docproof.boundingBox())!.height
-      const originalMediaHeight = (await media.boundingBox())!.height
+      await expect(doors.getByRole('img', { name: /Worker.*DOORS/ })).toBeVisible()
+      await expect(teamcenter.getByRole('img', { name: /Setup.*Teamcenter/ })).toBeVisible()
+      await expect(office.getByRole('img', { name: /needs attention/ })).toHaveCount(0)
 
       await page.getByRole('button', { name: 'Run live checks' }).click()
       await expect(office.getByText('Degraded', { exact: true })).toBeVisible()
-      expect((await office.boundingBox())!.height).toBeCloseTo(originalHeight, 0)
-      expect((await docproof.boundingBox())!.height).toBeCloseTo(originalDocproofHeight, 0)
+      await expect(office.getByRole('img', { name: /Preview tools.*Office/ })).toBeVisible()
+      await expect(docproof.getByRole('img', { name: /Live check.*DocProof/ })).toBeVisible()
       await expect(media.getByText('Unavailable', { exact: true })).toBeVisible()
-      expect((await media.boundingBox())!.height).toBeCloseTo(originalMediaHeight, 0)
-      await expect(page.getByText(officeHealth.detail)).toHaveCount(0)
+      await expect(media.getByRole('img', { name: /FFmpeg.*Media/ })).toBeVisible()
+      await expect(office.getByText(officeHealth.detail)).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true
       )

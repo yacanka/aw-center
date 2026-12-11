@@ -6,7 +6,7 @@ import IntegrationConnectionPanel from '@/features/integrations/components/Integ
 import { useJiraStore } from '../stores/jira'
 import JiraConnection from './JiraConnection.vue'
 
-const props = defineProps<{ openRoute?: string | null }>()
+const props = defineProps<{ openRoute?: string | null; showConnectionPath?: boolean }>()
 const route = useRoute()
 const router = useRouter()
 const jira = useJiraStore()
@@ -98,6 +98,7 @@ onBeforeUnmount(() => {
     :configured="true"
     :state="checking ? 'checking' : connected ? 'connected' : 'disconnected'"
     :detail="connectionDetail"
+    :fault-stage="showConnectionPath ? 'Sign-in' : undefined"
   >
     <template #actions>
       <template v-if="connected">

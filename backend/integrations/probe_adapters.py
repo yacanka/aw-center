@@ -24,6 +24,7 @@ class ProbeOutcome:
 
     status: str
     detail: str
+    stage: str = ""
 
 
 def probe_integration(identifier: str) -> ProbeOutcome:
@@ -39,7 +40,7 @@ def probe_jira() -> ProbeOutcome:
     """Check whether the configured JIRA origin accepts a connection."""
 
     if not settings.JIRA_URL:
-        return ProbeOutcome("not_configured", "The JIRA URL is not configured.")
+        return ProbeOutcome("not_configured", "The JIRA URL is not configured.", "Setup")
     return _http_probe(settings.JIRA_URL, jira_tls_verification())
 
 
@@ -47,7 +48,7 @@ def probe_teamcenter() -> ProbeOutcome:
     """Check Teamcenter reachability without authenticating or exposing secrets."""
 
     if not settings.TEAMCENTER_BASE_URL:
-        return ProbeOutcome("not_configured", "The Teamcenter URL is not configured.")
+        return ProbeOutcome("not_configured", "The Teamcenter URL is not configured.", "Setup")
     verify_ssl = teamcenter_tls_verification()
     return _http_probe(settings.TEAMCENTER_BASE_URL, verify_ssl)
 
@@ -56,11 +57,11 @@ def probe_docproof() -> ProbeOutcome:
     """Check DocProof reachability without sending configured credentials."""
 
     if not settings.DOCPROOF_URL:
-        return ProbeOutcome("not_configured", "The DocProof URL is not configured.")
+        return ProbeOutcome("not_configured", "The DocProof URL is not configured.", "Setup")
     try:
         verification = docproof_tls_verification()
     except requests.RequestException:
-        return ProbeOutcome("degraded", "DocProof CA configuration is unavailable or invalid.")
+        return ProbeOutcome("degraded", "DocProof CA configuration is unavailable or invalid.", "TLS setup")
     return _http_probe(settings.DOCPROOF_URL, verification)
 
 
@@ -68,7 +69,7 @@ def probe_numarator() -> ProbeOutcome:
     """Check Numarator reachability without sending the API credential."""
 
     if not settings.NUMARATOR_BASE_URL:
-        return ProbeOutcome("not_configured", "The Numarator URL is not configured.")
+        return ProbeOutcome("not_configured", "The Numarator URL is not configured.", "Setup")
     return _http_probe(settings.NUMARATOR_BASE_URL, numarator_tls_verification())
 
 
@@ -77,10 +78,10 @@ def probe_doors() -> ProbeOutcome:
 
     status = doors_status()
     if not status["configured"]:
-        return ProbeOutcome("not_configured", "The DOORS worker is not configured.")
+        return ProbeOutcome("not_configured", "The DOORS worker is not configured.", "Setup")
     if status["available"]:
         return ProbeOutcome("available", "The DOORS worker is active.")
-    return ProbeOutcome("unavailable", "The DOORS worker is not active.")
+    return ProbeOutcome("unavailable", "The DOORS worker is not active.", "Worker")
 
 
 def probe_office() -> ProbeOutcome:
@@ -88,10 +89,10 @@ def probe_office() -> ProbeOutcome:
 
     packages = ("openpyxl", "docx", "pypdf", "extract_msg")
     if not all(importlib.util.find_spec(package) for package in packages):
-        return ProbeOutcome("unavailable", "One or more document parser packages are missing.")
+        return ProbeOutcome("unavailable", "One or more document parser packages are missing.", "Parsers")
     binaries = (settings.SOFFICE_BIN, settings.PDFTOPPM_BIN)
     if not all(_executable_exists(binary) for binary in binaries):
-        return ProbeOutcome("degraded", "Core parsers are ready; presentation preview tools are missing.")
+        return ProbeOutcome("degraded", "Core parsers are ready; presentation preview tools are missing.", "Preview tools")
     return ProbeOutcome("available", "Document parsers and presentation tools are available.")
 
 
@@ -100,7 +101,7 @@ def probe_media() -> ProbeOutcome:
 
     if _executable_exists(settings.FFMPEG_EXECUTABLE):
         return ProbeOutcome("available", "The configured media converter is available.")
-    return ProbeOutcome("unavailable", "The configured media converter was not found.")
+    return ProbeOutcome("unavailable", "The configured media converter was not found.", "FFmpeg")
 
 
 def probe_ai() -> ProbeOutcome:
@@ -108,7 +109,7 @@ def probe_ai() -> ProbeOutcome:
 
     runtimes = ("transformers", "sentence_transformers")
     if not all(importlib.util.find_spec(runtime) for runtime in runtimes):
-        return ProbeOutcome("unavailable", "One or more local AI runtimes are missing.")
+        return ProbeOutcome("unavailable", "One or more local AI runtimes are missing.", "AI runtime")
     models = (
         settings.WORD_TRANSLATION_TR_EN_MODEL,
         settings.WORD_TRANSLATION_EN_TR_MODEL,
@@ -116,15 +117,15 @@ def probe_ai() -> ProbeOutcome:
         settings.WORD_ANALYZER_CROSS_MODEL,
     )
     if not all(Path(model).is_dir() for model in models):
-        return ProbeOutcome("not_configured", "One or more local AI models are missing.")
+        return ProbeOutcome("not_configured", "One or more local AI models are missing.", "Models")
     return ProbeOutcome("available", "Local AI runtimes and model directories are available.")
 
 
 def _http_probe(url: str, verify_ssl: bool | str) -> ProbeOutcome:
     if not url:
-        return ProbeOutcome("not_configured", "The service endpoint is not configured.")
+        return ProbeOutcome("not_configured", "The service endpoint is not configured.", "Setup")
     if not _transport_is_allowed(url, verify_ssl):
-        return ProbeOutcome("degraded", "The endpoint does not satisfy secure transport policy.")
+        return ProbeOutcome("degraded", "The endpoint does not satisfy secure transport policy.", "Transport")
     try:
         response = tls_head(
             url,
@@ -137,9 +138,9 @@ def _http_probe(url: str, verify_ssl: bool | str) -> ProbeOutcome:
         response.close()
         if response.status_code < 500:
             return ProbeOutcome("available", "The service endpoint is reachable.")
-        return ProbeOutcome("degraded", "The service endpoint returned a server error.")
+        return ProbeOutcome("degraded", "The service endpoint returned a server error.", "Endpoint")
     except (OSError, requests.RequestException):
-        return ProbeOutcome("unavailable", "The service endpoint could not be reached.")
+        return ProbeOutcome("unavailable", "The service endpoint could not be reached.", "Connection")
 
 
 def _transport_is_allowed(url: str, verify_ssl: bool | str) -> bool:

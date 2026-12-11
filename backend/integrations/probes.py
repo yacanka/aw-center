@@ -72,6 +72,7 @@ def _serialize(outcome: ProbeOutcome, started_at: float) -> dict:
     return {
         "status": outcome.status,
         "detail": outcome.detail,
+        **({"stage": outcome.stage} if outcome.stage else {}),
         "checked_at": timezone.now().isoformat(),
         "latency_ms": max(0, round((monotonic() - started_at) * 1000)),
         "source": "live",

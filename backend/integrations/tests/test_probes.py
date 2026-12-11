@@ -47,6 +47,7 @@ class IntegrationProbeAdapterTests(SimpleTestCase):
         outcome = probe_jira()
 
         self.assertEqual(outcome.status, "degraded")
+        self.assertEqual(outcome.stage, "Transport")
         get_mock.assert_not_called()
 
     @override_settings(DEBUG=True, JIRA_URL="http://localhost:8080")
@@ -59,6 +60,7 @@ class IntegrationProbeAdapterTests(SimpleTestCase):
         outcome = probe_jira()
 
         self.assertEqual(outcome.status, "unavailable")
+        self.assertEqual(outcome.stage, "Connection")
         self.assertNotIn("secret", outcome.detail)
         self.assertNotIn("localhost", outcome.detail)
 
@@ -117,7 +119,7 @@ class IntegrationProbeOrchestrationTests(SimpleTestCase):
     def test_cached_result_avoids_duplicate_probe(self, probe_mock):
         """Repeated catalog reads reuse the bounded-TTL observation."""
 
-        probe_mock.return_value = ProbeOutcome("available", "Service is reachable.")
+        probe_mock.return_value = ProbeOutcome("degraded", "Server error.", "Endpoint")
         catalog = [{"id": "jira"}]
 
         first = probe_catalog(catalog)
@@ -125,6 +127,8 @@ class IntegrationProbeOrchestrationTests(SimpleTestCase):
 
         self.assertEqual(first[0]["health"]["source"], "live")
         self.assertEqual(second[0]["health"]["source"], "cache")
+        for result in (first, second):
+            self.assertEqual(result[0]["health"]["stage"], "Endpoint")
         probe_mock.assert_called_once_with("jira")
 
     @patch("integrations.probes.probe_integration")

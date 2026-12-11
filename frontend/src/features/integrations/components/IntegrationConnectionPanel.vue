@@ -4,7 +4,8 @@ import {
   PlugDisconnected20Regular,
   Settings16Regular
 } from '@vicons/fluent'
-import { useThemeVars } from 'naive-ui'
+import { NCard, useThemeVars } from 'naive-ui'
+import IntegrationFaultPath from './IntegrationFaultPath.vue'
 import type { ConnectionState } from '../api/personalConnection'
 
 withDefaults(
@@ -14,6 +15,8 @@ withDefaults(
     detail?: string
     connectedLabel?: string
     configured?: boolean
+    faultStage?: string
+    actionsOnly?: boolean
   }>(),
   { configured: undefined }
 )
@@ -22,10 +25,16 @@ const themeVars = useThemeVars()
 </script>
 
 <template>
-  <n-space vertical size="small">
-    <div role="status">
-      <n-card size="small" embedded>
-        <n-space vertical size="small">
+  <div
+    class="connection-panel"
+    :class="{
+      'inline-actions':
+        configured !== undefined && (!state || state === 'connected') && !connectedLabel && !detail
+    }"
+  >
+    <div v-if="!actionsOnly" role="status" :class="{ 'hub-status': configured !== undefined }">
+      <component :is="configured === undefined ? NCard : 'div'" size="small" embedded>
+        <n-flex align="center" :size="[6, 4]">
           <n-tag
             v-if="state"
             :type="state === 'connected' ? 'success' : 'default'"
@@ -59,29 +68,49 @@ const themeVars = useThemeVars()
             </template>
             {{ configured ? 'Configured' : 'Needs configuration' }}
           </n-tag>
-          <n-text v-if="state" class="connection-detail app-long-content">
-            <n-ellipsis :line-clamp="2">{{ detail }}</n-ellipsis>
-          </n-text>
-        </n-space>
-      </n-card>
+        </n-flex>
+        <IntegrationFaultPath
+          v-if="faultStage && state === 'disconnected'"
+          class="account-path"
+          :target="name"
+          :stage="faultStage"
+        />
+        <n-text v-if="detail" class="connection-detail app-long-content">{{ detail }}</n-text>
+      </component>
     </div>
     <div v-if="state || $slots.actions" class="connection-actions">
       <slot name="actions" />
     </div>
-  </n-space>
+  </div>
 </template>
 
 <style scoped>
+.connection-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.inline-actions {
+  flex-flow: row wrap;
+  align-items: center;
+}
+.inline-actions :deep(.n-button) {
+  padding-inline: 6px;
+  font-size: v-bind('themeVars.fontSizeTiny');
+}
 .connection-detail {
   display: block;
-  block-size: 2lh;
+  margin-block-start: 4px;
 }
-
+.account-path {
+  margin-block-start: 6px;
+}
 .connection-actions {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  min-block-size: v-bind('themeVars.heightSmall');
+}
+.hub-status {
+  font-size: v-bind('themeVars.fontSizeSmall');
 }
 </style>

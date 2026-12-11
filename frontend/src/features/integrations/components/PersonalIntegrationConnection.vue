@@ -20,6 +20,7 @@ const props = defineProps<{
   configured: boolean
   connection: PersonalConnectionCapability
   showConfiguration?: boolean
+  showConnectionPath?: boolean
 }>()
 const emit = defineEmits<{ change: [status: PersonalConnectionStatus] }>()
 
@@ -225,6 +226,7 @@ async function disconnect(version?: number) {
     :state="status.state"
     :detail="connectionDetail"
     :configured="showConfiguration ? configured : undefined"
+    :fault-stage="showConnectionPath ? (canConnect ? 'Sign-in' : 'Access') : undefined"
   >
     <template #actions>
       <n-button
