@@ -138,6 +138,15 @@ import CompDocRiskDashboard from './CompDocRiskDashboard.vue'
 import CompDocStatusDashboard from './CompDocStatusDashboard.vue'
 import CompDocTimelineDashboard from './CompDocTimelineDashboard.vue'
 
+// Match STATUS_FILLS in the Compliance Documents Excel export.
+const excelStatusFills = new Map([
+  ['authority_approved', '#E2F2E8'],
+  ['authority_review', '#FFF0CA'],
+  ['airworthiness_review', '#FCE8DA'],
+  ['to_be_updated', '#E4EEFC'],
+  ['to_be_re-submitted', '#E4EEFC']
+])
+
 const props = defineProps<{
   project: string
   loadDashboard: DashboardLoader
@@ -203,6 +212,7 @@ const publicationGroups = computed(() => {
       rows: createStatusChartRows(group.status_counts, options, themeVars.value.textColor3).map(
         (row) => ({
           ...row,
+          color: excelStatusFills.get(row.value) ?? row.color,
           percentage: analytics.total ? Math.round((row.count / analytics.total) * 100) : 0
         })
       )

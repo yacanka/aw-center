@@ -50,7 +50,7 @@ state. The API counts and project status catalog are unchanged.
 The **Accumulated pending days** card is temporarily hidden by
 `SHOW_PENDING_DAYS` in `CompDocTimelineDashboard.vue` (issue #126). Preserve its
 chart code, helpers, tests and backend `pending_days` aggregation/API for future
-restoration. Burndown and Flow performance remain visible.
+restoration. Burndown and Document release status remain visible.
 
 ## Metric definitions
 
@@ -139,7 +139,7 @@ which the current session has at least the Compliance Viewer role. Calculations
 use the same Istanbul calendar date across all exported projects.
 
 Schema version 1 contains the Panel and ATA breakdowns and the values used by
-Delivery status, CAT, unissued MoC, Burndown and Flow performance. Project,
+Delivery status, CAT, unissued MoC, Burndown and Document release status. Project,
 panel, ATA, custom status, CAT and MoC identifiers use aliases scoped to the
 snapshot. Aliases can change between exports. The file contains no individual
 document rows, risk data, or source identifiers. Daily chart dates and aggregate

@@ -298,6 +298,7 @@ for (const [width, theme] of [
     await expect(page.getByRole('button', { name: /^Tip sertifikasını önizle/ })).toHaveCount(0)
     await expect(preview).toBeHidden()
     await expect(page.getByText('Active documents', { exact: true })).toBeVisible()
+    await expect(page.getByText('Document release status', { exact: true })).toBeVisible()
     await expect(page.getByText('12 days late', { exact: true })).toBeVisible()
     await expect(page.getByText('Revised plan · 10.07.2026', { exact: true })).toBeVisible()
     await expect(page.locator('.dashboard-grid + .panel-breakdown')).toBeVisible()

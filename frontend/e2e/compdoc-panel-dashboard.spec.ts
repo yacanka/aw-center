@@ -232,7 +232,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(catCard.locator('.status-row')).toHaveCount(1)
       await expect(catCard.locator('.moc-row')).toHaveCount(1)
       await expect(page.getByText('Accumulated pending days', { exact: true })).toHaveCount(0)
-      await expect(page.getByText('Flow performance', { exact: true })).toBeVisible()
+      await expect(page.getByText('Document release status', { exact: true })).toBeVisible()
       await expect(page.getByText('12 days late', { exact: true })).toBeVisible()
       await expect(page.getByText('Revised plan · 10.07.2026', { exact: true })).toBeVisible()
       const riskCard = page.locator('.risk-card')

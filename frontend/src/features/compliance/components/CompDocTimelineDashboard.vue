@@ -27,7 +27,7 @@
       </div>
     </n-card>
 
-    <n-card class="metric-card" title="Flow performance" :bordered="false">
+    <n-card class="metric-card" title="Document release status" :bordered="false">
       <div v-for="item in metrics" :key="item.key" class="metric">
         <n-flex justify="space-between" align="center">
           <span>{{ item.label }}</span>

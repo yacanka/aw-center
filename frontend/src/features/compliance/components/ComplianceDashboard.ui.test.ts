@@ -13,7 +13,9 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('naive-ui', () => ({
   useMessage: () => ({ warning: mocks.warning }),
-  useThemeVars: () => ({ value: { textColor3: '#888', cardColor: '#fff' } })
+  useThemeVars: () => ({
+    value: { textColor3: '#888', cardColor: '#fff', errorColor: '#d03050', successColor: '#18a058' }
+  })
 }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
 vi.mock('vue-chartjs', () => {
@@ -59,7 +61,10 @@ const stubs = {
   NAlert: Slot,
   NFlex: Slot,
   NText: Slot,
-  NCard: Slot,
+  NCard: {
+    props: ['title'],
+    template: '<div><slot name="header">{{ title }}</slot><slot /></div>'
+  },
   NScrollbar: Slot,
   NDataTable: Table,
   NProgress: true,
@@ -181,11 +186,43 @@ describe('compliance dashboard scope', () => {
     expect(wrapper.findComponent({ name: 'DoughnutChart' }).exists()).toBe(false)
   })
 
-  it('hides pending days while keeping burndown, flow metrics and the API data', async () => {
+  it('matches Excel status fills in the dashboard doughnut and distribution', async () => {
+    const summary = dashboardSummary()
+    summary.publication.issued = {
+      total: 6,
+      status_counts: {
+        authority_approved: 1,
+        authority_review: 1,
+        airworthiness_review: 1,
+        to_be_updated: 1,
+        'to_be_re-submitted': 1,
+        custom_review: 1
+      }
+    }
+    mocks.fetch.mockResolvedValueOnce(summary)
+    const wrapper = await dashboard()
+    const status = wrapper.findComponent(CompDocStatusDashboard)
+    expect(
+      status.findComponent({ name: 'DoughnutChart' }).props('data').datasets[0].backgroundColor
+    ).toEqual(['#E2F2E8', '#FFF0CA', '#FCE8DA', '#E4EEFC', '#E4EEFC', '#888', '#FFC7CE'])
+    expect(
+      status.findAll('.status-dot').map(({ element }) => (element as HTMLElement).style.background)
+    ).toEqual([
+      'rgb(226, 242, 232)',
+      'rgb(255, 240, 202)',
+      'rgb(252, 232, 218)',
+      'rgb(228, 238, 252)',
+      'rgb(228, 238, 252)',
+      'rgb(136, 136, 136)',
+      'rgb(255, 199, 206)'
+    ])
+  })
+
+  it('hides pending days while keeping burndown, release status and the API data', async () => {
     const wrapper = await dashboard()
     const timeline = wrapper.findComponent(CompDocTimelineDashboard)
     expect(timeline.text()).toContain('Schedule and delivery burndown')
-    expect(timeline.find('.metric-card').exists()).toBe(true)
+    expect(timeline.find('.metric-card').text()).toContain('Document release status')
     expect(timeline.text()).not.toContain('Accumulated pending days')
     expect(timeline.findComponent({ name: 'BarChart' }).exists()).toBe(false)
     expect(timeline.props('pendingDays')).toEqual({ authority: 0, ubm: 20, aw: 0 })

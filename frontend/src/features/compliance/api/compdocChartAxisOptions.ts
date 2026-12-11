@@ -1,4 +1,5 @@
 import type { ChartOptions } from 'chart.js'
+import { color as chartColor } from 'chart.js/helpers'
 import type { ThemeName } from '@/app/services/theme'
 import {
   toIsoDate,
@@ -139,7 +140,7 @@ function revisedScheduleGap(comparison: RevisedScheduleComparison & { color: str
     yMin: remaining,
     yMax: remaining,
     adjustScaleRange: false,
-    borderColor: color,
+    borderColor: chartColor(color).alpha(0.4).rgbString(),
     borderWidth: 2,
     borderDash: [4, 3]
   }

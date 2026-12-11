@@ -53,6 +53,25 @@ describe('revised schedule comparison', () => {
 })
 
 describe('daily burndown comparison', () => {
+  it.each(['light', 'dark'] as const)('mutes only the revised plan gap in %s mode', (theme) => {
+    const { annotations } = createTimelineChartOptions(theme, '2026-10-27', 8, {
+      todayDate: '2026-10-27',
+      targetDate: '2026-10-24',
+      remaining: 4,
+      days: 3,
+      color: '#ff0000'
+    }).plugins!.annotation!
+    expect(annotations).toMatchObject({
+      revisedScheduleGap: {
+        borderColor: 'rgba(255, 0, 0, 0.4)',
+        borderDash: [4, 3],
+        yMin: 4,
+        yMax: 4
+      },
+      today: { borderColor: '#ef4444', label: { content: 'Today' } }
+    })
+  })
+
   it('holds the previous value on every intermediate day and aligns all series', () => {
     const timeline = {
       ...dashboardAnalytics().timeline,
