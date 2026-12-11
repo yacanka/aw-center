@@ -134,6 +134,14 @@ class BackupTests(unittest.TestCase):
         receipts = list((self.home / 'backups' / 'dev').glob('*/receipt.json'))
         self.assertEqual(len(receipts), 1)
         self.assertNotIn('private vendor detail', receipts[0].read_text())
+        with self.assertRaisesRegex(LauncherError, 'Önceki migration tamamlanmamış'):
+            self.run_migration(maintenance_check=lambda: None)
+        self.assertEqual(json.loads(receipts[0].read_text())['status'], 'failed')
+
+    def test_maintenance_reports_pending_plan_without_applying_it(self):
+        result = self.run_migration(maintenance_check=lambda: None)
+        self.assertEqual(result['status'], 'pending')
+        self.assertEqual(inspect_sqlite(self.db, self.required)['schema'], 'pending')
 
     def test_cancelled_snapshot_does_not_migrate(self):
         with self.assertRaises(LauncherError):

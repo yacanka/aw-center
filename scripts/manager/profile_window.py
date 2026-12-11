@@ -238,6 +238,7 @@ class ProfileWindow:
         self.buttons['stop'].grid(row=0, column=1, padx=(6, 0))
         self.buttons['browser'] = ttk.Button(controls, text='Tarayıcıda aç', command=self._browser)
         self.buttons['browser'].grid(row=0, column=2, padx=(6, 0))
+        self._button(controls, 'repair', 'Veritabanını denetle ve onar', 3)
         self._show_python()
         self.set_env(self.variables['env_file'].get())
         self._update_buttons()
@@ -467,7 +468,7 @@ class ProfileWindow:
         if self.task or not self.profile or self.closing:
             return
         self.set_env(self.variables['env_file'].get())
-        if self.env_error and action in ('run', 'tls', 'build'):
+        if self.env_error and action in ('run', 'tls', 'build', 'repair'):
             self.status.set(self.env_error)
             return
         self.save()
@@ -482,6 +483,8 @@ class ProfileWindow:
                 parent=self.root)
             if not confirmed:
                 return
+        if action == 'repair':
+            self.tabs.select(self.resources_tab)
         self._start_task(action, values)
 
     def _start_task(self, action, values):

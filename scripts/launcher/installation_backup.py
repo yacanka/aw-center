@@ -227,7 +227,8 @@ def _reject_journals(database):
         path = Path(str(database) + suffix)
         require_unlinked(path)
         if path.exists():
-            raise LauncherError('SQLite must be quiescent before automatic migration')
+            raise LauncherError('SQLite must be quiescent before automatic migration. '
+                                'Açık SQLite bağlantılarını kapatıp Manager’da “Veritabanını denetle ve onar” düğmesini kullanın.')
 
 
 def _verify_backup(directory, manifest, check):
@@ -261,7 +262,8 @@ def _verify_backup(directory, manifest, check):
 
 
 def run_backed_up_migrations(project, profile, inspect_backend, migrate, postcheck,
-                             progress=None, *, cancelled=None, timeout=120, before_migrate=None, storage=None):
+                             progress=None, *, cancelled=None, timeout=120, before_migrate=None, storage=None,
+                             maintenance_check=None):
     """Prepare a verified snapshot then invoke zero-argument migration callbacks.
 
     Returns a sanitized receipt dict, with ``backup_directory`` when applicable.
@@ -313,8 +315,13 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
         raise LauncherError('Migration storage overlaps a protected namespace')
     if Path(profile['source_root']).resolve() != project.root.resolve():
         raise LauncherError('Migration source identity mismatch')
+    if maintenance_check is not None:
+        maintenance_check()
     _reject_journals(database)
     state = inspect_backend()
+    if maintenance_check and any(item.get('name') == 'schema_columns' for item in state.get('diagnostics', [])):
+        raise LauncherError('Migration kayıtları tamamlanmış görünüyor ancak beklenen tablo veya sütun eksik. '
+                            'Şema ve yedeğin birlikte incelenmesi gerekiyor.')
     binding = {'profile_sha256': _digest_json(profile), 'environment_sha256': environment_hash(),
                'source_sha256': _source_hash(project, check)}
     backups = home / 'backups' / profile['name']
@@ -332,10 +339,17 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
         previous = _read_receipt(receipt_path)
         if previous['status'] in {'verified', 'snapshot_started', 'snapshot_verified', 'snapshot_failed'}:
             continue
+        if maintenance_check and state['schema'] == 'pending':
+            pending = state.get('migration_plan', {}).get('pending', [])
+            raise LauncherError(f'Önceki migration tamamlanmamış. Bekleyen migration sayısı {len(pending)}. '
+                                f'Yedek ile migration geçmişi birlikte incelenmeli. Yedek klasörü: {directory}')
         if (state['schema'] != 'ready' or not state.get('auto_migrate_safe') or previous.get('binding') != binding
                 or previous.get('database_identity') != _identity(database)
                 or state.get('migration_plan', {}).get('required') != previous.get('plan', {}).get('required')
                 or state.get('migration_plan', {}).get('source_sha256') != previous.get('plan', {}).get('source_sha256')):
+            if maintenance_check:
+                raise LauncherError('Migration kaydı mevcut profil, kaynak veya veritabanı ile doğrulanamadı. '
+                                    f'İlk denemedeki .env dosyasını ve proje sürümünü kontrol edin. Kayıt: {directory}')
             raise LauncherError('Incomplete migration requires operator inspection; automatic retry refused')
         if not previous.get('initialized'):
             manifest_path = directory / 'manifest.json'
@@ -347,11 +361,21 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
         postcheck()
         previous['status'] = 'verified'
         _write_json(receipt_path, previous)
+        if maintenance_check:
+            notify('Tamamlanmış migration ve yedeği doğrulandı. Kesintiye uğrayan işlem kaydı kapatıldı.')
     if state['schema'] == 'ready':
         if not state.get('auto_migrate_safe'):
             raise LauncherError('Unknown or unsupported database schema; automatic migration refused')
         postcheck()
         return {'status': 'verified'}
+    if maintenance_check:
+        if state['schema'] == 'pending' and state.get('auto_migrate_safe'):
+            pending = state['migration_plan']['pending']
+            notify(f'Bekleyen migration sayısı {len(pending)}. Güncellemek için “Bekleyen migration’ları uygula” '
+                   'seçeneğiyle profili çalıştırın.')
+            return {'status': 'pending'}
+        raise LauncherError('Django şeması veya migration geçmişi doğrulanamadı. Seçili .env, Python ortamı '
+                            've veritabanının bu proje sürümüne ait olduğunu kontrol edin.')
     fresh = not database.exists() or database.stat().st_size == 0
     initializing = state['schema'] == 'missing' and fresh
     if not initializing and (state['schema'] != 'pending' or not state.get('auto_migrate_safe')):
@@ -465,4 +489,5 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
         _write_json(receipt_path, receipt)
         if isinstance(error, (KeyboardInterrupt, SystemExit, OperationCancelled)):
             raise
-        raise LauncherError('Migration stopped; snapshot retained for operator inspection') from None
+        raise LauncherError('Migration stopped; snapshot retained for operator inspection. '
+                            'Manager’da “Veritabanını denetle ve onar” düğmesini kullanın.') from None

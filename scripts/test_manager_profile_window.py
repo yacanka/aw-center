@@ -142,6 +142,18 @@ class ProfileWindowTests(unittest.TestCase):
         self.assertFalse(record['_profile_forms']['prod']['deploy_check'])
         self.run_task.assert_not_called()
 
+    def test_repair_shows_output_and_blocks_concurrent_start_for_either_profile(self):
+        for profile in ('dev', 'prod'):
+            self.window.select(profile)
+            self.window.buttons['repair'].invoke()
+            action, values, *_ = self.run_task.call_args.args
+            self.assertEqual((action, values['profile']), ('repair', profile))
+            self.assertEqual(self.window.tabs.select(), str(self.window.resources_tab))
+            self.assertTrue(self.window.buttons['run'].instate(['disabled']))
+            self.window.events.put(('done', 'Tamamlandı.'))
+            self.window.drain()
+            self.assertFalse(self.window.buttons['run'].instate(['disabled']))
+
     def test_env_overlay_never_replaces_manual_draft(self):
         self.window.select('dev')
         self.window.variables['host'].set('localhost')

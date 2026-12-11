@@ -388,6 +388,14 @@ class ProfileFirstStartIntegrationTests(unittest.TestCase):
                 ask = Mock()
                 runner.execute('run', values, Mock(), ask)
 
+                # Simulate interruption after Django applied the plan but before
+                # the verified receipt was published. Maintenance must not serve.
+                receipt_path, = (home / 'backups' / 'dev').glob('*/receipt.json')
+                receipt = json.loads(receipt_path.read_text())
+                receipt['status'] = 'failed'
+                receipt_path.write_text(json.dumps(receipt))
+                runner.execute('repair', values, Mock(), ask)
+
             ask.assert_not_called()
             serve.assert_called_once()
             directory, = (home / 'backups' / 'dev').iterdir()

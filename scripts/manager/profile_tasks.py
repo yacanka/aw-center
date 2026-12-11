@@ -61,7 +61,7 @@ def execute_profile(request, emit, ask, stop):
             execute = archive.execute
         elif action in {'check', 'install'}:
             from .profile_resources import execute
-        elif action in {'run', 'build', 'tls'}:
+        elif action in {'run', 'build', 'tls', 'repair'}:
             from .profile_runtime import execute
         else:
             raise LauncherError('Geçersiz Manager işlemi.')

@@ -225,7 +225,7 @@ def _first_database(project, database, settings, ask, notify):
             raise LauncherError('Başka bir işlem veritabanını oluşturdu. Yeniden başlatın.') from None
 
 
-def _migrate_existing_database(project, profile, database, settings, notify):
+def _migrate_existing_database(project, profile, database, settings, notify, *, repair=False):
     from scripts.launcher.installation import backend_inspection
 
     media = (project.backend / settings['PRIVATE_MEDIA_ROOT']).resolve()
@@ -235,15 +235,27 @@ def _migrate_existing_database(project, profile, database, settings, notify):
         process.check_cancelled()
         return False
 
+    def maintenance_check():
+        from .database_repair import check_and_recover
+        root = Path(profile['installation_home']) / 'recovery' / profile['name']
+        if database.is_relative_to(root.parent) or root.is_relative_to(media):
+            raise LauncherError('Kurtarma klasörü veritabanı ve özel dosya alanından ayrı olmalıdır.')
+        check_and_recover(database, root, notify)
+
+    if repair:
+        inspection_env['AWCENTER_MANAGER_SCHEMA_CHECK'] = '1'
     notify('phase', 'Veritabanı migration durumu denetleniyor.')
-    run_backed_up_migrations(
+    result = run_backed_up_migrations(
         project, profile,
         lambda: backend_inspection(project, profile, configuration=inspection_env),
         lambda: _django(project, settings, ['migrate', '--noinput'], timeout=1800),
         lambda: _django(project, settings, ['migrate', '--check']),
         lambda message: notify('phase', message),
         storage=(database, media), cancelled=cancelled, timeout=1800,
+        maintenance_check=maintenance_check if repair else None,
     )
+    if repair and result['status'] == 'verified':
+        notify('phase', 'Veritabanı ve migration denetimi tamamlandı. Profili çalıştırabilirsiniz.')
 
 
 def _gates(project, values, settings, notify):
@@ -410,7 +422,7 @@ def execute(action, values, notify, ask):
         raise LauncherError('Proje Python ortamı bulunamadı. Kaynaklar sekmesinden bağımlılıkları kurun.')
     if action == 'tls':
         return _create_tls(project, connection)
-    if action not in ('build', 'run'):
+    if action not in ('build', 'run', 'repair'):
         raise LauncherError('Geçersiz profil işlemi.')
     settings, database, stored = _settings(project, values, connection, selected)
     if action == 'build':
@@ -422,32 +434,37 @@ def execute(action, values, notify, ask):
         notify('phase', 'Statik dosyalar yayınlanıyor.')
         _django(project, settings, ['collectstatic', '--noinput'])
         return
-    if values['profile'] == 'prod':
+    if action == 'run' and values['profile'] == 'prod':
         import ssl
         try:
             ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(
                 connection['tls_cert_file'], connection['tls_key_file'], password=lambda: '')
         except (OSError, ValueError):
             raise LauncherError('TLS dosyalarını seçin veya profil için bir sertifika oluşturun.') from None
-    runtime.require_port(connection['host'], connection['backend_port'])
-    if values['profile'] == 'dev':
+    if action == 'run':
+        runtime.require_port(connection['host'], connection['backend_port'])
+    if action == 'run' and values['profile'] == 'dev':
         if connection['backend_port'] == connection['frontend_port']:
             raise LauncherError('Backend ve frontend portları farklı olmalıdır.')
         runtime.require_port(connection['host'], connection['frontend_port'])
+    if action == 'repair' and not database.is_file():
+        raise LauncherError('Seçili profilde denetlenecek bir SQLite veritabanı bulunamadı.')
     claim_storage(project, values['profile'], database, settings['PRIVATE_MEDIA_ROOT'])
     home = profiles.installation_home()
     _identity(project, home, database, settings, stored)
     migration_profile = {'name': values['profile'], 'installation_home': str(home),
                          'source_root': str(project.root)}
-    if values.get('migrate_on_start') is True and database.is_file():
+    if action == 'repair' or values.get('migrate_on_start') is True and database.is_file():
         if values.get('env_file'):
             migration_profile['env_file'] = str(Path(values['env_file']).expanduser().absolute())
         elif stored:
             migration_profile['env_file'] = str(home / 'config' / (values['profile'] + '.env'))
+        if action == 'repair':
+            return _migrate_existing_database(project, migration_profile, database, settings, notify, repair=True)
         _migrate_existing_database(project, migration_profile, database, settings, notify)
     else:
         if has_unresolved_migration(migration_profile):
-            raise LauncherError('Önceki migration tamamlanamadı. Yedek ve migration durumunu kontrol edin.')
+            raise LauncherError('Önceki migration tamamlanamadı. “Veritabanını denetle ve onar” düğmesini kullanın.')
         _first_database(project, database, settings, ask, notify)
     if values['profile'] == 'prod':
         _gates(project, values, settings, notify)

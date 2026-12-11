@@ -12,6 +12,12 @@ Prod için makineye atanmış IPv4 adresini ve HTTPS portunu kullanın. Varsayı
 
 Her profil kendi `.env` dosyasını seçebilir. Seçili dosyadaki bağlantı değerleri formda görünür ve o dosya seçiliyken salt okunur olur. Örneğin `IPV4_ADDRESS` adresi, `PORT` Prod portunu, `DEV_FRONTEND_PORT` Local frontend portunu belirler. Dosya seçimini kaldırdığınızda elle girdiğiniz profil değerleri geri gelir. Manager seçilen dosyayı değiştirmez.
 
+## Veritabanı bakımı
+
+**Veritabanını denetle ve onar** düğmesi durdurulmuş Local veya Prod profilinde çalışır. Seçili profilin SQLite dosyasını kullanan diğer araçları kapatın. İşlem çıktısı SQLite bütünlük ve ilişki kontrollerini, bekleyen migration durumunu ve tamamlanmış bir migration kaydının doğrulama sonucunu gösterir. Günlük bulunursa Manager ana veritabanını ve işlem günlüklerini `%LOCALAPPDATA%\AWCenter\recovery\<profil>\<işlem>\original` altında saklar ve SQLite kurtarmasını önce ayrı bir kopyada dener. Daha önce elle taşınmış bir günlüğü veritabanının yanına geri koymayın.
+
+Sağlam bir veritabanında bekleyen güncellemeler için **Bekleyen migration’ları uygula** seçeneğiyle profili çalıştırın. Yarım kalmış bir migration saptanırsa Manager inceleme için ilgili yedek klasörünü bildirir. Tamamlanmış bir migration’ın açık kaydı ancak kaynak, veritabanı kimliği, migration planı, şema ve ilgili yedek doğrulamalarından sonra kapatılır.
+
 ## Python ve paketler
 
 Proje klasöründe hazır bir `.venv` varsa varsayılan ortam odur. Listeden kurulu bir CPython da seçebilirsiniz. Manager listeyi ilk açılışta sessizce tarar ve sonraki açılışlarda kaydedilen sonucu gösterir. Python kurduğunuzda veya kaldırdığınızda listenin yanındaki **↻** düğmesiyle yeniden tarayın. Hazır ortamdan farklı bir yorumlayıcı seçildiğinde paket kurulumu o profil için ayrı bir sanal ortam hazırlar. Projenin CI’da sınanan Python sürümü 3.11.x’tir.
