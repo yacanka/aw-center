@@ -269,6 +269,41 @@ for (const [width, theme] of [
       'none'
     )
     expect((await certificateAction.locator('svg').boundingBox())!.width).toBeGreaterThanOrEqual(24)
+    const sheen = await certificateAction.evaluate((button) => {
+      const animation = button
+        .getAnimations({ subtree: true })
+        .find(
+          (candidate) =>
+            candidate instanceof CSSAnimation &&
+            candidate.animationName.startsWith('certificate-sheen')
+        )
+      if (!animation?.effect) return null
+      const { delay, duration, iterations } = animation.effect.getTiming()
+      const sample = (progress: number) => {
+        animation.currentTime = delay + Number(duration) * progress
+        const style = getComputedStyle(button, '::after')
+        return { opacity: Number(style.opacity), transform: style.transform }
+      }
+      animation.pause()
+      const start = sample(0.05)
+      const end = sample(0.09)
+      const rest = sample(0.5)
+      animation.play()
+      return { duration, repeats: iterations === Infinity, start, end, rest }
+    })
+    expect(sheen).not.toBeNull()
+    expect(sheen!.duration).toBe(9000)
+    expect(sheen!.repeats).toBe(true)
+    expect(sheen!.start.opacity).toBeGreaterThan(0)
+    expect(sheen!.end.transform).not.toBe(sheen!.start.transform)
+    expect(sheen!.rest.opacity).toBe(0)
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
+    expect(
+      await certificateAction.evaluate(
+        (button) => getComputedStyle(button, '::after').animationName
+      )
+    ).toBe('none')
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'no-preference' })
     await certificateAction.press('Enter')
     const preview = page.getByRole('dialog', { name: 'Tip sertifikası' })
     await expect(preview.getByRole('img', { name: 'Tip sertifikası sayfa 1' })).toBeVisible()

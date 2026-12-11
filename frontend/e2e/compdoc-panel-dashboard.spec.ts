@@ -160,6 +160,11 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(refresh).toBeEnabled()
       await page.getByRole('menuitem', { name: 'Certification Dashboard', exact: true }).click()
       await expect(certificateAction).toBeVisible()
+      expect(
+        await certificateAction.evaluate(
+          (button) => getComputedStyle(button, '::after').animationName
+        )
+      ).toMatch(/^certificate-sheen/)
       expect((await certificateAction.boundingBox())!.width).toBeGreaterThanOrEqual(44)
       expect((await certificateAction.boundingBox())!.height).toBeGreaterThanOrEqual(44)
       expect((await certificateAction.locator('svg').boundingBox())!.width).toBeGreaterThanOrEqual(

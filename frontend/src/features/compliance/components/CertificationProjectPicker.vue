@@ -258,6 +258,7 @@ h1 {
   position: absolute;
   width: var(--certificate-trigger-size);
   height: var(--certificate-trigger-size);
+  overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--picker-warning) 74%, var(--picker-text));
   border-radius: 10px;
   background: color-mix(in srgb, var(--picker-surface) 78%, var(--picker-warning));
@@ -346,6 +347,42 @@ h1 {
     transition:
       background-color 160ms ease,
       border-color 160ms ease;
+  }
+  .certificate-preview-trigger::after {
+    --reflection-color: color-mix(in srgb, white 78%, var(--picker-warning));
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    content: '';
+    background: linear-gradient(
+      115deg,
+      transparent 23%,
+      color-mix(in srgb, var(--reflection-color) 32%, transparent) 43%,
+      var(--reflection-color) 52%,
+      transparent 73%
+    );
+    opacity: 0;
+    animation: certificate-sheen 9s linear 550ms infinite;
+  }
+  :is(.project-card-shell, .project-option-shell):nth-child(even)
+    > .certificate-preview-trigger::after {
+    animation-delay: 1850ms;
+  }
+}
+@keyframes certificate-sheen {
+  0%,
+  2% {
+    opacity: 0;
+    transform: translateX(-100%);
+  }
+  7% {
+    opacity: 0.75;
+    transform: translateX(0);
+  }
+  12%,
+  100% {
+    opacity: 0;
+    transform: translateX(100%);
   }
 }
 @container (max-width: 650px) {
