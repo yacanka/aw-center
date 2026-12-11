@@ -130,17 +130,19 @@
   },
   {
     "id": "accelerator",
-    "title": "Accelerator",
+    "title": "Workflow Accelerator",
     "path": "/accelerator",
-    "purpose": "Inspect a file for automation recipes and queue a chosen workflow.",
+    "purpose": "Translate Word documents or run a sequence of document processing steps.",
     "inputs": [
-      "Source file, recipe and parameters"
+      "Source file, workflow recipe and any required parameters"
     ],
     "outputs": [
-      "Suggested recipes and durable job"
+      "Private job results and workflow history"
     ],
     "steps": [
-      "Upload a file; select a suggested recipe or choose manually; review and queue."
+      "Choose a DOCX file and select translation alone or translation followed by analysis. Select the direction and start the workflow.",
+      "Follow translation progress on the page. Download the result when it finishes, or open a workflow step in Job Center.",
+      "For an Outlook MSG file, select the attachment analysis recipe."
     ],
     "limitations": [
       "Recipes and workers depend on deployment configuration."
@@ -149,7 +151,11 @@
       "automation",
       "workflow",
       "recipe",
-      "otomasyon"
+      "otomasyon",
+      "translator",
+      "translation",
+      "word",
+      "çeviri"
     ]
   },
   {
@@ -347,30 +353,6 @@
       "video",
       "audio",
       "dönüştür"
-    ]
-  },
-  {
-    "id": "translator",
-    "title": "Translator",
-    "path": "/translator",
-    "purpose": "Queue Word translation using local models.",
-    "inputs": [
-      "Word file and translation direction"
-    ],
-    "outputs": [
-      "Private translated Word output"
-    ],
-    "steps": [
-      "Upload file; choose direction; queue and download after completion."
-    ],
-    "limitations": [
-      "Requires local models and worker."
-    ],
-    "keywords": [
-      "translate",
-      "translation",
-      "word",
-      "çeviri"
     ]
   },
   {

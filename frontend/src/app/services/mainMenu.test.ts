@@ -20,10 +20,21 @@ describe('project-aware main navigation', () => {
     expect(options.some((option) => option.key === '/projects')).toBe(false)
   })
 
-  it('offers Mermaid to authenticated users immediately after Translator without project roles', () => {
+  it('offers one Accelerator entry for document workflows without project roles', () => {
     const options = createMainMenuOptions([], { id: 2, is_active: true })
-    const translator = options.findIndex((option) => option.key === '/translator')
-    expect(options[translator + 1]).toMatchObject({ key: '/mermaid', label: 'Mermaid Atölyesi' })
+
+    expect(options.find((option) => option.key === '/accelerator')?.children).toMatchObject([
+      { key: '/accelerator', label: 'Accelerator' },
+      { key: '/accelerator/outlook', label: 'Outlook Task' }
+    ])
+    expect(options.some((option) => option.label === 'Translator')).toBe(false)
+  })
+
+  it('offers Mermaid to authenticated users without project roles', () => {
+    const options = createMainMenuOptions([], { id: 2, is_active: true })
+    expect(options.find((option) => option.key === '/mermaid')).toMatchObject({
+      label: 'Mermaid Atölyesi'
+    })
     expect(menuKeys(createMainMenuOptions([], {}))).not.toContain('/mermaid')
   })
   it('keeps project domains hidden until the authorized catalog is ready', () => {

@@ -1,10 +1,16 @@
 <template>
   <n-form label-placement="top">
-    <n-upload ref="uploadForm" :max="1" :default-upload="false" @change="handleFileChange">
+    <n-upload
+      ref="uploadForm"
+      :max="1"
+      :disabled="queueing"
+      :default-upload="false"
+      @change="handleFileChange"
+    >
       <n-upload-dragger>
-        <n-text>Click or drag a source file for automation discovery</n-text>
+        <n-text>Choose or drop a source file</n-text>
         <n-p depth="3"
-          >AW Center suggests a recipe when the file matches an automation trigger.</n-p
+          >Use a Word document for translation or an Outlook message for attachment analysis.</n-p
         >
       </n-upload-dragger>
     </n-upload>
@@ -12,7 +18,12 @@
     <n-alert v-if="triggerMessage" type="success" :bordered="false" style="margin-top: 16px">
       {{ triggerMessage }}
     </n-alert>
-    <n-alert v-else-if="selectedFile" type="info" :bordered="false" style="margin-top: 16px">
+    <n-alert
+      v-else-if="selectedFile && !matchingRecipes.length && !loading"
+      type="info"
+      :bordered="false"
+      style="margin-top: 16px"
+    >
       No automation trigger was detected. Select one of the available recipes manually.
     </n-alert>
 
@@ -21,7 +32,7 @@
         v-model:value="recipeId"
         :options="recipeOptions"
         :loading="loading"
-        :disabled="!selectedFile"
+        :disabled="!selectedFile || queueing"
         placeholder="Upload a file to discover or select a workflow"
       />
     </n-form-item>
@@ -39,12 +50,13 @@
     >
       <n-select
         v-model:value="parameterValues[field.name]"
+        :disabled="queueing"
         :options="field.options"
         :placeholder="`Select ${field.label.toLocaleLowerCase()}`"
       />
     </n-form-item>
     <n-button type="primary" :loading="queueing" :disabled="!canQueue" @click="queueWorkflow">
-      Start connected workflow
+      Start workflow
     </n-button>
   </n-form>
 </template>
@@ -61,7 +73,10 @@ import {
 import { selectedUploadFile } from '@/shared/utils/uploads'
 
 const props = defineProps<{ recipes: WorkflowRecipe[]; loading: boolean }>()
-const emit = defineEmits<{ queued: [workflow: WorkflowRun]; error: [message: string] }>()
+const emit = defineEmits<{
+  queued: [workflow: WorkflowRun]
+  error: [message: string]
+}>()
 const files = ref<UploadFileInfo[]>([])
 const uploadForm = ref<UploadInst | null>(null)
 const recipeId = ref<string | null>(null)
@@ -92,6 +107,13 @@ const canQueue = computed(() => {
 
 watch(() => props.recipes, selectSuggestedRecipe, { immediate: true })
 watch(matchingRecipes, selectSuggestedRecipe)
+watch(
+  [selectedFile, recipeId, parameterValues],
+  () => {
+    submissionKey.value = crypto.randomUUID()
+  },
+  { deep: true }
+)
 
 function selectSuggestedRecipe(): void {
   const recipes = availableRecipes.value
@@ -103,13 +125,11 @@ function resetRecipeInput(): void {
   files.value = []
   recipeId.value = props.recipes[0]?.id || null
   parameterValues.value = {}
-  submissionKey.value = crypto.randomUUID()
 }
 
 function handleFileChange(value: { fileList: UploadFileInfo[] }): void {
   files.value = value.fileList
   parameterValues.value = {}
-  submissionKey.value = crypto.randomUUID()
   selectSuggestedRecipe()
 }
 
@@ -122,7 +142,7 @@ function matchRecipesByFile(file: File | null, recipes: WorkflowRecipe[]): Workf
 }
 
 async function queueWorkflow(): Promise<void> {
-  if (!recipeId.value || !selectedFile.value || !canQueue.value) return
+  if (queueing.value || !recipeId.value || !selectedFile.value || !canQueue.value) return
   queueing.value = true
   try {
     const workflow = await createWorkflowRun(

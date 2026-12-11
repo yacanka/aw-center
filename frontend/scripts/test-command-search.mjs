@@ -12,10 +12,10 @@ import {
 const sources = [
   { label: 'Home', key: '/home', name: 'home' },
   {
-    label: 'Documents',
-    key: '/documents',
+    label: 'Workflow Accelerator',
+    key: '/accelerator',
     children: [
-      { label: 'Translator', key: '/translator', name: 'translator' },
+      { label: 'Accelerator', key: '/accelerator', name: 'accelerator' },
       { label: 'Disabled', key: '/disabled', disabled: true }
     ]
   },
@@ -27,16 +27,16 @@ test('flattens only navigable enabled leaves', () => {
   const commands = buildNavigationCommands(sources)
   assert.deepEqual(
     commands.map(({ path }) => path),
-    ['/home', '/translator', '/pptxGallery']
+    ['/home', '/accelerator', '/pptxGallery']
   )
-  assert.equal(commands[1].category, 'Documents')
+  assert.equal(commands[1].category, 'Workflow Accelerator')
 })
 
 test('matches Turkish aliases and accent-independent text', () => {
   const commands = buildNavigationCommands(sources)
   const workflowCommands = buildNavigationCommands([{ label: 'Job Center', key: '/jobs' }])
   const jiraCommands = buildNavigationCommands([{ label: 'Workspace', key: '/jira' }])
-  assert.equal(searchNavigationCommands(commands, 'çeviri')[0].path, '/translator')
+  assert.equal(searchNavigationCommands(commands, 'çeviri')[0].path, '/accelerator')
   assert.equal(searchNavigationCommands(workflowCommands, 'otomasyon')[0].path, '/jobs')
   assert.equal(searchNavigationCommands(jiraCommands, 'documents')[0].path, '/jira')
   assert.equal(searchNavigationCommands(jiraCommands, 'şablon')[0].path, '/jira')
@@ -45,7 +45,7 @@ test('matches Turkish aliases and accent-independent text', () => {
 
 test('tolerates a small typo while preferring exact matches', () => {
   const commands = buildNavigationCommands(sources)
-  assert.equal(searchNavigationCommands(commands, 'tranlator')[0].path, '/translator')
+  assert.equal(searchNavigationCommands(commands, 'tranlator')[0].path, '/accelerator')
   assert.equal(searchNavigationCommands(commands, 'home')[0].path, '/home')
   assert.equal(
     searchNavigationCommands(buildNavigationCommands([{ label: 'Pdf', key: '/pdf' }]), 'ddf')
@@ -56,20 +56,20 @@ test('tolerates a small typo while preferring exact matches', () => {
 
 test('prioritizes and updates bounded recent history', () => {
   const commands = buildNavigationCommands(sources)
-  const ordered = prioritizeRecentCommands(commands, ['/translator', '/missing'])
-  assert.equal(ordered[0].path, '/translator')
-  assert.deepEqual(mergeRecentCommand(['/home', '/translator'], '/translator', 2), [
-    '/translator',
+  const ordered = prioritizeRecentCommands(commands, ['/accelerator', '/missing'])
+  assert.equal(ordered[0].path, '/accelerator')
+  assert.deepEqual(mergeRecentCommand(['/home', '/accelerator'], '/accelerator', 2), [
+    '/accelerator',
     '/home'
   ])
 })
 
 test('builds home quick access from valid recent and authorized commands', () => {
   const commands = buildNavigationCommands(sources)
-  const selected = selectQuickAccessCommands(commands, ['/translator', '/missing'], 2)
+  const selected = selectQuickAccessCommands(commands, ['/accelerator', '/missing'], 2)
   assert.deepEqual(
     selected.map(({ path }) => path),
-    ['/translator', '/pptxGallery']
+    ['/accelerator', '/pptxGallery']
   )
   assert.doesNotMatch(selected.map(({ path }) => path).join(' '), /\/home/)
 })

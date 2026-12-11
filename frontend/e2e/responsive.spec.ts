@@ -28,7 +28,6 @@ const protectedRoutes = [
   '/app/teamcenter/agent',
   '/app/doors/poclinker',
   '/app/media-converter',
-  '/app/translator',
   '/app/pptxGallery',
   '/app/users',
   '/app/organization',
@@ -161,7 +160,35 @@ async function routeResponsiveApi(
     if (path === '/api/integrations/jira/session/') {
       return json(route, { state: 'disconnected', expires_at: null })
     }
-    if (path === '/api/workflows/recipes/') return json(route, [])
+    if (path === '/api/workflows/recipes/') {
+      const translation = { sequence: 1, kind: 'word.translate', label: 'Translate document' }
+      const word = {
+        input: { accept: ['.docx'] },
+        parameters: [
+          {
+            name: 'translate_type',
+            label: 'Translation direction',
+            required: true,
+            options: [
+              { value: 'en2tr', label: 'English → Turkish' },
+              { value: 'tr2en', label: 'Turkish → English' }
+            ]
+          }
+        ]
+      }
+      return json(route, [
+        { ...word, id: 'translate-only', title: 'Translate a Word document', steps: [translation] },
+        {
+          ...word,
+          id: 'translate-and-analyze',
+          title: 'Translate and analyze a Word document',
+          steps: [
+            translation,
+            { sequence: 2, kind: 'word.analyze', label: 'Analyze translated document' }
+          ]
+        }
+      ])
+    }
     if (path.includes('/integrations/') && path.endsWith('/status/')) {
       return json(route, {
         configured: true,
@@ -236,8 +263,134 @@ async function json(route: Route, body: unknown): Promise<void> {
   })
 }
 
+test('Accelerator can add analysis to the selected Word translation', async ({ page }) => {
+  await routeResponsiveApi(page, () => true)
+  await page.goto('/app/accelerator')
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'report.DOCX',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    buffer: Buffer.from('document for analysis')
+  })
+  const field = (name: string) =>
+    page.locator('.n-form-item').filter({ hasText: name }).locator('.n-base-selection')
+  await field('Translation direction').click()
+  await page.getByText('English → Turkish', { exact: true }).click()
+  await field('Automation recipe').click()
+  await page.getByText('Translate and analyze a Word document', { exact: true }).click()
+  await expect(page.getByText('2. Analyze translated document', { exact: true })).toBeVisible()
+  await page.route('**/api/workflows/', (route) =>
+    route.fulfill({
+      status: 201,
+      json: {
+        total_steps: 2,
+        steps: [
+          {
+            kind: 'word.translate',
+            job: {
+              id: 'first-step',
+              title: 'Translate report.DOCX',
+              status: 'queued',
+              progress: 0,
+              attempt: 1,
+              max_attempts: 1
+            }
+          },
+          { kind: 'word.analyze', job: null }
+        ]
+      }
+    })
+  )
+  const submission = page.waitForRequest('**/api/workflows/')
+  await page.getByRole('button', { name: 'Start workflow' }).click()
+  const body = (await submission).postData()
+  expect(body).toContain('translate-and-analyze')
+  expect(body).toContain('document for analysis')
+  expect(body).toContain('en2tr')
+  await expect(page).toHaveURL(/\/app\/accelerator\?translation_job=first-step$/)
+  await expect(page.getByText('Waiting for a worker.')).toBeVisible()
+})
+
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [320, 1440]) {
+    test(`translation stays in Workflow Accelerator in ${theme} at ${width}px`, async ({
+      page
+    }) => {
+      await page.setViewportSize({ width, height: 900 })
+      let authenticated = false
+      await routeResponsiveApi(page, () => authenticated, theme)
+
+      const job = {
+        id: 'example-translation',
+        kind: 'word.translate',
+        title: 'Translate draft.docx',
+        status: 'succeeded',
+        progress: 100,
+        attempt: 1,
+        max_attempts: 1,
+        output_name: 'translated-draft.docx',
+        download_url: '/api/jobs/example-translation/download/'
+      }
+      await page.route('**/api/workflows/', (route) => {
+        expect(route.request().method()).toBe('POST')
+        expect(route.request().postData()).toContain('draft.docx')
+        expect(route.request().postData()).toContain('tr2en')
+        expect(route.request().postData()).toContain('translate-only')
+        return route.fulfill({
+          status: 201,
+          json: {
+            total_steps: 1,
+            steps: [
+              {
+                kind: 'word.translate',
+                job: { ...job, status: 'queued', progress: 0, download_url: null }
+              }
+            ]
+          }
+        })
+      })
+      await page.route('**/api/jobs/example-translation/', (route) => json(route, job))
+      await page.route('**/api/jobs/example-translation/download/', (route) =>
+        route.fulfill({ contentType: 'application/octet-stream', body: 'translated document' })
+      )
+
+      await page.goto('/app/accelerator/translator')
+      await expect(page).toHaveURL(/\/app\/login\?redirect=/)
+      authenticated = true
+      await page.goto('/app/accelerator')
+      await expect(
+        page.getByRole('heading', { name: 'Workflow Accelerator', level: 2, exact: true })
+      ).toBeVisible()
+      await expect(page.getByRole('link', { name: 'Translator', exact: true })).toHaveCount(0)
+      await expect(page.locator('input[type=file]')).toHaveCount(1)
+      await page.locator('input[type=file]').setInputFiles({
+        name: 'draft.docx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        buffer: Buffer.from('test file')
+      })
+      await page
+        .locator('.n-form-item')
+        .filter({ hasText: 'Translation direction' })
+        .locator('.n-base-selection')
+        .click()
+      await page.getByText('Turkish → English', { exact: true }).click()
+
+      await page.getByRole('link', { name: 'Outlook Task', exact: true }).click()
+      await expect(page.getByText('Upload MSG file and Parse', { exact: true })).toBeVisible()
+      await page.goBack()
+      const queue = page.getByRole('button', { name: 'Start workflow' })
+      await expect(queue).toBeEnabled()
+      await queue.click()
+      await expect(page).toHaveURL(/\/app\/accelerator\?translation_job=example-translation$/)
+      const download = page.waitForEvent('download')
+      await page.getByRole('button', { name: 'Download result' }).click()
+      expect((await download).suggestedFilename()).toBe('translated-draft.docx')
+      await expectNoDocumentOverflow(page)
+
+      await page.goto('/app/translator?translation_job=example-translation')
+      await expect(page).toHaveURL(/\/app\/accelerator\?translation_job=example-translation$/)
+      await expect(page.getByRole('button', { name: 'Download result' })).toBeVisible()
+    })
+
     test(`shell scrolling and install prompt in ${theme} at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 568 })
       await routeResponsiveApi(page, () => true, theme)

@@ -9,12 +9,12 @@ const file=async(d,name,i=0)=>d.file(d.page.locator('input[type=file]').nth(i),p
 const beat=(feature,text,expected,action)=>({feature,text,expected,action})
 const moduleName='/Atlas/Belgeler'
 export const scenes=[
-{id:'cancel',title:'Devam eden işi iptal etme',route:'/app/translator',simulated:true,beats:[
-beat('Etkin işin iptali','Yanlış sürümü seçtiğimizde devam eden çeviriyi iptal edebiliyoruz. İptal edilen belge sonuç olarak sunulmuyor.','İş durumu cancelled',async d=>{await file(d,'atlas-v2.docx');await select(d,0,'Turkish → English');await click(d,'Queue translation');await click(d,'Cancel');await see(d,text(d,'cancelled'))}),
+{id:'cancel',title:'Devam eden işi iptal etme',route:'/app/accelerator',simulated:true,beats:[
+beat('Etkin işin iptali','Yanlış sürümü seçtiğimizde devam eden çeviriyi iptal edebiliyoruz. İptal edilen belge sonuç olarak sunulmuyor.','İş durumu cancelled',async d=>{await file(d,'atlas-v2.docx');await select(d,1,'Turkish → English');await click(d,'Start workflow');await click(d,'Cancel');await see(d,text(d,'cancelled'))}),
 beat('İptal geçmişi','İş Merkezindeki kayıt, hangi belgenin işleme alındığını ve iptal isteğinin sonucunu birlikte gösteriyor.','İptal olayları',async d=>{await click(d,'Show in Job Center');await see(d,d.page.locator('.n-drawer').first())})]},
 {id:'workflow',title:'Çeviri ve incelemeyi birbirine bağlama',route:'/app/accelerator',simulated:true,beats:[
-beat('Otomasyon reçetesi','Atlas belgesi için çeviri ve inceleme adımlarını birlikte seçiyoruz. İlk adımın çıktısı, ikinci adımın girdisi olacak.','Belge ve çeviri yönü',async d=>{await file(d,'atlas.docx');await select(d,1,'Turkish → English')}),
-beat('Bağlı iş ve geçmiş','İş akışını başlattığımızda her adım için ayrı durum oluşuyor. Böylece sürecin nerede olduğunu tek karttan izleyebiliyoruz.','Sıralı iş adımları ve iş bağlantısı',async d=>{await click(d,'Start connected workflow');const c=d.page.locator('.n-thing').filter({hasText:'atlas.docx'}).first();await see(d,c)})]},
+beat('Otomasyon reçetesi','Atlas belgesi için çeviri ve inceleme adımlarını birlikte seçiyoruz. İlk adımın çıktısı, ikinci adımın girdisi olacak.','Belge ve çeviri yönü',async d=>{await file(d,'atlas.docx');await select(d,0,'Translate and analyze a Word document');await select(d,1,'Turkish → English')}),
+beat('Bağlı iş ve geçmiş','İş akışını başlattığımızda her adım için ayrı durum oluşuyor. Böylece sürecin nerede olduğunu tek karttan izleyebiliyoruz.','Sıralı iş adımları ve iş bağlantısı',async d=>{await click(d,'Start workflow');const c=d.page.locator('.n-thing').filter({hasText:'atlas.docx'}).first();await see(d,c)})]},
 {id:'outlook',title:'E-postayı ve ekini açma',route:'/app/accelerator/outlook',beats:[
 beat('Outlook iletisini okuma','Örnek Outlook iletisini açıyoruz. Başlık, gönderen ve ileti metni ayrı alanlara ayrılıyor.','İletinin gerçek alanları',async d=>{await file(d,'atlas.msg');await see(d,text(d,'Mail Info'))}),
 beat('E-posta ekini indirme','Ekler tablosundan belgeyi indiriyoruz. Dosya, bu iletinin içindeki Atlas planının kendisi.','İletiden çözülen DOCX dosyası',async d=>{await d.scroll(button(d,'Download'));await d.download(()=>click(d,'Download'))})]},

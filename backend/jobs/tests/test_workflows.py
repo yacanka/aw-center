@@ -37,6 +37,22 @@ class WorkflowApiTests(JobTestCase):
         self.assertEqual(workflow.parameters, {"translate_type": "tr2en"})
         self.assertNotIn("input_sha256", response.data)
 
+    def test_translation_only_finishes_with_one_downloadable_word_job(self):
+        response = self.create_workflow(recipe="translate-only", translation="en2tr")
+
+        self.assertEqual(response.status_code, 201)
+        workflow = WorkflowRun.objects.get(pk=response.data["id"])
+        job = workflow.jobs.get()
+        self.assertEqual(job.kind, "word.translate")
+        self.assertEqual(job.parameters, {"translate_type": "en2tr"})
+        self.complete_job(job, word_upload().read(), "translated.docx")
+
+        detail = self.client.get(f"{WORKFLOW_URL}{workflow.id}/").data
+        self.assertEqual(detail["status"], WorkflowStatus.SUCCEEDED)
+        self.assertEqual(detail["total_steps"], 1)
+        self.assertEqual(workflow.jobs.count(), 1)
+        self.assertTrue(detail["steps"][0]["job"]["download_url"])
+
     def test_invalid_direction_is_rejected_before_workflow_persistence(self):
         """Unsupported recipe parameters cannot consume storage or worker capacity."""
 
@@ -155,7 +171,7 @@ class WorkflowApiTests(JobTestCase):
 
         return WorkflowRun.objects.get(pk=self.create_workflow().data["id"])
 
-    def create_workflow(self, payload=None, key="workflow-request-001", translation="tr2en"):
+    def create_workflow(self, payload=None, key="workflow-request-001", translation="tr2en", recipe=RECIPE):
         """Post a minimally valid Word workflow request."""
 
         content = payload if payload is not None else word_upload().read()
@@ -165,7 +181,7 @@ class WorkflowApiTests(JobTestCase):
         )
         return self.client.post(
             WORKFLOW_URL,
-            {"recipe": RECIPE, "translate_type": translation, "file": upload},
+            {"recipe": recipe, "translate_type": translation, "file": upload},
             format="multipart", HTTP_IDEMPOTENCY_KEY=key,
         )
 

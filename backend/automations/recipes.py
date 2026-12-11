@@ -1,6 +1,6 @@
 """Static server-owned workflow recipes and safe public metadata."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from rest_framework.exceptions import ValidationError
 
@@ -72,15 +72,23 @@ OUTLOOK_ANALYSIS_TRANSITION = WorkflowTransition(
     parameters={"check_ids": list(DEFAULT_WORD_ANALYSIS_CHECK_IDS)},
 )
 
-TRANSLATE_AND_ANALYZE = WorkflowRecipe(
-    identifier="translate-and-analyze",
-    title="Translate and analyze a Word document",
-    description="Translate once, then automatically run explainable compliance checks.",
+TRANSLATE_ONLY = WorkflowRecipe(
+    identifier="translate-only",
+    title="Translate a Word document",
+    description="Translate the document between Turkish and English.",
     input_label="Word document",
     input_help="The original and generated documents remain in private storage.",
     upload_policy=WORD_DOCUMENT_POLICY,
+    steps=(WorkflowStepDefinition(1, "word.translate", "Translate document"),),
+    parameters=(TRANSLATION_FIELD,),
+)
+TRANSLATE_AND_ANALYZE = replace(
+    TRANSLATE_ONLY,
+    identifier="translate-and-analyze",
+    title="Translate and analyze a Word document",
+    description="Translate once, then automatically run explainable compliance checks.",
     steps=(
-        WorkflowStepDefinition(1, "word.translate", "Translate document"),
+        *TRANSLATE_ONLY.steps,
         WorkflowStepDefinition(
             2,
             "word.analyze",
@@ -88,7 +96,6 @@ TRANSLATE_AND_ANALYZE = WorkflowRecipe(
             TRANSLATION_ANALYSIS_TRANSITION,
         ),
     ),
-    parameters=(TRANSLATION_FIELD,),
 )
 ANALYZE_OUTLOOK_ATTACHMENT = WorkflowRecipe(
     identifier="analyze-outlook-word-attachment",
@@ -111,7 +118,7 @@ ANALYZE_OUTLOOK_ATTACHMENT = WorkflowRecipe(
 )
 WORKFLOW_RECIPES = {
     recipe.identifier: recipe
-    for recipe in (TRANSLATE_AND_ANALYZE, ANALYZE_OUTLOOK_ATTACHMENT)
+    for recipe in (TRANSLATE_ONLY, TRANSLATE_AND_ANALYZE, ANALYZE_OUTLOOK_ATTACHMENT)
 }
 
 
@@ -129,7 +136,7 @@ def validate_workflow_parameters(recipe, parameters):
 
     if recipe.identifier == ANALYZE_OUTLOOK_ATTACHMENT.identifier:
         return {}
-    if recipe.identifier != TRANSLATE_AND_ANALYZE.identifier:
+    if recipe.identifier not in {TRANSLATE_ONLY.identifier, TRANSLATE_AND_ANALYZE.identifier}:
         raise ValidationError({"recipe": "This workflow recipe is not executable."})
     translation_type = str(parameters.get("translate_type") or "").lower()
     if translation_type not in SUPPORTED_TRANSLATIONS:

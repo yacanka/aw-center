@@ -33,7 +33,7 @@ const COMMAND_ALIASES: Record<string, string> = {
   '/compare': 'excel word pdf xlsx docx karsilastir fark spreadsheet belge dokuman',
   '/pdf/split': 'bol ayir parca dokuman',
   '/media-converter': 'video resim donustur convert image',
-  '/translator': 'ceviri tercume translate word yapay zeka ai',
+  '/accelerator': 'translator translation ceviri tercume translate word yapay zeka ai',
   '/mermaid': 'mermaid diyagram diagram sema şema akis akış flowchart sequence gantt',
   '/ddfAssistant': 'ddf asistan excel jira',
   '/pptxGallery': 'powerpoint sunum slayt galeri',

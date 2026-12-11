@@ -1,13 +1,9 @@
 <template>
-  <n-card title="Workflow accelerator">
+  <n-card title="Document workflows">
     <template #header-extra>
       <n-button size="small" :loading="loading" @click="refresh">Refresh workflows</n-button>
     </template>
     <n-space vertical size="large">
-      <n-alert type="info" :bordered="false">
-        Run connected tools as one traceable process. Verified artifacts move between steps without
-        a browser download and re-upload.
-      </n-alert>
       <n-alert v-if="errorMessage" type="error" closable @close="errorMessage = ''">
         {{ errorMessage }}
       </n-alert>
@@ -18,6 +14,17 @@
             :loading="loading"
             @queued="handleQueued"
             @error="errorMessage = $event"
+          />
+          <n-alert v-if="translation.errorMessage.value" type="error">
+            {{ translation.errorMessage.value }}
+          </n-alert>
+          <PageJobStatus
+            :job="translation.job.value"
+            :cancelling="translation.cancelling.value"
+            :downloading="translation.downloading.value"
+            @cancel="translation.cancel"
+            @download="translation.download"
+            @open="translation.openJobCenter"
           />
         </n-grid-item>
         <n-grid-item>
@@ -40,7 +47,9 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
+import PageJobStatus from '@/features/jobs/components/PageJobStatus.vue'
+import { usePageJob } from '@/features/jobs/composables/usePageJob'
 import WorkflowLauncher from '@/features/jobs/components/WorkflowLauncher.vue'
 import WorkflowRunCard from '@/features/jobs/components/WorkflowRunCard.vue'
 import { formatApiError } from '@/shared/api/apiError'
@@ -52,7 +61,10 @@ import {
   type WorkflowRun
 } from '@/features/jobs/api/workflows'
 
-defineEmits<{ 'open-job': [jobId: string] }>()
+defineEmits<{
+  'open-job': [jobId: string]
+}>()
+const translation = usePageJob('translation_job')
 const recipes = ref<WorkflowRecipe[]>([])
 const workflows = ref<WorkflowRun[]>([])
 const loading = ref(false)
@@ -60,6 +72,9 @@ const activeWorkflowId = ref('')
 const errorMessage = ref('')
 
 onMounted(refresh)
+watch(translation.active, (active, wasActive) => {
+  if (wasActive && !active) void refresh(true)
+})
 defineExpose({ refresh })
 
 async function refresh(silent = false): Promise<void> {
@@ -79,9 +94,13 @@ async function refresh(silent = false): Promise<void> {
   }
 }
 
-async function handleQueued(): Promise<void> {
+async function handleQueued(workflow: WorkflowRun): Promise<void> {
+  const step = workflow.steps[0]
+  if (step?.kind === 'word.translate' && step.job) {
+    translation.setJob(step.job)
+  }
   await refresh()
-  window.$message.success('Connected workflow queued. Each step is now traceable in Job Center.')
+  window.$message.success('Workflow queued.')
 }
 
 function confirmCancel(workflow: WorkflowRun): void {

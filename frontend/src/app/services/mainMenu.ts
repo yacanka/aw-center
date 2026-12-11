@@ -2,7 +2,6 @@ import { h, type Component, type ComputedRef, type InjectionKey } from 'vue'
 import { NIcon, type MenuOption } from 'naive-ui'
 import {
   ArrowRepeatAll24Regular,
-  ArrowReset24Regular,
   Book24Regular,
   Code24Regular,
   Cut24Regular,
@@ -77,7 +76,6 @@ function workflowOptions(
     menuItem('Compare', '/compare', 'compare', ArrowRepeatAll24Regular),
     groupItem('Pdf', '/pdf', 'pdf', Pdf, [menuItem('Split', '/pdf/split', 'split', Cut24Regular)]),
     menuItem('Media Converter', '/media-converter', 'mediaConverter', ImageMultiple24Regular),
-    menuItem('Translator', '/translator', 'translator', ArrowReset24Regular),
     menuItem('Mermaid Atölyesi', '/mermaid', 'mermaid', FormNew24Regular),
     menuItem('DDF Assistant', '/ddfAssistant', 'ddf', FormNew24Regular),
     menuItem('Powerpoint Gallery', '/pptxGallery', 'pptxgallery', ImageMultiple24Regular)

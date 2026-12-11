@@ -38,6 +38,7 @@ export const routes: RouteRecordRaw[] = [
     meta: { access: navigationAccessPolicy('/accelerator') },
     component: lazyRoute(() => import('@/features/jobs/pages/WorkflowAccelerator.vue'))
   },
+  { path: '/accelerator/translator', redirect: { name: 'workflowAccelerator' } },
   {
     path: '/accelerator/outlook',
     name: 'acceleratorOutlook',
@@ -94,11 +95,7 @@ export const routes: RouteRecordRaw[] = [
     name: 'mermaid',
     component: lazyRoute(() => import('@/features/mermaid/pages/MermaidWorkshop.vue'))
   },
-  {
-    path: '/translator',
-    name: 'translator',
-    component: lazyRoute(() => import('@/features/tools/pages/Translator.vue'))
-  },
+  { path: '/translator', redirect: { name: 'workflowAccelerator' } },
   {
     path: '/pdf/split',
     name: 'pdfSplit',

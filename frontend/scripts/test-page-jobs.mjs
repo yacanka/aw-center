@@ -4,7 +4,6 @@ import test from 'node:test'
 
 const pagePaths = [
   '../src/features/tools/pages/MediaConverter.vue',
-  '../src/features/tools/pages/Translator.vue',
   '../src/features/compliance/pages/DocAnalyzer.vue',
   '../src/features/compliance/pages/CoverPageCreator.vue'
 ]

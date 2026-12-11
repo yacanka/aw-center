@@ -169,7 +169,7 @@ def _ai_integration():
         ready,
         "Private local-model Word translation and explainable compliance analysis.",
         ["translation", "document-analysis", "local-models", "document-privacy"],
-        "/translator",
+        "/accelerator",
         details=(
             "Translate Word documents between Turkish and English or review a document for "
             "compliance. Both workflows run the configured models on the AW Center host."
