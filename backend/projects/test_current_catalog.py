@@ -66,6 +66,21 @@ class CurrentProjectCatalogTests(TestCase):
             "Unknown",
         )
 
+    def test_selection_orders_dashboard_cards_and_preserves_their_branches(self):
+        user = get_user_model().objects.create_superuser("dashboard-card-order")
+        client = APIClient()
+        client.force_authenticate(user)
+        projects = client.get("/api/projects/").json()
+        self.assertEqual(
+            [item["slug"] for item in sorted(projects, key=lambda item: item["selection"]["order"])],
+            [
+                "mmu", "hrj", "hsp", "navy", "hurkus_2_tc", "hyeu",
+                "gokbey_sivil", "gokbey_sivil_mc_hems", "gokbey_jandarma", "gokbey_jandarma_mc_tei",
+                "ogm_sah_10_ton_gmh", "blok30", "blok4050", "hys", "aesa",
+                "havasoj_stc1", "havasoj_stc2", "bkm",
+            ],
+        )
+
     def test_selection_distinguishes_the_two_tc_projects_and_hides_retirements(self):
         user = get_user_model().objects.create_user("current-catalog")
         for slug in ("gokbey_jandarma", "gokbey_sivil", "gokbey"):
@@ -80,7 +95,7 @@ class CurrentProjectCatalogTests(TestCase):
             [(item["slug"], item["selection"]) for item in payload],
             [
                 ("gokbey_jandarma", {
-                    "order": 4, "label": "TC",
+                    "order": 8, "label": "TC",
                     "group": {"key": "gokbey_jandarma", "label": "Gökbey Jandarma"},
                 }),
                 ("gokbey_sivil", {

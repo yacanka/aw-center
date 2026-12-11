@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useRouter } from 'vue-router'
 import { useThemeVars } from 'naive-ui'
-import { Certificate24Filled, ChevronRight20Regular } from '@vicons/fluent'
+import { Certificate24Filled, ChevronRight20Regular, Open20Regular } from '@vicons/fluent'
 import type { CertificationCard } from '../models/certificationProjects'
 import CertificationArtwork from './CertificationArtwork.vue'
 import CertificationCertificatePreview from './CertificationCertificatePreview.vue'
@@ -11,6 +10,7 @@ const props = withDefaults(
   defineProps<{
     cards: CertificationCard[]
     routeName: string
+    newTab?: boolean
     loadCertificate: (project: string, signal: AbortSignal) => Promise<Blob>
     loading?: boolean
     error?: string | null
@@ -20,8 +20,18 @@ const props = withDefaults(
 )
 defineEmits<{ retry: [] }>()
 
-const router = useRouter()
 const theme = useThemeVars()
+// Pass the theme values explicitly to the grid and the teleported branch list.
+const pickerColors = computed(() => ({
+  '--picker-surface': theme.value.cardColor,
+  '--picker-border': theme.value.borderColor,
+  '--picker-divider': theme.value.dividerColor,
+  '--picker-accent': theme.value.primaryColor,
+  '--picker-text': theme.value.textColor1,
+  '--picker-muted': theme.value.textColor3,
+  '--picker-info': theme.value.infoColor,
+  '--picker-warning': theme.value.warningColor
+}))
 const openFamily = ref('')
 const previewProject = ref<string>()
 const selected = computed(() => props.cards.find((card) => card.key === openFamily.value))
@@ -35,17 +45,22 @@ const certifiedCards = computed(
 )
 const destination = (project: string) => ({ name: props.routeName, params: { project } })
 
-function choose(card: CertificationCard) {
-  if (!card.grouped) {
-    void router.push(destination(card.members[0].slug))
-  } else {
-    openFamily.value = card.key
+function linkDescription(certified: boolean | undefined) {
+  if (certified) {
+    return props.newTab ? 'TC sertifikalı proje. Yeni sekmede açılır.' : 'TC sertifikalı proje'
   }
+  return props.newTab ? 'Yeni sekmede açılır.' : undefined
+}
+
+function cardDescription(card: CertificationCard) {
+  const certified = certifiedCards.value.has(card.key)
+  if (!card.grouped) return linkDescription(certified)
+  return certified ? 'Görüntülenebilen tüm projeler TC sertifikalı' : undefined
 }
 </script>
 
 <template>
-  <section class="certification">
+  <section class="certification" :style="pickerColors">
     <h1>Certification Dashboard</h1>
     <n-spin v-if="loading" />
     <n-alert v-else-if="error" type="error">
@@ -61,28 +76,32 @@ function choose(card: CertificationCard) {
           'project-card-shell--certified': !card.grouped && certifiedCards.has(card.key)
         }"
       >
-        <n-button
-          class="project-card"
-          text
-          block
-          :aria-haspopup="card.grouped ? 'dialog' : undefined"
-          :aria-description="
-            certifiedCards.has(card.key)
-              ? card.grouped
-                ? 'Görüntülenebilen tüm projeler TC sertifikalı'
-                : 'TC sertifikalı proje'
-              : undefined
-          "
-          @click="choose(card)"
-        >
-          <span class="project-artwork">
-            <CertificationArtwork :family="card.key" />
-          </span>
-          <span class="project-card-footer">
-            <span class="project-label">{{ card.label }}</span>
-            <ChevronRight20Regular class="project-chevron" aria-hidden="true" />
-          </span>
-        </n-button>
+        <router-link custom :to="destination(card.members[0].slug)" v-slot="{ href, navigate }">
+          <n-button
+            :tag="card.grouped ? 'button' : 'a'"
+            :href="card.grouped ? undefined : href"
+            :target="!card.grouped && newTab ? '_blank' : undefined"
+            :rel="!card.grouped && newTab ? 'noopener' : undefined"
+            class="project-card"
+            text
+            block
+            :aria-haspopup="card.grouped ? 'dialog' : undefined"
+            :aria-description="cardDescription(card)"
+            @click="card.grouped ? (openFamily = card.key) : navigate($event)"
+          >
+            <span class="project-artwork">
+              <CertificationArtwork :family="card.key" />
+            </span>
+            <span class="project-card-footer">
+              <span class="project-label">{{ card.label }}</span>
+              <component
+                :is="!card.grouped && newTab ? Open20Regular : ChevronRight20Regular"
+                class="project-direction-icon"
+                aria-hidden="true"
+              />
+            </span>
+          </n-button>
+        </router-link>
         <n-button
           v-if="!card.grouped && certifiedCards.has(card.key)"
           text
@@ -112,7 +131,7 @@ function choose(card: CertificationCard) {
       }
     "
   >
-    <div class="project-options">
+    <ul class="project-options" :style="pickerColors">
       <router-link
         v-for="item in selected?.members"
         :key="item.slug"
@@ -120,20 +139,27 @@ function choose(card: CertificationCard) {
         :to="destination(item.slug)"
         v-slot="{ href, navigate }"
       >
-        <div
+        <li
           class="project-option-shell"
           :class="{ 'project-option-shell--certified': item.has_tc_certificate }"
         >
           <n-card
             tag="a"
             :href="href"
+            :target="newTab ? '_blank' : undefined"
+            :rel="newTab ? 'noopener' : undefined"
+            :bordered="false"
             size="small"
-            :aria-description="item.has_tc_certificate ? 'TC sertifikalı proje' : undefined"
+            :aria-description="linkDescription(item.has_tc_certificate)"
             class="project-option"
             @click="navigate"
           >
             <span class="project-option-name">{{ item.selection?.label ?? item.name }}</span>
-            <ChevronRight20Regular class="project-chevron" aria-hidden="true" />
+            <component
+              :is="newTab ? Open20Regular : ChevronRight20Regular"
+              class="project-direction-icon"
+              aria-hidden="true"
+            />
           </n-card>
           <n-button
             v-if="item.has_tc_certificate"
@@ -148,9 +174,9 @@ function choose(card: CertificationCard) {
               <Certificate24Filled />
             </n-icon>
           </n-button>
-        </div>
+        </li>
       </router-link>
-    </div>
+    </ul>
   </n-modal>
   <CertificationCertificatePreview
     :project="previewProject"
@@ -165,7 +191,7 @@ function choose(card: CertificationCard) {
 }
 h1 {
   margin: 0 0 clamp(14px, 2.2cqw, 24px);
-  color: v-bind('theme.textColor1');
+  color: var(--picker-text);
   font-size: clamp(1.375rem, 3cqw, 2rem);
   font-weight: 700;
   letter-spacing: -0.025em;
@@ -186,9 +212,10 @@ h1 {
 .project-card {
   overflow: hidden;
   height: 100%;
-  border: 1px solid v-bind('theme.borderColor');
+  border: 1px solid var(--picker-border);
   border-radius: 12px;
-  background: v-bind('theme.cardColor');
+  background: var(--picker-surface);
+  text-decoration: none;
   white-space: normal;
 }
 .project-card :deep(.n-button__content) {
@@ -206,23 +233,23 @@ h1 {
   gap: 6px;
   min-height: clamp(44px, 5.5cqw, 58px);
   padding: 8px clamp(9px, 1.5cqw, 16px);
-  border-top: 1px solid v-bind('theme.dividerColor');
+  border-top: 1px solid var(--picker-divider);
   text-align: start;
 }
 .project-label {
   min-width: 0;
-  color: v-bind('theme.textColor1');
+  color: var(--picker-text);
   font-size: clamp(0.875rem, 1.55cqw, 1.125rem);
   font-weight: 650;
   line-height: 1.25;
   overflow-wrap: anywhere;
 }
 .project-artwork {
-  --artwork-surface: color-mix(in srgb, v-bind('theme.cardColor') 89%, v-bind('theme.infoColor'));
-  --artwork-glow: color-mix(in srgb, v-bind('theme.cardColor') 76%, v-bind('theme.infoColor'));
-  --artwork-shadow: color-mix(in srgb, v-bind('theme.textColor1') 25%, transparent);
+  --artwork-surface: color-mix(in srgb, var(--picker-surface) 89%, var(--picker-info));
+  --artwork-glow: color-mix(in srgb, var(--picker-surface) 76%, var(--picker-info));
+  --artwork-shadow: color-mix(in srgb, var(--picker-text) 25%, transparent);
   display: block;
-  color: v-bind('theme.textColor3');
+  color: var(--picker-muted);
 }
 .project-card-shell--certified .project-artwork {
   --artwork-clearance: calc(var(--certificate-trigger-size) + 8px);
@@ -231,44 +258,47 @@ h1 {
   position: absolute;
   width: var(--certificate-trigger-size);
   height: var(--certificate-trigger-size);
-  border: 1px solid color-mix(in srgb, v-bind('theme.warningColor') 74%, v-bind('theme.textColor1'));
+  border: 1px solid color-mix(in srgb, var(--picker-warning) 74%, var(--picker-text));
   border-radius: 10px;
-  background: color-mix(in srgb, v-bind('theme.cardColor') 78%, v-bind('theme.warningColor'));
-  box-shadow: 0 2px 6px color-mix(in srgb, v-bind('theme.textColor1') 12%, transparent);
+  background: color-mix(in srgb, var(--picker-surface) 78%, var(--picker-warning));
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--picker-text) 12%, transparent);
 }
 .certificate-preview-trigger:is(:hover, :focus-visible) {
-  background: color-mix(in srgb, v-bind('theme.cardColor') 65%, v-bind('theme.warningColor'));
+  background: color-mix(in srgb, var(--picker-surface) 65%, var(--picker-warning));
 }
 .project-card-shell > .certificate-preview-trigger {
   inset-block-start: clamp(6px, 0.9cqw, 10px);
   inset-inline-end: clamp(6px, 0.9cqw, 10px);
 }
 .certificate-seal {
-  color: color-mix(in srgb, v-bind('theme.warningColor') 55%, v-bind('theme.textColor1'));
+  color: color-mix(in srgb, var(--picker-warning) 55%, var(--picker-text));
 }
 .project-options {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.project-option {
+.project-options .project-option {
   min-width: 0;
-  min-height: 62px;
-  border: 1px solid v-bind('theme.borderColor');
+  min-height: 64px;
+  border: 1px solid var(--picker-divider);
   border-radius: 10px;
-  background: v-bind('theme.cardColor');
+  background: color-mix(in srgb, var(--picker-surface) 95%, var(--picker-text));
   text-decoration: none;
   transition: none;
 }
 .project-card:is(:hover, :focus-visible),
-.project-option:is(:hover, :focus-visible) {
-  border-color: v-bind('theme.primaryColor');
-  background: color-mix(in srgb, v-bind('theme.cardColor') 94%, v-bind('theme.primaryColor'));
+.project-options .project-option:is(:hover, :focus-visible) {
+  border-color: var(--picker-accent);
+  background: color-mix(in srgb, var(--picker-surface) 94%, var(--picker-accent));
 }
 .project-card:focus-visible,
 .project-option:focus-visible,
 .certificate-preview-trigger:focus-visible {
-  outline: 2px solid v-bind('theme.primaryColor');
+  outline: 2px solid var(--picker-accent);
   outline-offset: 2px;
 }
 .project-option :deep(.n-card__content) {
@@ -276,24 +306,26 @@ h1 {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  padding-block: 12px;
 }
 .project-option-name {
   min-width: 0;
-  color: v-bind('theme.textColor1');
+  color: var(--picker-text);
+  font-size: 1rem;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.project-chevron {
+.project-direction-icon {
   flex: none;
   width: 1.125rem;
   height: 1.125rem;
-  color: v-bind('theme.textColor3');
+  color: var(--picker-muted);
 }
-.project-card:is(:hover, :focus-visible) .project-chevron,
-.project-option:is(:hover, :focus-visible) .project-chevron {
-  color: v-bind('theme.primaryColor');
+.project-card:is(:hover, :focus-visible) .project-direction-icon,
+.project-option:is(:hover, :focus-visible) .project-direction-icon {
+  color: var(--picker-accent);
 }
-.project-option-shell--certified .project-chevron {
+.project-option-shell--certified .project-direction-icon {
   margin-inline-start: calc(var(--certificate-trigger-size) + 4px);
 }
 .project-option-shell > .certificate-preview-trigger {
@@ -305,10 +337,11 @@ h1 {
   padding: 32px 16px;
 }
 :global(.project-picker) {
-  width: min(36rem, calc(100vw - 32px));
+  width: min(30rem, calc(100vw - 32px));
 }
 @media (prefers-reduced-motion: no-preference) {
   .project-card,
+  .project-options .project-option,
   .certificate-preview-trigger {
     transition:
       background-color 160ms ease,

@@ -104,7 +104,7 @@ for (const [theme, width] of [
     let authenticated = false
     const unrelatedRequests: string[] = []
     await page.setViewportSize({ width, height: 850 })
-    await page.route('**/api/**', async (route) => {
+    await page.context().route('**/api/**', async (route) => {
       const path = new URL(route.request().url()).pathname
       switch (path) {
         case '/api/session/': {
@@ -131,7 +131,7 @@ for (const [theme, width] of [
             {
               slug: 'mmu',
               name: 'MMU',
-              selection: { order: 16, label: 'MMU', group: null },
+              selection: { order: 0, label: 'MMU', group: null },
               capabilities: ['compliance'],
               roles: { compliance: 'viewer', organization: null, jira: null }
             }
@@ -177,9 +177,14 @@ for (const [theme, width] of [
         () => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1
       )
     ).toBe(true)
-    await page.getByRole('button', { name: 'MMU', exact: true }).click()
-    await expect(page).toHaveURL('/app/compdocs/mmu/dashboard')
-    await expect(page.getByText('Panel breakdown', { exact: true })).toBeVisible()
+    const [dashboard] = await Promise.all([
+      page.waitForEvent('popup'),
+      page.getByRole('link', { name: 'MMU', exact: true }).click()
+    ])
+    await expect(dashboard).toHaveURL('/app/compdocs/mmu/dashboard')
+    await expect(dashboard.getByText('Panel breakdown', { exact: true })).toBeVisible()
+    await expect(dashboard.locator('html')).toHaveAttribute('data-theme', theme)
+    await dashboard.close()
 
     await page.goto('/app/compdocs/docAnalyzer?analysis_job=dashboard-analysis')
     const [analysisDownload] = await Promise.all([

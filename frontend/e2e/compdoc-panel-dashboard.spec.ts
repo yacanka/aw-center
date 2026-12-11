@@ -8,8 +8,9 @@ import {
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [390, 1440]) {
     test(`panel breakdown modes inherit ${theme} theme at ${width}px`, async ({
-      page
+      page: picker
     }, testInfo) => {
+      let page = picker
       const listQueries: URLSearchParams[] = []
       const source = dashboardAnalytics().risk.priorities[0]
       const riskRows = (['very_high', 'high', 'medium', 'low'] as const).map((level, index) => ({
@@ -25,7 +26,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: theme })
       await page.setContent('<h1>TC certificate</h1>')
       const certificatePdf = await page.pdf()
-      await page.route('**/api/**', async (route) => {
+      await picker.context().route('**/api/**', async (route) => {
         const { pathname: path, searchParams } = new URL(route.request().url())
         if (!path.startsWith('/api/')) return route.fallback()
         let body: unknown = { count: 0, results: [], next: null, previous: null }
@@ -48,7 +49,7 @@ for (const theme of ['light', 'dark'] as const) {
               name: 'MMU',
               capabilities: ['compliance'],
               roles: { compliance: 'manager', jira: null, organization: null },
-              selection: { order: 16, label: 'MMU', group: null },
+              selection: { order: 0, label: 'MMU', group: null },
               has_tc_certificate: hasCertificate
             },
             {
@@ -56,7 +57,7 @@ for (const theme of ['light', 'dark'] as const) {
               name: 'BKM',
               capabilities: ['compliance'],
               roles: { compliance: 'manager', jira: null, organization: null },
-              selection: { order: 10, label: 'BKM', group: null }
+              selection: { order: 17, label: 'BKM', group: null }
             }
           ]
         else if (path === '/api/projects/overview/') {
@@ -125,7 +126,7 @@ for (const theme of ['light', 'dark'] as const) {
       })
 
       await page.goto('/app/compdocs/home')
-      const bkmArtwork = page.getByRole('button', { name: 'BKM', exact: true }).locator('img')
+      const bkmArtwork = picker.getByRole('link', { name: 'BKM', exact: true }).locator('img')
       await expect(bkmArtwork).toHaveCSS('object-fit', 'contain')
       const cornerAlpha = await bkmArtwork.evaluate(async (image: HTMLImageElement) => {
         await image.decode()
@@ -136,7 +137,7 @@ for (const theme of ['light', 'dark'] as const) {
         return context.getImageData(0, 0, 1, 1).data[3]
       })
       expect(cornerAlpha).toBe(0)
-      const projectCard = page.getByRole('button', { name: 'MMU', exact: true })
+      const projectCard = picker.getByRole('link', { name: 'MMU', exact: true })
       const certificateAction = page.getByRole('button', {
         name: 'Tip sertifikasını önizle: MMU',
         exact: true
@@ -164,7 +165,9 @@ for (const theme of ['light', 'dark'] as const) {
       expect((await certificateAction.locator('svg').boundingBox())!.width).toBeGreaterThanOrEqual(
         24
       )
-      await expect(projectCard).toHaveAccessibleDescription('TC sertifikalı proje')
+      await expect(projectCard).toHaveAccessibleDescription(
+        'TC sertifikalı proje. Yeni sekmede açılır.'
+      )
       await expect(projectCard.getByRole('button')).toHaveCount(0)
       await expect(certificateAction).toHaveText('')
       await page.screenshot({ path: testInfo.outputPath('certification-card.png') })
@@ -189,7 +192,11 @@ for (const theme of ['light', 'dark'] as const) {
       await page.keyboard.press('Escape')
       await expect(preview).toBeHidden()
       await expect(certificateAction).toBeFocused()
-      await projectCard.click()
+      const [dashboard] = await Promise.all([picker.waitForEvent('popup'), projectCard.click()])
+      page = dashboard
+      await dashboard.setViewportSize({ width, height: 900 })
+      await dashboard.emulateMedia({ colorScheme: theme })
+      await expect(picker).toHaveURL(/\/app\/compdocs\/home$/)
       await expect(page).toHaveURL(/\/app\/compdocs\/mmu\/dashboard$/)
       await expect(page.getByRole('button', { name: /^Tip sertifikasını önizle/ })).toHaveCount(0)
       await expect(preview).toBeHidden()

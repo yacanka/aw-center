@@ -15,8 +15,10 @@ for (const [width, theme] of [
   [390, 'dark']
 ] as const) {
   test(`standalone dashboard and document drill-down at ${width}px in ${theme}`, async ({
-    page
+    page: pickerPage,
+    context
   }) => {
+    let page = pickerPage
     await page.setViewportSize({ width, height: 900 })
     await page.emulateMedia({ colorScheme: theme })
     const session = randomUUID()
@@ -33,27 +35,27 @@ for (const [width, theme] of [
           slug: 'blok30',
           name: 'Blok 30',
           has_tc_certificate: true,
-          selection: { order: 0, label: 'Blok 30', group: { key: 'ozgur', label: 'Özgür' } }
+          selection: { order: 11, label: 'Blok 30', group: { key: 'ozgur', label: 'Özgür' } }
         },
         {
           slug: 'aesa',
           name: 'AESA',
-          selection: { order: 3, label: 'AESA', group: { key: 'ozgur', label: 'Özgür' } }
+          selection: { order: 14, label: 'AESA', group: { key: 'ozgur', label: 'Özgür' } }
         },
         {
           slug: 'bkm',
           name: 'BKM',
-          selection: { order: 10, label: 'BKM', group: null }
+          selection: { order: 17, label: 'BKM', group: null }
         },
         {
           slug: 'hrj',
           name: 'HRJ',
-          selection: { order: 13, label: 'HRJ', group: { key: 'hurjet', label: 'Hürjet' } }
+          selection: { order: 1, label: 'HRJ', group: { key: 'hurjet', label: 'Hürjet' } }
         },
         {
           slug: 'ogm_sah_10_ton_gmh',
           name: 'OGM SAH / 10 TON GMH',
-          selection: { order: 17, label: 'OGM SAH / 10 TON GMH', group: null }
+          selection: { order: 10, label: 'OGM SAH / 10 TON GMH', group: null }
         }
       ],
       source_kind: 'backup',
@@ -133,7 +135,7 @@ for (const [width, theme] of [
     const unexpected: string[] = []
     const dist = resolve('dist-viewer')
 
-    await page.route('**/*', async (route) => {
+    await context.route('**/*', async (route) => {
       const req = route.request()
       const { origin, pathname, search, searchParams } = new URL(req.url())
       if (origin === 'http://127.0.0.1:28754') {
@@ -186,15 +188,23 @@ for (const [width, theme] of [
     })
 
     await page.goto('/ui/test/')
+    await expect(page).toHaveURL('/ui/test/#/')
     await expect(page.locator('link[rel="icon"]')).toHaveAttribute(
       'href',
       /^\/assets\/favicon-[\w-]+\.ico$/
     )
-    const bkmArtwork = page.getByRole('button', { name: 'BKM', exact: true }).locator('img')
+    await expect(page.locator('.project-label')).toHaveText([
+      'Hürjet',
+      'OGM SAH / 10 TON GMH',
+      'Özgür',
+      'BKM'
+    ])
+    const bkm = page.getByRole('link', { name: 'BKM', exact: true })
+    const bkmArtwork = bkm.locator('img')
     await expect(bkmArtwork).toHaveCSS('object-fit', 'contain')
     await bkmArtwork.evaluate((image: HTMLImageElement) => image.decode())
     const ogmArtwork = page
-      .getByRole('button', { name: 'OGM SAH / 10 TON GMH', exact: true })
+      .getByRole('link', { name: 'OGM SAH / 10 TON GMH', exact: true })
       .locator('img')
     await expect(ogmArtwork).toBeVisible()
     await expect(ogmArtwork).toHaveAttribute('alt', '')
@@ -220,27 +230,30 @@ for (const [width, theme] of [
       .toBeGreaterThan(0)
     expect(queries).toEqual(['GET /viewer/projects'])
     await expect(page.getByRole('button', { name: 'Yenile', exact: true })).toHaveCount(0)
+    const [standalone] = await Promise.all([pickerPage.waitForEvent('popup'), bkm.press('Enter')])
+    await expect(standalone).toHaveURL(/\/ui\/test\/#\/bkm$/)
+    await expect(
+      standalone.getByRole('heading', { name: 'BKM · Certification Dashboard' })
+    ).toBeVisible()
+    await standalone.close()
     await family.press('Enter')
     const picker = page.getByRole('dialog', { name: 'Özgür' })
     await expect(
       picker.getByRole('link', { name: 'Blok 30', exact: true })
-    ).toHaveAccessibleDescription('TC sertifikalı proje')
+    ).toHaveAccessibleDescription('TC sertifikalı proje. Yeni sekmede açılır.')
     await expect(
       picker.getByRole('link', { name: 'AESA', exact: true })
-    ).toHaveAccessibleDescription('')
+    ).toHaveAccessibleDescription('Yeni sekmede açılır.')
     const projectCard = picker.getByRole('link', { name: 'Blok 30', exact: true })
+    await expect(projectCard).toHaveCSS('border-top-style', 'solid')
     await expect(projectCard).toHaveClass(/\bn-card\b/)
     const bounds = (await projectCard.boundingBox())!
     const aesaBounds = (await picker
       .getByRole('link', { name: 'AESA', exact: true })
       .boundingBox())!
-    if (width === 390) {
-      expect(bounds.x).toBe(aesaBounds.x)
-      expect(bounds.y).toBeLessThan(aesaBounds.y)
-    } else {
-      expect(bounds.y).toBe(aesaBounds.y)
-      expect(bounds.x).toBeLessThan(aesaBounds.x)
-    }
+    expect(bounds.x).toBeCloseTo(aesaBounds.x, 0)
+    expect(bounds.width).toBeCloseTo(aesaBounds.width, 0)
+    expect(aesaBounds.y).toBeGreaterThanOrEqual(bounds.y + bounds.height)
     const certificateActions = page.getByRole('button', { name: /^Tip sertifikasını önizle/ })
     const certificateAction = picker.getByRole('button', {
       name: 'Tip sertifikasını önizle: Blok 30',
@@ -267,11 +280,22 @@ for (const [width, theme] of [
     await expect(preview).toBeHidden()
     await expect(picker).toBeVisible()
     await expect(certificateAction).toBeFocused()
-    await projectCard.click({ position: { x: bounds.width - 10, y: bounds.height - 10 } })
+    const [dashboard] = await Promise.all([
+      pickerPage.waitForEvent('popup'),
+      projectCard.press('Enter')
+    ])
+    page = dashboard
+    dashboard.on('pageerror', (error) => errors.push(error.message))
+    await dashboard.setViewportSize({ width, height: 900 })
+    await dashboard.emulateMedia({ colorScheme: theme })
+    await expect(pickerPage).toHaveURL('/ui/test/#/')
+    await expect(picker).toBeVisible()
+    await expect(dashboard).toHaveURL(/\/ui\/test\/#\/blok30$/)
+    expect(await dashboard.evaluate(() => window.opener === null)).toBe(true)
     await expect(
       page.getByRole('heading', { name: 'Blok 30 · Certification Dashboard' })
     ).toBeVisible()
-    await expect(certificateActions).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^Tip sertifikasını önizle/ })).toHaveCount(0)
     await expect(preview).toBeHidden()
     await expect(page.getByText('Active documents', { exact: true })).toBeVisible()
     await expect(page.getByText('12 days late', { exact: true })).toBeVisible()
@@ -299,7 +323,7 @@ for (const [width, theme] of [
     await page.getByRole('tab', { name: 'ATA based' }).click()
     await page.getByRole('row', { name: 'Focus Systems · 27', exact: true }).press('Enter')
     await page.getByRole('link', { name: 'Delayed', exact: true }).click()
-    await expect(certificateActions).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^Tip sertifikasını önizle/ })).toHaveCount(0)
     await expect(page).toHaveURL(/dashboard_panel_id=21/)
     await expect(page).toHaveURL(/dashboard_ata=27/)
     const firstDocument = page.getByRole('button', { name: first.document_name })
@@ -371,8 +395,11 @@ for (const [width, theme] of [
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
     ).toBe(true)
     await page.getByRole('link', { name: 'Proje seçimi' }).click()
-    await family.click()
-    await picker.getByRole('link', { name: 'AESA', exact: true }).click()
+    await page.getByRole('button', { name: 'Özgür', exact: true }).click()
+    await page
+      .getByRole('dialog', { name: 'Özgür' })
+      .getByRole('link', { name: 'AESA', exact: true })
+      .click()
     await expect.poll(() => queries.at(-1)).toBe('GET /viewer/projects/aesa/documents')
     await expect(firstDocument).toHaveCount(0)
     returnAesaRows()

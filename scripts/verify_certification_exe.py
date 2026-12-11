@@ -154,7 +154,7 @@ def run(directory, count, share=None, *, legacy=False):
         assert initial['source_kind'] == ('backup' if share else 'local')
         project = {
             'slug': 'hys', 'name': 'Test project',
-            'selection': {'order': 2, 'label': 'HYS', 'group': {'key': 'ozgur', 'label': 'Özgür'}},
+            'selection': {'order': 13, 'label': 'HYS', 'group': {'key': 'ozgur', 'label': 'Özgür'}},
         }
         assert initial['projects'] == [{**project, 'has_tc_certificate': True}]
         download = Request(origin + '/viewer/projects/hys/tc-certificate', headers={

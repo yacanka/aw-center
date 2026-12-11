@@ -171,7 +171,7 @@ class OfflineParityTests(TestCase):
     def test_project_list_and_direct_lookups_use_same_enabled_capability_scope(self):
         projects = self.reader.projects()
         self.assertEqual(next(row for row in projects if row["slug"] == self.project.slug)["selection"], {
-            "order": 2, "label": "HYS", "group": {"key": "ozgur", "label": "Özgür"},
+            "order": 13, "label": "HYS", "group": {"key": "ozgur", "label": "Özgür"},
         })
         for slug in ("mmu", "ozgur", "hurkus", "unknown-local-project", self.project.slug + "'"):
             self.assertNotIn(slug, [project["slug"] for project in projects])

@@ -104,6 +104,7 @@ onBeforeUnmount(() => sourceRequest?.abort())
       :cards="cards"
       :load-certificate="readTcCertificate"
       :route-name="route.query.view === 'documents' ? 'compdocs' : 'dashboard'"
+      :new-tab="route.query.view !== 'documents'"
       :loading="loadingSource"
       :error="sourceError"
       empty-description="Kaynakta görüntülenebilecek proje bulunamadı."

@@ -73,7 +73,7 @@ class DashboardRoleTests(TestCase):
         response = self.client.get("/api/projects/")
         self.assertEqual(response.data, [{
             "slug": "hys", "name": "HYS", "capabilities": ["compliance"],
-            "selection": {"order": 2, "label": "HYS", "group": {"key": "ozgur", "label": "Özgür"}},
+            "selection": {"order": 13, "label": "HYS", "group": {"key": "ozgur", "label": "Özgür"}},
             "roles": {"compliance": "viewer", "organization": None, "jira": None},
         }])
         self.assertEqual(self.client.get("/api/projects/?capability=jira").data, [])

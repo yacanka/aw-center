@@ -110,15 +110,15 @@ for (const theme of ['light', 'dark'] as const) {
         .filter({ hasText: /^Certification Dashboard$/ })
         .click()
       await expect(page.locator('.project-label')).toHaveText([
-        'Özgür',
-        'Gökbey Jandarma',
-        'Gökbey Sivil',
-        'Havasoj',
-        'BKM',
-        'Hürkuş-2',
-        'Hürjet',
         'MMU',
-        'OGM SAH / 10 TON GMH'
+        'Hürjet',
+        'Hürkuş-2',
+        'Gökbey Sivil',
+        'Gökbey Jandarma',
+        'OGM SAH / 10 TON GMH',
+        'Özgür',
+        'Havasoj',
+        'BKM'
       ])
       for (const name of [
         'Özgür',
@@ -130,7 +130,7 @@ for (const theme of ['light', 'dark'] as const) {
         'MMU',
         'OGM SAH / 10 TON GMH'
       ]) {
-        const card = page.getByRole('button', { name, exact: true })
+        const card = page.locator('.project-card').filter({ hasText: name })
         await expect(card).toBeVisible()
 
         const artwork = card.locator('img')
@@ -147,7 +147,7 @@ for (const theme of ['light', 'dark'] as const) {
           )
           .toBe(true)
       }
-      const bkm = page.getByRole('button', { name: 'BKM', exact: true })
+      const bkm = page.getByRole('link', { name: 'BKM', exact: true })
       const bkmPhoto = bkm.locator('img')
       await expect(bkm).toBeVisible()
       await expect(bkmPhoto).toHaveAttribute('alt', '')
@@ -169,15 +169,33 @@ for (const theme of ['light', 'dark'] as const) {
       const dialog = page.getByRole('dialog')
       await expect(dialog).toHaveCSS('opacity', '1')
       const projectCard = dialog.getByRole('link', { name: 'HYS', exact: true })
-      await expect(projectCard).toHaveClass(/\bn-card\b/)
+      await expect(projectCard).toHaveCSS('border-top-style', 'solid')
+      await expect(projectCard).toHaveAttribute('target', '_blank')
+      await expect(projectCard).toHaveAttribute('rel', 'noopener')
+      await expect(projectCard).toHaveAccessibleDescription('Yeni sekmede açılır.')
+      const branches = dialog.getByRole('link')
+      await expect(branches).toHaveText(['Blok 30', 'Blok 40/50', 'HYS', 'AESA'])
+      const rows = await Promise.all((await branches.all()).map((row) => row.boundingBox()))
+      for (let index = 1; index < rows.length; index++) {
+        expect(rows[index]!.x).toBeCloseTo(rows[0]!.x, 0)
+        expect(rows[index]!.width).toBeCloseTo(rows[0]!.width, 0)
+        expect(rows[index]!.y).toBeGreaterThanOrEqual(rows[index - 1]!.y + rows[index - 1]!.height)
+      }
       await page.screenshot({
         path: testInfo.outputPath('certification-project-picker.png'),
         animations: 'disabled'
       })
-      await projectCard.press('Enter')
-      await expect(page).toHaveURL(/compdocs\/hys\/dashboard$/)
-      const projectSelection = page.getByRole('link', { name: 'Proje seçimi' })
-      const projectDocuments = page.getByRole('link', { name: 'Proje dokümanları' })
+      const [dashboard] = await Promise.all([
+        page.waitForEvent('popup'),
+        projectCard.press('Enter')
+      ])
+      await dashboard.setViewportSize({ width, height: 900 })
+      await expect(page).toHaveURL(/compdocs\/home$/)
+      await expect(dialog).toBeVisible()
+      await expect(dashboard).toHaveURL(/compdocs\/hys\/dashboard$/)
+      expect(await dashboard.evaluate(() => window.opener === null)).toBe(true)
+      const projectSelection = dashboard.getByRole('link', { name: 'Proje seçimi' })
+      const projectDocuments = dashboard.getByRole('link', { name: 'Proje dokümanları' })
       await expect(projectSelection).toBeVisible()
       await expect(projectDocuments).toBeVisible()
       if (width === 390) {
@@ -186,32 +204,37 @@ for (const theme of ['light', 'dark'] as const) {
         expect(selectionBounds.height).toBeGreaterThanOrEqual(44)
         expect(Math.abs(selectionBounds.y - documentsBounds.y)).toBeLessThanOrEqual(1)
       }
-      await expect(page.getByText('Panel breakdown', { exact: true })).toBeVisible()
-      await page.screenshot({
+      await expect(dashboard.getByText('Panel breakdown', { exact: true })).toBeVisible()
+      await dashboard.screenshot({
         path: testInfo.outputPath('certification-project-navigation.png'),
         animations: 'disabled'
       })
       await projectDocuments.click()
-      await expect(page).toHaveURL(/compdocs\/hys$/)
-      const projectCharts = page.getByRole('link', { name: 'Project charts' })
+      await expect(dashboard).toHaveURL(/compdocs\/hys$/)
+      const projectCharts = dashboard.getByRole('link', { name: 'Project charts' })
       await expect(projectCharts).toBeVisible()
       if (width === 390) {
         expect((await projectCharts.boundingBox())!.height).toBeGreaterThanOrEqual(44)
       }
-      await expect(page.getByText('No Data', { exact: true })).toBeVisible()
-      await page.screenshot({
+      await expect(dashboard.getByText('No Data', { exact: true })).toBeVisible()
+      await dashboard.screenshot({
         path: testInfo.outputPath('certification-documents-navigation.png'),
         animations: 'disabled'
       })
       await projectCharts.click()
-      await expect(page).toHaveURL(/compdocs\/hys\/dashboard$/)
+      await expect(dashboard).toHaveURL(/compdocs\/hys\/dashboard$/)
       await projectSelection.press('Enter')
-      await expect(page).toHaveURL(/compdocs\/home$/)
-      await page.getByRole('button', { name: 'Hürjet', exact: true }).click()
-      const hrj = page.getByRole('dialog', { name: 'Hürjet' }).getByRole('link', { name: 'HRJ' })
+      await expect(dashboard).toHaveURL(/compdocs\/home$/)
+      await dashboard.getByRole('button', { name: 'Hürjet', exact: true }).click()
+      const hrj = dashboard
+        .getByRole('dialog', { name: 'Hürjet' })
+        .getByRole('link', { name: 'HRJ' })
       await expect(hrj).toHaveAttribute('href', /\/compdocs\/hrj\/dashboard$/)
-      await hrj.press('Enter')
-      await expect(page).toHaveURL(/compdocs\/hrj\/dashboard$/)
+      const [hrjDashboard] = await Promise.all([
+        dashboard.waitForEvent('popup'),
+        hrj.press('Enter')
+      ])
+      await expect(hrjDashboard).toHaveURL(/compdocs\/hrj\/dashboard$/)
     })
   }
 }
@@ -220,15 +243,19 @@ for (const [slug, name] of newComplianceProjects) {
   test(`${name} opens its dashboard and compliance documents`, async ({ page }) => {
     await routeShellApi(page, 'light', true)
     await page.goto('/app/compdocs/home')
-    await page.getByRole('button', { name, exact: true }).click()
-    await expect(page).toHaveURL(`/app/compdocs/${slug}/dashboard`)
+    const [dashboard] = await Promise.all([
+      page.waitForEvent('popup'),
+      page.getByRole('link', { name, exact: true }).click()
+    ])
+    await expect(page).toHaveURL('/app/compdocs/home')
+    await expect(dashboard).toHaveURL(`/app/compdocs/${slug}/dashboard`)
     await expect(
-      page.getByRole('heading', { name: `${name} · Certification Dashboard` })
+      dashboard.getByRole('heading', { name: `${name} · Certification Dashboard` })
     ).toBeVisible()
-    await expect(page.getByText('Panel breakdown', { exact: true })).toBeVisible()
-    await page.getByRole('link', { name: 'Proje dokümanları' }).click()
-    await expect(page).toHaveURL(`/app/compdocs/${slug}`)
-    await expect(page.getByText('No Data', { exact: true })).toBeVisible()
+    await expect(dashboard.getByText('Panel breakdown', { exact: true })).toBeVisible()
+    await dashboard.getByRole('link', { name: 'Proje dokümanları' }).click()
+    await expect(dashboard).toHaveURL(`/app/compdocs/${slug}`)
+    await expect(dashboard.getByText('No Data', { exact: true })).toBeVisible()
   })
 }
 
@@ -377,7 +404,7 @@ async function routeShellApi(
   theme: 'light' | 'dark',
   allComplianceProjects = false
 ): Promise<void> {
-  await page.route('**/api/**', async (route) => {
+  await page.context().route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname
     if (!path.startsWith('/api/')) return route.fallback()
     if (path === '/api/session/') {
@@ -411,7 +438,7 @@ async function routeShellApi(
               {
                 slug: 'aesa',
                 name: 'AESA',
-                selection: { order: 3, label: 'AESA', group: { key: 'ozgur', label: 'Özgür' } },
+                selection: { order: 14, label: 'AESA', group: { key: 'ozgur', label: 'Özgür' } },
                 capabilities: ['compliance', 'organization', 'jira'],
                 roles: { compliance: 'viewer', organization: 'viewer', jira: 'viewer' }
               }
@@ -445,22 +472,22 @@ async function routeShellApi(
 
 function complianceProjects() {
   const groups = [
+    ['mmu', 'MMU', []],
     [
-      'ozgur',
-      'Özgür',
+      'hurjet',
+      'Hürjet',
       [
-        ['blok30', 'Blok 30'],
-        ['blok4050', 'Blok 40/50'],
-        ['hys', 'HYS'],
-        ['aesa', 'AESA']
+        ['hrj', 'HRJ'],
+        ['hsp', 'HSP'],
+        ['navy', 'Navy']
       ]
     ],
     [
-      'gokbey_jandarma',
-      'Gökbey Jandarma',
+      'hurkus',
+      'Hürkuş-2',
       [
-        ['gokbey_jandarma', 'TC'],
-        ['gokbey_jandarma_mc_tei', 'MC TEI']
+        ['hurkus_2_tc', 'TC'],
+        ['hyeu', 'HYEU']
       ]
     ],
     [
@@ -472,6 +499,25 @@ function complianceProjects() {
       ]
     ],
     [
+      'gokbey_jandarma',
+      'Gökbey Jandarma',
+      [
+        ['gokbey_jandarma', 'TC'],
+        ['gokbey_jandarma_mc_tei', 'MC TEI']
+      ]
+    ],
+    ['ogm_sah_10_ton_gmh', 'OGM SAH / 10 TON GMH', []],
+    [
+      'ozgur',
+      'Özgür',
+      [
+        ['blok30', 'Blok 30'],
+        ['blok4050', 'Blok 40/50'],
+        ['hys', 'HYS'],
+        ['aesa', 'AESA']
+      ]
+    ],
+    [
       'havasoj',
       'Havasoj',
       [
@@ -479,26 +525,7 @@ function complianceProjects() {
         ['havasoj_stc2', 'STC2']
       ]
     ],
-    ['bkm', 'BKM', []],
-    [
-      'hurkus',
-      'Hürkuş-2',
-      [
-        ['hurkus_2_tc', 'TC'],
-        ['hyeu', 'HYEU']
-      ]
-    ],
-    [
-      'hurjet',
-      'Hürjet',
-      [
-        ['hrj', 'HRJ'],
-        ['hsp', 'HSP'],
-        ['navy', 'Navy']
-      ]
-    ],
-    ['mmu', 'MMU', []],
-    ['ogm_sah_10_ton_gmh', 'OGM SAH / 10 TON GMH', []]
+    ['bkm', 'BKM', []]
   ] as const
   let order = 0
   return groups.flatMap(([key, title, members]) => {
@@ -521,11 +548,12 @@ test('the two Gökbey cards navigate to distinct TC projects', async ({ page }) 
   ]) {
     await page.goto('/app/compdocs/home')
     await page.getByRole('button', { name: group, exact: true }).click()
-    await page
+    const tc = page
       .getByRole('dialog', { name: group })
       .getByRole('link', { name: 'TC', exact: true })
-      .click()
-    await expect(page).toHaveURL(`/app/compdocs/${slug}/dashboard`)
+    const [dashboard] = await Promise.all([page.waitForEvent('popup'), tc.click()])
+    await expect(dashboard).toHaveURL(`/app/compdocs/${slug}/dashboard`)
+    await dashboard.close()
   }
 })
 
