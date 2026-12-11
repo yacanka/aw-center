@@ -210,6 +210,10 @@ class ViewerTests(unittest.TestCase):
         replacement.replace(configuration)
         self.assertEqual(request('GET', cert_url, headers=auth)[0], 404)
         self.assertNotIn(b'has_tc_certificate', request('GET', '/viewer/projects', headers=auth)[2])
+        server.embedded_certificates.update(test=pdf, another=pdf)
+        self.assertEqual(request('GET', cert_url, headers=auth)[2], pdf)
+        self.assertIn(b'has_tc_certificate', request('GET', '/viewer/projects', headers=auth)[2])
+        self.assertEqual(request('GET', '/viewer/projects/another/tc-certificate', headers=auth)[0], 404)
         self.assertEqual(request('GET', '/viewer/projects', headers={**auth, 'Host': 'other.example'})[0], 403)
         self.assertEqual(request('POST', '/viewer/refresh', headers={**auth, 'Origin': 'https://other.example'})[0], 403)
         self.assertEqual(request('GET', '/assets/../index.html', headers=auth)[0], 404)
@@ -259,7 +263,7 @@ class WindowsFileSelectionTests(unittest.TestCase):
                   patch.object(sys, '_MEIPASS', work, create=True),
                   patch.object(sys, 'executable', str(bundle / 'CertificationDashboard.exe')),
                   patch.object(sys, 'argv', ['CertificationDashboard.exe', '--check-tk']),
-                  patch.object(entrypoint, 'embedded_configuration', return_value=('unused', False)),
+                  patch.object(entrypoint, 'embedded_viewer_configuration', return_value=('unused', False, {})),
                   patch.object(entrypoint, 'run_desktop') as open_dashboard):
                 entrypoint.main()
                 self.assertEqual(Path(tk.Tcl().eval('set tcl_library')), bundle / 'viewer-tk' / '_tcl_data')

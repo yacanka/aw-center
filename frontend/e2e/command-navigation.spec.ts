@@ -330,6 +330,7 @@ for (const theme of ['light', 'dark'] as const) {
       const open = page.getByRole('button', { name: 'Download executable' })
       await open.click()
       const dialog = page.getByRole('dialog')
+      await expect(dialog.getByText(/tip sertifikası PDF’leri de EXE’ye eklenir/)).toBeVisible()
       const input = dialog.getByLabel('SQLite dosyasının Windows yolu')
       const submit = dialog.getByRole('button', { name: 'EXE indir' })
       await expect(submit).toBeDisabled()

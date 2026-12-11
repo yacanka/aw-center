@@ -104,11 +104,11 @@ outside the source checkout and private-artifact storage. Only users with
 Compliance access to the project can see the certificate badge and download
 the PDF. The project catalog includes `has_tc_certificate: true` when the file
 is available. It does not include the path. Missing or invalid files do not
-prevent the dashboard from loading. The standalone Windows viewer reads the same
-field from its own `PROJECT_CONFIGURATION_FILE` process environment variable.
-It uses the same configuration reader and checks the file revision when loading
-the project picker or a certificate. Publish the same file to each host that uses
-a separate local copy.
+prevent the dashboard from loading. Downloaded Windows viewers carry the
+available PDFs for projects the downloader can access. For projects without
+an embedded PDF, the viewer reads the same field from its own
+`PROJECT_CONFIGURATION_FILE` and checks that file's revision when loading
+the project picker or a certificate.
 
 Cover-page selection retains the previous case-insensitive **contains** rule.
 The first workbook row chooses one label for every DOCX in the ZIP, including a

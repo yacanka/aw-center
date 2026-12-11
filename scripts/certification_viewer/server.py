@@ -21,12 +21,13 @@ from .source import SourceError
 
 
 class ViewerServer(ThreadingHTTPServer):
-    def __init__(self, source, assets, *, project_configuration_file=''):
+    def __init__(self, source, assets, *, project_configuration_file='', embedded_certificates=None):
         super().__init__(('127.0.0.1', 0), ViewerHandler)
         self.source = source
         self.assets = assets
         self.project_configuration_file = project_configuration_file
         self.project_configuration = PrivateJsonSnapshot()
+        self.embedded_certificates = dict(embedded_certificates or {})
         self.origin = f'http://127.0.0.1:{self.server_port}'
         self.ui_path = f'/ui/{secrets.token_hex(8)}/'
         self.cookie = secrets.token_urlsafe(32)
@@ -59,7 +60,8 @@ class ViewerServer(ThreadingHTTPServer):
             certificates = self._certificates()
             status['projects'] = [
                 {**project, 'has_tc_certificate': True}
-                if has_tc_certificate(certificates.get(project['slug'])) else project
+                if (project['slug'] in self.embedded_certificates
+                    or has_tc_certificate(certificates.get(project['slug']))) else project
                 for project in status['projects']
             ]
         return status
@@ -67,7 +69,7 @@ class ViewerServer(ThreadingHTTPServer):
     def tc_certificate(self, slug):
         if not any(project['slug'] == slug for project in self.source.status().get('projects', [])):
             return None
-        return read_tc_certificate(self._certificates().get(slug))
+        return self.embedded_certificates.get(slug) or read_tc_certificate(self._certificates().get(slug))
 
 
 def _matches(received, expected):

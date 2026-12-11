@@ -156,8 +156,10 @@ The published JSON and earlier versions in the repository history are public.
 
 On Certification Dashboard Home, select **Download executable**, enter the full
 Windows path of an AW Center SQLite file, and select **EXE indir**. The server
-checks the user's Compliance project access and embeds the path in that download.
-Only the path travels with the file. Its recipient can see it.
+checks the user's Compliance project access and embeds the path and available
+TC certificate PDFs from the user's accessible projects in that download.
+Anyone who receives the EXE can read the embedded path and PDFs. The SQLite
+database is accessed separately.
 
 Open the downloaded EXE on Windows x64. It opens the dashboard in the default
 browser and keeps a small source-selection window open. If the embedded path is
@@ -180,12 +182,14 @@ An administrator may set `AWCENTER_DASHBOARD_SHARES` to newline-separated
 locations open automatically. On first use of another network location the
 recipient confirms the displayed destination before Windows connects to it.
 
-To display TC certificates in the Windows viewer, set `PROJECT_CONFIGURATION_FILE`
-in the Windows user's environment before opening the EXE. Use the same
-`projects.<slug>.tc_certificate` format as in the web app, with absolute PDF
-paths readable from that Windows account. The EXE and the SQLite backup do not
-carry the JSON or the PDFs. The project picker shows certificates
-for the enabled Compliance projects in the selected SQLite source.
+The project picker shows embedded TC certificates when their projects are
+available in the selected SQLite source. Download a new EXE to pick up
+certificate updates. The download accepts up to 64 MiB of certificate PDFs in
+total. For projects without an embedded PDF, the viewer can use
+`PROJECT_CONFIGURATION_FILE` in the Windows user's environment with the same
+`projects.<slug>.tc_certificate` settings as the web app. The EXE carries the
+PDF contents and project keys. The configuration file and its server paths stay
+on the publishing server.
 
 The Hürjet branch now appears as **HRJ** with project slug `hrj`. Current Windows
 viewers also show the branch as HRJ when reading a SQLite backup created before

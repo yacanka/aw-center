@@ -21,7 +21,7 @@ from urllib.request import build_opener, HTTPCookieProcessor, ProxyHandler, Requ
 ROOT = Path(__file__).resolve().parents[1]
 ICON = ROOT / 'frontend/public/app/icons/favicon.ico'
 sys.path.insert(0, str(ROOT / 'backend'))
-from compliance.executable_config import database_path_trailer
+from compliance.executable_config import certificate_trailer, database_path_trailer
 
 
 def seed(path, count, *, legacy=False):
@@ -108,18 +108,13 @@ def run(directory, count, share=None, *, legacy=False):
         publish_backup(db, selected)
     exe = directory / 'CertificationDashboard.exe'
     shutil.copyfile(ROOT / 'packaging/dist' / exe.name, exe)
-    with exe.open('ab') as stream:
-        stream.write(database_path_trailer(str(selected), auto_open_network=bool(share)))
-    configuration = directory / 'projects.json'
-    certificate = directory / 'Fixture TC certificate.pdf'
     pdf = b'%PDF-1.4\n%%EOF\n'
-    certificate.write_bytes(pdf)
-    configuration.write_text(json.dumps({'schema_version': 1, 'projects': {
-        'hys': {'tc_certificate': str(certificate)},
-    }}), encoding='utf-8')
+    with exe.open('ab') as stream:
+        stream.writelines(certificate_trailer([('hys', pdf)]))
+        stream.write(database_path_trailer(str(selected), auto_open_network=bool(share)))
     # Intercept the default browser for automation. Production uses the same local HTML handoff.
     env = {**os.environ, 'TEMP': str(directory), 'TMP': str(directory), 'LOCALAPPDATA': str(directory),
-           'PROJECT_CONFIGURATION_FILE': str(configuration),
+           'PROJECT_CONFIGURATION_FILE': '',
            'BROWSER': f'"{Path(sys.executable).as_posix()}" -c pass %s'}
     start = monotonic()
     proc = subprocess.Popen([str(exe)], env=env, cwd=directory)
@@ -168,8 +163,6 @@ def run(directory, count, share=None, *, legacy=False):
         with opener.open(download, timeout=10) as response:
             assert response.headers.get_content_type() == 'application/pdf'
             assert response.read() == pdf
-        certificate.unlink()
-        assert query('projects')['projects'] == [project]
         dashboard = query('projects/hys/dashboard')
         assert dashboard['total'] == count
         assert dashboard['risk']['priorities'][0]['document_name'] == 'Test document 1'
@@ -200,6 +193,8 @@ def run(directory, count, share=None, *, legacy=False):
             publish_backup(db, selected)
         refresh = monotonic()
         query('refresh', 'POST')
+        with opener.open(download, timeout=10) as response:
+            assert response.read() == pdf
         latest = query('projects/hys/dashboard')
         assert latest['total'] == count - 1 and latest['archived'] == 1
         schema = 'legacy' if legacy else 'canonical'

@@ -53,6 +53,10 @@ async function download() {
         Windows okuyucusu her açılışta bu SQLite dosyasını kullanır. Dosyanın tam yolu indirilen EXE
         içine kaydedilir.
       </p>
+      <p>
+        Erişebildiğiniz projelerin kullanılabilir tip sertifikası PDF’leri de EXE’ye eklenir. EXE
+        dosyasını alan kişiler bu belgeleri açabilir.
+      </p>
       <n-form-item
         label="SQLite dosyasının Windows yolu"
         :label-props="{ for: 'dashboard-database-path' }"

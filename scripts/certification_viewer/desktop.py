@@ -55,7 +55,7 @@ def browser_handoff(server, directory):
 
 
 class ViewerWindow:
-    def __init__(self, root, assets, directory, embedded, trusted_network):
+    def __init__(self, root, assets, directory, embedded, trusted_network, *, certificates=None):
         self.root = root
         self.directory = directory
         self.assets = assets
@@ -68,6 +68,7 @@ class ViewerWindow:
         self.remembered = remembered_source(self.preference)
         self.embedded = embedded
         self.trusted_network = trusted_network
+        self.certificates = certificates
         self.path = tk.StringVar(value=self.remembered or embedded)
         self.status = tk.StringVar()
         self.busy = False
@@ -127,6 +128,7 @@ class ViewerWindow:
             server = ViewerServer(
                 source, self.assets,
                 project_configuration_file=os.environ.get('PROJECT_CONFIGURATION_FILE', '').strip(),
+                embedded_certificates=self.certificates,
             )
         except (SourceError, OSError) as exc:
             source.close()
@@ -207,8 +209,8 @@ def create_branded_window(bundle):
     return root
 
 
-def run_desktop(assets, embedded, trusted_network):
+def run_desktop(assets, embedded, trusted_network, *, certificates=None):
     root = create_branded_window(assets.parent)
     with TemporaryDirectory(prefix='AW-Certification-') as directory:
-        ViewerWindow(root, assets, Path(directory), embedded, trusted_network)
+        ViewerWindow(root, assets, Path(directory), embedded, trusted_network, certificates=certificates)
         root.mainloop()

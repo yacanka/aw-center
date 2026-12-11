@@ -6,7 +6,7 @@ import sys
 from tkinter import TclError, messagebox
 from zipfile import BadZipFile, ZipFile
 
-from compliance.executable_config import embedded_configuration
+from compliance.executable_config import embedded_viewer_configuration
 from scripts.certification_viewer.desktop import create_branded_window, run_desktop
 
 
@@ -46,7 +46,7 @@ def main():
     bundle = Path(sys._MEIPASS).resolve()
     configure_packaged_tk(bundle)
     try:
-        path, trusted = embedded_configuration(Path(sys.executable))
+        path, trusted, certificates = embedded_viewer_configuration(Path(sys.executable))
     except (ValueError, OSError):
         root = create_branded_window(bundle)
         root.withdraw()
@@ -58,7 +58,7 @@ def main():
         finally:
             root.destroy()
         return
-    run_desktop(bundle / 'viewer', path, trusted)
+    run_desktop(bundle / 'viewer', path, trusted, certificates=certificates)
 
 
 if __name__ == '__main__':

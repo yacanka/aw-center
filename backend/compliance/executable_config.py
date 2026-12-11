@@ -3,12 +3,19 @@
 import re
 import struct
 import unicodedata
+from base64 import b64decode, b64encode
+from hashlib import sha256
+import json
 from pathlib import Path, PureWindowsPath
 from typing import BinaryIO
 
 
-_TEMPLATE = b"\0AWCENTER:CertificationDashboard:template:v1\0"
+_TEMPLATE = b"\0AWCENTER:CertificationDashboard:template:v2\0"
 _CONFIG = b"\0AWCENTER:CertificationDashboard:config:v1\0"
+_CERTIFICATES = b"\0AWCENTER:CertificationDashboard:certificates:v1\0"
+MAX_BUNDLE_BYTES = 64 * 1024 * 1024
+_MAX_MANIFEST_BYTES = 16 * 1024
+_PROJECT_SLUG = re.compile(r"[a-z0-9_-]{1,50}")
 _COOKIE_MAGIC = b"MEI\014\013\012\013\016"
 _COOKIE = struct.Struct("!8sIIII64s")
 _MAX_PATH_BYTES = 4096 - len(_TEMPLATE) - len(_CONFIG) - 3
@@ -111,8 +118,83 @@ def database_path_trailer(path: str, *, auto_open_network: bool = False) -> byte
     return payload + len(payload).to_bytes(2, "big") + bytes([auto_open_network]) + _CONFIG
 
 
-def embedded_configuration(executable: Path) -> tuple[str, bool]:
-    """Read the locator and network auto-open decision, without opening the database."""
+class CertificateBundleLimit(ValueError):
+    pass
+
+
+def certificate_trailer(certificates):
+    """Append PDF data as ASCII so it cannot look like a PyInstaller archive cookie."""
+    from projects.tc_certificates import MAX_CERTIFICATE_BYTES, PDF_SIGNATURE
+
+    encoded = []
+    entries = {}
+    total = 0
+    for slug, pdf in certificates:
+        if (not _PROJECT_SLUG.fullmatch(slug) or slug in entries or len(pdf) > MAX_CERTIFICATE_BYTES
+                or not pdf.startswith(PDF_SIGNATURE)):
+            raise ValueError("Invalid dashboard certificate.")
+        total += len(pdf)
+        if total > MAX_BUNDLE_BYTES:
+            raise CertificateBundleLimit
+        encoded.append(b64encode(pdf))
+        entries[slug] = [len(pdf), sha256(pdf).hexdigest()]
+    if not entries:
+        return ()
+    manifest = json.dumps(entries, separators=(",", ":")).encode("ascii")
+    if len(manifest) > _MAX_MANIFEST_BYTES:
+        raise CertificateBundleLimit
+    return (*encoded, manifest + f"{len(manifest):08x}".encode("ascii") + _CERTIFICATES)
+
+
+def _read_certificates(stream, path_offset):
+    from projects.tc_certificates import MAX_CERTIFICATE_BYTES, PDF_SIGNATURE
+
+    invalid = "Invalid dashboard certificate bundle."
+    footer_offset = path_offset - len(_CERTIFICATES) - 8
+    if footer_offset < 0:
+        raise ValueError(invalid)
+    stream.seek(footer_offset)
+    length = stream.read(8)
+    if not re.fullmatch(b"[0-9a-f]{8}", length) or stream.read(len(_CERTIFICATES)) != _CERTIFICATES:
+        raise ValueError(invalid)
+    manifest_size = int(length, 16)
+    if not 0 < manifest_size <= min(footer_offset, _MAX_MANIFEST_BYTES):
+        raise ValueError(invalid)
+    stream.seek(footer_offset - manifest_size)
+    try:
+        entries = json.loads(stream.read(manifest_size).decode("ascii"))
+    except RecursionError as exc:
+        raise ValueError(invalid) from exc
+    if not isinstance(entries, dict) or not entries:
+        raise ValueError(invalid)
+    total = 0
+    encoded_sizes = {}
+    for slug, entry in entries.items():
+        if not isinstance(entry, list) or len(entry) != 2 or not _PROJECT_SLUG.fullmatch(slug):
+            raise ValueError(invalid)
+        size, digest = entry
+        if (type(size) is not int or not len(PDF_SIGNATURE) <= size <= MAX_CERTIFICATE_BYTES
+                or not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest)):
+            raise ValueError(invalid)
+        total += size
+        encoded_sizes[slug] = 4 * ((size + 2) // 3)
+    template_end = footer_offset - manifest_size - sum(encoded_sizes.values())
+    if total > MAX_BUNDLE_BYTES or not _has_marker(stream, template_end):
+        raise ValueError(invalid)
+    _check_template(stream, template_end - len(_TEMPLATE))
+    stream.seek(template_end)
+    certificates = {}
+    for slug, encoded_size in encoded_sizes.items():
+        pdf = b64decode(stream.read(encoded_size), validate=True)
+        if (len(pdf) != entries[slug][0] or not pdf.startswith(PDF_SIGNATURE)
+                or sha256(pdf).hexdigest() != entries[slug][1]):
+            raise ValueError(invalid)
+        certificates[slug] = pdf
+    return certificates
+
+
+def embedded_viewer_configuration(executable: Path) -> tuple[str, bool, dict[str, bytes]]:
+    """Read the source locator and verified PDFs without opening the database."""
     with executable.open("rb") as stream:
         end = stream.seek(0, 2)
         if end < len(_CONFIG) + 3:
@@ -124,11 +206,21 @@ def embedded_configuration(executable: Path) -> tuple[str, bool]:
         if (stream.read(len(_CONFIG)) != _CONFIG or not 0 < length <= _MAX_PATH_BYTES
                 or flag not in (bytes([0]), bytes([1]))):
             raise ValueError("Missing dashboard configuration.")
-        if not _has_marker(stream, path_offset):
+        if path_offset < 0:
             raise ValueError("Invalid dashboard configuration.")
-        _check_template(stream, path_offset - len(_TEMPLATE))
         stream.seek(path_offset)
-        return validate_database_path(stream.read(length).decode("utf-8")), bool(flag[0])
+        path = validate_database_path(stream.read(length).decode("utf-8"))
+        if _has_marker(stream, path_offset):
+            _check_template(stream, path_offset - len(_TEMPLATE))
+            certificates = {}
+        else:
+            certificates = _read_certificates(stream, path_offset)
+        return path, bool(flag[0]), certificates
+
+
+def embedded_configuration(executable: Path) -> tuple[str, bool]:
+    path, trusted, _ = embedded_viewer_configuration(executable)
+    return path, trusted
 
 
 def embedded_database_path(executable: Path) -> str:
