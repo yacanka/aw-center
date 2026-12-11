@@ -17,7 +17,7 @@ from scripts.launcher import process, runtime
 from scripts.launcher.installation_backup import has_unresolved_migration, run_backed_up_migrations
 from scripts.launcher.installation_env import read_application_environment
 from scripts.launcher.installation_local_config import IDENTITY_KEYS, _database_identity, _identity_file, _read_keys
-from scripts.launcher.installation_permissions import require_unlinked, secure_path
+from scripts.launcher.installation_permissions import repair_profile_permissions, require_unlinked, secure_path
 from scripts.launcher.installation_readiness import probe_http
 from scripts.launcher.installation_state import installation_lock, private_directory, process_environment
 from scripts.launcher.job_worker import start_job_workers, worker_has_startup_marker
@@ -408,6 +408,14 @@ def _publish_tls_pair(cert, key, pem, private_key):
 
 
 def execute(action, values, notify, ask):
+    if action == 'repair':
+        with repair_profile_permissions(profiles.installation_home(), values['profile'],
+                                        lambda message: notify('phase', message)):
+            return _execute_profile(action, values, notify, ask)
+    return _execute_profile(action, values, notify, ask)
+
+
+def _execute_profile(action, values, notify, ask):
     from .profile_resources import node_environment, selected_project
 
     project = selected_project(values)

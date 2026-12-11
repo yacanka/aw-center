@@ -238,6 +238,27 @@ class InheritedPermissionRecoveryTests(unittest.TestCase):
         self.assertEqual(caught.exception.permission_code, 'configuration_file_type')
         self.native.api.SetSecurityInfo.assert_not_called()
 
+    def test_maintenance_repairs_only_visited_profile_paths_and_rejects_shared_writes(self):
+        path = self.path / 'backups' / 'dev' / 'receipt.json'
+        path.parent.mkdir(parents=True)
+        path.touch()
+        self.native = WindowsAcl(directory=False)
+        notify = Mock()
+        with permissions.repair_profile_permissions(self.path, 'prod', notify):
+            with self.assertRaises(permissions.PermissionCheckError):
+                permissions.require_private(path)
+        with permissions.repair_profile_permissions(self.path, 'dev', notify):
+            self.native.ace_owner_matches = False
+            self.native.ace.mask = 0x1f01ff
+            with self.assertRaisesRegex(permissions.LauncherError, 'receipt.json'):
+                permissions.require_private(path)
+            self.native.api.SetSecurityInfo.assert_not_called()
+            self.native.ace_owner_matches = True
+            permissions.require_private(path)
+            permissions.require_private(path)
+            notify.assert_called_once()
+        self.native.api.SetSecurityInfo.assert_called_once()
+
     def test_existing_inherited_lock_can_be_claimed_without_truncation(self):
         from scripts.launcher.resource_locks import _Lease
         self.native = WindowsAcl(directory=False)

@@ -14,6 +14,8 @@ Her profil kendi `.env` dosyasını seçebilir. Seçili dosyadaki bağlantı de�
 
 ## Veritabanı bakımı
 
+Windows’ta bakım işlemi, seçili SQLite dosyasında ve denetim sırasında okuduğu yönetilen profil dosyalarında üst klasörden devralınan izinleri gerektiğinde otomatik olarak kullanıcıya özel hale getirir. İşlem çıktısında düzenlenen yol görünür. Başka bir hesap dosyanın sahibiyse veya güvenilmeyen bir hesaba yazma izni verilmişse Manager ilgili yolu bildirir.
+
 **Veritabanını denetle ve onar** düğmesi durdurulmuş Local veya Prod profilinde çalışır. Seçili profilin SQLite dosyasını kullanan diğer araçları kapatın. İşlem çıktısı SQLite bütünlük ve ilişki kontrollerini, bekleyen migration durumunu ve tamamlanmış bir migration kaydının doğrulama sonucunu gösterir. Günlük bulunursa Manager ana veritabanını ve işlem günlüklerini `%LOCALAPPDATA%\AWCenter\recovery\<profil>\<işlem>\original` altında saklar ve SQLite kurtarmasını önce ayrı bir kopyada dener. Daha önce elle taşınmış bir günlüğü veritabanının yanına geri koymayın.
 
 Sağlam bir veritabanında bekleyen güncellemeler için **Bekleyen migration’ları uygula** seçeneğiyle profili çalıştırın. Yarım kalmış bir migration saptanırsa Manager inceleme için ilgili yedek klasörünü bildirir. Tamamlanmış bir migration’ın açık kaydı ancak kaynak, veritabanı kimliği, migration planı, şema ve ilgili yedek doğrulamalarından sonra kapatılır.

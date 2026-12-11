@@ -3,11 +3,28 @@
 from __future__ import annotations
 
 import ctypes
+from contextlib import contextmanager
+from contextvars import ContextVar
 import os
 from pathlib import Path
 import stat
 
 from .model import LauncherError
+
+
+_maintenance_scope = ContextVar('maintenance_acl_scope', default=None)
+
+
+@contextmanager
+def repair_profile_permissions(home, profile, progress):
+    """Only checks reached by this profile's offline repair may fix inheritance."""
+    backups = home / 'backups'
+    roots = (home / 'config', backups / profile, home / 'recovery' / profile)
+    token = _maintenance_scope.set((home, backups, roots, progress))
+    try:
+        yield
+    finally:
+        _maintenance_scope.reset(token)
 
 
 PERMISSION_CHECK_LABELS = {
@@ -109,6 +126,12 @@ def require_private(path: Path) -> None:
     """Verify existing storage without silently repairing unsafe permissions."""
     require_unlinked(path)
     if os.name == 'nt':
+        scope = _maintenance_scope.get()
+        if scope:
+            home, backups, roots, progress = scope
+            if path in (home, backups) or any(path.is_relative_to(root) for root in roots):
+                ensure_maintenance_private(path, progress)
+                return
         _windows_permissions(path, apply=False)
         return
     information = path.stat()
@@ -116,6 +139,25 @@ def require_private(path: Path) -> None:
         raise LauncherError('Installation storage must be owned by and accessible only to the current user')
     if not (stat.S_ISREG(information.st_mode) or stat.S_ISDIR(information.st_mode)):
         raise LauncherError('Installation storage must be a regular file or directory')
+
+
+def ensure_maintenance_private(path, progress):
+    """Verify first; request WRITE_DAC only for an inherited Windows ACL."""
+    require_unlinked(path)
+    if os.name != 'nt':
+        require_private(path)
+        return
+    try:
+        try:
+            _windows_permissions(path, apply=False)
+            return
+        except PermissionCheckError as error:
+            if error.permission_code != 'acl_inheritance':
+                raise
+        if _windows_permissions(path, apply=False, repair_inheritance=True, maintenance=True):
+            progress(f'Devralınan izinler kullanıcıya özel olarak düzenlendi. {path}')
+    except PermissionCheckError as error:
+        raise LauncherError(f'{error} Dosya veya klasör: {path}') from None
 
 
 def prepare_private(path: Path, *, file_descriptor: int | None = None) -> bool:
@@ -176,7 +218,8 @@ def _require_windows_handle_path(kernel, handle, path: Path) -> None:
 
 
 def _windows_permissions(path: Path, *, apply: bool, repair_inheritance: bool = False,
-                         file_descriptor: int | None = None, configuration_file: bool = False) -> bool:
+                         file_descriptor: int | None = None, configuration_file: bool = False,
+                         maintenance: bool = False) -> bool:
     """Verify/secure the same non-reparse handle; recovery never changes owner."""
     from ctypes import wintypes
 
@@ -194,7 +237,7 @@ def _windows_permissions(path: Path, *, apply: bool, repair_inheritance: bool = 
     advapi.SetSecurityInfo.argtypes = [wintypes.HANDLE, ctypes.c_int, dword, pointer, pointer, pointer, pointer]
     advapi.SetSecurityInfo.restype = dword
     advapi.EqualSid.argtypes = [pointer, pointer]
-    if configuration_file:
+    if configuration_file or maintenance:
         advapi.IsWellKnownSid.argtypes = [pointer, ctypes.c_int]
         advapi.IsWellKnownSid.restype = wintypes.BOOL
     advapi.GetSecurityDescriptorControl.argtypes = [pointer, ctypes.POINTER(wintypes.WORD), ctypes.POINTER(dword)]
@@ -284,11 +327,16 @@ def _windows_permissions(path: Path, *, apply: bool, repair_inheritance: bool = 
         privileged_sid_types = (22, 26)  # WinLocalSystemSid, WinBuiltinAdministratorsSid
         for index in range(ace_count(dacl)):
             ace, sid = read_ace(dacl, index)
-            checked(ace.kind == 0 and ace.flags in (0, 0x10), 'acl_recovery_unsafe', api=False)
+            # Directories can inherit object/container propagation flags as well.
+            allowed_flags = 0x1f if maintenance and directory else 0x10
+            checked(ace.kind == 0 and not ace.flags & ~allowed_flags, 'acl_recovery_unsafe', api=False)
             trusted = advapi.EqualSid(sid, user_sid) or any(
                 advapi.IsWellKnownSid(sid, sid_type) for sid_type in privileged_sid_types
             )
-            checked(trusted, 'acl_recovery_unsafe', api=False)
+            # Read/execute grants cannot modify the stored data. Remove these
+            # along with inheritance during maintenance, while refusing other writers.
+            read_only = maintenance and not (ace.mask & ~0x1200a9)
+            checked(trusted or read_only, 'acl_recovery_unsafe', api=False)
 
     try:
         checked(advapi.OpenProcessToken(kernel.GetCurrentProcess(), 0x0008, ctypes.byref(token)), 'token_open')
@@ -332,7 +380,7 @@ def _windows_permissions(path: Path, *, apply: bool, repair_inheritance: bool = 
         if repaired:
             checked(directory or file_information.links == 1, 'path_links', api=False)
             _require_windows_handle_path(kernel, handle, path)
-            if configuration_file:
+            if configuration_file or maintenance:
                 check_configuration_acl(dacl)
             set_acl(include_owner=False)
             dacl, protected = read_acl()

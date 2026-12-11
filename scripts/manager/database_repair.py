@@ -7,7 +7,7 @@ import time
 import uuid
 
 from scripts.launcher.installation_backup import _copy_media, _hash
-from scripts.launcher.installation_permissions import require_private, require_unlinked
+from scripts.launcher.installation_permissions import ensure_maintenance_private, require_unlinked
 from scripts.launcher.installation_state import private_directory
 from scripts.launcher.model import LauncherError
 from scripts.launcher.process import check_cancelled
@@ -63,9 +63,9 @@ def check_and_recover(database, recovery_root, notify):
     require_unlinked(database)
     if not database.is_file() or not database.stat().st_size:
         raise LauncherError('Seçili profilde denetlenecek bir SQLite veritabanı bulunamadı.')
-    require_private(database)
     if database.stat().st_nlink != 1:
         raise LauncherError('Veritabanının birden fazla dosya bağlantısı var.')
+    ensure_maintenance_private(database, lambda message: notify('phase', message))
     for suffix in ('-shm', '-wal', '-journal'):
         sidecar = Path(str(database) + suffix)
         require_unlinked(sidecar)

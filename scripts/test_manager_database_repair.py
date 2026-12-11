@@ -1,5 +1,6 @@
 """Exercise SQLite recovery with actual transaction files in disposable storage."""
 from contextlib import closing
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -8,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 
-from scripts.launcher.installation_permissions import secure_path
+from scripts.launcher.installation_permissions import PermissionCheckError, require_private, secure_path
 from scripts.launcher.model import LauncherError
 from scripts.manager.database_repair import check_and_recover
 
@@ -73,3 +74,17 @@ os._exit(0)
         with self.assertRaisesRegex(LauncherError, 'bulunamadı'):
             self.repair()
         self.assertFalse(self.db.exists())
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows ACL inheritance')
+    def test_repair_isolates_inherited_database_acl_and_preserves_records(self):
+        private = self.root / 'private'
+        private.mkdir()
+        secure_path(private)
+        self.db = self.db.rename(private / self.db.name)
+        subprocess.run(['icacls', str(self.db), '/inheritance:e'], check=True, capture_output=True)
+        with self.assertRaises(PermissionCheckError):
+            require_private(self.db)
+        self.repair()
+        require_private(self.db)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('SELECT value FROM example').fetchall(), [('original',)])
