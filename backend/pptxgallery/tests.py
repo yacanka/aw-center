@@ -1,5 +1,6 @@
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -248,6 +249,64 @@ class PresentationEnqueueTests(TransactionTestCase):
         for file, digest in ((current.image, current.image_sha256), (current.thumb, current.thumb_sha256)):
             with file.open("rb") as stream:
                 self.assertEqual(hashlib.sha256(stream.read()).hexdigest(), digest)
+
+    def test_first_replacement_preserves_another_slides_image_until_last_reference(self):
+        with (
+            patch("pptxgallery.views.create_job", side_effect=self.queue_and_run_on_commit),
+            patch("pptxgallery.job_executor.render_pptx_to_images", side_effect=self.render_slide),
+        ):
+            self.assert_conversion_succeeded(self.upload("shared-thumb").data["id"])
+        old = Slide.objects.get()
+        other = Slide.objects.create(
+            presentation=old.presentation, index=2, image=old.thumb.name, image_sha256=old.thumb_sha256,
+        )
+        endpoint = f"/api/tools/presentations/slides/{other.id}/image/"
+        with closing(self.client.get(endpoint)) as before:
+            self.assertEqual(before.status_code, 200)
+        response = self.client.patch(
+            f"/api/tools/presentations/slides/{old.id}/",
+            {"image": SimpleUploadedFile("slide.png", _png_bytes("red"), content_type="image/png")},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 200)
+        with closing(self.client.get(endpoint)) as after:
+            self.assertEqual(after.status_code, 200)
+        self.assertFalse(private_job_storage.exists(old.image.name))
+        other.delete()
+        self.assertFalse(private_job_storage.exists(old.thumb.name))
+        self.assertFalse(PendingPresentationDeletion.objects.exists())
+
+    def test_cleanup_recovers_after_commit_without_callback(self):
+        self.assertEqual(self.upload("lost-callback").status_code, 201)
+        presentation = Presentation.objects.get()
+        name = presentation.file.name
+        with patch("pptxgallery.cleanup.transaction.on_commit"):
+            presentation.delete()
+        self.assertTrue(private_job_storage.exists(name))
+        self.assertEqual(PendingPresentationDeletion.objects.get(pk=name).sha256, presentation.source_sha256)
+        cleanup_expired_jobs()
+        self.assertFalse(private_job_storage.exists(name))
+        self.assertFalse(PendingPresentationDeletion.objects.exists())
+
+    def test_first_cleanup_rejects_paths_outside_presentations(self):
+        name = private_job_storage.save("other/example.png", ContentFile(b"example"))
+        presentation = Presentation.objects.create(
+            owner=self.user, title="Synthetic", file=name,
+            source_sha256=hashlib.sha256(b"example").hexdigest(),
+        )
+        presentation.delete()
+        self.assertTrue(private_job_storage.exists(name))
+        self.assertFalse(PendingPresentationDeletion.objects.exists())
+
+    def test_first_cleanup_rejects_changed_content(self):
+        self.assertEqual(self.upload("changed-source").status_code, 201)
+        presentation = Presentation.objects.get()
+        path = Path(presentation.file.path)
+        with transaction.atomic():
+            presentation.delete()
+            path.write_bytes(b"new content")
+        self.assertEqual(path.read_bytes(), b"new content")
+        self.assertFalse(PendingPresentationDeletion.objects.exists())
 
     def test_manual_replacement_retries_only_obsolete_unmodified_files(self):
         with (

@@ -17,31 +17,13 @@ logger = logging.getLogger(__name__)
 
 
 def delete_after_commit(*artifacts):
-    """Capture immutable file names and digests while their rows still exist."""
+    """Persist cleanup intent in the caller's transaction before scheduling I/O."""
     for name, digest in artifacts:
         if name:
-            transaction.on_commit(partial(_delete_or_defer, name, digest))
-
-
-def _delete_or_defer(name, digest):
-    try:
-        private_job_storage.delete(name)
-    except SuspiciousFileOperation:
-        logger.error("Refused an invalid presentation storage path.")
-    except OSError:
-        # The replacement is already committed. Never propagate a cleanup failure
-        # to the executor, which would discard the newly published files.
-        try:
             PendingPresentationDeletion.objects.update_or_create(
                 name=name, defaults={"sha256": digest},
             )
-        except DatabaseError as error:
-            logger.error(
-                "Presentation cleanup could not be scheduled.",
-                extra={"error_type": type(error).__name__},
-            )
-        else:
-            logger.warning("Presentation cleanup deferred until storage is accessible.")
+            transaction.on_commit(partial(_process_pending, name))
 
 
 def retry_pending_deletions():
@@ -49,17 +31,22 @@ def retry_pending_deletions():
     # SQLite does not isolate an open result iterator from deletes on the same connection.
     names = list(PendingPresentationDeletion.objects.values_list("name", flat=True))
     for name in names:
-        try:
-            _retry_one(name)
-        except OSError as error:
-            logger.warning(
-                "Presentation file is still unavailable.",
-                extra={"error_type": type(error).__name__},
-            )
+        _process_pending(name)
+
+
+def _process_pending(name):
+    # Propagating a post-commit failure would discard newly published files.
+    try:
+        _delete_if_obsolete(name)
+    except (DatabaseError, OSError) as error:
+        logger.warning(
+            "Presentation cleanup deferred.",
+            extra={"error_type": type(error).__name__},
+        )
 
 
 @transaction.atomic
-def _retry_one(name):
+def _delete_if_obsolete(name):
     pending = PendingPresentationDeletion.objects.select_for_update().filter(pk=name).first()
     if pending is None:
         return
@@ -69,7 +56,12 @@ def _retry_one(name):
         return
     try:
         path = Path(private_job_storage.path(name))
-        if not name.startswith("presentations/") or path.resolve() != path or ".." in Path(name).parts:
+        if (
+            not name.startswith("presentations/")
+            or Path(name).as_posix() != name
+            or ".." in Path(name).parts
+            or path.resolve() != path
+        ):
             raise SuspiciousFileOperation()
         # Windows requires the verification handle to be closed before deletion.
         with open_verified_private_file(path, pending.sha256):
