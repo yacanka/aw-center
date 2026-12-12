@@ -147,7 +147,9 @@ class ProductionConfigurationCheckTests(SimpleTestCase):
                 self.assertNotIn("awcenter.E042", identifiers)
                 with override_settings(DEPLOYMENT_TLS_FILES=(root / "state/static/tls/server.key",)):
                     self.assertIn("awcenter.E042", self.error_ids())
-                for folder in ("state", "assets", "state/cache", "repository"):
+                for folder in ("state", "assets", "state/cache", "repository",
+                               "state/private-media/jobs", "state/cache/nested", "state/media/nested",
+                               "assets/ai-models/nested", "assets/document-templates/nested"):
                     with self.subTest(folder=folder), override_settings(STATIC_ROOT=root / folder):
                         self.assertIn("awcenter.E042", self.error_ids())
                 with override_settings(STATIC_ROOT=root / "state/static", DATABASES={

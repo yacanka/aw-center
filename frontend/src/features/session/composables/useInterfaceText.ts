@@ -17,6 +17,7 @@ const turkish = {
   'Project charts': 'Proje grafikleri',
   'Export Excel': 'Excel’e aktar',
   'Search documents': 'Belgelerde ara',
+  Archived: 'Arşivlenmiş',
   'Quick filter': 'Hızlı filtre',
   'Page Size': 'Sayfa boyutu',
   Total: 'Toplam'

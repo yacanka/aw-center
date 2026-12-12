@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { effectScope } from 'vue'
+import { effectScope, ref } from 'vue'
 import type { UploadCustomRequestOptions } from 'naive-ui'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ImportPreview } from '../api/compdocImports'
@@ -43,9 +43,9 @@ const result: ImportPreview = {
   database_state_protected: true
 }
 let scope: ReturnType<typeof effectScope>
-function setup() {
+function setup(collection = ref(path)) {
   scope = effectScope()
-  return scope.run(() => useCompdocImport(() => path))!
+  return scope.run(() => useCompdocImport(() => collection.value))!
 }
 function upload() {
   return {
@@ -67,6 +67,78 @@ beforeEach(() => {
 afterEach(() => scope.stop())
 
 describe('Excel linking preview workflow', () => {
+  it('discards stale progress and previews even if the project changes back', async () => {
+    const collection = ref(path)
+    const flow = setup(collection)
+    const callbacks = upload()
+    const pending = flow.handleUploadReq(callbacks)
+    const [, , , report, signal] = mocks.preview.mock.lastCall!
+    collection.value = 'projects/hys/compliance-documents/'
+    collection.value = path
+    report({ phase: 'reading', percentage: 12 })
+    await pending
+    expect(flow.showPreviewModal.value).toBe(false)
+    expect(flow.progress.value).toBeNull()
+    expect(flow.busy.value).toBe(false)
+    expect(signal.aborted).toBe(true)
+    expect(window.$loadingBar.finish).toHaveBeenCalledOnce()
+    expect(callbacks.onError).not.toHaveBeenCalled()
+    await flow.validateImport()
+    expect(mocks.preview).toHaveBeenCalledOnce()
+  })
+
+  it.each(['success', 'conflict'])(
+    'ignores a %s response after the dialog scope ends',
+    async (outcome) => {
+      const flow = setup()
+      const callbacks = upload()
+      await flow.handleUploadReq(callbacks)
+      if (outcome === 'conflict')
+        mocks.confirm.mockRejectedValueOnce({ detail: 'Changed', code: 'VERSION_CONFLICT' })
+      const pending = flow.confirmImport()
+      scope.stop()
+      await pending
+      expect(callbacks.onFinish).not.toHaveBeenCalled()
+      expect(callbacks.onError).not.toHaveBeenCalled()
+      expect(window.$notification.success).not.toHaveBeenCalled()
+      expect(window.$notification.error).not.toHaveBeenCalled()
+      expect(mocks.preview).toHaveBeenCalledOnce()
+      expect(mocks.fetch).not.toHaveBeenCalled()
+      expect(flow.canConfirm.value).toBe(false)
+      expect(window.$loadingBar.finish).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it.each(['VERSION_CONFLICT', 'COMPDOC_IMPORT_PREVIEW_EXPIRED'])(
+    'refreshes only the preview after %s and waits for another confirmation',
+    async (code) => {
+      const flow = setup()
+      await flow.handleUploadReq(upload())
+      mocks.confirm.mockRejectedValueOnce({ code, detail: 'Preview outdated' })
+      mocks.preview.mockResolvedValueOnce({ ...result, confirmation_token: 'new-preview' })
+      await flow.confirmImport()
+      expect(mocks.preview).toHaveBeenCalledTimes(2)
+      expect(mocks.confirm).toHaveBeenCalledOnce()
+      expect(flow.previewNotice.value).toContain('review it again')
+      expect(flow.canConfirm.value).toBe(true)
+      await flow.confirmImport()
+      expect(mocks.confirm.mock.lastCall?.[2]).toBe('new-preview')
+    }
+  )
+
+  it('does not automatically revalidate an invalid or mismatched preview', async () => {
+    const flow = setup()
+    await flow.handleUploadReq(upload())
+    mocks.confirm.mockRejectedValueOnce({
+      code: 'COMPDOC_IMPORT_PREVIEW_MISMATCH',
+      detail: 'Mismatch'
+    })
+    await flow.confirmImport()
+    expect(mocks.preview).toHaveBeenCalledOnce()
+    expect(mocks.confirm).toHaveBeenCalledOnce()
+    expect(window.$notification.error).toHaveBeenCalledOnce()
+  })
+
   it('keeps a confirmed import successful if the register takes too long to refresh', async () => {
     mocks.fetch.mockRejectedValueOnce(new Error('Register refresh timed out'))
     const flow = setup()
@@ -96,7 +168,8 @@ describe('Excel linking preview workflow', () => {
       file,
       'reviewed',
       undefined,
-      expect.any(Function)
+      expect.any(Function),
+      expect.any(AbortSignal)
     )
     expect(window.$notification.success).toHaveBeenCalledWith(
       expect.objectContaining({ content: expect.any(Function) })
@@ -105,7 +178,13 @@ describe('Excel linking preview workflow', () => {
   it('starts automatically, requires validation after edits, then confirms exact links', async () => {
     const flow = setup()
     await flow.handleUploadReq(upload())
-    expect(mocks.preview).toHaveBeenLastCalledWith(path, file, undefined, expect.any(Function))
+    expect(mocks.preview).toHaveBeenLastCalledWith(
+      path,
+      file,
+      undefined,
+      expect.any(Function),
+      expect.any(AbortSignal)
+    )
     expect(flow.showPreviewModal.value).toBe(true)
     expect(flow.canConfirm.value).toBe(true)
     flow.mode.value = 'manual'
@@ -117,7 +196,8 @@ describe('Excel linking preview workflow', () => {
       path,
       file,
       { 'Custom title': 'document_name' },
-      expect.any(Function)
+      expect.any(Function),
+      expect.any(AbortSignal)
     )
     expect(flow.canConfirm.value).toBe(true)
     flow.mapping.value = { 'Custom title': 'notes' }
@@ -131,7 +211,8 @@ describe('Excel linking preview workflow', () => {
       file,
       'reviewed',
       { 'Custom title': 'document_name' },
-      expect.any(Function)
+      expect.any(Function),
+      expect.any(AbortSignal)
     )
     expect(mocks.fetch).toHaveBeenCalledOnce()
     expect(mocks.panels).toHaveBeenCalledOnce()
@@ -177,7 +258,13 @@ describe('Excel linking preview workflow', () => {
     expect(flow.canConfirm.value).toBe(false)
     flow.mode.value = 'automatic'
     await flow.validateImport()
-    expect(mocks.preview).toHaveBeenLastCalledWith(path, file, undefined, expect.any(Function))
+    expect(mocks.preview).toHaveBeenLastCalledWith(
+      path,
+      file,
+      undefined,
+      expect.any(Function),
+      expect.any(AbortSignal)
+    )
     expect(flow.canConfirm.value).toBe(true)
   })
 })

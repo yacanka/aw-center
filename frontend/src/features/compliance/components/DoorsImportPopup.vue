@@ -1,6 +1,7 @@
 <template>
   <n-modal
-    v-model:show="show"
+    :show="show"
+    @update:show="setActive"
     preset="card"
     title="Import from DOORS"
     :mask-closable="!busy"
@@ -85,7 +86,12 @@
         <ImportProgressIndicator v-if="confirming && !previewing" :progress="progress" />
         <n-space justify="end" style="margin-top: 16px">
           <n-button :disabled="busy" @click="preview = null">Back to mapping</n-button>
-          <n-button type="primary" :loading="confirming" :disabled="busy" @click="confirmImport">
+          <n-button
+            type="primary"
+            :loading="confirming"
+            :disabled="busy || !preview.confirmation_token"
+            @click="confirmImport"
+          >
             Confirm import
           </n-button>
         </n-space>
@@ -99,9 +105,14 @@ import ImportPreviewNotices from './ImportPreviewNotices.vue'
 import ImportProgressIndicator from './ImportProgressIndicator.vue'
 import ImportValidationErrors from './ImportValidationErrors.vue'
 import { notifyImportResult } from '../composables/importNotification'
-import { computed, h, ref, onBeforeUnmount } from 'vue'
+import { computed, h, ref } from 'vue'
 import { NSelect, type DataTableColumns } from 'naive-ui'
-import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
+import { formatApiError } from '@/shared/api/apiError'
+import {
+  REFRESHED_IMPORT_NOTICE,
+  shouldRefreshImportPreview,
+  useImportRequests
+} from '../composables/useCompdocImport'
 import { enqueueDoorsModuleExport } from '@/features/integrations/api/doorsAutomation'
 import { fetchJob, isActiveJobStatus, type Job } from '@/features/jobs/api/jobs'
 import {
@@ -128,7 +139,6 @@ const job = ref<Job | null>(null)
 const source = ref<DoorsImportSource | null>(null)
 const mapping = ref<Record<string, string | null>>({})
 const preview = ref<DoorsImportPreview | null>(null)
-const progress = ref<ImportProgress | null>(null)
 const previewNotice = ref('')
 const loadingSource = ref(false)
 const previewing = ref(false)
@@ -206,22 +216,19 @@ const linkColumns: DataTableColumns<LinkRow> = [
   }
 ]
 
-let settingsSequence = 0
-onBeforeUnmount(() => settingsSequence++)
+const requests = useImportRequests(() => props.collectionPath, reset)
+const { progress } = requests
 
 async function setActive(active: boolean) {
-  const sequence = ++settingsSequence
-  show.value = active
-  if (!active) {
-    if (!busy.value) reset()
-    return
-  }
+  if (busy.value) return
+  if (!active) return reset()
+  show.value = true
+  const { signal } = requests.start()
   try {
-    const settings = await fetchDoorsImportSettings(props.collectionPath)
-    if (sequence === settingsSequence && !modulePath.value && !busy.value)
-      modulePath.value = settings.module_path
+    const settings = await fetchDoorsImportSettings(props.collectionPath, signal)
+    if (!signal.aborted && !modulePath.value) modulePath.value = settings.module_path
   } catch (error) {
-    if (sequence === settingsSequence)
+    if (!signal.aborted)
       window.$notification.error({
         title: 'DOORS import settings could not be loaded',
         description: formatApiError(error)
@@ -230,6 +237,7 @@ async function setActive(active: boolean) {
 }
 
 function clearLoadedSource() {
+  requests.cancel()
   source.value = null
   mapping.value = {}
   preview.value = null
@@ -238,68 +246,82 @@ function clearLoadedSource() {
 
 async function loadModule() {
   const path = modulePath.value.trim()
-  if (!path || loadingSource.value) return
+  if (!path || busy.value) return
+  clearLoadedSource()
+  const { signal } = requests.start()
+  const collection = props.collectionPath
   loadingSource.value = true
-  job.value = null
-  preview.value = null
-  source.value = null
   try {
-    job.value = await enqueueDoorsModuleExport(path, 10000, crypto.randomUUID())
-    await waitForJob()
-    if (!job.value || job.value.status !== 'succeeded') {
-      throw new Error(job.value?.recovery_hint || job.value?.message || 'DOORS export failed.')
+    const queued = await enqueueDoorsModuleExport(path, 10000, crypto.randomUUID())
+    if (signal.aborted) return
+    const exported = await waitForJob(queued, signal)
+    if (signal.aborted) return
+    if (exported.status !== 'succeeded') {
+      throw new Error(exported.recovery_hint || exported.message || 'DOORS export failed.')
     }
-    source.value = await fetchDoorsImportSource(props.collectionPath, job.value.id)
+    const loaded = await fetchDoorsImportSource(collection, exported.id, signal)
+    if (signal.aborted) return
+    source.value = loaded
     mapping.value = Object.fromEntries(
-      source.value.columns.map((column) => [column, source.value?.default_mapping[column] || null])
+      loaded.columns.map((column) => [column, loaded.default_mapping[column] || null])
     )
   } catch (error) {
+    if (signal.aborted) return
     window.$notification.error({
       title: 'DOORS module could not be loaded',
       description: formatApiError(error)
     })
   } finally {
-    loadingSource.value = false
+    if (!signal.aborted) loadingSource.value = false
   }
 }
 
-async function waitForJob() {
-  for (
-    let attempt = 0;
-    attempt < 240 && job.value && isActiveJobStatus(job.value.status);
-    attempt += 1
-  ) {
-    await delay(1500)
-    job.value = await fetchJob(job.value.id)
+async function waitForJob(initial: Job, signal: AbortSignal) {
+  let current = initial
+  job.value = current
+  for (let attempt = 0; attempt < 240 && isActiveJobStatus(current.status); attempt++) {
+    await delay(1500, signal)
+    signal.throwIfAborted()
+    current = await fetchJob(current.id)
+    signal.throwIfAborted()
+    job.value = current
   }
+  return current
 }
 
 async function loadPreview(refreshed = false) {
   if (!source.value || !job.value || mappingProblem.value || previewing.value) return
+  const { signal, report } = requests.start()
+  preview.value = null
   previewing.value = true
   try {
-    preview.value = await previewDoorsImport(
+    const result = await previewDoorsImport(
       props.collectionPath,
       job.value.id,
       activeMapping(),
-      (update) => (progress.value = update)
+      report,
+      signal
     )
-    previewNotice.value = refreshed
-      ? 'Database records changed after your review. The preview was refreshed; review it again.'
-      : ''
+    if (signal.aborted) return
+    preview.value = result
+    previewNotice.value = refreshed ? REFRESHED_IMPORT_NOTICE : ''
   } catch (error) {
+    if (signal.aborted) return
     window.$notification.error({
       title: 'DOORS import validation failed',
       description: formatApiError(error)
     })
   } finally {
-    previewing.value = false
-    progress.value = null
+    if (!signal.aborted) {
+      previewing.value = false
+      requests.cancel()
+    }
   }
 }
 
 async function confirmImport() {
-  if (!job.value || !preview.value || busy.value) return
+  if (!job.value || !preview.value?.confirmation_token || busy.value) return
+  const { signal, report } = requests.start()
   confirming.value = true
   try {
     const result = await confirmDoorsImport(
@@ -307,20 +329,21 @@ async function confirmImport() {
       job.value.id,
       activeMapping(),
       preview.value.confirmation_token,
-      (update) => (progress.value = update)
+      report,
+      signal
     )
+    if (signal.aborted) return
     notifyImportResult(result)
     await Promise.allSettled([
       store.fetchCompdocs(),
       store.fetchReferencePanels(),
       store.fetchCompDocFields()
     ])
-    show.value = false
-    reset()
+    if (!signal.aborted) reset()
   } catch (error) {
-    if (
-      ['VERSION_CONFLICT', 'COMPDOC_IMPORT_PREVIEW_EXPIRED'].includes(getApiErrorCode(error) || '')
-    ) {
+    if (signal.aborted) return
+    if (shouldRefreshImportPreview(error)) {
+      confirming.value = false
       await loadPreview(true)
     } else {
       window.$notification.error({
@@ -329,8 +352,10 @@ async function confirmImport() {
       })
     }
   } finally {
-    confirming.value = false
-    progress.value = null
+    if (!signal.aborted) {
+      confirming.value = false
+      requests.cancel()
+    }
   }
 }
 
@@ -341,13 +366,25 @@ function activeMapping(): Record<string, string> {
 }
 
 function reset() {
+  show.value = false
+  loadingSource.value = false
+  previewing.value = false
+  confirming.value = false
   modulePath.value = ''
   clearLoadedSource()
   previewNotice.value = ''
 }
 
-function delay(milliseconds: number) {
-  return new Promise((resolve) => window.setTimeout(resolve, milliseconds))
+function delay(milliseconds: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const timer = window.setTimeout(done, milliseconds)
+    function done() {
+      window.clearTimeout(timer)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    signal.addEventListener('abort', done, { once: true })
+  })
 }
 
 defineExpose({ setActive })

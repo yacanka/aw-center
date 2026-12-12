@@ -1,5 +1,6 @@
 """Retention policy for private durable-job records and artifacts."""
 
+import logging
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -12,6 +13,8 @@ from awcenter.job_retention import cleanup_feature_artifacts, exclude_retained_s
 
 from .models import Job, JobStatus
 from .scratch import cleanup_orphan_execution_scratch
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -82,73 +85,75 @@ def cleanup_orphan_artifacts(now=None):
     cutoff = current_time.timestamp() - grace_seconds
     root = Path(settings.PRIVATE_MEDIA_ROOT).resolve()
     staging_count = _delete_old_files(root / ".staging" / "jobs", cutoff)
-    referenced = set(
-        Job.objects.exclude(output_file="").values_list("output_file", flat=True)
-    )
-    orphan_count = 0
-    jobs_root = root / "jobs"
-    if jobs_root.is_dir():
-        for path in jobs_root.glob("*/*/output*"):
-            if not _old_regular_file(path, cutoff):
-                continue
-            relative = path.relative_to(root).as_posix()
-            if relative in referenced:
-                continue
-            path.unlink(missing_ok=True)
-            orphan_count += 1
-    transaction.on_commit(lambda: _cleanup_orphan_inputs(current_time))
+    if transaction.get_connection().in_atomic_block:
+        orphan_count = _delete_orphans(root, cutoff, inputs=False)
+        transaction.on_commit(lambda: _delete_orphans(root, cutoff, outputs=False))
+    else:
+        orphan_count = _delete_orphans(root, cutoff)
     transaction.on_commit(lambda: cleanup_orphan_execution_scratch(root, cutoff))
     transaction.on_commit(cleanup_feature_artifacts)
     return staging_count, orphan_count
 
 
-def _cleanup_orphan_inputs(now):
-    """Recover failed/missed post-commit deletes without touching live job files."""
-
-    grace_seconds = max(
-        int(settings.JOB_EXECUTION_TIMEOUT_SECONDS),
-        int(settings.JOB_LEASE_SECONDS),
-        60,
-    ) + 60
-    cutoff = now.timestamp() - grace_seconds
-    root = Path(settings.PRIVATE_MEDIA_ROOT).resolve()
+def _delete_orphans(root, cutoff, *, inputs=True, outputs=True):
+    """Read references once per scan and count only successfully removed outputs."""
     referenced = {
         name
-        for files in Job.objects.values_list("input_file", "output_file")
+        for files in Job.objects.order_by().values_list("input_file", "output_file").iterator()
         for name in files
         if name
     }
-    jobs_root = root / "jobs"
-    if jobs_root.is_symlink():
-        return
-    for path in jobs_root.glob("*/*/input*"):
-        if path.parent.is_symlink() or path.parent.parent.is_symlink():
+    deleted_outputs = 0
+    for path in _job_files(root):
+        if path.relative_to(root).as_posix() in referenced:
             continue
-        if not _old_regular_file(path, cutoff):
-            continue
-        if path.relative_to(root).as_posix() not in referenced:
-            path.unlink(missing_ok=True)
+        if outputs and path.match("output*"):
+            deleted_outputs += _delete_old_file(path, cutoff)
+        elif inputs and path.match("input*"):
+            _delete_old_file(path, cutoff)
+    return deleted_outputs
+
+
+def _job_files(root):
+    for owner in _children(root / "jobs"):
+        for job in _children(owner):
+            yield from _children(job)
+
+
+def _children(directory):
+    """Avoid descending into symlinks or Windows junctions, including at the root."""
+    try:
+        if directory.resolve(strict=True) == directory and directory.is_dir():
+            return list(directory.iterdir())
+    except FileNotFoundError:
+        pass
+    except (OSError, RuntimeError) as error:
+        logger.warning("Job directory scan deferred.", extra={"error_type": type(error).__name__})
+    return []
 
 
 def _delete_old_files(directory, cutoff):
-    if not directory.is_dir():
-        return 0
     count = 0
-    for path in directory.rglob("*.part"):
-        if _old_regular_file(path, cutoff):
-            path.unlink(missing_ok=True)
-            count += 1
-    for path in sorted(directory.rglob("*"), reverse=True):
-        if path.is_dir() and not path.is_symlink():
-            try:
+    for path in _children(directory):
+        try:
+            if path.is_dir() and path.resolve(strict=True) == path:
+                count += _delete_old_files(path, cutoff)
                 path.rmdir()
-            except OSError:
-                pass
+            elif path.match("*.part"):
+                count += _delete_old_file(path, cutoff)
+        except (OSError, RuntimeError):
+            # A staging directory may still contain a live or locked artifact.
+            continue
     return count
 
 
-def _old_regular_file(path, cutoff):
+def _delete_old_file(path, cutoff):
     try:
-        return path.is_file() and not path.is_symlink() and path.stat().st_mtime < cutoff
-    except OSError:
-        return False
+        if path.is_file() and path.stat().st_mtime < cutoff and path.resolve(strict=True) == path:
+            path.unlink()
+            return 1
+    except FileNotFoundError:
+        pass
+    except (OSError, RuntimeError) as error:
+        logger.warning("Job artifact cleanup deferred.", extra={"error_type": type(error).__name__})
+    return 0

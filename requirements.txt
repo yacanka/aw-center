@@ -47,7 +47,7 @@ cuda-toolkit==13.0.3.0 ; sys_platform == 'linux'
     # via torch
 defusedxml==0.7.1
     # via jira
-django==5.2.19
+django==5.2.20
     # via
     #   -r requirements.in
     #   django-cors-headers

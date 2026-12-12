@@ -87,16 +87,19 @@ def _windows_native_runtime_checks(database_engine):
 
     checks = []
     # The standalone launcher clears this entire tree before collecting assets.
-    protected = (
-        settings.REPOSITORY_DIR, settings.ENV_FILE, *settings.DEPLOYMENT_TLS_FILES,
+    directories = (
+        settings.REPOSITORY_DIR,
         settings.PRIVATE_MEDIA_ROOT,
         settings.MEDIA_ROOT, settings.MODEL_RUNTIME_DIR, settings.CUSTOM_TEMPLATE_DIR,
         settings.CACHES["default"].get("LOCATION"),
-        settings.DATABASES["default"].get("NAME"),
     )
-    if any(path and _is_within(path, settings.STATIC_ROOT) for path in protected):
+    files = (settings.ENV_FILE, *settings.DEPLOYMENT_TLS_FILES, settings.DATABASES["default"].get("NAME"))
+    static = settings.STATIC_ROOT
+    if any(path and (_is_within(path, static) or _is_within(static, path)) for path in directories) or any(
+        path and _is_within(path, static) for path in files
+    ):
         checks.append(Error(
-            "STATIC_ROOT must not contain application source, configuration or persistent state.",
+            "STATIC_ROOT must be isolated from application source, configuration and persistent state.",
             id="awcenter.E042",
         ))
     if database_engine != "django.db.backends.sqlite3":

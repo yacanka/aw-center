@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
     createCompdoc: vi.fn(),
     updateCompdoc: vi.fn(),
     fetchCompdoc: vi.fn(),
+    fetchHistory: vi.fn(),
     acceptCreatedCompdoc: vi.fn(),
     acceptUpdatedCompdoc: vi.fn()
   },
@@ -40,6 +41,7 @@ describe('cover page numbering in the document editor', () => {
   const wrappers: ReturnType<typeof mount>[] = []
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.controller.getProjectName = 'ozgur'
     mocks.fetch.mockReset()
     mocks.resume.mockReset()
     mocks.controller.updateCompdoc.mockResolvedValue(undefined)
@@ -387,6 +389,43 @@ describe('cover page numbering in the document editor', () => {
     await confirm?.(new MouseEvent('click'))
     expect(mocks.controller.fetchCompdoc.mock.calls).toHaveLength(previousCalls)
     expect(state.compdoc.value.document_name).toBe('Reopened draft')
+  })
+
+  it.each(['', '  '])(
+    'preserves the displayed issue when clearing a number (%j)',
+    async (number) => {
+      const state = await editor('update', 'CP-A')
+      state.compdoc.value.cover_page_no = number
+      await state.save()
+      expect(mocks.controller.updateCompdoc).toHaveBeenCalledWith(
+        'document-id',
+        expect.objectContaining({ cover_page: { number, issue: 'A' } })
+      )
+    }
+  )
+
+  it('does not repopulate a new document with the previous history', async () => {
+    const state = await editor()
+    mocks.controller.fetchHistory.mockResolvedValueOnce([])
+    const loading = state.loadHistory({ expanded: true })
+    state.openModal({ ...state.compdoc.value, id: 'next' }, 'view')
+    await loading
+    expect(mocks.controller.fetchHistory).toHaveBeenCalledWith('document-id')
+    expect(state.compdoc.value.history).toBeUndefined()
+  })
+
+  it('allows only one submission during validation', async () => {
+    const state = await editor('new')
+    await Promise.all([state.save(), state.save()])
+    expect(mocks.controller.createCompdoc).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects a save after switching project during validation', async () => {
+    const state = await editor('new')
+    const saving = state.save()
+    mocks.controller.getProjectName = 'hys'
+    await saving
+    expect(mocks.controller.createCompdoc).not.toHaveBeenCalled()
   })
 
   it('links a different cover without sending the old version or issue on the first save', async () => {

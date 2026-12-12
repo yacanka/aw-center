@@ -7,9 +7,8 @@ import re
 
 from .dashboard_timeline import build_timeline
 from .risk import (
-    DEFAULT_RISK_POLICY,
     LEVEL_KEYS,
-    accumulate_document_risk,
+    accumulate_assessed_risk,
     assess_document_risk,
     create_risk_state,
     priority_sort_key,
@@ -120,7 +119,7 @@ def aggregate_dashboard(slug, records, statuses, archived, current_day, generate
     panels = {}
     panel_groups = {}
     for document, entries in records:
-        _accumulate(overall, document, entries, current_day)
+        scopes = [overall]
         memberships = document["panel_memberships"] or [
             {"id": "unassigned", "panel": UNASSIGNED_PANEL_NAME, "atas": [""]}
         ]
@@ -133,14 +132,15 @@ def aggregate_dashboard(slug, records, statuses, archived, current_day, generate
             group = panel_groups[key]
             group["ids"].add(pk)
             group["chapters"].update(filter(None, atas))
-            _accumulate(group["state"], document, entries, current_day)
+            scopes.append(group["state"])
             for ata in atas:
                 if (pk, ata) not in panels:
                     panels[pk, ata] = {
                         "id": "unassigned" if pk == "unassigned" else f"{pk}:{ata}",
                         "panel_id": pk, "panel": name, "ata": ata, "state": _empty_state(),
                     }
-                _accumulate(panels[pk, ata]["state"], document, entries, current_day)
+                scopes.append(panels[pk, ata]["state"])
+        _accumulate(scopes, document, entries, current_day)
     ordered_panels = sorted(
         panels.values(), key=lambda item: (item["panel"].casefold(), item["ata"])
     )
@@ -194,37 +194,38 @@ def _empty_state():
     }
 
 
-def _accumulate(state, document, entries, today):
+def _accumulate(scopes, document, entries, today):
+    """Evaluate document evidence once, then update each independent scope."""
     current_target = document["revised_target_date"] or document["target_date"]
-    state["total"] += 1
-    state["statuses"][document["status"]] += 1
-    state["cats"][(document["cat"] or "").strip()] += 1
     status = _chart_status(document, today)
     publication = publication_status(document, today)
-    state["chart_statuses"][publication] += 1
-    if document["release_date"]:
-        state["issued_statuses"][publication] += 1
-    else:
-        state["unissued_statuses"][publication] += 1
-        state["unissued_mocs"][(document["moc"] or "").strip()] += 1
-    if document["next_action_due_date"] and document["next_action_due_date"] < today:
-        state["overdue"] += 1
-    if document["target_date"]:
-        state["scheduled"][document["target_date"]] += 1
-    if current_target:
-        state["revised_scheduled"][current_target] += 1
-    state["has_revised_target"] |= bool(document["revised_target_date"])
-    if document["release_date"]:
-        state["actual"][document["release_date"]] += 1
-    state["quality"].update(document_quality(document, entries))
-    _accumulate_pending(state, entries, today)
+    quality = document_quality(document, entries)
+    risk = assess_document_risk(document, entries, status, today)
+    pending = _pending_days(entries, today)
     # Initial planned dates can precede any workflow event in imported records.
     if not entries and status == "delayed":
-        state["pending_days"]["ubm"] += (today - current_target).days
-    accumulate_document_risk(
-        state["risk"], document,
-        entries, status, today, DEFAULT_RISK_POLICY,
-    )
+        pending["ubm"] += (today - current_target).days
+    for state in scopes:
+        state["total"] += 1
+        state["statuses"][document["status"]] += 1
+        state["cats"][(document["cat"] or "").strip()] += 1
+        state["chart_statuses"][publication] += 1
+        if document["release_date"]:
+            state["issued_statuses"][publication] += 1
+            state["actual"][document["release_date"]] += 1
+        else:
+            state["unissued_statuses"][publication] += 1
+            state["unissued_mocs"][(document["moc"] or "").strip()] += 1
+        if document["next_action_due_date"] and document["next_action_due_date"] < today:
+            state["overdue"] += 1
+        if document["target_date"]:
+            state["scheduled"][document["target_date"]] += 1
+        if current_target:
+            state["revised_scheduled"][current_target] += 1
+        state["has_revised_target"] |= bool(document["revised_target_date"])
+        state["quality"].update(quality)
+        state["pending_days"].update(pending)
+        accumulate_assessed_risk(state["risk"], risk)
 
 
 def document_quality(document, entries):
@@ -260,7 +261,8 @@ def _chart_status(document, today):
     return document["status"] or "unknown"
 
 
-def _accumulate_pending(state, entries, today):
+def _pending_days(entries, today):
+    pending = Counter()
     for index, (status, started_at) in enumerate(entries):
         next_date = entries[index + 1][1] if index + 1 < len(entries) else None
         if next_date and next_date < started_at:
@@ -268,9 +270,10 @@ def _accumulate_pending(state, entries, today):
         elapsed = max(0, (min(next_date or today, today) - started_at).days)
         bucket = PENDING_BUCKETS.get(status)
         if bucket:
-            state["pending_days"][bucket] += elapsed
+            pending[bucket] += elapsed
         elif status == "to_be_issued" and next_date is None:
-            state["pending_days"]["ubm"] += elapsed
+            pending["ubm"] += elapsed
+    return pending
 
 
 def _serialize(state, today):

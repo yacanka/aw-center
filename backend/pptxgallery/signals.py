@@ -13,6 +13,8 @@ from .models import Presentation, Slide
 def retain_terminal_conversion_status(sender, instance, **_kwargs):
     """Preserve gallery status when retained Job audit rows expire."""
 
+    if instance.kind != "presentations.convert":
+        return
     status_value = "ready" if instance.status == JobStatus.SUCCEEDED else "failed"
     Presentation.objects.filter(conversion_job=instance).update(status=status_value)
 

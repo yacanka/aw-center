@@ -16,7 +16,9 @@ from .compdoc_import import get_missing_required_fields, map_headers
 from .imports import (
     IMPORT_FIELDS,
     SHA256_PATTERN,
+    confirmation_error,
     execute_source_plan,
+    load_confirmation,
     normalize_import_cell,
     plan_fingerprint,
     prepare_tabular_plan,
@@ -222,22 +224,7 @@ def create_doors_confirmation(job, mapping, user, project, plan):
 
 
 def verify_doors_confirmation(token, job, mapping, user, project):
-    if not token:
-        raise ValidationError(
-            {"confirmation_token": "Import preview confirmation is required."},
-            code="IMPORT_CONFIRMATION_REQUIRED",
-        )
-    try:
-        payload = signing.loads(
-            token,
-            salt=DOORS_CONFIRMATION_SALT,
-            max_age=max(int(settings.COMPDOC_IMPORT_PREVIEW_TTL_SECONDS), 1),
-        )
-    except (signing.BadSignature, signing.SignatureExpired) as error:
-        raise ValidationError(
-            {"confirmation_token": "Import preview expired or is invalid."},
-            code="IMPORT_PREVIEW_EXPIRED",
-        ) from error
+    payload = load_confirmation(token, salt=DOORS_CONFIRMATION_SALT)
     identity_matches = all(
         (
             payload.get("version") == 2,
@@ -250,13 +237,8 @@ def verify_doors_confirmation(token, job, mapping, user, project):
         )
     )
     if not identity_matches:
-        raise ValidationError(
-            {
-                "confirmation_token": (
-                    "DOORS source or mapping does not match the reviewed preview."
-                )
-            },
-            code="IMPORT_PREVIEW_MISMATCH",
+        raise confirmation_error(
+            "COMPDOC_IMPORT_PREVIEW_MISMATCH", "DOORS source or mapping does not match the reviewed preview.",
         )
     return payload["database_fingerprint"]
 

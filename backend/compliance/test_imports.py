@@ -1069,8 +1069,22 @@ class ComplianceImportTests(TestCase):
         response = self.confirm(content, legacy_token)
 
         self.assertEqual(response.status_code, 400, response.data)
+        self.assertEqual(response.data["code"], "COMPDOC_IMPORT_PREVIEW_INVALID")
         self.assertIn("confirmation_token", response.data["errors"])
         self.assertFalse(ComplianceDocument.objects.exists())
+
+    def test_only_expired_signed_workbook_previews_can_be_refreshed(self):
+        content = self.workbook()
+        with patch.object(signing.TimestampSigner, "timestamp", return_value="1"):
+            token = self.preview(content).data["confirmation_token"]
+        for value, code in ((token, "COMPDOC_IMPORT_PREVIEW_EXPIRED"), ("", "COMPDOC_IMPORT_CONFIRMATION_REQUIRED")):
+            with self.subTest(code=code):
+                response = self.confirm(content, value)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.data["code"], code)
+                self.assertIn("confirmation_token", response.data["errors"])
+        self.assertFalse(ComplianceDocument.objects.exists())
+        self.assertFalse(ImportAudit.objects.exists())
 
     def test_manual_mapping_rejects_invalid_links_and_requires_name(self):
         content = self.workbook()
@@ -1288,7 +1302,8 @@ class ComplianceImportTests(TestCase):
         response = self.confirm(self.workbook(name="Second"), preview.data["confirmation_token"])
 
         self.assertEqual(response.status_code, 400)
-        self.assertIn(response.data["code"], {"IMPORT_PREVIEW_MISMATCH", "VALIDATION_ERROR"})
+        self.assertEqual(response.data["code"], "COMPDOC_IMPORT_PREVIEW_MISMATCH")
+        self.assertIn("confirmation_token", response.data["errors"])
 
     def test_preview_rejects_conflicting_names_for_one_document_id(self):
         cover = CoverPage.objects.create(project=self.project, number="CP-DUP")

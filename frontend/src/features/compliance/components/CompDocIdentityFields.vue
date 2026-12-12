@@ -34,6 +34,7 @@
       <n-form-item-gi span="0:12 700:7" path="document_name" label="Document Name">
         <n-input
           v-model:value="compdoc.document_name"
+          :input-props="{ 'aria-label': 'Document Name' }"
           maxlength="256"
           :readonly="readonly"
           :status="changed('document_name')"
@@ -109,7 +110,10 @@
     </n-grid>
     <n-text
       v-if="
-        !readonly && original.id && compdoc.cover_page_no.trim() !== original.cover_page_no.trim()
+        !readonly &&
+        original.id &&
+        compdoc.cover_page_no.trim() &&
+        compdoc.cover_page_no.trim() !== original.cover_page_no.trim()
       "
       depth="3"
     >

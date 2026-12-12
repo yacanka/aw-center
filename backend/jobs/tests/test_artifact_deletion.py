@@ -9,12 +9,13 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import transaction
+from django.db import connection, transaction
 from django.test import TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from jobs.models import Job, JobStatus
-from jobs.retention import cleanup_expired_jobs
+from jobs.retention import cleanup_expired_jobs, cleanup_orphan_artifacts
 from jobs.services import create_job
 
 
@@ -111,6 +112,74 @@ class JobArtifactDeletionTests(TransactionTestCase):
             os.utime(self.storage.path(name), (old, old))
         cleanup_expired_jobs()
         self.assert_artifacts_exist()
+
+    def test_orphan_scan_reads_references_once_outside_a_transaction(self):
+        with CaptureQueriesContext(connection) as queries:
+            cleanup_orphan_artifacts()
+        scans = [
+            query["sql"] for query in queries
+            if "jobs_job" in query["sql"] and "output_file" in query["sql"]
+        ]
+        self.assertEqual(len(scans), 1)
+
+    def _old_artifact(self, name):
+        path = Path(self.storage.path(name))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fixture")
+        old = (timezone.now() - timedelta(days=2)).timestamp()
+        os.utime(path, (old, old))
+        return path
+
+    def test_locked_artifacts_do_not_interrupt_cleanup_or_inflate_counts(self):
+        locked, removable = [
+            {
+                self._old_artifact(f".staging/jobs/1/{key}/stage.part"),
+                self._old_artifact(f"jobs/1/{key}/input.txt"),
+                self._old_artifact(f"jobs/1/{key}/output.txt"),
+            }
+            for key in ("locked", "removable")
+        ]
+        unlink = Path.unlink
+
+        def unlink_with_locks(path, *args, **kwargs):
+            if path in locked:
+                raise PermissionError("private path")
+            return unlink(path, *args, **kwargs)
+
+        with (
+            patch.object(Path, "unlink", unlink_with_locks),
+            patch("jobs.retention.cleanup_feature_artifacts") as gallery,
+            patch("jobs.retention.cleanup_orphan_execution_scratch") as scratch,
+            self.assertLogs("jobs.retention", level="WARNING") as logs,
+        ):
+            result = cleanup_expired_jobs()
+        self.assertNotIn("private path", " ".join(logs.output))
+        self.assertEqual((result.deleted_staging_files, result.deleted_orphan_outputs), (1, 1))
+        self.assertTrue(all(path.exists() for path in locked))
+        self.assertFalse(any(path.exists() for path in removable))
+        gallery.assert_called_once()
+        scratch.assert_called_once()
+        retry = cleanup_expired_jobs()
+        self.assertEqual((retry.deleted_staging_files, retry.deleted_orphan_outputs), (1, 1))
+        self.assertFalse(any(path.exists() for path in locked))
+
+    def test_cleanup_skips_redirected_job_and_staging_directories(self):
+        redirected = {
+            self._old_artifact("jobs/1/redirected/input.txt"),
+            self._old_artifact("jobs/1/redirected/output.txt"),
+            self._old_artifact(".staging/jobs/1/redirected/pending.part"),
+        }
+        resolve = Path.resolve
+
+        def resolve_redirected(path, *args, **kwargs):
+            if "redirected" in path.parts:
+                return Path(self.storage.location) / "outside" / path.name
+            return resolve(path, *args, **kwargs)
+
+        with patch.object(Path, "resolve", resolve_redirected):
+            result = cleanup_expired_jobs()
+        self.assertEqual((result.deleted_staging_files, result.deleted_orphan_outputs), (0, 0))
+        self.assertTrue(all(path.exists() for path in redirected))
 
     def test_retention_rollback_preserves_expired_job_and_both_artifacts(self):
         old = timezone.now() - timedelta(days=2)

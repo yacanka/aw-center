@@ -123,13 +123,15 @@ export async function previewCompdocImport(
   collectionPath: string,
   file: File,
   mapping?: Record<string, string>,
-  onProgress?: ProgressObserver
+  onProgress?: ProgressObserver,
+  signal?: AbortSignal
 ) {
   return postImport<ImportPreview>(
     collectionPath,
     'preview/',
     (id) => formData(file, undefined, mapping, id),
     onProgress,
+    signal,
     true
   )
 }
@@ -140,27 +142,35 @@ export async function confirmCompdocImport(
   file: File,
   confirmationToken: string,
   mapping?: Record<string, string>,
-  onProgress?: ProgressObserver
+  onProgress?: ProgressObserver,
+  signal?: AbortSignal
 ) {
   return postImport<ImportResult>(
     collectionPath,
     'confirm/',
     (id) => formData(file, confirmationToken, mapping, id),
     onProgress,
+    signal,
     true
   )
 }
 
 /** Restore the latest successful module path within the authorized project. */
-export async function fetchDoorsImportSettings(collectionPath: string) {
-  return (await axios.get<{ module_path: string }>(`${collectionPath}imports/doors/settings/`)).data
+export async function fetchDoorsImportSettings(collectionPath: string, signal?: AbortSignal) {
+  return (
+    await axios.get<{ module_path: string }>(`${collectionPath}imports/doors/settings/`, { signal })
+  ).data
 }
 
 /** Load verified DOORS source metadata without exposing its private job artifact. */
-export async function fetchDoorsImportSource(collectionPath: string, jobId: string) {
+export async function fetchDoorsImportSource(
+  collectionPath: string,
+  jobId: string,
+  signal?: AbortSignal
+) {
   const response = await axios.get<DoorsImportSource>(
     `${collectionPath}imports/doors/sources/${jobId}/`,
-    { timeout: IMPORT_TIMEOUT_MS }
+    { timeout: IMPORT_TIMEOUT_MS, signal }
   )
   return response.data
 }
@@ -170,13 +180,15 @@ export async function previewDoorsImport(
   collectionPath: string,
   jobId: string,
   mapping: Record<string, string>,
-  onProgress?: ProgressObserver
+  onProgress?: ProgressObserver,
+  signal?: AbortSignal
 ) {
   return postImport<DoorsImportPreview>(
     collectionPath,
     'doors/preview/',
     (progress_id) => ({ job_id: jobId, mapping, progress_id }),
-    onProgress
+    onProgress,
+    signal
   )
 }
 
@@ -186,7 +198,8 @@ export async function confirmDoorsImport(
   jobId: string,
   mapping: Record<string, string>,
   confirmationToken: string,
-  onProgress?: ProgressObserver
+  onProgress?: ProgressObserver,
+  signal?: AbortSignal
 ) {
   return postImport<ImportResult>(
     collectionPath,
@@ -197,7 +210,8 @@ export async function confirmDoorsImport(
       confirmation_token: confirmationToken,
       progress_id
     }),
-    onProgress
+    onProgress,
+    signal
   )
 }
 
@@ -206,10 +220,12 @@ async function postImport<T>(
   action: string,
   data: (progressId?: string) => FormData | object,
   onProgress?: ProgressObserver,
+  signal?: AbortSignal,
   isUpload = false
 ): Promise<T> {
   const url = `${collectionPath}imports/`
-  const config: AxiosRequestConfig = { timeout: IMPORT_TIMEOUT_MS }
+  const config: AxiosRequestConfig = { timeout: IMPORT_TIMEOUT_MS, signal }
+  signal?.throwIfAborted()
   if (!onProgress) return (await axios.post<T>(url + action, data(), config)).data
 
   const id = crypto.randomUUID()
@@ -218,6 +234,11 @@ async function postImport<T>(
   let latest: ImportProgress = { phase: isUpload ? 'uploading' : 'reading', percentage: 0 }
   let serverStarted = false
   onProgress(latest)
+
+  function stopPolling() {
+    clearTimeout(timer)
+    polling.abort()
+  }
 
   function update(progress: ImportProgress) {
     if (polling.signal.aborted || progress.percentage < latest.percentage) return
@@ -255,13 +276,14 @@ async function postImport<T>(
     }
   }
   timer = setTimeout(poll, PROGRESS_POLL_MS)
+  signal?.addEventListener('abort', stopPolling, { once: true })
   try {
     const response = await axios.post<T>(url + action, data(id), config)
     update({ phase: 'complete', percentage: 100 })
     return response.data
   } finally {
-    clearTimeout(timer)
-    polling.abort()
+    signal?.removeEventListener('abort', stopPolling)
+    stopPolling()
   }
 }
 

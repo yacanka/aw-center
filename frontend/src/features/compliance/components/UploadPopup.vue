@@ -1,6 +1,7 @@
 <template>
   <n-modal
-    v-model:show="showModal"
+    :show="showModal"
+    @update:show="setActive"
     preset="dialog"
     title="Upload Excel"
     :mask-closable="!busy"

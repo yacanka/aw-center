@@ -141,7 +141,7 @@
       <n-button
         v-if="popupMode === 'new' || (popupMode === 'update' && canEdit)"
         :type="popupMode === 'new' ? 'success' : 'warning'"
-        :loading="allocationActive"
+        :loading="saving || allocationActive"
         :disabled="
           allocationActive ||
           allocationFailed ||
@@ -163,6 +163,7 @@
 
 <script setup lang="ts">
 import { formatTurkishDate } from '@/shared/utils/time'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { toRef } from 'vue'
 import type { FormInst } from 'naive-ui'
 import { Edit24Regular } from '@vicons/fluent'
@@ -182,6 +183,8 @@ const {
   compdoc,
   conflict,
   formRef,
+  saving,
+  confirmLeave,
   formReadonly,
   handleVisibilityChange,
   allocationActive,
@@ -207,6 +210,9 @@ const {
   setUpdateMode,
   showModal
 } = useCompDocEditor(toRef(props, 'canEdit'))
+
+onBeforeRouteLeave(confirmLeave)
+onBeforeRouteUpdate((to, from) => to.params.project === from.params.project || confirmLeave())
 
 function bindFormRef(instance: unknown) {
   formRef.value = instance as FormInst | null

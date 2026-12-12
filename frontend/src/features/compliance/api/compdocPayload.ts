@@ -46,7 +46,8 @@ export function buildCompdocUpdatePayload(
   if (original && original.cover_page_no.trim() !== document.cover_page_no.trim()) {
     delete payload.cover_page.version
     // Linking a different cover must not copy the previous cover's revision.
-    if (original.cover_page_issue === document.cover_page_issue) delete payload.cover_page.issue
+    if (document.cover_page_no.trim() && original.cover_page_issue === document.cover_page_issue)
+      delete payload.cover_page.issue
   }
   return payload
 }

@@ -105,6 +105,23 @@ class SharedCoverReviewTests(TestCase):
         self.cover.refresh_from_db()
         self.assertEqual((self.cover.number, self.cover.version), ("CP-SHARED", 1))
 
+    def test_detaching_a_cover_preserves_the_issue_unless_explicitly_cleared(self):
+        for number, issue, expected in (("", {}, "A"), ("   ", {}, "A"), ("", {"issue": ""}, ""), ("", {"issue": None}, None)):
+            with self.subTest(number=number, issue=issue):
+                document = ComplianceDocument.objects.create(
+                    project=self.project, cover_page=self.cover, document_name=f"Detached {number!r} {issue}",
+                )
+                response = self.client.patch(self.base + f"{document.pk}/", {
+                    "version": 1, "cover_page": {"number": number, **issue},
+                }, format="json")
+                self.assertEqual(response.status_code, 200, response.data)
+                document.refresh_from_db()
+                self.assertEqual((document.cover_page.number, document.cover_page.issue), ("", expected))
+                self.assertNotEqual(document.cover_page_id, self.cover.pk)
+        self.cover.refresh_from_db()
+        self.assertEqual((self.cover.number, self.cover.issue, self.cover.version), ("CP-SHARED", "A", 1))
+        self.assertTrue(all(review.status == ReviewTask.Status.PENDING for review in ReviewTask.objects.all()))
+
     def test_blank_issue_roundtrip_does_not_invalidate_a_sibling(self):
         self.cover.issue = None
         self.cover.save()

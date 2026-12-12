@@ -66,10 +66,13 @@ _EXACT_GUIDANCE = {
         False, "Add the listed required columns and upload the workbook again."
     ),
     "COMPDOC_IMPORT_PREVIEW_EXPIRED": ErrorGuidance(
-        False, "Preview the workbook again before confirming the import."
+        False, "Review a new preview before confirming the import."
+    ),
+    "COMPDOC_IMPORT_PREVIEW_INVALID": ErrorGuidance(
+        False, "Generate a new preview and review it before confirming.",
     ),
     "COMPDOC_IMPORT_PREVIEW_MISMATCH": ErrorGuidance(
-        False, "Preview the exact workbook you want to import, then confirm it."
+        False, "Check the selected source and column mapping, then preview the import again."
     ),
     "VERSION_CONFLICT": ErrorGuidance(
         False, "Reload the resource, review the latest values, and reapply your changes."

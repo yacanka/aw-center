@@ -9,6 +9,8 @@ export default defineConfig(({ mode }) => {
   loadEnv(mode, process.cwd(), '')
 
   return {
+    // Let jsdom supply per-window storage even when Node exposes its own storage globals.
+    test: { execArgv: ['--no-experimental-webstorage'] },
     plugins: [
       vue(),
       certificatePdfAssets(),

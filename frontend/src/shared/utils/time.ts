@@ -7,6 +7,9 @@ const dateOptions: Intl.DateTimeFormatOptions = {
   timeZone: 'Europe/Istanbul'
 }
 
+const instantDateFormatter = new Intl.DateTimeFormat('tr-TR', dateOptions)
+const calendarFormatter = new Intl.DateTimeFormat('tr-TR', { ...dateOptions, timeZone: 'UTC' })
+
 function calendarDate(value: string): Date | null {
   const iso = /^(\d{4})[-/](\d{2})[-/](\d{2})$/.exec(value)
   const turkish = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(value)
@@ -40,10 +43,7 @@ export function formatTurkishDate(value: DateValue): string {
   const calendar = typeof value === 'string' ? calendarDate(value) : null
   const date = calendar ?? instant(value)
   if (Number.isNaN(date.getTime())) return '-'
-  return new Intl.DateTimeFormat('tr-TR', {
-    ...dateOptions,
-    ...(calendar ? { timeZone: 'UTC' } : {})
-  }).format(date)
+  return (calendar ? calendarFormatter : instantDateFormatter).format(date)
 }
 
 /** Display an instant using the project's Turkish 24-hour clock. */
@@ -147,5 +147,5 @@ export function dateDaysOffset(offset: number, dateInput?: string) {
   const date = calendarDate(dateInput ? formatTurkishDate(dateInput) : getTodayEUFormat())
   if (!date || Number.isNaN(date.getTime())) throw new Error('Invalid Date Format: ' + dateInput)
   date.setUTCDate(date.getUTCDate() + offset)
-  return new Intl.DateTimeFormat('tr-TR', { ...dateOptions, timeZone: 'UTC' }).format(date)
+  return calendarFormatter.format(date)
 }

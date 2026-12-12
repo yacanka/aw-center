@@ -18,12 +18,11 @@ from awcenter.file_security import (
     IMAGE_POLICY,
     PRESENTATION_POLICY,
     validate_request_upload,
-    validate_uploaded_file,
 )
 from awcenter.private_files import PrivateFileIntegrityError, open_verified_private_file
 from jobs.api import job_creation_response
 from jobs.models import JobStatus
-from jobs.persistence import IdempotencyConflict, find_idempotent_job
+from jobs.persistence import IdempotencyConflict, find_idempotent_job, verify_idempotent_request
 from jobs.services import create_job
 
 from .cleanup import delete_after_commit
@@ -127,13 +126,18 @@ class PresentationViewSet(ModelViewSet):
             pk=self.get_object().pk,
             owner=request.user,
         )
-        if presentation.conversion_job and presentation.conversion_job.status in ACTIVE_JOB_STATUSES:
+        idempotency_key = _required_idempotency_key(request)
+        parameters = {"presentation_id": str(presentation.id), "title": presentation.title}
+        existing = find_idempotent_job(request.user, "presentations.convert", idempotency_key)
+        if existing:
+            # A lost response can be retried after a later conversion has already won.
+            verify_idempotent_request(existing, presentation.source_sha256, parameters)
+        elif presentation.conversion_job and presentation.conversion_job.status in ACTIVE_JOB_STATUSES:
             return error_response(
                 "Presentation conversion is already active.",
                 "PRESENTATION_JOB_ACTIVE",
                 response_status=409,
             )
-        idempotency_key = _required_idempotency_key(request)
         try:
             source = open_verified_private_file(
                 presentation.file,
@@ -146,20 +150,23 @@ class PresentationViewSet(ModelViewSet):
                 response_status=409,
             )
         try:
+            if existing:
+                return job_creation_response(existing, False)
             job, created = create_job(
                 request.user,
                 "presentations.convert",
                 f"Convert {presentation.title}",
-                {"presentation_id": str(presentation.id), "title": presentation.title},
+                parameters,
                 File(source, name=presentation.source_name),
                 idempotency_key=idempotency_key,
                 request_id=getattr(request, "request_id", ""),
             )
         finally:
             source.close()
-        presentation.conversion_job = job
-        presentation.status = "pending"
-        presentation.save(update_fields=["conversion_job", "status"])
+        if created:
+            presentation.conversion_job = job
+            presentation.status = "pending"
+            presentation.save(update_fields=["conversion_job", "status"])
         return job_creation_response(job, created)
 
     @transaction.atomic
@@ -184,7 +191,6 @@ class SlideViewSet(ModelViewSet):
     def partial_update(self, request, *args, **kwargs):
         slide = self.get_object()
         upload = validate_request_upload(request, "image", IMAGE_POLICY)
-        validate_uploaded_file(upload, IMAGE_POLICY)
         image_bytes, thumb_bytes = normalized_slide_payloads(upload)
         created_names = []
         try:

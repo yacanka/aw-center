@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ImportProgress } from '../api/compdocImports'
 
 vi.mock('@/shared/composables/mediaQuery', () => ({ useMediaQuery: () => false }))
@@ -9,15 +9,22 @@ vi.mock('@/shared/composables/mediaQuery', () => ({ useMediaQuery: () => false }
 const mocks = vi.hoisted(() => ({
   source: vi.fn(),
   preview: vi.fn(),
+  confirm: vi.fn(),
+  fetchJob: vi.fn(),
+  fetchCompdocs: vi.fn(),
   enqueue: vi.fn(),
   settings: vi.fn()
+}))
+vi.mock('@/features/jobs/api/jobs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/features/jobs/api/jobs')>()),
+  fetchJob: mocks.fetchJob
 }))
 vi.mock('@/features/integrations/api/doorsAutomation', () => ({
   enqueueDoorsModuleExport: mocks.enqueue
 }))
 vi.mock('@/features/compliance/composables/compdocController', () => ({
   useCompdocController: () => ({
-    fetchCompdocs: vi.fn(),
+    fetchCompdocs: mocks.fetchCompdocs,
     fetchCompDocFields: vi.fn().mockResolvedValue(undefined),
     fetchReferencePanels: vi.fn()
   })
@@ -26,7 +33,7 @@ vi.mock('@/features/compliance/api/compdocImports', () => ({
   fetchDoorsImportSource: mocks.source,
   fetchDoorsImportSettings: mocks.settings,
   previewDoorsImport: mocks.preview,
-  confirmDoorsImport: vi.fn()
+  confirmDoorsImport: mocks.confirm
 }))
 vi.mock('naive-ui', async (importOriginal) => ({
   ...(await importOriginal<typeof import('naive-ui')>()),
@@ -69,8 +76,45 @@ const Table = defineComponent({
     )
 })
 
+function mountPopup() {
+  return mount(DoorsImportPopup, {
+    props: { collectionPath: 'projects/ozgur/compliance-documents/' },
+    global: {
+      stubs: {
+        NModal: Slot,
+        NSpace: Slot,
+        NAlert: Slot,
+        NFormItem: Slot,
+        NText: Slot,
+        NDivider: Slot,
+        NTag: Slot,
+        NDataTable: Table,
+        NButton: {
+          props: ['disabled'],
+          template: '<button :disabled="disabled"><slot /></button>'
+        },
+        NInput: {
+          props: ['value'],
+          emits: ['update:value'],
+          template: '<input :value="value" @input="$emit(\'update:value\', $event.target.value)" />'
+        }
+      }
+    }
+  })
+}
+
+async function click(wrapper: ReturnType<typeof mountPopup>, label: string) {
+  await wrapper
+    .findAll('button')
+    .find((button) => button.text() === label)!
+    .trigger('click')
+  await flushPromises()
+}
+
 describe('DOORS import field linking', () => {
-  it('shows actual source coverage, sends exact names, and invalidates a changed preview', async () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    Object.assign(window, { $notification: { success: vi.fn(), error: vi.fn() } })
     mocks.settings.mockResolvedValue({ module_path: '/Project/Remembered' })
     mocks.enqueue.mockResolvedValue({ id: 'job-1', status: 'succeeded', progress: 100 })
     mocks.source.mockResolvedValue({
@@ -87,7 +131,85 @@ describe('DOORS import field linking', () => {
         Other: { populated_count: 0, examples: [] }
       }
     })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('stops waiting for a queued export on unmount without cancelling the server job', async () => {
+    vi.useFakeTimers()
+    mocks.enqueue.mockResolvedValueOnce({ id: 'job-1', status: 'queued', progress: 0 })
+    mocks.fetchJob.mockResolvedValue({ id: 'job-1', status: 'succeeded', progress: 100 })
+    const wrapper = mountPopup()
+    await wrapper.vm.setActive(true)
+    await click(wrapper, 'Load module fields')
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+    wrapper.unmount()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(mocks.fetchJob).not.toHaveBeenCalled()
+    expect(mocks.source).not.toHaveBeenCalled()
+    expect(window.$notification.error).not.toHaveBeenCalled()
+  })
+
+  it('ignores an export queued for the previous project', async () => {
+    const wrapper = mountPopup()
+    try {
+      await wrapper.vm.setActive(true)
+      const queued = Promise.withResolvers<unknown>()
+      mocks.enqueue.mockReturnValueOnce(queued.promise)
+      await click(wrapper, 'Load module fields')
+      await wrapper.setProps({ collectionPath: 'projects/hys/compliance-documents/' })
+      queued.resolve({ id: 'job-1', status: 'succeeded' })
+      await flushPromises()
+      expect(mocks.source).not.toHaveBeenCalled()
+      expect((wrapper.get('input').element as HTMLInputElement).value).toBe('')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('invalidates expired previews even when the refresh fails', async () => {
+    const wrapper = mountPopup()
+    try {
+      await wrapper.vm.setActive(true)
+      await click(wrapper, 'Load module fields')
+      mocks.preview.mockResolvedValueOnce({ confirmation_token: 'expired', invalid_documents: [] })
+      await click(wrapper, 'Validate import')
+      mocks.confirm.mockRejectedValueOnce({
+        code: 'COMPDOC_IMPORT_PREVIEW_EXPIRED',
+        detail: 'Expired'
+      })
+      mocks.preview.mockRejectedValueOnce(new Error('Network error'))
+      await click(wrapper, 'Confirm import')
+      expect(mocks.preview).toHaveBeenCalledTimes(2)
+      expect(mocks.confirm).toHaveBeenCalledOnce()
+      expect(wrapper.text()).not.toContain('Confirm import')
+      expect(window.$notification.error).toHaveBeenCalledOnce()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('does not notify or reload the register for a late confirmation', async () => {
+    const wrapper = mountPopup()
+    await wrapper.vm.setActive(true)
+    await click(wrapper, 'Load module fields')
+    mocks.preview.mockResolvedValueOnce({ confirmation_token: 'reviewed', invalid_documents: [] })
+    await click(wrapper, 'Validate import')
+    const confirmed = Promise.withResolvers<unknown>()
+    mocks.confirm.mockReturnValueOnce(confirmed.promise)
+    await click(wrapper, 'Confirm import')
+    wrapper.unmount()
+    confirmed.resolve({ detail: 'Imported' })
+    await flushPromises()
+    expect(mocks.confirm).toHaveBeenCalledOnce()
+    expect(window.$notification.success).not.toHaveBeenCalled()
+    expect(mocks.fetchCompdocs).not.toHaveBeenCalled()
+  })
+
+  it('shows actual source coverage, sends exact names, and invalidates a changed preview', async () => {
     const previewResult = {
+      confirmation_token: 'reviewed',
       total_rows: 2,
       created_count: 1,
       updated_count: 0,
@@ -126,31 +248,7 @@ describe('DOORS import field linking', () => {
         return new Promise((resolve) => (finishPreview = resolve))
       }
     )
-    const wrapper = mount(DoorsImportPopup, {
-      props: { collectionPath: 'projects/ozgur/compliance-documents/' },
-      global: {
-        stubs: {
-          NModal: Slot,
-          NSpace: Slot,
-          NAlert: Slot,
-          NFormItem: Slot,
-          NText: Slot,
-          NDivider: Slot,
-          NTag: Slot,
-          NDataTable: Table,
-          NButton: {
-            props: ['disabled'],
-            template: '<button :disabled="disabled"><slot /></button>'
-          },
-          NInput: {
-            props: ['value'],
-            emits: ['update:value'],
-            template:
-              '<input :value="value" @input="$emit(\'update:value\', $event.target.value)" />'
-          }
-        }
-      }
-    })
+    const wrapper = mountPopup()
     try {
       await wrapper.vm.setActive(true)
       await flushPromises()
@@ -175,7 +273,8 @@ describe('DOORS import field linking', () => {
         'projects/ozgur/compliance-documents/',
         'job-1',
         { ' Başlık ': 'document_name' },
-        expect.any(Function)
+        expect.any(Function),
+        expect.any(AbortSignal)
       )
       expect(wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBe('50')
       expect(wrapper.text()).toContain('1 / 2 documents')

@@ -1,4 +1,4 @@
-import { computed, ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 import type { UploadCustomRequestOptions } from 'naive-ui'
 import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
 import {
@@ -18,6 +18,35 @@ import {
 import { notifyImportResult } from './importNotification'
 
 const REFRESHABLE_CODES = new Set(['VERSION_CONFLICT', 'COMPDOC_IMPORT_PREVIEW_EXPIRED'])
+export const REFRESHED_IMPORT_NOTICE = 'The preview was refreshed; review it again.'
+
+/** A refreshed preview always needs a second, explicit confirmation. */
+export function shouldRefreshImportPreview(error: unknown) {
+  return REFRESHABLE_CODES.has(getApiErrorCode(error) || '')
+}
+
+/** Invalidate pending UI work even if the same project is immediately reopened. */
+export function useImportRequests(collectionPath: () => string, reset: () => void) {
+  let active: AbortController | undefined
+  const progress = ref<ImportProgress | null>(null)
+  function cancel() {
+    active?.abort()
+    active = undefined
+    progress.value = null
+  }
+  function start() {
+    cancel()
+    active = new AbortController()
+    const { signal } = active
+    function report(update: ImportProgress) {
+      if (!signal.aborted) progress.value = update
+    }
+    return { signal, report }
+  }
+  watch(collectionPath, reset, { flush: 'sync' })
+  onScopeDispose(reset)
+  return { start, cancel, progress }
+}
 
 /** Coordinate the preview-confirm workflow for one CompDoc workbook import. */
 export function useCompdocImport(uploadUrl: () => string) {
@@ -31,8 +60,7 @@ export function useCompdocImport(uploadUrl: () => string) {
   const previewNotice = ref('')
   const pendingFile = ref<File | null>(null)
   const preview = ref<ImportPreview | null>(null)
-  const progress = ref<ImportProgress | null>(null)
-  let requestSequence = 0
+  const requests = useImportRequests(uploadUrl, resetUploadState)
   const busy = computed(() => validating.value || confirmingImport.value)
   const canConfirm = computed(
     () =>
@@ -43,10 +71,10 @@ export function useCompdocImport(uploadUrl: () => string) {
   watch(
     [mode, mapping],
     () => {
-      if (!source.value) return
-      requestSequence++
+      if (!source.value || confirmingImport.value) return
+      requests.cancel()
+      if (validating.value) window.$loadingBar.finish()
       validating.value = false
-      progress.value = null
       preview.value = null
       previewNotice.value = 'Linking changed. Validate the import to review the updated preview.'
     },
@@ -56,7 +84,8 @@ export function useCompdocImport(uploadUrl: () => string) {
   const store = useCompdocController()
 
   function setActive(show: boolean) {
-    showModal.value = show
+    if (show) showModal.value = true
+    else if (!busy.value) resetUploadState()
   }
 
   async function handleUploadReq(options: UploadCustomRequestOptions) {
@@ -70,17 +99,15 @@ export function useCompdocImport(uploadUrl: () => string) {
   }
 
   async function loadPreview(file: File, refreshed = false) {
-    const sequence = ++requestSequence
+    const { signal, report } = requests.start()
     const path = uploadUrl()
     const selectedMapping = mode.value === 'manual' ? { ...mapping.value } : undefined
     validating.value = true
     preview.value = null
     window.$loadingBar.start()
     try {
-      const result = await previewCompdocImport(path, file, selectedMapping, (update) => {
-        if (sequence === requestSequence && path === uploadUrl()) progress.value = update
-      })
-      if (sequence !== requestSequence || path !== uploadUrl()) return
+      const result = await previewCompdocImport(path, file, selectedMapping, report, signal)
+      if (signal.aborted) return
       if (!source.value) {
         mapping.value = Object.fromEntries(
           result.mapped_columns.map((row) => [row.source, row.target])
@@ -88,20 +115,18 @@ export function useCompdocImport(uploadUrl: () => string) {
         source.value = result
       }
       preview.value = result
-      previewNotice.value = refreshed
-        ? 'Database records changed after your review. The preview was refreshed; review it again.'
-        : ''
-      setActive(false)
+      previewNotice.value = refreshed ? REFRESHED_IMPORT_NOTICE : ''
+      showModal.value = false
       showPreviewModal.value = true
       window.$loadingBar.finish()
     } catch (error: unknown) {
-      if (sequence !== requestSequence || path !== uploadUrl()) return
+      if (signal.aborted) return
       if (!source.value) callbacks.value?.onError()
       showUploadError(error)
     } finally {
-      if (sequence === requestSequence) {
+      if (!signal.aborted) {
         validating.value = false
-        progress.value = null
+        requests.cancel()
       }
     }
   }
@@ -113,27 +138,35 @@ export function useCompdocImport(uploadUrl: () => string) {
 
   async function confirmImport() {
     if (!canConfirm.value || !pendingFile.value || !preview.value?.confirmation_token) return
+    const request = requests.start()
     confirmingImport.value = true
     window.$loadingBar.start()
     try {
-      await submitImport(pendingFile.value, preview.value.confirmation_token)
+      await submitImport(pendingFile.value, preview.value.confirmation_token, request)
     } catch (error: unknown) {
-      await recoverConfirmation(error)
+      if (!request.signal.aborted) await recoverConfirmation(error)
     } finally {
-      confirmingImport.value = false
-      progress.value = null
+      if (!request.signal.aborted) {
+        confirmingImport.value = false
+        requests.cancel()
+      }
     }
   }
 
-  async function submitImport(file: File, token: string) {
+  async function submitImport(
+    file: File,
+    token: string,
+    { signal, report }: ReturnType<typeof requests.start>
+  ) {
     const result = await confirmCompdocImport(
       uploadUrl(),
       file,
       token,
       mode.value === 'manual' ? { ...mapping.value } : undefined,
-      (update) => (progress.value = update)
+      report,
+      signal
     )
-    window.$loadingBar.finish()
+    if (signal.aborted) return
     callbacks.value?.onFinish()
     notifyImportResult(result)
     if (result.invalid_documents?.length) showInvalidDocuments(result.invalid_documents)
@@ -142,11 +175,12 @@ export function useCompdocImport(uploadUrl: () => string) {
       store.fetchReferencePanels(),
       store.fetchCompDocFields()
     ])
-    resetUploadState()
+    if (!signal.aborted) resetUploadState()
   }
 
   async function recoverConfirmation(error: unknown) {
-    if (pendingFile.value && REFRESHABLE_CODES.has(getApiErrorCode(error) || '')) {
+    if (pendingFile.value && shouldRefreshImportPreview(error)) {
+      confirmingImport.value = false
       await loadPreview(pendingFile.value, true)
       return
     }
@@ -161,18 +195,19 @@ export function useCompdocImport(uploadUrl: () => string) {
   }
 
   function resetUploadState() {
-    requestSequence++
+    requests.cancel()
+    if (busy.value) window.$loadingBar.finish()
+    confirmingImport.value = false
     source.value = null
     mode.value = 'automatic'
     mapping.value = {}
     validating.value = false
     pendingFile.value = null
     preview.value = null
-    progress.value = null
     previewNotice.value = ''
     callbacks.value = null
     showPreviewModal.value = false
-    setActive(false)
+    showModal.value = false
   }
 
   return {
@@ -188,7 +223,7 @@ export function useCompdocImport(uploadUrl: () => string) {
     confirmingImport,
     previewNotice,
     preview,
-    progress,
+    progress: requests.progress,
     setActive,
     handleUploadReq,
     confirmImport,

@@ -793,6 +793,70 @@ async function routeAuthenticatedShell(page: Page): Promise<void> {
   await page.route('**/api/projects/', (route) => json(route, []))
 }
 
+for (const theme of ['light', 'dark'] as const) {
+  for (const width of [320, 390, 1440]) {
+    test(`compliance toolbar and lazy summary in ${theme} at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await page.emulateMedia({ colorScheme: theme })
+      await routeAuthenticatedShell(page)
+      await routeComplianceImportProject(page, 'viewer')
+      await page.route('**/api/users/preferences/', (route) =>
+        json(route, { theme, has_particles: false })
+      )
+      const scripts: string[] = []
+      page.on('request', (request) => {
+        if (request.resourceType() === 'script') scripts.push(request.url())
+      })
+      await page.goto('/app/compdocs/aesa?archived=true')
+      const search = page.getByRole('textbox', { name: 'Search documents' })
+      await expect(search).toBeVisible()
+      await expect(page.getByLabel('Page Size', { exact: true })).toBeVisible()
+      await expect(page.getByText('Archived', { exact: true })).toBeVisible()
+      await search.focus()
+      await search.press('Tab')
+      await expect(search).not.toBeFocused()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width
+      )
+      expect(scripts.some((url) => url.includes('/Graph-'))).toBe(false)
+      await page.getByRole('button', { name: 'Summary', exact: true }).press('Enter')
+      await expect(page.getByText('Document Summary', { exact: true })).toBeVisible()
+      expect(scripts.some((url) => url.includes('/Graph-'))).toBe(true)
+      await page.keyboard.press('Escape')
+      await expect(page.getByText('Document Summary', { exact: true })).toBeHidden()
+    })
+  }
+}
+
+test('leaving an unsaved compliance draft requires confirmation', async ({ page }) => {
+  await routeAuthenticatedShell(page)
+  await routeComplianceImportProject(page, 'editor')
+  await page.route('**/api/projects/aesa/compliance-documents/numbering-options/', (route) =>
+    json(route, { configured: false, available: false, formats: [] })
+  )
+  await page.route('**/api/projects/aesa/compliance-documents/dashboard/', (route) =>
+    json(route, dashboardSummary('aesa'))
+  )
+  await page.route('**/api/projects/aesa/compliance-documents/dashboard/risks/**', (route) =>
+    json(route, dashboardRiskPage(dashboardSummary('aesa').risk.priorities))
+  )
+  await page.goto('/app/compdocs/aesa')
+  await page.getByRole('link', { name: 'Project charts' }).click()
+  await expect(page).toHaveURL(/aesa\/dashboard$/)
+  await page.goBack()
+  await page.getByRole('button', { name: 'New', exact: true }).click()
+  const name = page.getByRole('textbox', { name: 'Document Name', exact: true })
+  await name.fill('Draft for AESA')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Keep editing' }).click()
+  await expect(name).toHaveValue('Draft for AESA')
+  await expect(page.getByRole('button', { name: 'Keep editing' })).toBeHidden()
+  await page.goForward()
+  await page.getByRole('button', { name: 'Discard', exact: true }).click()
+  await expect(name).toBeHidden()
+  await expect(page).toHaveURL(/aesa\/dashboard$/)
+})
+
 async function routeComplianceImportProject(page: Page, role: 'editor' | 'viewer'): Promise<void> {
   await page.route('**/api/projects/', (route) =>
     json(route, [

@@ -1161,13 +1161,13 @@ class ExportView(ProjectComplianceMixin, APIView):
 
 
 def _expected_version(payload, *, minimum=1):
-    try:
-        value = int(payload.get("version"))
-    except (TypeError, ValueError) as error:
-        raise serializers.ValidationError(
-            {"version": f"A current version of at least {minimum} is required."}
-        ) from error
-    if value < minimum:
+    value = payload.get("version") if isinstance(payload, dict) else None
+    # Multipart values arrive as text. Never truncate JSON floats or coerce booleans.
+    if isinstance(value, str):
+        value = value.strip()
+        if len(value) <= 19 and value.isascii() and value.isdecimal():
+            value = int(value)
+    if type(value) is not int or value < minimum:
         raise serializers.ValidationError(
             {"version": f"A current version of at least {minimum} is required."}
         )

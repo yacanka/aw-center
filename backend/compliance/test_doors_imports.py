@@ -9,6 +9,7 @@ from io import BytesIO
 from openpyxl import Workbook, load_workbook
 from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
@@ -474,8 +475,24 @@ class ComplianceDoorsImportTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 400)
-        self.assertIn(response.data["code"], {"IMPORT_PREVIEW_MISMATCH", "VALIDATION_ERROR"})
+        self.assertEqual(response.data["code"], "COMPDOC_IMPORT_PREVIEW_MISMATCH")
+        self.assertIn("confirmation_token", response.data["errors"])
         self.assertFalse(ComplianceDocument.objects.exists())
+
+    def test_only_expired_signed_doors_previews_can_be_refreshed(self):
+        job = self.export_job([{"Document Title": "DOORS Document"}])
+        values = {"job_id": job.pk, "mapping": {"Document Title": "document_name"}}
+        with patch.object(signing.TimestampSigner, "timestamp", return_value="1"):
+            token = self.client.post(self.preview_url(), values, format="json").data["confirmation_token"]
+        for value, code in ((token, "COMPDOC_IMPORT_PREVIEW_EXPIRED"), ("", "COMPDOC_IMPORT_CONFIRMATION_REQUIRED")):
+            with self.subTest(code=code):
+                response = self.client.post(self.confirm_url(), {**values, "confirmation_token": value}, format="json")
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.data["code"], code)
+                self.assertIn("confirmation_token", response.data["errors"])
+        self.assertFalse(ComplianceDocument.objects.exists())
+        self.assertFalse(ImportAudit.objects.exists())
+        self.assertFalse(DoorsImportMapping.objects.exists())
 
     def test_confirmation_requires_a_new_preview_after_document_fields_change(self):
         job = self.export_job([{"Document Title": "DOORS Document", "Cover Code": "CP-D"}])
@@ -491,6 +508,7 @@ class ComplianceDoorsImportTests(TestCase):
         response = self.client.post(self.confirm_url(), {**values, "confirmation_token": legacy_token}, format="json")
 
         self.assertEqual(response.status_code, 400, response.data)
+        self.assertEqual(response.data["code"], "COMPDOC_IMPORT_PREVIEW_INVALID")
         self.assertIn("confirmation_token", response.data["errors"])
         self.assertFalse(ComplianceDocument.objects.exists())
 

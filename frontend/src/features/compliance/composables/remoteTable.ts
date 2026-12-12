@@ -84,11 +84,13 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
   }
 
   async function initialize(project: string, hasViewPermission: boolean) {
+    if (store.projectName !== project) clearColumns()
     store.setProjectName(project)
     resetQueryState()
     if (!hasViewPermission) return clearTable()
+    const scope = store.scopeVersion
     await Promise.allSettled([store.fetchCompDocFields(), store.fetchReferencePanels()])
-    if (store.projectName !== project) return
+    if (store.scopeVersion !== scope || !dependencies.canView.value) return
     if (store.fields.length) {
       settings.load()
       settings.apply()
@@ -104,6 +106,11 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
 
   function clearTable() {
     store.clearList()
+    clearColumns()
+  }
+
+  function clearColumns() {
+    settings.state.list = []
     columns.value = []
   }
 

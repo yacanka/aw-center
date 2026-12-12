@@ -1,5 +1,6 @@
 """Explainable priority scoring for compliance documents."""
 
+from bisect import insort_right
 from collections import Counter
 from dataclasses import asdict, dataclass
 
@@ -39,6 +40,12 @@ def accumulate_document_risk(state, document, entries, status, today, policy):
     """Assess one document and update bounded project risk state."""
 
     item = assess_document_risk(document, entries, status, today, policy)
+    accumulate_assessed_risk(state, item, policy)
+
+
+def accumulate_assessed_risk(state, item, policy=DEFAULT_RISK_POLICY):
+    """Apply the same read-only assessment to a project, panel or ATA scope."""
+
     state["counts"][item["level"]] += 1
     state["score_total"] += item["score"]
     state["max_score"] = max(state["max_score"], item["score"])
@@ -95,8 +102,7 @@ def _risk_level(score, policy):
 
 
 def _retain_priority(priorities, item, limit):
-    priorities.append(item)
-    priorities.sort(key=priority_sort_key)
+    insort_right(priorities, item, key=priority_sort_key)
     del priorities[limit:]
 
 

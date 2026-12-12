@@ -42,6 +42,39 @@ describe('compliance DOORS import API', () => {
 })
 
 describe('Excel manual mapping API', () => {
+  it('stops progress polling and ignores a late response when the import scope ends', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.clearAllMocks()
+      const request = new AbortController()
+      const observer = vi.fn()
+      const post = Promise.withResolvers<unknown>()
+      const progress = Promise.withResolvers<unknown>()
+      http.post.mockReturnValueOnce(post.promise)
+      http.get.mockReturnValueOnce(progress.promise)
+      const pending = previewCompdocImport(
+        'collection/',
+        new File([], 'upload.xlsx'),
+        undefined,
+        observer,
+        request.signal
+      )
+      await vi.advanceTimersByTimeAsync(750)
+      const polling = http.get.mock.lastCall![1].signal
+      request.abort()
+      expect(polling.aborted).toBe(true)
+      progress.resolve({ data: { progress: { phase: 'reading', percentage: 10 } } })
+      await vi.advanceTimersByTimeAsync(3_000)
+      post.resolve({ data: {} })
+      await pending
+      expect(observer).toHaveBeenCalledOnce()
+      expect(http.get).toHaveBeenCalledOnce()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('sends exact column links with preview and confirmation multipart data', async () => {
     http.post.mockClear()
     http.post.mockResolvedValue({ data: {} })

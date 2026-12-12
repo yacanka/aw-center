@@ -18,32 +18,46 @@ export function useCompdocIssueChecks(rows: Ref<ICompDoc[]>, issueValues: Ref<Is
   const progress = ref({ completed: 0, total: 0 })
 
   async function checkAll() {
+    if (checking.value) return
+    const values = issueValues.value
     const numbers = collectUniqueTechDocumentNumbers(rows.value)
     checking.value = true
     progress.value = { completed: 0, total: numbers.length }
+    const run = progress.value
     try {
-      const results = await mapWithConcurrencyLimit(numbers, CONCURRENCY_LIMIT, checkOne)
+      const results = await mapWithConcurrencyLimit(numbers, CONCURRENCY_LIMIT, (number) =>
+        checkOne(number, values, run)
+      )
+      if (values !== issueValues.value) return
       reportResults(results.filter((result) => result).length, results.length)
     } finally {
-      checking.value = false
+      if (values === issueValues.value) checking.value = false
     }
   }
 
-  async function checkOne(number: string) {
-    issueValues.value[number] = null
+  function reset() {
+    issueValues.value = {}
+    progress.value = { completed: 0, total: 0 }
+    checking.value = false
+  }
+
+  async function checkOne(number: string, values: IssueValues, run: { completed: number }) {
+    if (values !== issueValues.value) return false
+    values[number] = null
     try {
-      issueValues.value[number] = String(await searchWithRetry(number))
+      values[number] = String(await searchWithRetry(number, values))
       return true
     } catch {
-      issueValues.value[number] = undefined
+      values[number] = undefined
       return false
     } finally {
-      progress.value.completed += 1
+      run.completed += 1
     }
   }
 
-  async function searchWithRetry(number: string): Promise<unknown> {
+  async function searchWithRetry(number: string, values: IssueValues): Promise<unknown> {
     for (let attempt = 0; attempt <= RETRY_LIMIT; attempt++) {
+      if (values !== issueValues.value) return
       try {
         return await searchDocproof(number)
       } catch (error) {
@@ -53,7 +67,7 @@ export function useCompdocIssueChecks(rows: Ref<ICompDoc[]>, issueValues: Ref<Is
     }
   }
 
-  return { checking, progress, checkAll }
+  return { checking, progress, checkAll, reset }
 }
 
 function reportResults(successCount: number, total: number) {

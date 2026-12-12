@@ -29,6 +29,7 @@ const props = defineProps<{
   canViewAudits: boolean
   count: number
   pageSize: number
+  loadingSummary?: boolean
   checking: boolean
   progress: { completed: number; total: number }
 }>()
@@ -165,7 +166,7 @@ function updatePageSize(value: number | null) {
         ref="openAllocations"
         :project="project"
       />
-      <n-button @click="emit('summary')">
+      <n-button :loading="loadingSummary" @click="emit('summary')">
         <template #icon
           ><n-icon size="24"><DataBarVertical24Regular /></n-icon
         ></template>
@@ -199,7 +200,7 @@ function updatePageSize(value: number | null) {
           {{ t('Project charts') }}
         </n-button>
       </router-link>
-      <n-button ghost color="#65B25D" @click="emit('export')">
+      <n-button ghost type="success" @click="emit('export')">
         <template #icon
           ><n-icon size="24"><DocumentArrowDown20Regular /></n-icon
         ></template>
@@ -212,7 +213,7 @@ function updatePageSize(value: number | null) {
       v-model:value="search"
       clearable
       :placeholder="t('Search documents')"
-      aria-label="Search compliance documents"
+      :input-props="{ 'aria-label': t('Search documents') }"
       style="width: min(280px, 100%)"
       @keyup.enter="emit('search', search.trim())"
       @clear="emit('search', '')"
@@ -220,15 +221,17 @@ function updatePageSize(value: number | null) {
     <n-select
       clearable
       :placeholder="t('Quick filter')"
-      aria-label="Compliance document quick filter"
+      :value="quickFilterValue"
+      :aria-label="t('Quick filter')"
       style="width: 180px"
-      :options="[{ label: 'Archived', value: 'archived' }]"
+      :options="[{ label: t('Archived'), value: 'archived' }]"
       @update:value="emit('quickFilter', $event || '')"
     />
     <n-space>
       <strong>{{ t('Page Size') }}:</strong>
       <n-input-number
         :value="pageSize"
+        :input-props="{ 'aria-label': t('Page Size') }"
         size="tiny"
         style="width: 56px"
         :show-button="false"

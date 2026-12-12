@@ -1,6 +1,6 @@
 """Document panel memberships, ATA links and assignment-scoped recipients."""
 
-from django.db.models import Prefetch, Q
+from django.db.models import Prefetch, Q, prefetch_related_objects
 from rest_framework.exceptions import ValidationError
 
 from orgs.ata import normalize_ata_chapter
@@ -12,11 +12,15 @@ MAX_DOCUMENT_PANELS = 100
 MAX_DOCUMENT_ATA_CHAPTERS = 100
 
 
-def with_document_panels(queryset):
-    return queryset.prefetch_related(
+def _panel_prefetches():
+    return (
         Prefetch("panel_links", queryset=DocumentPanel.objects.select_related("panel")),
         Prefetch("ata_links", queryset=DocumentAtaChapter.objects.select_related("panel_chapter")),
     )
+
+
+def with_document_panels(queryset):
+    return queryset.prefetch_related(*_panel_prefetches())
 
 
 def document_panel_data(document):
@@ -151,6 +155,8 @@ def recipient_assignments(panel_ids):
 
 def eligible_responsibles(document=None, assignments=None):
     if assignments is None:
+        if document is not None:
+            prefetch_related_objects([document], *_panel_prefetches())
         assignments = document_panel_data(document)["panel_assignments"]
     panel_ids = {item["panel"] for item in assignments if item["panel"] is not None}
     if not panel_ids:

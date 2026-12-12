@@ -3,6 +3,14 @@ import { createEmptyCompdoc, statusColors } from './compdocCatalog'
 import { withCompdocDisplayStatus } from './compdocStatus'
 import { createStatusChartRows } from './compdocChartData'
 
+it('changes to delayed at Istanbul midnight without caching the current day', () => {
+  const row = { ...createEmptyCompdoc(), status: 'to_be_issued', target_date: '2026-12-12' }
+  expect(withCompdocDisplayStatus(row, new Date('2026-12-12T20:59:59Z')).status).toBe(
+    'to_be_issued'
+  )
+  expect(withCompdocDisplayStatus(row, new Date('2026-12-12T21:00:00Z')).status).toBe('delayed')
+})
+
 it('displays In Design labels for unissued documents while retaining stored status codes', () => {
   const row = { ...createEmptyCompdoc(), status: 'to_be_issued', status_label: 'To be Issued' }
   const today = new Date(2026, 9, 13)

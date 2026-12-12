@@ -12,7 +12,7 @@
 }
 
 .compdoc-row--selected td {
-  background-color: rgba(24, 160, 88, 0.1) !important;
+  background-color: color-mix(in srgb, var(--compdoc-selected) 12%, var(--n-td-color)) !important;
 }
 
 .n-data-table-tr[tabindex='0'] {
@@ -20,6 +20,6 @@
 }
 
 .n-data-table-tr[tabindex='0']:focus-visible {
-  outline: 2px solid rgba(24, 160, 88, 0.8);
+  outline: 2px solid var(--compdoc-focus);
   outline-offset: -2px;
 }

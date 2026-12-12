@@ -39,6 +39,8 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
   const originalCompdoc = ref<ICompDoc>({} as ICompDoc)
   let disposed = false
   let editorRevision = 0
+  let openedProject = ''
+  const saving = ref(false)
   const popupMode = ref<string | null>(null)
   const numberingConfigured = ref(false)
   const numberingAvailable = ref(false)
@@ -117,6 +119,8 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
   function openModal(value: ICompDoc, mode: string): void {
     editorRevision += 1
     stopAllocationRefresh()
+    openedProject = compdocStore.getProjectName
+    saving.value = false
     conflict.value = null
     popupMode.value = mode
     const draft = JSON.parse(JSON.stringify(value)) as ICompDoc
@@ -145,10 +149,16 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
   }
 
   function isCurrentEditor(revision: number): boolean {
-    return !disposed && showModal.value && revision === editorRevision
+    return (
+      !disposed &&
+      showModal.value &&
+      revision === editorRevision &&
+      openedProject === compdocStore.getProjectName
+    )
   }
 
   function handleVisibilityChange(visible: boolean): void {
+    if (!visible && saving.value) return
     if (!visible && allocationActive.value) {
       window.$message.info('Wait for the current numbering request to finish before closing.')
       return
@@ -158,20 +168,43 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
       else closeModal()
       return
     }
-    window.$dialog.warning({
-      title: 'Discard unsaved changes?',
-      content: 'Your edits have not been saved.',
-      positiveText: 'Discard',
-      negativeText: 'Keep editing',
-      onPositiveClick: closeModal
+    const revision = editorRevision
+    void confirmLeave().then((confirmed) => {
+      if (confirmed && isCurrentEditor(revision)) closeModal()
     })
+  }
+
+  async function confirmLeave(): Promise<boolean> {
+    if (!showModal.value) return true
+    if (saving.value || allocationActive.value) return false
+    if (allocation.value || !isDirty.value) return true
+    return new Promise((resolve) =>
+      window.$dialog.warning({
+        title: 'Discard unsaved changes?',
+        content: 'Your edits have not been saved.',
+        positiveText: 'Discard',
+        negativeText: 'Keep editing',
+        onPositiveClick: () => resolve(true),
+        onNegativeClick: () => resolve(false),
+        onAfterLeave: () => resolve(false)
+      })
+    )
   }
 
   async function save(): Promise<void> {
     if (readonly.value || !canEdit.value || allocationActive.value || allocation.value) return
     const revision = editorRevision
-    if (!(await validateForm(formRef.value))) return
-    if (!isCurrentEditor(revision)) return
+    if (saving.value || !isCurrentEditor(revision)) return
+    saving.value = true
+    try {
+      if (!(await validateForm(formRef.value))) return
+      if (isCurrentEditor(revision) && canEdit.value) await submit(revision)
+    } finally {
+      if (revision === editorRevision || !showModal.value) saving.value = false
+    }
+  }
+
+  async function submit(revision: number): Promise<void> {
     if (numberSource.value === 'numarator') {
       if (!numberingFormat.value || !numberingFormats.value.includes(numberingFormat.value)) {
         window.$message.error('Select a cover page number format.')
@@ -416,7 +449,10 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
 
   async function loadHistory(value: { expanded?: boolean }): Promise<void> {
     if (!shouldLoadCompdocHistory(compdoc.value, value.expanded) || !compdoc.value.id) return
-    const history = await compdocStore.fetchHistory(compdoc.value.id)
+    const revision = editorRevision
+    const id = compdoc.value.id
+    const history = await compdocStore.fetchHistory(id)
+    if (!isCurrentEditor(revision) || id !== compdoc.value.id) return
     compdoc.value.history = history.map(formatHistoryDate)
   }
 
@@ -427,6 +463,8 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
     allocationFailed,
     allocationMessage,
     formRef,
+    saving,
+    confirmLeave,
     formReadonly,
     handleVisibilityChange,
     loadHistory,

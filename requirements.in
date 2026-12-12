@@ -8,7 +8,7 @@ setuptools
 
 # Core web framework
 # Django 6.x requires Python >=3.12; stay on Django 5.2 LTS for Python 3.11.
-Django>=5.2.17,<5.3
+Django>=5.2.20,<5.3
 djangorestframework
 django-cors-headers
 django-simple-history

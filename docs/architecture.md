@@ -115,7 +115,11 @@ Compliance kayıtları tek `compliance.ComplianceDocument` tablosundadır ve `pr
 
 Compliance Excel ve DOORS içe aktarmaları aynı önizleme ve onay akışını kullanır. Dolu teknik belge numarası proje içinde benzersizdir. Numarasız belgelerde normalize ad benzersizdir. İçe aktarım aynı belgeyi tarif eden satırları birleştirir. Numarasız kayıt tek anlamlı ad eşleşmesiyle numara kazanabilir. Kayıt UUID’siyle boşta olan bir numaraya düzeltme yapılabilir. Kapak birden fazla belge tarafından paylaşılabilir.
 
-Belgeyi başka bir ortak kapağa bağlarken önce yalnız kapak numarasını kaydet. Hedef kapağın revizyonunu değiştirmek için bağlantı kurulduktan sonra hedefin güncel sürümünü kullan. Eski kapağın sürümü hedefte geçerli sayılmaz. Boş revizyon için `null` ve boş metin eşdeğerdir. Onaylı içe aktarma hedef kapağı ve etkilenen belgeleri ayrıca doğrular.
+Belgeyi başka bir ortak kapağa bağlarken önce yalnız kapak numarasını kaydet. Hedef kapağın revizyonunu değiştirmek için bağlantı kurulduktan sonra hedefin güncel sürümünü kullan. Eski kapağın sürümü hedefte geçerli sayılmaz. Düzenleyicide yalnız kapak numarası temizlenirse revizyon korunur. Revizyonu temizlemek için ilgili alanı ayrıca boşalt. Boş revizyon için `null` ve boş metin eşdeğerdir. Onaylı içe aktarma hedef kapağı ve etkilenen belgeleri ayrıca doğrular.
+
+Excel ve DOORS onayında süresi dolmuş imza `COMPDOC_IMPORT_PREVIEW_EXPIRED`, geçersiz imza `COMPDOC_IMPORT_PREVIEW_INVALID`, uyuşmayan kaynak veya eşleme `COMPDOC_IMPORT_PREVIEW_MISMATCH` koduyla reddedilir. Onay eksikse `COMPDOC_IMPORT_CONFIRMATION_REQUIRED` döner. Süre aşımı veya sürüm uyuşmazlığında arayüz önizlemeyi bir kez yeniler ve yeniden onay bekler. Proje değiştiğinde eski projenin taslağı, önizlemesi ve geç gelen yanıtları yeni projede kullanılmaz.
+
+Takip ayarlarında hem otomatik hem özel modda gönderilen kişi kimlikleri belgenin proje, panel ve ATA atamalarıyla sınırlıdır. En fazla 100 kimlik toplu doğrulanır. Güncelliğini kaybeden seçimler yanıta eklenmez. Gönderim sırasında uygunluk yeniden doğrulanır.
 
 Belge numarası veya numara yoksa belge adı hücresindeki satırlar belge sayısını belirler. Tek adı birden çok belge paylaşabilir. Dolu issue listesi her belge için bir değer gerektirir. Eşlenen panel ve ATA sütunları belgenin güncel üyeliklerini verir. Kapak, ATA ve document issue sütunları eşlenmediğinde önceki değerler korunur. Eşlenen sütunda belgenin bütün değerleri boşsa alan temizlenir. Çelişen tek değerli alanlar ilgili belgeyi durdurur. Diğer geçerli belgeler aktarılabilir.
 
@@ -167,7 +171,9 @@ Authorization her request'te URL project'i, object project'i ve `ProjectRoleAssi
 
 JIRA taslağı yayımlanana kadar temizlik işlemi kaynak işi ve taslağa bağlı son yayın işini korur. Böylece inceleme, uzlaştırma ve toplantı tutanağından alt görev üretme işlemleri kaynak dosyalarına erişebilir. Yayımdan sonra hem işin tamamlanmasının hem de yayının üzerinden `JOB_ARTIFACT_RETENTION_DAYS` kadar süre geçmesi gerekir. Yayımlanmayan taslakların dosyaları otomatik olarak silinmez.
 
-Sunum veya slayt değişiklikleri veritabanına kaydedildikten sonra eski özel dosyalar silinir. Kilitli dosyaların göreli yolu ve SHA-256 özeti `pptxgallery.PendingPresentationDeletion` tablosuna kaydedilir. Temizlik çalışanı bir sonraki turda hâlâ kullanılan dosyaları atlar. İçeriği veya yolu değişen dosyaları korur ve eski silme isteğini kapatır.
+Sunum veya slayt değiştirilirken eski dosyanın göreli yolu ve SHA-256 özeti aynı işlem içinde `pptxgallery.PendingPresentationDeletion` tablosuna kaydedilir. Commit sonrasındaki ilk silme ve temizlik çalışanının tekrar denemeleri aynı yol, referans ve içerik kontrollerini kullanır. Kilitli veya hâlâ kullanılan dosyalar sonraki turda yeniden değerlendirilir. İçeriği veya yolu değişen dosya korunur ve eski silme isteği kapatılır.
+
+Yeniden dönüştürmede aynı kullanıcı, anahtar ve girdilerle tekrarlanan istek mevcut işi döndürür. Daha sonra yapılan bir dönüştürmenin durumunu ve sunum bağlantısını değiştirmez.
 
 Disposable executor feature kodu başlamadan önce bir process ağacı sınırına alınır.
 POSIX'te ayrı session/process group; Windows'ta parent-owned, non-inheritable
@@ -254,6 +260,8 @@ Canonical root surface:
 API error'ları `awcenter.api_errors` ile `{ detail, code, ... }` biçimindedir; request correlation middleware `X-Request-ID`/`request_id` üretir. Structured JSON log yalnız bounded operational alanları içerir. Cookie, authorization, payload, private path ve upstream secret loglanmaz.
 
 ## File, static ve private artifact sınırı
+
+Windows üretiminde `STATIC_ROOT` kaynak, özel medya, medya, önbellek, model ve şablon dizinleriyle çakışamaz. Alt ve üst dizin ilişkileri de çakışmadır. Yapılandırma, TLS dosyaları ve SQLite veritabanı bu ağacın dışında kalmalıdır. `awcenter.E042` hatasında ayrı bir statik çıktı dizini seçilmeden temizleme başlatılmaz.
 
 Upload request'i önce absolute body limitinden, sonra domain `UploadPolicy` ad/uzantı/boyut/imza/arşiv kontrollerinden geçer. Dosya adı veya client MIME tek başına güven kaynağı değildir.
 
