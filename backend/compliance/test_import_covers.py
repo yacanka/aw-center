@@ -4,11 +4,13 @@ from io import BytesIO
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import transaction
 from django.test import TestCase
 from openpyxl import Workbook
 from rest_framework.test import APIClient
 
 from orgs.models import Project
+from .cover_changes import CoverPageVersionConflict, decide_cover_change
 from .models import ComplianceDocument, CoverPage, ImportAudit, ReviewTask
 
 
@@ -53,6 +55,95 @@ class ImportCoverTests(TestCase):
         if token:
             data["confirmation_token"] = token
         return self.client.post(self.url + ("confirm/" if token else "preview/"), data, format="multipart")
+
+    def test_blank_cover_decision_does_not_mutate_locked_state(self):
+        blank = CoverPage(project=self.project, number="", issue="Draft", version=3)
+        for shared in (False, True):
+            with self.subTest(shared=shared), self.assertNumQueries(0):
+                change = decide_cover_change(
+                    {"number": "New"}, creating=False, current=blank, matched=None,
+                    shared_blank=shared, confirmed_import=False,
+                )
+                self.assertIs(change.target, None if shared else blank)
+                self.assertEqual(change.revise, not shared)
+                self.assertEqual((change.number, change.issue), ("New", "Draft"))
+                self.assertEqual((blank.number, blank.issue, blank.version), ("", "Draft", 3))
+
+    def test_missing_current_cover_does_not_grant_create_only_attachment(self):
+        data = {"number": self.cover.number, "issue": ""}
+        context = dict(current=None, matched=self.cover, shared_blank=False, confirmed_import=False)
+        change = decide_cover_change(data, creating=True, **context)
+        self.assertIs(change.target, self.cover)
+        self.assertFalse(change.revise)
+        with self.assertRaises(CoverPageVersionConflict):
+            decide_cover_change(data, creating=False, **context)
+
+    def test_manual_cover_decisions(self):
+        cases = (
+            # Patch, status, persisted number, issue, cover version
+            ({}, 200, "Source", "A", 1),
+            ({"cover_page": None}, 200, "", None, 1),
+            ({"cover_page": {"number": ""}}, 200, "", None, 1),
+            ({"cover_page": {"number": "New"}}, 200, "New", "A", 1),
+            ({"cover_page": {"number": "cover"}}, 200, "Cover", "A", 1),
+            ({"cover_page": {"issue": None, "version": 1}}, 200, "Source", None, 2),
+            ({"cover_page": {"issue": "", "version": 1}}, 200, "Source", "", 2),
+            ({"cover_page": {"issue": "B", "version": 2}}, 409, "Source", "A", 1),
+            ({"cover_page": {"number": "Cover", "issue": "B", "version": 1}}, 409, "Source", "A", 1),
+        )
+        for patch, status, number, issue, version in cases:
+            with self.subTest(patch=patch), transaction.atomic():
+                source = CoverPage.objects.create(project=self.project, number="Source", issue="A")
+                doc = ComplianceDocument.objects.create(
+                    project=self.project, cover_page=source, document_name="Manual",
+                )
+                response = self.client.patch(f"/api/projects/hys/compliance-documents/{doc.pk}/", {
+                    "version": 1, **patch,
+                }, format="json")
+                self.assertEqual(response.status_code, status, response.data)
+                doc.refresh_from_db()
+                cover = doc.cover_page
+                self.assertEqual((cover.number, cover.issue, cover.version), (number, issue, version))
+                self.cover.refresh_from_db()
+                self.assertEqual((self.cover.issue, self.cover.version), ("A", 1))
+                if version == 2:
+                    self.assertEqual(cover.history.first().history_user_id, self.user.pk)
+                transaction.set_rollback(True)
+
+    def test_preview_and_confirmation_cover_decisions(self):
+        cases = (
+            # Mapped columns, persisted number, issue, cover version
+            ({}, "Cover", "A", 1),
+            ({"Cover Page Number": None}, "", "A", 1),
+            ({"Cover Page Number": "New"}, "New", None, 1),
+            ({"Cover Page Number": "other"}, "Other", "Z", 1),
+            ({"Cover Page Number": "Other", "Cover Page Issue": "B"}, "Other", "B", 2),
+            ({"Cover Page Issue": None}, "Cover", None, 2),
+        )
+        other = CoverPage.objects.create(project=self.project, number="Other", issue="Z")
+        for columns, number, issue, version in cases:
+            with self.subTest(columns=columns), transaction.atomic():
+                name = "Import"
+                doc = ComplianceDocument.objects.create(
+                    project=self.project, cover_page=self.cover, document_name=name, document_no=name,
+                )
+                content = self.workbook([(name, name, *columns.values())],
+                                        header=["Document Name", "Technical Document No", *columns])
+                preview = self.post(content)
+                self.assertEqual(preview.status_code, 200, preview.data)
+                self.assertEqual(preview.data["rejected_count"], 0)
+                self.assertEqual(preview.data["updated_count"], int(bool(columns)))
+                doc.refresh_from_db()
+                other.refresh_from_db()
+                self.assertEqual((doc.cover_page_id, doc.cover_page.version, other.version), (self.cover.pk, 1, 1))
+                confirmed = self.post(content, preview.data["confirmation_token"])
+                self.assertEqual(confirmed.status_code, 201, confirmed.data)
+                doc.refresh_from_db()
+                cover = doc.cover_page
+                self.assertEqual((cover.number, cover.issue, cover.version), (number, issue, version))
+                if version == 2:
+                    self.assertEqual(cover.history.first().history_user_id, self.user.pk)
+                transaction.set_rollback(True)
 
     def test_revision_updates_once_and_discloses_rejected_and_absent_siblings(self):
         review = self.review(self.docs[2])

@@ -1,5 +1,6 @@
 """Project-scoped technical numbers and fallback identities for unnumbered documents."""
 from io import BytesIO
+from itertools import permutations
 from uuid import uuid4
 
 import pandas as pd
@@ -11,6 +12,7 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from orgs.models import Project, ProjectRoleAssignment
+from .import_groups import Fragment, document_groups
 from .models import ComplianceDocument, CoverPage
 
 
@@ -43,6 +45,42 @@ class DocumentIdentityTests(TestCase):
         return self.client.post(self.base + "imports/confirm/", {
             "file": self.upload(), "confirmation_token": preview.data["confirmation_token"],
         }, format="multipart")
+
+    def test_matching_is_independent_of_source_and_candidate_order(self):
+        cover = CoverPage.objects.create(project=self.project, number="Shared")
+        draft, numbered = [
+            ComplianceDocument.objects.create(
+                project=self.project, cover_page=cover, document_name="Same", document_no=number,
+            ) for number in (None, "N1")
+        ]
+        cases = (
+            (
+                [{"id": str(draft.pk), "document_name": "Alias"},
+                 {"document_no": "N2", "document_name": "Alias"}, {"document_name": "Alias"}],
+                {(draft.pk, (1, 2, 3), False)},
+            ),
+            (
+                [{"id": str(draft.pk), "document_no": "N2"}, {"document_name": "Same"},
+                 {"document_no": "n1"}],
+                {(draft.pk, (1,), False), (None, (2,), True), (numbered.pk, (3,), False)},
+            ),
+            (
+                [{"id": str(draft.pk), "document_no": "N1"}, {"document_no": "n1"},
+                 {"id": str(numbered.pk)}],
+                {(None, (1, 2), True), (numbered.pk, (3,), True)},
+            ),
+        )
+        for rows, expected in cases:
+            for docs in permutations((draft, numbered)):
+                for order in permutations(range(len(rows))):
+                    with self.subTest(rows=rows, order=order, first=docs[0].pk):
+                        parts = [Fragment(i + 1, 1, rows[i], None) for i in order]
+                        actual = {
+                            (target.pk if target else None, tuple(sorted(p.row for p in group)),
+                             any(p.problem for p in group))
+                            for group, target in document_groups(parts, docs)
+                        }
+                        self.assertEqual(actual, expected)
 
     def test_import_fills_partial_identity_and_exact_group_wins(self):
         for name, cover, number in (("Name only", "", None), ("By cover", "CP-2", None), ("By number", "", "003")):

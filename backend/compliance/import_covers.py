@@ -3,6 +3,7 @@
 from collections import defaultdict
 from dataclasses import replace
 
+from .cover_changes import cover_changed
 from .identity import identity_value
 from .import_groups import batches
 from .models import ComplianceDocument, CoverPage, ReviewTask
@@ -72,7 +73,7 @@ def _blank_cover_members(project, rows, covers, lock_existing):
         data = row.payload["cover_page"]
         if data["number"] in covers:
             continue
-        if data["number"] or ("issue" in data and (data["issue"] or "") != (row.target.cover_page.issue or "")):
+        if cover_changed(row.target.cover_page, data):
             ids.add(row.target.cover_page_id)
     documents = ComplianceDocument.objects.filter(project=project)
     if lock_existing:

@@ -28,6 +28,7 @@ from .compdoc_import import (
 )
 from .compdoc_workflow import parse_workflow_date
 from .status_catalog import normalize_status, ensure_status, lock_status_project
+from .cover_changes import cover_changed
 from .identity import identity_key, identity_value
 from .import_groups import UNREADABLE_CELL, document_groups, expand, load_targets, normalize_number_label, number_text, provenance
 from .import_covers import plan_covers
@@ -666,10 +667,7 @@ def _resolve_action(target, validated_data, workflow_events):
     if target is None:
         return "create"
     cover_data = validated_data.get("cover_page")
-    if cover_data and (
-        target.cover_page.number != cover_data["number"]
-        or "issue" in cover_data and (target.cover_page.issue or "") != (cover_data["issue"] or "")
-    ):
+    if cover_data and cover_changed(target.cover_page, cover_data):
         return "update"
     for field, value in validated_data.items():
         if field == "cover_page":

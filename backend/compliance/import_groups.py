@@ -164,7 +164,14 @@ def _valid_references(parts, by_id):
     return references
 
 
-def _number_targets(references, by_id, by_number, unnumbered):
+@dataclass
+class _NumberMatches:
+    targets: dict[str, ComplianceDocument]
+    invalid_numbers: set[str]
+    invalid_targets: set[UUID]
+
+
+def _number_claims(references, by_id, by_number):
     """An explicit UUID or existing number takes precedence over draft promotion."""
     claimed = defaultdict(set)
     explicitly_numbered = set()
@@ -179,6 +186,11 @@ def _number_targets(references, by_id, by_number, unnumbered):
             claimed[number].add(by_id[uid])
             explicitly_numbered.add(uid)
 
+    return claimed, explicitly_numbered
+
+
+def _number_targets(references, by_id, by_number, unnumbered):
+    claimed, explicitly_numbered = _number_claims(references, by_id, by_number)
     promotion_drafts = defaultdict(set)
     for name, draft in unnumbered.items():
         promotion_drafts[name].add(draft)
@@ -207,24 +219,26 @@ def _number_targets(references, by_id, by_number, unnumbered):
         else:
             invalid_numbers.add(number)
             invalid_targets.update(doc.pk for doc in matches)
-    return number_targets, invalid_numbers, invalid_targets
+    return _NumberMatches(number_targets, invalid_numbers, invalid_targets)
 
 
-def document_groups(parts, documents):
-    """Match the entire source, so promotions and sparse rows never depend on order."""
-    by_id = {str(doc.pk): doc for doc in documents}
-    by_number = {doc.document_no_key: doc for doc in documents if doc.document_no_key}
-    unnumbered = {doc.document_name_key: doc for doc in documents if not doc.document_no_key}
-    references = _valid_references(parts, by_id)
-    number_targets, invalid_numbers, invalid_targets = _number_targets(references, by_id, by_number, unnumbered)
+@dataclass
+class _NameMatches:
+    candidates: dict[str, set[tuple]]
+    drafts: dict[str, set[UUID]]
+    competing_drafts: set[UUID]
+    proposed_numbers: dict[UUID, set[str]]
+
+
+def _name_matches(references, by_id, unnumbered, numbers):
     name_candidates = defaultdict(set)
-    for doc in documents:
+    for doc in by_id.values():
         name_candidates[doc.document_name_key].add(("id", doc.pk))
     proposed_numbers = defaultdict(set)
     draft_names = defaultdict(set)
     for part in references:
         name, number = part.key("document_name"), part.key("document_no")
-        target = by_id.get(part.key("id")) or number_targets.get(number)
+        target = by_id.get(part.key("id")) or numbers.targets.get(number)
         if target:
             name_candidates[name].add(("id", target.pk))
             if number:
@@ -241,6 +255,12 @@ def document_groups(parts, documents):
         if draft.pk not in proposed_numbers:
             for alias in draft_names[draft.pk] | {name}:
                 drafts_by_name[alias].add(draft.pk)
+    return _NameMatches(
+        name_candidates, drafts_by_name, _competing_drafts(drafts_by_name, unnumbered), proposed_numbers,
+    )
+
+
+def _competing_drafts(drafts_by_name, unnumbered):
     competing_drafts = set()
     for name, proposed in drafts_by_name.items():
         owners = proposed.copy()
@@ -248,47 +268,78 @@ def document_groups(parts, documents):
             owners.add(unnumbered[name].pk)
         if len(owners) > 1:
             competing_drafts.update(owners)
-    by_pk = {doc.pk: doc for doc in documents}
+    return competing_drafts
+
+
+def _sparse_key(part, names, ambiguous_names):
+    name = part.key("document_name")
+    drafts = names.drafts.get(name, ())
+    if len(drafts) == 1:
+        return ("id", next(iter(drafts)))
+    if not name:
+        return ("row", part.row, part.line)
+    candidates = names.candidates.get(name, ())
+    if len(candidates) == 1:
+        return next(iter(candidates))
+    if candidates:
+        part.reject_identity("document", "Multiple documents have this name. Provide a number or UUID.")
+        ambiguous_names.add(name)
+    return ("name", name)
+
+
+def _group_key(part, by_id, numbers, names, ambiguous_names):
+    number = part.key("document_no")
+    if number in numbers.invalid_numbers:
+        part.reject_identity("document", "This number identifies multiple records in the source.")
+        return ("number", number)
+
+    invalid_uuid = part.problem and "id" in part.problem
+    target = None if invalid_uuid else by_id.get(part.key("id"))
+    target = target or numbers.targets.get(number)
+    if target:
+        return ("id", target.pk)
+    if number:
+        return ("number", number)
+    if invalid_uuid:
+        return ("row", part.row, part.line)
+    return _sparse_key(part, names, ambiguous_names)
+
+
+def _check_target(group, target, numbers, names, ambiguous_names):
+    if target.pk in names.competing_drafts:
+        group[0].reject_identity("document", "Multiple unnumbered documents would have the same name.")
+    elif target.document_name_key in ambiguous_names and any(
+        part.key("document_name") and part.key("document_name") != target.document_name_key for part in group
+    ):
+        # Moving this candidate away could make a rejected sparse fragment
+        # overwrite its namesake on the next import of the same source.
+        group[0].reject_identity("document", "Resolve the rows using this document's old name before renaming it.")
+    elif target.pk in numbers.invalid_targets or len(names.proposed_numbers.get(target.pk, ())) > 1:
+        group[0].reject_identity("document", "Conflicting document numbers or UUIDs would update this record.")
+
+
+def _candidate_indexes(parts, documents):
+    by_id = {str(doc.pk): doc for doc in documents}
+    by_number = {doc.document_no_key: doc for doc in documents if doc.document_no_key}
+    unnumbered = {doc.document_name_key: doc for doc in documents if not doc.document_no_key}
+    references = _valid_references(parts, by_id)
+    numbers = _number_targets(references, by_id, by_number, unnumbered)
+    return by_id, numbers, _name_matches(references, by_id, unnumbered, numbers)
+
+
+def document_groups(parts, documents):
+    """Match the entire source, so promotions and sparse rows never depend on order."""
+    by_id, numbers, names = _candidate_indexes(parts, documents)
     ambiguous_names = set()
     groups = defaultdict(list)
     for part in parts:
-        name, number, uid = part.key("document_name"), part.key("document_no"), part.key("id")
-        invalid_uuid = part.problem and "id" in part.problem
-        target = number_targets.get(number) if invalid_uuid else by_id.get(uid) or number_targets.get(number)
-        if number in invalid_numbers:
-            part.reject_identity("document", "This number identifies multiple records in the source.")
-            key = ("number", number)
-        elif target:
-            key = ("id", target.pk)
-        elif number:
-            key = ("number", number)
-        elif invalid_uuid:
-            key = ("row", part.row, part.line)
-        elif len(drafts_by_name.get(name, ())) == 1:
-            key = ("id", next(iter(drafts_by_name[name])))
-        elif name and len(name_candidates[name]) == 1:
-            key = next(iter(name_candidates[name]))
-        elif name:
-            key = ("name", name)
-            if name_candidates[name]:
-                part.reject_identity("document", "Multiple documents have this name. Provide a number or UUID.")
-                ambiguous_names.add(name)
-        else:
-            key = ("row", part.row, part.line)
+        key = _group_key(part, by_id, numbers, names, ambiguous_names)
         groups[key].append(part)
 
     result = []
     for key, group in groups.items():
-        target = by_pk[key[1]] if key[0] == "id" else None
-        if target and target.pk in competing_drafts:
-            group[0].reject_identity("document", "Multiple unnumbered documents would have the same name.")
-        elif target and target.document_name_key in ambiguous_names and any(
-            part.key("document_name") and part.key("document_name") != target.document_name_key for part in group
-        ):
-            # Moving this candidate away could make a rejected sparse fragment
-            # overwrite its namesake on the next import of the same source.
-            group[0].reject_identity("document", "Resolve the rows using this document's old name before renaming it.")
-        elif target and (target.pk in invalid_targets or len(proposed_numbers[target.pk]) > 1):
-            group[0].reject_identity("document", "Conflicting document numbers or UUIDs would update this record.")
+        target = by_id[str(key[1])] if key[0] == "id" else None
+        if target:
+            _check_target(group, target, numbers, names, ambiguous_names)
         result.append((group, target))
     return result

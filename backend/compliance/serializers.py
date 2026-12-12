@@ -4,13 +4,13 @@ import re
 
 from django.db import transaction
 from django.utils import timezone
-from rest_framework import serializers, status
-from rest_framework.exceptions import APIException
+from rest_framework import serializers
 
 from orgs.models import Panel, Person
 from integrations.docproof import normalize_document_number
 
 from .notifications import SUPPORTED_EVENTS
+from .cover_changes import CoverPageVersionConflict as CoverPageVersionConflict, decide_cover_change
 from .identity import identity_key, identity_value
 from .panel_assignments import (
     MAX_DOCUMENT_ATA_CHAPTERS, MAX_DOCUMENT_PANELS,
@@ -89,12 +89,6 @@ class CoverPageSerializer(serializers.ModelSerializer):
                 {field: "Control characters are not allowed." for field in invalid}
             )
         return attributes
-
-
-class CoverPageVersionConflict(APIException):
-    status_code = status.HTTP_409_CONFLICT
-    default_code = "COVER_PAGE_VERSION_CONFLICT"
-    default_detail = "This cover page changed after you opened it."
 
 
 class DocumentPanelInput(serializers.Serializer):
@@ -327,56 +321,46 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
                 {field: "Control characters are not allowed." for field in invalid}
             )
 
+    @staticmethod
+    def _match_cover(covers, number):
+        if not number:
+            return None
+        exact = covers.filter(number=number).first()
+        if exact:
+            return exact
+        matches = list(covers.filter(number_key=identity_value(number))[:2])
+        if len(matches) > 1:
+            raise serializers.ValidationError({"cover_page": {"number": "Use the exact cover page number."}})
+        return matches[0] if matches else None
+
     def _resolve_cover_page(self, data):
-        number = str(data.get("number", "")).strip()
-        issue_provided = "issue" in data
-        issue = data.get("issue")
-        expected_version = data.get("version")
-        covers = CoverPage.objects.select_for_update().filter(project=self.context["project"])
+        project = self.context["project"]
+        covers = CoverPage.objects.select_for_update().filter(project=project)
         current = covers.filter(pk=self.instance.cover_page_id).first() if self.instance else None
-        cover_page = covers.filter(number=number).first() if number else None
-        if number and cover_page is None:
-            matches = list(covers.filter(number_key=identity_value(number))[:2])
-            if len(matches) > 1:
-                raise serializers.ValidationError({"cover_page": {"number": "Use the exact cover page number."}})
-            if matches:
-                cover_page = matches[0]
-                number = cover_page.number
-        if current and not current.number and cover_page is None:
-            shared = current.compliance_documents.exclude(pk=self.instance.pk).exists()
-            if not shared or (not number and (not issue_provided or (issue or "") == (current.issue or ""))):
-                cover_page = current
-                if not shared and expected_version is None:
-                    expected_version = current.version
-        if cover_page is None:
-            if current and not issue_provided and (
-                not current.number or (number and not self.context.get("confirmed_import"))
-            ):
-                issue = current.issue
-            return CoverPage.objects.create(
-                project=self.context["project"], number=number, issue=issue,
-            )
-        if self.instance is None and expected_version is None and issue in (None, ""):
-            return cover_page
-        if cover_page.number != number or (issue_provided and (cover_page.issue or "") != (issue or "")):
-            # A document carries its original cover's version. Only a confirmed
-            # import has checked both the target identity and its revision.
-            if current and current.pk != cover_page.pk and not self.context.get("confirmed_import"):
-                raise CoverPageVersionConflict()
-            if expected_version != cover_page.version:
-                raise CoverPageVersionConflict()
-            cover_page.number = number
-            if issue_provided:
-                cover_page.issue = issue
-            cover_page.version += 1
-            cover_page._history_user = self.context["request"].user
-            cover_page.save(update_fields=["number", "issue", "version"])
+        data = {**data, "number": str(data.get("number", "")).strip()}
+        matched = self._match_cover(covers, data["number"])
+        shared_blank = (
+            current is not None and not current.number and matched is None
+            and current.compliance_documents.exclude(pk=self.instance.pk).exists()
+        )
+        change = decide_cover_change(
+            data, creating=self.instance is None, current=current, matched=matched, shared_blank=shared_blank,
+            confirmed_import=self.context.get("confirmed_import", False),
+        )
+        cover = change.target
+        if cover is None:
+            return CoverPage.objects.create(project=project, number=change.number, issue=change.issue)
+        if change.revise:
+            user = self.context["request"].user
+            cover.number = change.number
+            cover.issue = change.issue
+            cover.version += 1
+            cover._history_user = user
+            cover.save(update_fields=["number", "issue", "version"])
             invalidate_shared_cover_reviews(
-                cover_page,
-                self.context["request"].user,
-                editing_document_id=self.instance.pk if self.instance else None,
+                cover, user, editing_document_id=self.instance.pk if self.instance else None,
             )
-        return cover_page
+        return cover
 
     @transaction.atomic
     def create(self, validated_data):
