@@ -77,7 +77,7 @@
       <n-data-table
         :columns="mappingColumns"
         :data="preview?.mapped_columns || []"
-        :scroll-x="520"
+        class="import-mappings"
         size="small"
       />
       <n-alert v-if="preview?.missing_columns.length" type="error" style="margin-top: 12px">
@@ -128,8 +128,8 @@ import type { DataTableColumns } from 'naive-ui'
 import type { ImportMappingRow } from '@/features/compliance/api/compdocImports'
 import { useCompdocImport } from '@/features/compliance/composables/useCompdocImport'
 const mappingColumns: DataTableColumns<ImportMappingRow> = [
-  { title: 'Excel Column', key: 'source', minWidth: 240 },
-  { title: 'Mapped Model Field', key: 'target', minWidth: 280 }
+  { title: 'Excel Column', key: 'source', width: '46%' },
+  { title: 'Mapped Model Field', key: 'target' }
 ]
 
 const props = defineProps<{
@@ -178,4 +178,8 @@ defineExpose({
 })
 </script>
 
-<style scoped></style>
+<style scoped>
+.import-mappings :deep(.n-data-table-td) {
+  overflow-wrap: anywhere;
+}
+</style>

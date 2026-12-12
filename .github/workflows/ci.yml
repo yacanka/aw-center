@@ -101,9 +101,9 @@ jobs:
         working-directory: backend
         run: python manage.py test
 
-      - name: Run PDF regressions explicitly
+      - name: Run namespace package regressions explicitly
         working-directory: backend
-        run: python manage.py test pdf.tests
+        run: python manage.py test pdf.tests excel.tests excel.test_compare_limits
 
       - name: Run launcher regression tests
         run: python -m unittest scripts.test_launcher scripts.test_launcher_jobs scripts.test_release_metadata

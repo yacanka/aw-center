@@ -47,6 +47,7 @@ def test(project: Project, scope: Scope) -> None:
     if scope.backend:
         ensure_virtual_environment(project, create=False)
         django(project, ["test"])
+        django(project, ["test", "pdf.tests", "excel.tests", "excel.test_compare_limits"])
         run(
             [
                 project.python,
@@ -130,7 +131,7 @@ def prod(
     build_frontend: bool = False,
     ready: Callable[[list[subprocess.Popen]], None] | None = None,
     worker_heartbeat_dir: Path | None = None,
-    protect_credentials: bool = False,
+    protect_credentials: bool = True,
     health=None,
 ) -> None:
     """Run the single-host Windows HTTPS production lifecycle."""
@@ -154,12 +155,14 @@ def prod(
     prepared = consume_deployment_checks(project, host, port, env_file)
     prepared = prepared and not (migrate or build_frontend)
     if not prepared:
-        django(project, ["check", "--deploy"], extra_env, timeout=PRODUCTION_CHECK_TIMEOUT)
+        check_env = {**extra_env, **deployment_tls_paths(certificate_file, private_key_file)}
+        django(project, ["check", "--deploy"], check_env, timeout=PRODUCTION_CHECK_TIMEOUT)
     if migrate:
         django(project, ["migrate", "--noinput"], gate_env, timeout=PRODUCTION_MIGRATION_TIMEOUT)
     django(project, ["migrate", "--check"], gate_env, timeout=PRODUCTION_CHECK_TIMEOUT)
     if build_frontend:
-        run_script(project, "build", timeout=PRODUCTION_MIGRATION_TIMEOUT)
+        with frontend_environment(protect_credentials):
+            run_script(project, "build", timeout=PRODUCTION_MIGRATION_TIMEOUT)
     if not prepared:
         django(project, ["collectstatic", "--clear", "--noinput"], gate_env, timeout=PRODUCTION_CHECK_TIMEOUT)
         django(project, ["verify_frontend_artifact"], gate_env, timeout=PRODUCTION_CHECK_TIMEOUT)
@@ -258,6 +261,14 @@ def runtime_env(host: str, backend_port: int, frontend_port: int | None) -> dict
         values["DEV_FRONTEND_PORT"] = str(frontend_port)
         values["DEV_BACKEND_PORT"] = str(backend_port)
     return values
+
+
+def deployment_tls_paths(certificate_file, private_key_file) -> dict[str, str]:
+    """Expose only file locations to the static collection safety check."""
+    return {
+        "AWCENTER_TLS_CERT_FILE": str(Path(certificate_file).resolve()) if certificate_file else "",
+        "AWCENTER_TLS_KEY_FILE": str(Path(private_key_file).resolve()) if private_key_file else "",
+    }
 
 
 def production_env(env_file: Path, host: str, port: int) -> dict[str, str]:

@@ -4,6 +4,8 @@ import { defineComponent, h } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import type { ImportProgress } from '../api/compdocImports'
 
+vi.mock('@/shared/composables/mediaQuery', () => ({ useMediaQuery: () => false }))
+
 const mocks = vi.hoisted(() => ({
   source: vi.fn(),
   preview: vi.fn(),

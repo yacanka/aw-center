@@ -344,19 +344,25 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
                 number = cover_page.number
         if current and not current.number and cover_page is None:
             shared = current.compliance_documents.exclude(pk=self.instance.pk).exists()
-            if not shared or (not number and (not issue_provided or issue == current.issue)):
+            if not shared or (not number and (not issue_provided or (issue or "") == (current.issue or ""))):
                 cover_page = current
                 if not shared and expected_version is None:
                     expected_version = current.version
         if cover_page is None:
+            if current and not issue_provided and (
+                not current.number or (number and not self.context.get("confirmed_import"))
+            ):
+                issue = current.issue
             return CoverPage.objects.create(
-                project=self.context["project"],
-                number=number,
-                issue=current.issue if current and not current.number and not issue_provided else issue,
+                project=self.context["project"], number=number, issue=issue,
             )
         if self.instance is None and expected_version is None and issue in (None, ""):
             return cover_page
-        if cover_page.number != number or (issue_provided and cover_page.issue != issue):
+        if cover_page.number != number or (issue_provided and (cover_page.issue or "") != (issue or "")):
+            # A document carries its original cover's version. Only a confirmed
+            # import has checked both the target identity and its revision.
+            if current and current.pk != cover_page.pk and not self.context.get("confirmed_import"):
+                raise CoverPageVersionConflict()
             if expected_version != cover_page.version:
                 raise CoverPageVersionConflict()
             cover_page.number = number

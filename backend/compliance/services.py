@@ -102,7 +102,7 @@ def _serializer_changes_document(document, values):
                 document.cover_page.number != str(value.get("number", "")).strip()
                 or (
                     "issue" in value
-                    and document.cover_page.issue != value.get("issue")
+                    and (document.cover_page.issue or "") != (value.get("issue") or "")
                 )
             ):
                 return True

@@ -144,6 +144,17 @@ class ProductionConfigurationCheckTests(SimpleTestCase):
                 ),
             ):
                 identifiers = self.error_ids()
+                self.assertNotIn("awcenter.E042", identifiers)
+                with override_settings(DEPLOYMENT_TLS_FILES=(root / "state/static/tls/server.key",)):
+                    self.assertIn("awcenter.E042", self.error_ids())
+                for folder in ("state", "assets", "state/cache", "repository"):
+                    with self.subTest(folder=folder), override_settings(STATIC_ROOT=root / folder):
+                        self.assertIn("awcenter.E042", self.error_ids())
+                with override_settings(STATIC_ROOT=root / "state/static", DATABASES={
+                    "default": {"ENGINE": "django.db.backends.sqlite3",
+                                "NAME": root / "state/static/database/db.sqlite3", "CONN_MAX_AGE": 0},
+                }):
+                    self.assertIn("awcenter.E042", self.error_ids())
 
         self.assertTrue(
             {

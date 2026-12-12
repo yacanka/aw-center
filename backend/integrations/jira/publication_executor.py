@@ -160,6 +160,7 @@ def prepare_fields(job, draft, client):
 
 def create_provider_issue(job, client, fields):
     ensure_session_active(job)
+    validate_worker_authorization(job)
     try:
         issue = client.create_issue(fields)
         return validate_issue_key(issue.key)

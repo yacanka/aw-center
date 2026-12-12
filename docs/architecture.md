@@ -115,6 +115,8 @@ Compliance kayıtları tek `compliance.ComplianceDocument` tablosundadır ve `pr
 
 Compliance Excel ve DOORS içe aktarmaları aynı önizleme ve onay akışını kullanır. Dolu teknik belge numarası proje içinde benzersizdir. Numarasız belgelerde normalize ad benzersizdir. İçe aktarım aynı belgeyi tarif eden satırları birleştirir. Numarasız kayıt tek anlamlı ad eşleşmesiyle numara kazanabilir. Kayıt UUID’siyle boşta olan bir numaraya düzeltme yapılabilir. Kapak birden fazla belge tarafından paylaşılabilir.
 
+Belgeyi başka bir ortak kapağa bağlarken önce yalnız kapak numarasını kaydet. Hedef kapağın revizyonunu değiştirmek için bağlantı kurulduktan sonra hedefin güncel sürümünü kullan. Eski kapağın sürümü hedefte geçerli sayılmaz. Boş revizyon için `null` ve boş metin eşdeğerdir. Onaylı içe aktarma hedef kapağı ve etkilenen belgeleri ayrıca doğrular.
+
 Belge numarası veya numara yoksa belge adı hücresindeki satırlar belge sayısını belirler. Tek adı birden çok belge paylaşabilir. Dolu issue listesi her belge için bir değer gerektirir. Eşlenen panel ve ATA sütunları belgenin güncel üyeliklerini verir. Kapak, ATA ve document issue sütunları eşlenmediğinde önceki değerler korunur. Eşlenen sütunda belgenin bütün değerleri boşsa alan temizlenir. Çelişen tek değerli alanlar ilgili belgeyi durdurur. Diğer geçerli belgeler aktarılabilir.
 
 AW Center Excel çıktısı belge UUID’sini ve `record_version` değerini içerir. Eski sürümlü bir satır mevcut belgeyi, kapak revizyonunu veya panel üyeliklerini değiştirecekse belge grubu reddedilir. Aynı dosyanın değişiklik gerektirmeyen satırları yeniden aktarılabilir. Sürüm alanı bulunmayan kaynaklarda eşzamanlı değişiklik denetimi önizlemeden itibaren uygulanır. Eşlenmiş bir hücre Excel hatası veya sonucu kaydedilmemiş formül içeriyorsa ilgili belge grubu reddedilir.
@@ -162,6 +164,10 @@ Authorization her request'te URL project'i, object project'i ve `ProjectRoleAssi
 - terminal state ve output publish için token-fenced compare-and-set;
 - expired lease recovery ve yeni token;
 - private output + yetkili download + retention.
+
+JIRA taslağı yayımlanana kadar temizlik işlemi kaynak işi ve taslağa bağlı son yayın işini korur. Böylece inceleme, uzlaştırma ve toplantı tutanağından alt görev üretme işlemleri kaynak dosyalarına erişebilir. Yayımdan sonra hem işin tamamlanmasının hem de yayının üzerinden `JOB_ARTIFACT_RETENTION_DAYS` kadar süre geçmesi gerekir. Yayımlanmayan taslakların dosyaları otomatik olarak silinmez.
+
+Sunum veya slayt değişiklikleri veritabanına kaydedildikten sonra eski özel dosyalar silinir. Kilitli dosyaların göreli yolu ve SHA-256 özeti `pptxgallery.PendingPresentationDeletion` tablosuna kaydedilir. Temizlik çalışanı bir sonraki turda hâlâ kullanılan dosyaları atlar. İçeriği veya yolu değişen dosyaları korur ve eski silme isteğini kapatır.
 
 Disposable executor feature kodu başlamadan önce bir process ağacı sınırına alınır.
 POSIX'te ayrı session/process group; Windows'ta parent-owned, non-inheritable

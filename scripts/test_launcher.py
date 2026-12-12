@@ -491,9 +491,15 @@ class RuntimeTests(unittest.TestCase):
                         npm.assert_not_called()
                         build.assert_not_called()
 
-                env = production_env(arguments["env_file"], "192.0.2.10", 443)
+                deployment_env = production_env(arguments["env_file"], "192.0.2.10", 443)
+                env = {**deployment_env, "AWCENTER_MAIL_TRANSPORT": "disabled",
+                       "EMAIL_HOST_USER": "", "EMAIL_HOST_PASSWORD": ""}
                 expected = [
-                    mock.call.django(project, ["check", "--deploy"], env, timeout=180),
+                    mock.call.django(project, ["check", "--deploy"], {
+                        **deployment_env,
+                        "AWCENTER_TLS_CERT_FILE": str(arguments["certificate_file"].resolve()),
+                        "AWCENTER_TLS_KEY_FILE": str(arguments["private_key_file"].resolve()),
+                    }, timeout=180),
                     mock.call.django(project, ["migrate", "--check"], env, timeout=180),
                 ]
                 if build_frontend:
@@ -505,6 +511,9 @@ class RuntimeTests(unittest.TestCase):
                     ])
                     backend_start.assert_called_once()
                     worker_start.assert_called_once()
+                    self.assertEqual(backend_start.call_args.args[-1], env)
+                    self.assertTrue(worker_start.call_args.kwargs["protect_credentials"])
+                    self.assertEqual(worker_start.call_args.args[1], deployment_env)
                     self.assertTrue(worker_start.call_args.kwargs["include_doors_if_enabled"])
                     supervise.assert_called_once_with([mock.sentinel.backend, mock.sentinel.worker])
                 else:
@@ -613,7 +622,10 @@ class RuntimeTests(unittest.TestCase):
             project = create_project(Path(temporary))
             run_repository_tests(project, Scope(frontend=False))
 
-        django_mock.assert_called_once_with(project, ["test"])
+        self.assertEqual(django_mock.call_args_list, [
+            mock.call(project, ["test"]),
+            mock.call(project, ["test", "pdf.tests", "excel.tests", "excel.test_compare_limits"]),
+        ])
         command, cwd = run_mock.call_args.args
         self.assertEqual(command[:3], [project.python, "-m", "unittest"])
         self.assertIn("scripts.test_launcher_jobs", command)

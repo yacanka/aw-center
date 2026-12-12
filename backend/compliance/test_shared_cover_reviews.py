@@ -80,6 +80,45 @@ class SharedCoverReviewTests(TestCase):
         self.assertEqual(self.documents[1].version, 1)
         self.assertEqual(self.reviews[1].status, ReviewTask.Status.PENDING)
 
+    def test_switching_cover_cannot_use_the_old_covers_version_to_revise_the_target(self):
+        target = CoverPage.objects.create(project=self.project, number="CP-TARGET", issue="B")
+        sibling = self.documents[1]
+        sibling.cover_page = target
+        sibling.save()
+        url = self.base + f"{self.documents[0].pk}/"
+        payload = {"version": 1, "cover_page": {"number": target.number, "issue": "A", "version": 1}}
+        self.assertEqual(self.client.patch(url, payload, format="json").status_code, 409)
+        payload["cover_page"] = {"number": target.number}
+        self.assertEqual(self.client.patch(url, payload, format="json").status_code, 200)
+        sibling.refresh_from_db()
+        self.reviews[1].refresh_from_db()
+        self.assertEqual((sibling.cover_page.issue, sibling.version), ("B", 1))
+        self.assertEqual(self.reviews[1].status, ReviewTask.Status.PENDING)
+
+    def test_new_cover_number_keeps_the_displayed_issue_without_revising_the_source(self):
+        response = self.client.patch(self.base + f"{self.documents[0].pk}/", {
+            "version": 1, "cover_page": {"number": "CP-NEW"},
+        }, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.documents[0].refresh_from_db()
+        self.assertEqual(self.documents[0].cover_page.issue, "A")
+        self.cover.refresh_from_db()
+        self.assertEqual((self.cover.number, self.cover.version), ("CP-SHARED", 1))
+
+    def test_blank_issue_roundtrip_does_not_invalidate_a_sibling(self):
+        self.cover.issue = None
+        self.cover.save()
+        response = self.client.put(self.base + f"{self.documents[0].pk}/", {
+            "version": 1, "notes": "Only notes", "document_name": self.documents[0].document_name,
+            "cover_page": {"number": self.cover.number, "issue": "", "version": 1},
+        }, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.cover.refresh_from_db()
+        self.documents[1].refresh_from_db()
+        self.reviews[1].refresh_from_db()
+        self.assertEqual((self.cover.issue, self.cover.version, self.documents[1].version), (None, 1, 1))
+        self.assertEqual(self.reviews[1].status, ReviewTask.Status.PENDING)
+
     def test_import_can_update_both_documents_when_the_first_row_revises_their_cover(self):
         output = BytesIO()
         pd.DataFrame([{

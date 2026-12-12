@@ -168,6 +168,23 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(result['status'], 'pending')
         self.assertEqual(inspect_sqlite(self.db, self.required)['schema'], 'pending')
 
+    def test_repair_without_interrupted_receipt_never_starts_an_atomic_upgrade(self):
+        from unittest.mock import Mock
+        from scripts.launcher.installation_backup import run_backed_up_migrations
+
+        migrate, rehearse = Mock(), Mock()
+        before = self.db.read_bytes()
+        result = run_backed_up_migrations(
+            self.project, self.profile,
+            lambda: dict(inspect_sqlite(self.db, self.required), atomic_resume_safe=True),
+            migrate, Mock(), storage=(self.db, self.media),
+            maintenance_check=lambda: None, rehearse_pending=rehearse,
+        )
+        self.assertEqual(result['status'], 'pending')
+        self.assertEqual(self.db.read_bytes(), before)
+        migrate.assert_not_called()
+        rehearse.assert_not_called()
+
     def test_failed_rehearsal_preserves_interrupted_receipt_and_live_data(self):
         from unittest.mock import Mock
         from scripts.launcher.installation_backup import run_backed_up_migrations

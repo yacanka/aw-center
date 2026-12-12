@@ -64,6 +64,10 @@ class ReviewActivityTests(TestCase):
                 request_note="Later request.", source_version=1)
             for _ in range(101)
         ])
+        # Windows can assign an identical timestamp to this batch and the decision.
+        self.document.review_tasks.exclude(pk=self.task.pk).update(
+            created_at=self.requested_at + timedelta(days=1)
+        )
         decision = self.client.post(self.url + f"reviews/{self.task.pk}/decision/", {
             "status": "approved", "decision_note": "Recent decision on older evidence.",
         }, format="json")

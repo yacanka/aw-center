@@ -25,6 +25,13 @@ def slide_thumb_path(instance, _filename):
     )
 
 
+class PendingPresentationDeletion(models.Model):
+    """A committed removal that private storage could not complete."""
+
+    name = models.CharField(max_length=500, primary_key=True)
+    sha256 = models.CharField(max_length=64)
+
+
 class Presentation(models.Model):
     """An owned presentation whose source and slides remain private."""
 

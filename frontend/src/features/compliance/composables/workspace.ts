@@ -1,4 +1,4 @@
-import { computed, h, ref } from 'vue'
+import { computed, h, ref, toRef } from 'vue'
 import { NInput } from 'naive-ui'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
 import type { CompdocController } from '@/features/compliance/composables/compdocController'
@@ -6,11 +6,15 @@ import { withCompdocDisplayStatus } from '@/features/compliance/api/compdocStatu
 
 /** Coordinate the selected row and its document workspace. */
 export function useCompdocWorkspace(store: CompdocController) {
-  const selectedDocument = ref<ICompDoc | null>(null)
+  const selectedDocument = toRef(store, 'selectedDocument')
   const workspaceVisible = ref(false)
   const activeDocument = computed(() => {
     const id = selectedDocument.value?.id
-    const document = store.getCompdocs.find((item) => item.id === id) || selectedDocument.value
+    const row = store.getCompdocs.find((item) => item.id === id)
+    const document =
+      row && (row.version ?? 0) >= (selectedDocument.value?.version ?? 0)
+        ? row
+        : selectedDocument.value
     return document ? withCompdocDisplayStatus(document) : null
   })
 

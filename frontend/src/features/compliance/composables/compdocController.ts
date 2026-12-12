@@ -32,6 +32,7 @@ import {
 interface CompdocState {
   projectName: string
   compdocs: ICompDoc[]
+  selectedDocument: ICompDoc | null
   loading: boolean
   listRequestId: number
   fields: ICompDocFieldMetadata[]
@@ -75,6 +76,7 @@ export function createCompdocController(): CompdocController {
   const state = reactive<CompdocState>({
     projectName: '',
     compdocs: [],
+    selectedDocument: null,
     loading: true,
     listRequestId: 0,
     fields: [],
@@ -101,6 +103,7 @@ export function createCompdocController(): CompdocController {
   controller.setProjectName = (name) => {
     if (state.projectName === name) return
     state.projectName = name
+    state.selectedDocument = null
     state.panels = []
     state.atas = []
     state.lastQuery = {}
@@ -236,6 +239,15 @@ function refreshDashboardSlice(state: CompdocState) {
 
 function acceptChangedCompdoc(state: CompdocState, payload: unknown, created: boolean) {
   const document = normalizeCompdoc(payload)
+  if (document.project && document.project !== state.projectName) return document
+  // A direct link can select a document outside the current filtered page.
+  if (
+    document.id &&
+    state.selectedDocument?.id === document.id &&
+    (document.version ?? 0) >= (state.selectedDocument.version ?? 0)
+  ) {
+    state.selectedDocument = document
+  }
   if (
     document.panel_assignments?.some(
       (item) => !state.panels.some((panel) => panel.id === item.panel)

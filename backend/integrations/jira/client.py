@@ -142,9 +142,19 @@ class JiraConnector:
             return self.jira.issue(self.issue_key, expand="names")
         return self.jira.issue(self.issue_key)
 
+    def _write_once(self, operation, **kwargs):
+        """Let marker reconciliation handle ambiguous writes on this request-local client."""
+        session = self.jira._session
+        read_retries = session.max_retries
+        try:
+            session.max_retries = 0
+            return operation(**kwargs)
+        finally:
+            session.max_retries = read_retries
+
     def create_issue(self, issue_dict):
         try:
-            return self.jira.create_issue(fields=issue_dict)
+            return self._write_once(self.jira.create_issue, fields=issue_dict, prefetch=False)
         except JIRAError:
             logger.warning("JIRA issue creation was rejected.")
             raise
@@ -200,7 +210,7 @@ class JiraConnector:
 
         prepared_fields = dict(fields)
         try:
-            return self.jira.create_issue(fields=prepared_fields)
+            return self._write_once(self.jira.create_issue, fields=prepared_fields, prefetch=False)
         except JIRAError as error:
             if not assignee or not self.is_default_assignee_error(error):
                 logger.warning("JIRA sub-task creation was rejected.")
@@ -208,14 +218,17 @@ class JiraConnector:
         prepared_fields.pop("assignee", None)
         prepared_fields["customfield_28701"] = {"name": assignee}
         try:
-            return self.jira.create_issue(fields=prepared_fields)
+            return self._write_once(self.jira.create_issue, fields=prepared_fields, prefetch=False)
         except JIRAError:
             logger.warning("JIRA fallback sub-task creation was rejected.")
             raise
 
     @staticmethod
     def is_default_assignee_error(error):
-        error_text = str(error).lower()
+        # Only a validation rejection establishes that the first POST did not create a subtask.
+        if error.status_code != 400:
+            return False
+        error_text = str(error.text or "").lower()
         return (
             "assignee" in error_text
             or "field" in error_text and "screen" in error_text
@@ -303,7 +316,8 @@ class JiraConnector:
 
     def add_attachment(self, file, filename=None):
         self.check_issue_key()
-        return self.jira.add_attachment(
+        return self._write_once(
+            self.jira.add_attachment,
             issue=self.issue_key,
             attachment=file,
             filename=filename,

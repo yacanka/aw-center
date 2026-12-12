@@ -7,7 +7,7 @@ export interface CompDocWritePayload {
   ata?: string | null
   panel_assignments?: PanelAssignment[]
   unassigned_ata_chapters?: string[]
-  cover_page: { number: string; issue: string; version?: number }
+  cover_page: { number: string; issue?: string; version?: number }
   document_name: string
   signature_panel: string[]
   document_no: string
@@ -38,8 +38,17 @@ export function buildCompdocCreatePayload(document: ICompDoc): CompDocCreatePayl
 }
 
 /** Build a versioned update without leaking list, audit, ownership, or workflow projections. */
-export function buildCompdocUpdatePayload(document: ICompDoc): CompDocUpdatePayload {
-  return buildWritePayload(document)
+export function buildCompdocUpdatePayload(
+  document: ICompDoc,
+  original?: ICompDoc
+): CompDocUpdatePayload {
+  const payload = buildWritePayload(document)
+  if (original && original.cover_page_no.trim() !== document.cover_page_no.trim()) {
+    delete payload.cover_page.version
+    // Linking a different cover must not copy the previous cover's revision.
+    if (original.cover_page_issue === document.cover_page_issue) delete payload.cover_page.issue
+  }
+  return payload
 }
 
 function buildWritePayload(document: ICompDoc): CompDocWritePayload {

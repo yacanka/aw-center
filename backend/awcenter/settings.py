@@ -55,6 +55,11 @@ def load_environment_files(environment, base_dir=BASE_DIR):
 
 
 ENV_FILE = load_environment_files(env)
+# The Windows launcher supplies these for check --deploy before clearing STATIC_ROOT.
+DEPLOYMENT_TLS_FILES = (
+    env.str("AWCENTER_TLS_CERT_FILE", default=""),
+    env.str("AWCENTER_TLS_KEY_FILE", default=""),
+)
 
 # Network shares outside this list require confirmation before the reader opens them.
 AWCENTER_DASHBOARD_SHARES = tuple(

@@ -107,6 +107,14 @@
         />
       </n-form-item-gi>
     </n-grid>
+    <n-text
+      v-if="
+        !readonly && original.id && compdoc.cover_page_no.trim() !== original.cover_page_no.trim()
+      "
+      depth="3"
+    >
+      An existing cover keeps its own issue. Save the link first to edit that issue.
+    </n-text>
   </n-card>
 </template>
 

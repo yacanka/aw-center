@@ -511,6 +511,10 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByText('Rejected groups: 1', { exact: true })).toBeVisible()
       await expect(page.getByText('Rows 4 (line 1), 5 (line 2)', { exact: true })).toBeVisible()
       await expect(page.getByRole('cell', { name: 'DOC-24', exact: true })).toBeVisible()
+      if (width === 390) {
+        await expect(page.getByRole('cell', { name: 'document_name' })).toBeInViewport()
+        await expect(page.getByRole('cell', { name: /Document issue: 2, 3/ })).toBeInViewport()
+      }
       await expect(
         page.getByRole('cell', {
           name: 'Document issue: 2, 3 · Target date: 08.12.2026, 10.12.2026'

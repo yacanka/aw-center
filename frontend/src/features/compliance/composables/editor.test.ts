@@ -389,6 +389,16 @@ describe('cover page numbering in the document editor', () => {
     expect(state.compdoc.value.document_name).toBe('Reopened draft')
   })
 
+  it('links a different cover without sending the old version or issue on the first save', async () => {
+    const state = await editor('update', 'CP-A')
+    state.compdoc.value.cover_page_no = 'CP-B'
+    await state.save()
+    expect(mocks.controller.updateCompdoc).toHaveBeenCalledWith(
+      'document-id',
+      expect.objectContaining({ cover_page: { number: 'CP-B' } })
+    )
+  })
+
   it('does not attach another cover version to a new cover number during conflict reload', async () => {
     const state = await editor('update', 'MANUAL-1')
     state.compdoc.value.cover_page_no = 'NEW-COVER'

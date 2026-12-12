@@ -37,7 +37,7 @@
         :columns="mappingColumns"
         :data="audit.mapped_columns"
         :pagination="false"
-        :scroll-x="520"
+        class="audit-mappings"
       />
       <n-alert v-if="audit?.missing_columns.length" type="error" class="detail-alert">
         Missing columns: {{ audit.missing_columns.join(', ') }}
@@ -72,8 +72,8 @@ const show = ref(false)
 const loading = ref(false)
 const audit = ref<ImportAuditDetail | null>(null)
 const mappingColumns = [
-  { title: 'Source column', key: 'source', minWidth: 240 },
-  { title: 'Model field', key: 'target', minWidth: 280 }
+  { title: 'Source column', key: 'source', width: '46%' },
+  { title: 'Model field', key: 'target' }
 ]
 
 let requestSequence = 0
@@ -126,6 +126,9 @@ defineExpose({ open })
 </script>
 
 <style scoped>
+.audit-mappings :deep(.n-data-table-td) {
+  overflow-wrap: anywhere;
+}
 .detail-alert {
   margin-top: 12px;
 }

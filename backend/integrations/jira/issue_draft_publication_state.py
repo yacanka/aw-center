@@ -4,6 +4,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from jobs.contracts import JobExecutionFailure
+from jobs.execution import current_execution_lease, lock_active_execution
 from jobs.models import JobStatus
 
 from .access_policy import PUBLISHER, require_resource_role
@@ -15,6 +16,7 @@ def validate_publication_fence(job):
     """Recheck job ownership, project roles, and the reserved draft version."""
 
     with transaction.atomic():
+        job = lock_active_execution(current_execution_lease(job.id))
         try:
             draft = (
                 JiraIssueDraft.objects.select_for_update()
@@ -143,6 +145,9 @@ def projected_terminal_state(draft, job):
 
 
 def locked_job_draft(job):
+    # The provider may have accepted the write before cancellation. Record its
+    # outcome only while the worker still holds the original, unexpired claim.
+    job = lock_active_execution(current_execution_lease(job.id), allow_cancel_requested=True)
     try:
         draft = (
             JiraIssueDraft.objects.select_for_update()

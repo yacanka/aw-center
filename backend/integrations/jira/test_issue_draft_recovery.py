@@ -1,17 +1,23 @@
 """Executor tests for fenced marker reconciliation and sanitized failures."""
 
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from integrations.jira.sessions import JiraSessionNotConnected, JiraSessionRecord
-from jobs.contracts import JobExecutionFailure
+from django.utils import timezone
+
+from jobs.contracts import JobExecutionFailure, JobLeaseLost
+from jobs.execution import bind_execution
 from jobs.models import Job, JobStatus
+from jobs.retention import cleanup_expired_jobs
 from jobs.tests.base import JobTestCase
 from jobs.worker import claim_next_job, execute_claimed_job
 from orgs.models import Project, ProjectRoleAssignment
 
 from integrations.jira.issue_draft_models import JiraIssueDraft, JiraIssueDraftStatus
+from integrations.jira.issue_draft_publication_state import complete_publication, fail_publication
 from integrations.jira.publication_executor import execute_jira_draft_publication
+from integrations.jira.sessions import JiraSessionNotConnected, JiraSessionRecord
 from integrations.jira.test_issue_drafts import create_analysis_job
 
 
@@ -51,6 +57,14 @@ class JiraDraftPublicationExecutorTests(JobTestCase):
         self.assertEqual(queued.status_code, 201)
         return Job.objects.get(pk=queued.data["id"]), created["id"]
 
+    def execute_reserved(self, job):
+        if job.status == JobStatus.QUEUED:
+            claimed = claim_next_job("draft-test", [job.kind])
+            self.assertEqual(claimed.pk, job.pk)
+            job.refresh_from_db()
+        with bind_execution(job):
+            return execute_jira_draft_publication(job)
+
     def test_expired_session_is_nonretryable_and_requests_reconnect(self):
         job, draft_id = self.queued_publication()
 
@@ -59,13 +73,62 @@ class JiraDraftPublicationExecutorTests(JobTestCase):
             side_effect=JiraSessionNotConnected(),
         ):
             with self.assertRaises(JobExecutionFailure) as raised:
-                execute_jira_draft_publication(job)
+                self.execute_reserved(job)
 
         draft = JiraIssueDraft.objects.get(pk=draft_id)
         self.assertEqual(raised.exception.code, "JIRA_RECONNECT_REQUIRED")
         self.assertFalse(raised.exception.retryable)
         self.assertEqual(draft.status, JiraIssueDraftStatus.FAILED)
         self.assertEqual(draft.last_error_code, "JIRA_RECONNECT_REQUIRED")
+
+    def test_retention_keeps_live_draft_and_recent_publication_until_both_expire(self):
+        old = timezone.now() - timedelta(days=31)
+        Job.objects.filter(pk=self.source_job.pk).update(completed_at=old)
+        job, draft_id = self.queued_publication()
+        draft = JiraIssueDraft.objects.get(pk=draft_id)
+        Job.objects.filter(pk=job.pk).update(status=JobStatus.RECONCILIATION_REQUIRED, completed_at=old)
+        for status in JiraIssueDraftStatus.values:
+            draft.status = status
+            draft.published_at = timezone.now() if status == JiraIssueDraftStatus.PUBLISHED else None
+            draft.save()
+            cleanup_expired_jobs(days=30)
+            draft.refresh_from_db()
+            self.assertEqual(draft.publication_job_id, job.id)
+            self.assertEqual(draft.events.count(), 3)
+        JiraIssueDraft.objects.filter(pk=draft_id).update(status=JiraIssueDraftStatus.PUBLISHED, published_at=old)
+        Job.objects.filter(pk=job.pk).update(status=JobStatus.SUCCEEDED, completed_at=old)
+        cleanup_expired_jobs(days=30)
+        self.assertFalse(Job.objects.filter(pk__in=[self.source_job.pk, job.pk]).exists())
+
+    def test_expired_lease_cannot_publish_or_fail_a_reserved_draft(self):
+        job, draft_id = self.queued_publication()
+        claimed = claim_next_job("stale", [job.kind])
+        Job.objects.filter(pk=job.pk).update(lease_expires_at=timezone.now() - timedelta(seconds=1))
+        with bind_execution(claimed):
+            with self.assertRaises(JobLeaseLost):
+                complete_publication(claimed, "TEST-1")
+            with self.assertRaises(JobLeaseLost):
+                fail_publication(claimed, "TEST", "Failed")
+        self.assertEqual(JiraIssueDraft.objects.get(pk=draft_id).status, JiraIssueDraftStatus.PUBLISHING)
+
+    def test_lease_lost_during_preflight_stops_before_provider_write(self):
+        job, draft_id = self.queued_publication()
+        connector = ready_connector()
+
+        def expire_claim(*args, **kwargs):
+            Job.objects.filter(pk=job.pk).update(lease_expires_at=timezone.now() - timedelta(seconds=1))
+            return connector.get_create_fields.return_value
+
+        connector.get_create_fields.side_effect = expire_claim
+        with (
+            patch("integrations.jira.publication_executor.jira_connector_for", return_value=connector),
+            patch("integrations.jira.publication_executor.require_jira_session"),
+            self.assertRaises(JobLeaseLost),
+        ):
+            self.execute_reserved(job)
+        connector.get_create_fields.assert_called_once()
+        connector.create_issue.assert_not_called()
+        self.assertEqual(JiraIssueDraft.objects.get(pk=draft_id).status, JiraIssueDraftStatus.PUBLISHING)
 
     def test_worker_rechecks_publisher_role_before_provider_access(self):
         job, draft_id = self.queued_publication()
@@ -74,7 +137,7 @@ class JiraDraftPublicationExecutorTests(JobTestCase):
 
         with patch("integrations.jira.publication_executor.jira_connector_for") as connector_for:
             with self.assertRaises(JobExecutionFailure) as raised:
-                execute_jira_draft_publication(job)
+                self.execute_reserved(job)
 
         self.assertEqual(raised.exception.code, "DCC_PROJECT_ROLE_REQUIRED")
         connector_for.assert_not_called()
@@ -92,7 +155,7 @@ class JiraDraftPublicationExecutorTests(JobTestCase):
             patch("integrations.jira.publication_executor.jira_connector_for", return_value=connector),
             patch("integrations.jira.publication_executor.require_jira_session"),
         ):
-            result = execute_jira_draft_publication(job)
+            result = self.execute_reserved(job)
 
         draft = JiraIssueDraft.objects.get(pk=draft_id)
         self.assertEqual(draft.status, JiraIssueDraftStatus.PUBLISHED)
@@ -102,7 +165,7 @@ class JiraDraftPublicationExecutorTests(JobTestCase):
         result.path.unlink(missing_ok=True)
 
         with patch("integrations.jira.publication_executor.jira_connector_for") as connector_for:
-            replay_result = execute_jira_draft_publication(job)
+            replay_result = self.execute_reserved(job)
         connector_for.assert_not_called()
         self.assertEqual(replay_result.summary["jira_issue_key"], "CHN-501")
         replay_result.path.unlink(missing_ok=True)
@@ -120,7 +183,7 @@ class JiraDraftPublicationExecutorTests(JobTestCase):
             ),
         ):
             with self.assertRaises(JobExecutionFailure) as raised:
-                execute_jira_draft_publication(job)
+                self.execute_reserved(job)
 
         self.assertEqual(raised.exception.code, "JIRA_RECONNECT_REQUIRED")
         connector.create_issue.assert_not_called()
@@ -206,7 +269,7 @@ class JiraDraftPublicationExecutorTests(JobTestCase):
             patch("integrations.jira.publication_executor.jira_connector_for", return_value=connector),
             patch("integrations.jira.publication_executor.require_jira_session"),
         ):
-            result = execute_jira_draft_publication(reconciliation_job)
+            result = self.execute_reserved(reconciliation_job)
 
         draft.refresh_from_db()
         self.assertEqual(draft.status, JiraIssueDraftStatus.PUBLISHED)

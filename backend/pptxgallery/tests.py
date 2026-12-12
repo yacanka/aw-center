@@ -17,10 +17,12 @@ from rest_framework.test import APIClient
 
 from awcenter.job_executors import resolve_job_executor
 from jobs.models import Job, JobStatus
+from jobs.retention import cleanup_expired_jobs
 from jobs.services import create_job
+from jobs.storage import private_job_storage
 from jobs.tests.base import JobTestCase
 from jobs.worker import claim_next_job, execute_claimed_job
-from pptxgallery.models import Presentation, Slide
+from pptxgallery.models import PendingPresentationDeletion, Presentation, Slide
 
 
 def _presentation_upload(name="presentation.pptx"):
@@ -216,6 +218,85 @@ class PresentationEnqueueTests(TransactionTestCase):
 
         self.assertEqual(response.status_code, 201)
         self.assert_conversion_succeeded(response.data["id"])
+
+    def test_locked_old_image_does_not_remove_new_committed_slides(self):
+        with (
+            patch("pptxgallery.views.create_job", side_effect=self.queue_and_run_on_commit),
+            patch("pptxgallery.job_executor.render_pptx_to_images", side_effect=self.render_slide),
+        ):
+            self.assert_conversion_succeeded(self.upload("first-render").data["id"])
+            old = Slide.objects.get()
+            delete = private_job_storage.delete
+
+            def locked(name):
+                if name == old.image.name:
+                    raise PermissionError("Locked")
+                delete(name)
+
+            with patch.object(private_job_storage, "delete", side_effect=locked):
+                response = self.client.post(
+                    f"/api/tools/presentations/presentations/{old.presentation_id}/reconvert/",
+                    HTTP_IDEMPOTENCY_KEY="replace-locked",
+                )
+                cleanup_expired_jobs()
+                self.assertTrue(private_job_storage.exists(old.image.name))
+        cleanup_expired_jobs()
+        self.assertFalse(private_job_storage.exists(old.image.name))
+        self.assert_conversion_succeeded(response.data["id"])
+        current = Slide.objects.get()
+        self.assertFalse(private_job_storage.exists(old.thumb.name))
+        for file, digest in ((current.image, current.image_sha256), (current.thumb, current.thumb_sha256)):
+            with file.open("rb") as stream:
+                self.assertEqual(hashlib.sha256(stream.read()).hexdigest(), digest)
+
+    def test_manual_replacement_retries_only_obsolete_unmodified_files(self):
+        with (
+            patch("pptxgallery.views.create_job", side_effect=self.queue_and_run_on_commit),
+            patch("pptxgallery.job_executor.render_pptx_to_images", side_effect=self.render_slide),
+        ):
+            self.assert_conversion_succeeded(self.upload("manual-slide").data["id"])
+        old = Slide.objects.get()
+        with patch.object(private_job_storage, "delete", side_effect=PermissionError("private name")):
+            response = self.client.patch(
+                f"/api/tools/presentations/slides/{old.id}/",
+                {"image": SimpleUploadedFile("slide.png", _png_bytes("red"), content_type="image/png")},
+                format="multipart",
+            )
+        self.assertEqual(response.status_code, 200)
+        current = Slide.objects.get()
+        Path(old.image.path).write_bytes(b"different contents")
+        # Another slide still needs the original thumbnail, even with the same digest.
+        other = Slide.objects.create(
+            presentation=old.presentation, index=2, image=old.thumb.name, image_sha256=old.thumb_sha256,
+        )
+        cleanup_expired_jobs()
+        for file in (old.image, old.thumb, current.image, current.thumb):
+            self.assertTrue(private_job_storage.exists(file.name))
+        other.image = ""
+        other.save(update_fields=["image"])
+        cleanup_expired_jobs()
+        self.assertFalse(private_job_storage.exists(old.thumb.name))
+        self.assertEqual(Path(old.image.path).read_bytes(), b"different contents")
+
+    def test_source_cleanup_survives_lock_and_respects_rollback(self):
+        self.assertEqual(self.upload("locked-source").status_code, 201)
+        presentation = Presentation.objects.get()
+        name = presentation.file.name
+        with transaction.atomic():
+            presentation.delete()
+            transaction.set_rollback(True)
+        self.assertTrue(private_job_storage.exists(name))
+        self.assertFalse(PendingPresentationDeletion.objects.exists())
+        with (
+            patch.object(private_job_storage, "delete", side_effect=PermissionError("private path")),
+            self.assertLogs("pptxgallery.cleanup", level="WARNING") as logs,
+        ):
+            Presentation.objects.get().delete()
+        self.assertNotIn("private path", " ".join(logs.output))
+        self.assertEqual(PendingPresentationDeletion.objects.get().name, name)
+        cleanup_expired_jobs()
+        self.assertFalse(private_job_storage.exists(name))
+        self.assertFalse(PendingPresentationDeletion.objects.exists())
 
     def test_concurrent_reconvert_requests_reserve_one_job(self):
         original = self.upload("concurrent-reconvert-original")

@@ -8,6 +8,8 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from awcenter.job_retention import cleanup_feature_artifacts, exclude_retained_sources
+
 from .models import Job, JobStatus
 from .scratch import cleanup_orphan_execution_scratch
 
@@ -42,9 +44,18 @@ def cleanup_expired_jobs(days=None):
         JobStatus.FAILED,
         JobStatus.RECONCILIATION_REQUIRED,
     ]
-    deleted_objects, _ = Job.objects.filter(
+    expired_jobs = Job.objects.filter(
         status__in=terminal_statuses, completed_at__lt=cutoff
-    ).delete()
+    )
+    # Keep the eligibility check and Django's cascading delete in one transaction.
+    # SQLite uses BEGIN IMMEDIATE. On PostgreSQL first lock the candidate parents,
+    # then recheck draft references after any concurrent insert has committed.
+    with transaction.atomic():
+        candidates = exclude_retained_sources(expired_jobs, cutoff)
+        if transaction.get_connection().features.has_select_for_update:
+            locked = list(candidates.order_by("pk").select_for_update().values_list("pk", flat=True))
+            candidates = candidates.filter(pk__in=locked)
+        deleted_objects, _ = candidates.delete()
     if transaction.get_connection().in_atomic_block:
         # An outer rollback restores the job references. Do not classify their
         # files as orphans before that transaction has actually committed.
@@ -87,6 +98,7 @@ def cleanup_orphan_artifacts(now=None):
             orphan_count += 1
     transaction.on_commit(lambda: _cleanup_orphan_inputs(current_time))
     transaction.on_commit(lambda: cleanup_orphan_execution_scratch(root, cutoff))
+    transaction.on_commit(cleanup_feature_artifacts)
     return staging_count, orphan_count
 
 

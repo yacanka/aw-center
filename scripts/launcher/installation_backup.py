@@ -521,7 +521,8 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
         if maintenance_check:
             retain_recent()
         return {'status': 'verified'}
-    repair_pending = (maintenance_check and rehearse_pending and state['schema'] == 'pending'
+    # A safe plan alone is not consent to start an upgrade during inspection.
+    repair_pending = (bool(resume) and maintenance_check and rehearse_pending and state['schema'] == 'pending'
                       and state.get('atomic_resume_safe'))
     if maintenance_check and not repair_pending:
         if state['schema'] == 'pending' and state.get('auto_migrate_safe'):

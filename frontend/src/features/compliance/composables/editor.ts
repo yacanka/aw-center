@@ -354,7 +354,10 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
       return
     }
     try {
-      await compdocStore.updateCompdoc(documentId, buildCompdocUpdatePayload(compdoc.value))
+      await compdocStore.updateCompdoc(
+        documentId,
+        buildCompdocUpdatePayload(compdoc.value, originalCompdoc.value)
+      )
       if (isCurrentEditor(revision)) closeModal()
     } catch (error) {
       if (isCurrentEditor(revision)) handleUpdateError(error, documentId)

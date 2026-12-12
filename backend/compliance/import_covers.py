@@ -72,7 +72,7 @@ def _blank_cover_members(project, rows, covers, lock_existing):
         data = row.payload["cover_page"]
         if data["number"] in covers:
             continue
-        if data["number"] or ("issue" in data and data["issue"] != row.target.cover_page.issue):
+        if data["number"] or ("issue" in data and (data["issue"] or "") != (row.target.cover_page.issue or "")):
             ids.add(row.target.cover_page_id)
     documents = ComplianceDocument.objects.filter(project=project)
     if lock_existing:
@@ -151,7 +151,7 @@ def plan_covers(rows, project, *, lock_existing):
             processed.add(number)
             revision, revision_source = next(iter(requested.items()))
             cover = covers.get(number)
-            if cover is None or cover.issue != revision:
+            if cover is None or (cover.issue or None) != revision:
                 data["issue"] = revision
                 if action == "unchanged":
                     action = "update"

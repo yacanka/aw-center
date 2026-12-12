@@ -86,6 +86,19 @@ def _windows_native_runtime_checks(database_engine):
     """Validate the current single-process Windows and SQLite production mode."""
 
     checks = []
+    # The standalone launcher clears this entire tree before collecting assets.
+    protected = (
+        settings.REPOSITORY_DIR, settings.ENV_FILE, *settings.DEPLOYMENT_TLS_FILES,
+        settings.PRIVATE_MEDIA_ROOT,
+        settings.MEDIA_ROOT, settings.MODEL_RUNTIME_DIR, settings.CUSTOM_TEMPLATE_DIR,
+        settings.CACHES["default"].get("LOCATION"),
+        settings.DATABASES["default"].get("NAME"),
+    )
+    if any(path and _is_within(path, settings.STATIC_ROOT) for path in protected):
+        checks.append(Error(
+            "STATIC_ROOT must not contain application source, configuration or persistent state.",
+            id="awcenter.E042",
+        ))
     if database_engine != "django.db.backends.sqlite3":
         checks.append(
             Error(

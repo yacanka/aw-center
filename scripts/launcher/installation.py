@@ -144,7 +144,10 @@ def doctor(project: Project, name: str) -> list[dict]:
 
 
 def _django(project: Project, profile: dict, arguments: list[str], tool_env: dict) -> None:
-    role = {} if arguments[:2] == ["check", "--deploy"] else non_notification_environment()
+    if arguments[:2] == ["check", "--deploy"]:
+        role = runtime.deployment_tls_paths(profile.get("tls_cert_file"), profile.get("tls_key_file"))
+    else:
+        role = non_notification_environment()
     result = capture([project.python, project.manage_py, *arguments], project,
                      {**tool_env, **profile_environment(profile), **role})
     if result.returncode:

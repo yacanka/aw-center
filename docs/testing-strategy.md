@@ -63,7 +63,7 @@ Dar backend örnekleri:
 ../.venv/bin/python manage.py test awcenter.test_architecture awcenter.test_deployment_contract
 ```
 
-PDF dizini namespace package olduğu için varsayılan test keşfine dahil olmaz. CI, CPython 3.11 backend kapısında `pdf.tests` etiketini ayrıca çalıştırır.
+PDF ve Excel dizinleri namespace package olduğu için varsayılan test keşfine dahil olmaz. CI ve `python launcher.py test` CPython 3.11 backend kapısında ayrıca `python manage.py test pdf.tests excel.tests excel.test_compare_limits` çalıştırır.
 
 Frontend, repository kökünden:
 

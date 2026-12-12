@@ -668,7 +668,7 @@ def _resolve_action(target, validated_data, workflow_events):
     cover_data = validated_data.get("cover_page")
     if cover_data and (
         target.cover_page.number != cover_data["number"]
-        or "issue" in cover_data and target.cover_page.issue != cover_data["issue"]
+        or "issue" in cover_data and (target.cover_page.issue or "") != (cover_data["issue"] or "")
     ):
         return "update"
     for field, value in validated_data.items():
@@ -882,7 +882,7 @@ def _apply_plan(plan, project, request, audit):
             row.target,
             data=payload,
             partial=row.target is not None,
-            context={"request": request, "project": project},
+            context={"request": request, "project": project, "confirmed_import": True},
         )
         serializer.is_valid(raise_exception=True)
         if row.target is None:

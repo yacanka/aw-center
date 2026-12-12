@@ -93,6 +93,7 @@ onBeforeUnmount(() => {
 
 <template>
   <IntegrationConnectionPanel
+    class="jira-connection"
     name="JIRA"
     connected-label="Connected to JIRA"
     :configured="true"
@@ -134,3 +135,17 @@ onBeforeUnmount(() => {
     @connected="finishConnection"
   />
 </template>
+
+<style scoped>
+/* Reserve room for the sign-in path or the account without clipping longer names. */
+.jira-connection :deep(.hub-status) {
+  min-block-size: 4lh;
+}
+
+/* IntegrationFaultPath stacks its icons and labels in narrow cards. */
+@container (max-width: 260px) {
+  .jira-connection :deep(.hub-status) {
+    min-block-size: 8lh;
+  }
+}
+</style>

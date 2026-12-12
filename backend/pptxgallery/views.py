@@ -26,6 +26,7 @@ from jobs.models import JobStatus
 from jobs.persistence import IdempotencyConflict, find_idempotent_job
 from jobs.services import create_job
 
+from .cleanup import delete_after_commit
 from .converters import normalized_slide_payloads
 from .models import Presentation, Slide
 from .serializers import PresentationSerializer, PresentationSummarySerializer, PresentationUploadSerializer, SlideSerializer
@@ -189,7 +190,10 @@ class SlideViewSet(ModelViewSet):
         try:
             with transaction.atomic():
                 slide = self._lock_slide(slide)
-                old_names = [slide.image.name, slide.thumb.name]
+                previous = (
+                    (slide.image.name, slide.image_sha256),
+                    (slide.thumb.name, slide.thumb_sha256),
+                )
                 slide.image.save("slide.png", ContentFile(image_bytes), save=False)
                 created_names.append(slide.image.name)
                 slide.thumb.save("thumb.png", ContentFile(thumb_bytes), save=False)
@@ -197,8 +201,7 @@ class SlideViewSet(ModelViewSet):
                 slide.image_sha256 = hashlib.sha256(image_bytes).hexdigest()
                 slide.thumb_sha256 = hashlib.sha256(thumb_bytes).hexdigest()
                 slide.save()
-                obsolete = tuple(name for name in old_names if name not in created_names)
-                transaction.on_commit(lambda: _delete_names(obsolete), robust=True)
+                delete_after_commit(*(item for item in previous if item[0] not in created_names))
         except Exception:
             _delete_names(created_names)
             raise
