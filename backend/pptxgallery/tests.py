@@ -11,8 +11,9 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import connections, transaction
+from django.db import DatabaseError, connection, connections, transaction
 from django.test import TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from PIL import Image
 from rest_framework.test import APIClient
 
@@ -220,6 +221,77 @@ class PresentationEnqueueTests(TransactionTestCase):
         self.assertEqual(response.status_code, 201)
         self.assert_conversion_succeeded(response.data["id"])
 
+    def test_reconvert_replay_does_not_replace_a_newer_conversion(self):
+        original = self.upload("original-upload")
+        Job.objects.filter(pk=original.data["id"]).update(status=JobStatus.FAILED)
+        presentation = Presentation.objects.get()
+        url = f"/api/tools/presentations/presentations/{presentation.pk}/reconvert/"
+        first = self.client.post(url, HTTP_IDEMPOTENCY_KEY="reconvert-first")
+        self.assertEqual(first.status_code, 201)
+        replay = self.client.post(url, HTTP_IDEMPOTENCY_KEY="reconvert-first")
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay["Idempotency-Replayed"], "true")
+        self.assertEqual(replay.data["id"], first.data["id"])
+        self.assertEqual(Job.objects.count(), 2)
+
+        Job.objects.filter(pk=first.data["id"]).update(status=JobStatus.FAILED)
+        with (
+            patch("pptxgallery.views.create_job", side_effect=self.queue_and_run_on_commit),
+            patch("pptxgallery.job_executor.render_pptx_to_images", side_effect=self.render_slide),
+        ):
+            latest = self.client.post(url, HTTP_IDEMPOTENCY_KEY="reconvert-next")
+        self.assert_conversion_succeeded(latest.data["id"])
+        for key, expected in (("reconvert-next", latest), ("reconvert-first", first)):
+            with self.subTest(key=key):
+                replay = self.client.post(url, HTTP_IDEMPOTENCY_KEY=key)
+                self.assertEqual(replay.status_code, 200)
+                self.assertEqual(replay.data["id"], expected.data["id"])
+                self.assertEqual(replay["Idempotency-Replayed"], "true")
+                self.assert_conversion_succeeded(latest.data["id"])
+        self.assertEqual(Job.objects.count(), 3)
+
+    def test_reconvert_replay_checks_target_source_and_owner(self):
+        self.upload("original-upload")
+        presentation = Presentation.objects.get()
+        url = f"/api/tools/presentations/presentations/{presentation.pk}/reconvert/"
+        self.upload("other-upload")
+        conflict = self.client.post(url, HTTP_IDEMPOTENCY_KEY="other-upload")
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(conflict.data["code"], "IDEMPOTENCY_CONFLICT")
+        Path(presentation.file.path).write_bytes(b"changed source")
+        tampered = self.client.post(url, HTTP_IDEMPOTENCY_KEY="original-upload")
+        self.assertEqual(tampered.status_code, 409)
+        self.assertEqual(tampered.data["code"], "PRESENTATION_SOURCE_INTEGRITY_FAILED")
+        presentation.source_sha256 = "0" * 64
+        presentation.save(update_fields=["source_sha256"])
+        mismatch = self.client.post(url, HTTP_IDEMPOTENCY_KEY="original-upload")
+        self.assertEqual(mismatch.status_code, 409)
+        self.assertEqual(mismatch.data["code"], "IDEMPOTENCY_CONFLICT")
+        self.client.force_authenticate(get_user_model().objects.create_user("other-presentation-owner"))
+        self.assertEqual(self.client.post(url, HTTP_IDEMPOTENCY_KEY="original-upload").status_code, 404)
+        self.assertEqual(Job.objects.count(), 2)
+
+    def test_unrelated_job_deletes_do_not_update_the_gallery(self):
+        Job.objects.bulk_create([Job(owner=self.user, kind="media.convert") for _ in range(100)])
+        with CaptureQueriesContext(connection) as queries:
+            Job.objects.filter(owner=self.user).delete()
+        updates = [
+            query["sql"] for query in queries
+            if query["sql"].startswith("UPDATE") and "pptxgallery_presentation" in query["sql"]
+            and '"status"' in query["sql"]
+        ]
+        self.assertEqual(len(updates), 0)
+
+    def test_conversion_status_survives_deleting_its_job(self):
+        self.upload("retained-status")
+        job = Job.objects.get()
+        job.status = JobStatus.FAILED
+        job.save(update_fields=["status"])
+        job.delete()
+        presentation = Presentation.objects.get()
+        self.assertIsNone(presentation.conversion_job_id)
+        self.assertEqual(presentation.status, "failed")
+
     def test_locked_old_image_does_not_remove_new_committed_slides(self):
         with (
             patch("pptxgallery.views.create_job", side_effect=self.queue_and_run_on_commit),
@@ -356,6 +428,70 @@ class PresentationEnqueueTests(TransactionTestCase):
         cleanup_expired_jobs()
         self.assertFalse(private_job_storage.exists(name))
         self.assertFalse(PendingPresentationDeletion.objects.exists())
+
+    def test_source_deletion_is_recoverable_when_commit_callbacks_never_run(self):
+        self.upload("interrupted-cleanup")
+        presentation = Presentation.objects.get()
+        name = presentation.file.name
+        with patch("pptxgallery.cleanup.transaction.on_commit"):
+            presentation.delete()
+        self.assertTrue(private_job_storage.exists(name))
+        self.assertEqual(PendingPresentationDeletion.objects.get().sha256, presentation.source_sha256)
+        cleanup_expired_jobs()
+        self.assertFalse(private_job_storage.exists(name))
+        self.assertFalse(PendingPresentationDeletion.objects.exists())
+
+    def test_immediate_cleanup_preserves_changed_and_referenced_files(self):
+        self.upload("preserve-source")
+        presentation = Presentation.objects.get()
+        name = presentation.file.name
+        slide = Slide.objects.create(
+            presentation=presentation, index=1, image=name, image_sha256=presentation.source_sha256,
+        )
+        slide.delete()
+        self.assertTrue(private_job_storage.exists(name))
+        Path(presentation.file.path).write_bytes(b"different source")
+        presentation.delete()
+        self.assertEqual(Path(private_job_storage.path(name)).read_bytes(), b"different source")
+        self.assertFalse(PendingPresentationDeletion.objects.exists())
+
+    def test_cleanup_does_not_remove_a_file_outside_the_gallery(self):
+        self.upload("private-input")
+        job = Job.objects.get()
+        presentation = Presentation.objects.get()
+        slide = Slide.objects.create(
+            presentation=presentation, index=1, image=job.input_file.name, image_sha256=job.input_sha256,
+        )
+        slide.delete()
+        self.assertTrue(private_job_storage.exists(job.input_file.name))
+        self.assertFalse(PendingPresentationDeletion.objects.exists())
+
+    def test_callback_database_error_does_not_undo_a_committed_replacement(self):
+        self.upload("cleanup-database-error")
+        presentation = Presentation.objects.get()
+        old = Slide.objects.create(
+            presentation=presentation, index=1,
+            image=ContentFile(_png_bytes(), name="old.png"),
+            image_sha256=hashlib.sha256(_png_bytes()).hexdigest(),
+        )
+        with (
+            patch.object(PendingPresentationDeletion.objects, "select_for_update",
+                         side_effect=DatabaseError("sensitive database details")),
+            self.assertLogs("pptxgallery.cleanup", level="WARNING") as logs,
+        ):
+            response = self.client.patch(
+                f"/api/tools/presentations/slides/{old.id}/",
+                {"image": SimpleUploadedFile("new.png", _png_bytes("red"), content_type="image/png")},
+                format="multipart",
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("sensitive database details", " ".join(logs.output))
+        self.assertTrue(private_job_storage.exists(old.image.name))
+        current = Slide.objects.get()
+        cleanup_expired_jobs()
+        self.assertFalse(private_job_storage.exists(old.image.name))
+        self.assertTrue(private_job_storage.exists(current.image.name))
+        self.assertTrue(private_job_storage.exists(current.thumb.name))
 
     def test_concurrent_reconvert_requests_reserve_one_job(self):
         original = self.upload("concurrent-reconvert-original")

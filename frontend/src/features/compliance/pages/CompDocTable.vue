@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, nextTick, shallowRef, onBeforeUnmount } from 'vue'
+import { useThemeVars } from 'naive-ui'
 import { useRoute, useRouter } from 'vue-router'
 import UpdateForm from '@/features/compliance/components/CompDocPopup.vue'
 import CompDocWorkspace from '@/features/compliance/components/CompDocWorkspace.vue'
@@ -8,7 +9,6 @@ import DoorsImportPopup from '@/features/compliance/components/DoorsImportPopup.
 import CompDocTableToolbar from '@/features/compliance/components/CompDocTableToolbar.vue'
 import CompDocSavedViews from '@/features/compliance/components/CompDocSavedViews.vue'
 import CompDocBulkNumbering from '@/features/compliance/components/CompDocBulkNumbering.vue'
-import GraphComponent from '@/features/compliance/components/Graph.vue'
 import DownloadComponent from '@/features/compliance/components/Downloader.vue'
 import { provideCompdocController } from '@/features/compliance/composables/compdocController'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
@@ -27,6 +27,7 @@ import { useCompdocWorkspace } from '@/features/compliance/composables/workspace
 import { formatApiError } from '@/shared/api/apiError'
 import './CompDocTable.css'
 
+const theme = useThemeVars()
 const route = useRoute()
 const router = useRouter()
 const store = provideCompdocController()
@@ -90,7 +91,25 @@ const popup = ref()
 const bulkNumbering = ref<InstanceType<typeof CompDocBulkNumbering>>()
 const upload = ref()
 const doorsImport = ref()
-const graph = ref()
+type SummaryComponent = (typeof import('../components/Graph.vue'))['default']
+const GraphComponent = shallowRef<SummaryComponent>()
+const graph = ref<InstanceType<SummaryComponent>>()
+const loadingSummary = ref(false)
+async function openSummary() {
+  if (loadingSummary.value) return
+  const scope = store.scopeVersion
+  loadingSummary.value = true
+  try {
+    GraphComponent.value ??= (await import('../components/Graph.vue')).default
+    await nextTick()
+    if (scope === store.scopeVersion) graph.value?.openModal(store.getCompdocs)
+  } catch {
+    if (scope === store.scopeVersion)
+      window.$message.error('Could not load the summary. Please retry.')
+  } finally {
+    if (scope === store.scopeVersion) loadingSummary.value = false
+  }
+}
 const download = ref()
 const workspace = useCompdocWorkspace(store)
 const { activeDocument, closeWorkspace, confirmDocumentDeletion, rowProps, workspaceVisible } =
@@ -117,7 +136,14 @@ const issueChecks = useCompdocIssueChecks(
   overrides.issueValues
 )
 let linkedDocumentRequest = 0
-watch(project, closeWorkspace)
+function resetWorkspace() {
+  linkedDocumentRequest++
+  loadingSummary.value = false
+  issueChecks.reset()
+  closeWorkspace()
+}
+watch(() => store.scopeVersion, resetWorkspace, { flush: 'sync' })
+onBeforeUnmount(resetWorkspace)
 watch(
   () => [route.query.document, project.value, canView.value, store.getProjectName] as const,
   async ([document, selectedProject, hasAccess, loadedProject]) => {
@@ -195,7 +221,7 @@ void projectCatalog.load().catch(() => undefined)
     </template>
   </n-alert>
 
-  <template v-if="catalogReady && canView">
+  <template v-if="catalogReady && canView" :key="store.scopeVersion">
     <CompDocTableToolbar
       :project="project"
       :can-import="canImport"
@@ -214,7 +240,8 @@ void projectCatalog.load().catch(() => undefined)
       @import-doors="doorsImport.setActive(true)"
       @create="createDocument"
       @number-missing="bulkNumbering?.open()"
-      @summary="graph.openModal(store.getCompdocs)"
+      :loading-summary="loadingSummary"
+      @summary="openSummary"
       @check="issueChecks.checkAll"
       @export="download.openModal('Excel')"
       @settings="router.push({ name: 'compdocsSettings', query: { project } })"
@@ -230,6 +257,10 @@ void projectCatalog.load().catch(() => undefined)
     </n-flex>
 
     <n-data-table
+      :style="{
+        '--compdoc-focus': theme.primaryColor,
+        '--compdoc-selected': theme.primaryColorSuppl
+      }"
       :loading="store.isLoading"
       striped
       remote
@@ -277,7 +308,7 @@ void projectCatalog.load().catch(() => undefined)
     />
     <UploadPopup v-if="canImport" ref="upload" :upload-url="store.getUploadUrl" />
     <DoorsImportPopup v-if="canImport" ref="doorsImport" :collection-path="store.getUploadUrl" />
-    <GraphComponent ref="graph" />
+    <component :is="GraphComponent" v-if="GraphComponent" ref="graph" />
     <DownloadComponent ref="download" />
   </template>
 </template>

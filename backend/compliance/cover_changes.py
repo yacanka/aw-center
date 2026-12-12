@@ -31,9 +31,9 @@ class CoverChange:
 
 def _new_cover(data, current, confirmed_import):
     # Import preview supplies the old issue explicitly when detaching.
-    # Manual renumbering carries it forward to a new numbered cover.
+    # Manual renumbering and detachment preserve any omitted issue.
     number = data["number"]
-    inherit = current and (not current.number or (number and not confirmed_import))
+    inherit = current and (not current.number or not confirmed_import)
     return CoverChange(None, number, data.get("issue", current.issue if inherit else None))
 
 

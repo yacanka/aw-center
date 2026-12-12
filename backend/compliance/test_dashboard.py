@@ -9,6 +9,7 @@ from rest_framework.test import APIClient
 
 from orgs.models import Panel, PanelAtaChapter, Project, ProjectRoleAssignment
 
+from . import dashboard_analytics
 from .dashboard import build_dashboard
 from .models import ComplianceDocument, CoverPage, DocumentAtaChapter, DocumentPanel, WorkflowEvent
 
@@ -264,8 +265,10 @@ class DashboardTests(TestCase):
         for row in (doc, chapter_only):
             DocumentAtaChapter.objects.create(document=row, ata="99-00")
 
-        summary = build_dashboard(self.project, today=TODAY)
+        with patch.object(dashboard_analytics, "assess_document_risk", wraps=dashboard_analytics.assess_document_risk) as assess:
+            summary = build_dashboard(self.project, today=TODAY)
         self.assertEqual(summary["total"], 3)
+        self.assertEqual(assess.call_count, 3)
         self.assertEqual(summary["data_quality"]["missing_panel"], 1)
         self.assertEqual({r["panel"]: r["analytics"]["total"] for r in summary["panel_groups"]},
                          {"Systems": 2, "Avionics": 1, "Unassigned": 1})

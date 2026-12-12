@@ -9,6 +9,47 @@ import { createCompdocController } from './compdocController'
 import { useCompdocWorkspace } from './workspace'
 import { normalizeCompdoc } from '../api/compdocContract'
 
+it('drops the previous project before loading and ignores stale metadata on return', async () => {
+  const store = createCompdocController()
+  store.setProjectName('ozgur')
+  store.acceptCreatedCompdoc({ id: 'old', project_slug: 'ozgur' })
+  store.pagination.count = 12
+  store.fieldsSchemaVersion = 3
+  store.fieldsError = 'old error'
+  get.mockResolvedValueOnce({ status: 200, data: { schema_version: 5, fields: [] } })
+  const previous = store.fetchCompDocFields()
+  store.setProjectName('hys')
+  expect(store.getCompdocs).toEqual([])
+  expect(store.pagination.count).toBe(0)
+  expect(store.fieldsError).toBeNull()
+  store.setProjectName('ozgur')
+  await previous
+  expect(store.fieldsSchemaVersion).toBe(0)
+})
+
+it('ignores old history after a round trip between projects', async () => {
+  const store = createCompdocController()
+  store.setProjectName('ozgur')
+  get.mockResolvedValueOnce({ status: 200, data: [{ id: 'old' }] })
+  const previous = store.fetchHistory('document')
+  store.setProjectName('hys')
+  store.setProjectName('ozgur')
+  await expect(previous).resolves.toEqual([])
+})
+
+it('keeps the latest row when a detail response arrives after a save', async () => {
+  const store = createCompdocController()
+  store.setProjectName('ozgur')
+  const document = { id: 'document', project_slug: 'ozgur', version: 1 }
+  store.acceptCreatedCompdoc(document)
+  get.mockResolvedValueOnce({ status: 200, data: document })
+  const previous = store.fetchCompdoc(document.id)
+  store.acceptUpdatedCompdoc({ ...document, version: 2 })
+  await expect(previous).resolves.toMatchObject({ version: 2 })
+  store.acceptUpdatedCompdoc(document)
+  expect(store.getCompdocs[0].version).toBe(2)
+})
+
 it('keeps a linked document current outside the filtered page without adding it to the list', () => {
   const store = createCompdocController()
   store.setProjectName('ozgur')

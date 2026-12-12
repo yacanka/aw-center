@@ -82,8 +82,10 @@ class ImportCoverTests(TestCase):
         cases = (
             # Patch, status, persisted number, issue, cover version
             ({}, 200, "Source", "A", 1),
-            ({"cover_page": None}, 200, "", None, 1),
-            ({"cover_page": {"number": ""}}, 200, "", None, 1),
+            ({"cover_page": None}, 200, "", "A", 1),
+            ({"cover_page": {"number": ""}}, 200, "", "A", 1),
+            ({"cover_page": {"number": "", "issue": None}}, 200, "", None, 1),
+            ({"cover_page": {"number": "", "issue": ""}}, 200, "", "", 1),
             ({"cover_page": {"number": "New"}}, 200, "New", "A", 1),
             ({"cover_page": {"number": "cover"}}, 200, "Cover", "A", 1),
             ({"cover_page": {"issue": None, "version": 1}}, 200, "Source", None, 2),

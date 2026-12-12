@@ -1,3 +1,4 @@
+import type { AxiosResponse } from 'axios'
 import { inject, provide, reactive, type InjectionKey } from 'vue'
 import { apiClient } from '@/shared/api/http'
 import type {
@@ -35,7 +36,8 @@ interface CompdocState {
   selectedDocument: ICompDoc | null
   readonly loading: boolean
   listPending: boolean
-  scope: { pending: number; revisions: Map<string, ICompDoc> }
+  readonly scopeVersion: number
+  scope: { version: number; pending: number; revisions: Map<string, ICompDoc> }
   listRequestId: number
   fields: ICompDocFieldMetadata[]
   fieldsSchemaVersion: number
@@ -83,7 +85,10 @@ export function createCompdocController(): CompdocController {
       return this.listPending || this.scope.pending > 0
     },
     listPending: false,
-    scope: { pending: 0, revisions: new Map() },
+    get scopeVersion() {
+      return this.scope.version
+    },
+    scope: { version: 0, pending: 0, revisions: new Map() },
     listRequestId: 0,
     fields: [],
     fieldsSchemaVersion: 0,
@@ -108,19 +113,23 @@ export function createCompdocController(): CompdocController {
 
   controller.setProjectName = (name) => {
     if (state.projectName === name) return
-    state.projectName = name
     controller.clearList()
+    state.projectName = name
+  }
+  controller.clearList = () => {
+    // Revisiting the same project must not revive earlier requests.
+    state.scope = { version: state.scopeVersion + 1, pending: 0, revisions: new Map() }
+    state.listRequestId += 1
+    state.listPending = false
+    state.compdocs = []
+    state.selectedDocument = null
+    state.fields = []
+    state.fieldsSchemaVersion = 0
+    state.fieldsError = null
+    state.pagination = { count: 0, next: null, previous: null }
     state.panels = []
     state.atas = []
     state.lastQuery = {}
-  }
-  controller.clearList = () => {
-    state.listRequestId += 1
-    state.compdocs = []
-    state.listPending = false
-    state.scope = { pending: 0, revisions: new Map() }
-    state.selectedDocument = null
-    state.pagination = { count: 0, next: null, previous: null }
   }
   controller.fetchCompDocFields = () => fetchCompDocFields(state)
   controller.fetchReferencePanels = () => fetchReferencePanels(state)
@@ -154,19 +163,19 @@ export function useCompdocController(): CompdocController {
 }
 
 async function fetchCompDocFields(state: CompdocState): Promise<unknown> {
-  const requestedProject = state.projectName
+  const scope = state.scopeVersion
   state.fieldsError = null
   try {
     return await handleRequest<unknown>(
       apiClient.get(`${compdocCollectionPath(state.projectName)}fields/`),
       (data) => {
-        if (state.projectName !== requestedProject) return
+        if (state.scopeVersion !== scope) return
         const fields = normalizeCompdocFields(data)
         state.fields = fields.fields
         state.fieldsSchemaVersion = fields.schema_version
       },
       (message) => {
-        if (state.projectName !== requestedProject) return
+        if (state.scopeVersion !== scope) return
         state.fields = []
         state.fieldsError = message
         notifyError(message)
@@ -216,6 +225,7 @@ async function fetchCompdocs(state: CompdocState, query?: PaginationQuery): Prom
 }
 
 async function fetchReferencePanels(state: CompdocState): Promise<void> {
+  const scope = state.scopeVersion
   const requestedProject = state.projectName
   try {
     const [options, atas] = await Promise.all([
@@ -223,10 +233,11 @@ async function fetchReferencePanels(state: CompdocState): Promise<void> {
       fetchCompdocOptions(requestedProject, 'ata')
     ])
     if (state.projectName !== requestedProject) return
+    if (state.scopeVersion !== scope) return
     state.panels = options.filter(isCompdocPanelReference)
     state.atas = atas
   } catch (error) {
-    if (state.projectName !== requestedProject) return
+    if (state.scopeVersion !== scope) return
     state.panels = []
     state.atas = []
     notifyError(formatApiError(error))
@@ -301,37 +312,47 @@ function acceptChangedCompdoc(
   return latest
 }
 
-async function createCompdoc(state: CompdocState, data: ICompDoc): Promise<void> {
+async function handleDocumentRequest<T>(
+  state: CompdocState,
+  request: Promise<AxiosResponse<T>>,
+  accept: (data: T) => void
+): Promise<void> {
   const scope = state.scope
   scope.pending += 1
-  await handleRequest<unknown>(
-    apiClient.post(compdocCollectionPath(state.projectName), buildCompdocCreatePayload(data)),
-    (payload) => {
-      if (scope !== state.scope) return
-      acceptChangedCompdoc(state, payload, true)
-      notifySuccess('New document added successfully.')
+  await handleRequest<T>(
+    request,
+    (data) => {
+      if (scope === state.scope) accept(data)
     },
-    notifyError,
+    (message) => {
+      if (scope === state.scope) notifyError(message)
+    },
     () => scope.pending--
   )
 }
 
-async function updateCompdoc(
-  state: CompdocState,
-  id: string,
-  data: CompDocUpdatePayload
-): Promise<void> {
-  const scope = state.scope
-  scope.pending += 1
-  await handleRequest<unknown>(
-    apiClient.put(`${compdocDocumentPath(state.projectName, id)}/`, data),
+function createCompdoc(state: CompdocState, data: ICompDoc): Promise<void> {
+  return handleDocumentRequest(
+    state,
+    apiClient.post<unknown>(
+      compdocCollectionPath(state.projectName),
+      buildCompdocCreatePayload(data)
+    ),
     (payload) => {
-      if (scope !== state.scope) return
+      acceptChangedCompdoc(state, payload, true)
+      notifySuccess('New document added successfully.')
+    }
+  )
+}
+
+function updateCompdoc(state: CompdocState, id: string, data: CompDocUpdatePayload): Promise<void> {
+  return handleDocumentRequest(
+    state,
+    apiClient.put<unknown>(`${compdocDocumentPath(state.projectName, id)}/`, data),
+    (payload) => {
       acceptChangedCompdoc(state, payload, false, id)
       notifySuccess('Updated successfully.')
-    },
-    notifyError,
-    () => scope.pending--
+    }
   )
 }
 
@@ -345,25 +366,24 @@ async function fetchCompdoc(state: CompdocState, id: string): Promise<ICompDoc> 
   return latest
 }
 
-async function setArchiveState(
+function setArchiveState(
   state: CompdocState,
   id: string,
   version: number,
   reason: string,
   archived: boolean
 ): Promise<void> {
-  const scope = state.scope
-  scope.pending += 1
-  await handleRequest<{ id: string; version: number }>(
-    apiClient.post(
+  return handleDocumentRequest(
+    state,
+    apiClient.post<{ id: string; version: number }>(
       `${compdocDocumentPath(state.projectName, id)}/${archived ? 'archive' : 'restore'}/`,
       { version, reason }
     ),
     (result) => {
-      if (scope !== state.scope || result.id !== id) return
+      if (result.id !== id) return
       const row =
         state.compdocs.find((document) => document.id === id) ??
-        scope.revisions.get(id) ??
+        state.scope.revisions.get(id) ??
         (state.selectedDocument?.id === id ? state.selectedDocument : null)
       const latest = row && currentCompdoc(state, row)
       if (latest)
@@ -373,21 +393,16 @@ async function setArchiveState(
       )
       refreshAfterWrite(state)
       notifySuccess(archived ? 'Document archived successfully.' : 'Document restored.')
-    },
-    notifyError,
-    () => scope.pending--
+    }
   )
 }
 
 async function fetchHistory(state: CompdocState, id: string): Promise<IHistory[]> {
-  const scope = state.scope
-  scope.pending += 1
   let history: IHistory[] = []
-  await handleRequest<IHistory[]>(
-    apiClient.get(`${compdocDocumentPath(state.projectName, id)}/history/`),
-    (data) => (history = data),
-    notifyError,
-    () => scope.pending--
+  await handleDocumentRequest(
+    state,
+    apiClient.get<IHistory[]>(`${compdocDocumentPath(state.projectName, id)}/history/`),
+    (data) => (history = data)
   )
   return history
 }

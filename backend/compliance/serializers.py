@@ -6,7 +6,7 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 
-from orgs.models import Panel, Person
+from orgs.models import Panel
 from integrations.docproof import normalize_document_number
 
 from .notifications import SUPPORTED_EVENTS
@@ -510,11 +510,12 @@ class ReviewTaskSerializer(serializers.ModelSerializer):
 
 
 class TrackingProfileSerializer(serializers.ModelSerializer):
-    responsible_person_ids = serializers.PrimaryKeyRelatedField(
-        source="responsible_people",
-        queryset=Person.objects.all(),
-        many=True,
-        required=False,
+    responsible_person_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1, max_value=2**63 - 1),
+        source="responsible_people", max_length=100, required=False, write_only=True,
+    )
+    notification_events = serializers.ListField(
+        child=serializers.ChoiceField(choices=sorted(SUPPORTED_EVENTS)), required=False,
     )
     responsible_options = serializers.SerializerMethodField()
 
@@ -547,34 +548,34 @@ class TrackingProfileSerializer(serializers.ModelSerializer):
         document = profile.document if profile else self.context.get("document")
         return tracking_responsible_options(document)
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Assignments can change independently. A read must not restore or expose stale selections.
+        selected = set(instance.responsible_people.values_list("pk", flat=True))
+        data["responsible_person_ids"] = [
+            option["id"] for option in data["responsible_options"] if option["id"] in selected
+        ]
+        return data
+
     def validate_notification_events(self, values):
-        events = list(dict.fromkeys(values or []))
-        if len(events) > len(SUPPORTED_EVENTS) or not set(events).issubset(
-            SUPPORTED_EVENTS
-        ):
-            raise serializers.ValidationError("Select only supported notification events.")
-        return events
+        return list(dict.fromkeys(values))
 
     def validate_responsible_person_ids(self, values):
-        if len(values) > 100:
-            raise serializers.ValidationError("Use a list with at most 100 person IDs.")
-        return list({person.pk: person for person in values}.values())
+        return list(dict.fromkeys(values))
 
     def validate(self, attributes):
         profile = self.instance
-        document = profile.document if profile else self.context.get("document")
+        document = self.context.get("document") or (profile.document if profile else None)
         mode = attributes.get(
             "responsible_mode",
             getattr(profile, "responsible_mode", TrackingProfile.ResponsibleMode.AUTOMATIC),
         )
-        responsible_people = attributes.get("responsible_people")
-        if responsible_people is None:
-            responsible_people = (
-                list(profile.responsible_people.all())
-                if profile is not None and profile.pk
-                else []
-            )
-        person_ids = {person.pk for person in responsible_people}
+        person_ids = attributes.get("responsible_people")
+        if (
+            person_ids is None and mode == TrackingProfile.ResponsibleMode.CUSTOM
+            and profile and not profile._state.adding
+        ):
+            person_ids = list(profile.responsible_people.values_list("pk", flat=True))
         enabled = attributes.get(
             "notification_enabled",
             getattr(profile, "notification_enabled", False),
@@ -585,16 +586,14 @@ class TrackingProfileSerializer(serializers.ModelSerializer):
         )
         if document is None:
             raise serializers.ValidationError("Document context is required.")
-        allowed_ids = set(eligible_responsibles(document).values_list("pk", flat=True))
-        if mode == TrackingProfile.ResponsibleMode.CUSTOM and not person_ids.issubset(allowed_ids):
+        eligible = eligible_responsibles(document)
+        if person_ids and eligible.filter(pk__in=person_ids).count() != len(person_ids):
             raise serializers.ValidationError(
                 {"responsible_person_ids": "Select people assigned to the document panel."}
             )
         if enabled:
-            has_recipients = (
-                bool(allowed_ids)
-                if mode == TrackingProfile.ResponsibleMode.AUTOMATIC
-                else bool(person_ids)
+            has_recipients = bool(person_ids) or (
+                mode == TrackingProfile.ResponsibleMode.AUTOMATIC and eligible.exists()
             )
             if not has_recipients:
                 raise serializers.ValidationError(

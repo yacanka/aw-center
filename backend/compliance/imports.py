@@ -732,23 +732,34 @@ def create_confirmation(uploaded_file, user, project, plan, column_mapping=None)
     )
 
 
-def verify_confirmation(token, uploaded_file, user, project, column_mapping=None):
+def confirmation_error(code, message):
+    # Expose the action code at the top level while retaining the form field error.
+    return ValidationError({"code": code, "detail": message, "confirmation_token": message}, code=code)
+
+
+def load_confirmation(token, *, salt):
+    """Only expiry of a signed preview should trigger an automatic refresh."""
     if not token:
-        raise ValidationError(
-            {"confirmation_token": "Import preview confirmation is required."},
-            code="IMPORT_CONFIRMATION_REQUIRED",
+        raise confirmation_error(
+            "COMPDOC_IMPORT_CONFIRMATION_REQUIRED", "Import preview confirmation is required.",
         )
     try:
-        payload = signing.loads(
-            token,
-            salt=CONFIRMATION_SALT,
+        return signing.loads(
+            token, salt=salt,
             max_age=max(int(settings.COMPDOC_IMPORT_PREVIEW_TTL_SECONDS), 1),
         )
-    except (signing.BadSignature, signing.SignatureExpired) as error:
-        raise ValidationError(
-            {"confirmation_token": "Import preview expired or is invalid."},
-            code="IMPORT_PREVIEW_EXPIRED",
+    except signing.SignatureExpired as error:
+        raise confirmation_error(
+            "COMPDOC_IMPORT_PREVIEW_EXPIRED", "Import preview expired.",
         ) from error
+    except signing.BadSignature as error:
+        raise confirmation_error(
+            "COMPDOC_IMPORT_PREVIEW_INVALID", "Import preview is invalid.",
+        ) from error
+
+
+def verify_confirmation(token, uploaded_file, user, project, column_mapping=None):
+    payload = load_confirmation(token, salt=CONFIRMATION_SALT)
     identity_matches = all(
         (
             payload.get("version") == 1,
@@ -760,9 +771,8 @@ def verify_confirmation(token, uploaded_file, user, project, column_mapping=None
         )
     )
     if not identity_matches:
-        raise ValidationError(
-            {"confirmation_token": "Workbook does not match the reviewed preview."},
-            code="IMPORT_PREVIEW_MISMATCH",
+        raise confirmation_error(
+            "COMPDOC_IMPORT_PREVIEW_MISMATCH", "Workbook does not match the reviewed preview.",
         )
     return payload["database_fingerprint"]
 
