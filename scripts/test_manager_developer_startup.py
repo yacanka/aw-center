@@ -97,6 +97,18 @@ class DeveloperStartupTests(unittest.TestCase):
         self.assertEqual(events[-1]['status'], 'stopped')
         self.assertEqual(events[-1]['source_root'], str(self.project.root))
 
+    def test_read_only_inspection_does_not_require_action_handlers(self):
+        self.prepared()
+        args = self.args(action='inspect', source_selection='automatic')
+        args.source_root = str(self.root / 'other-media')
+        events = []
+        with patch.dict('sys.modules', {'scripts.manager.operations': None, 'scripts.manager.ensure': None}), \
+             patch.object(inspection, 'require_windows'), \
+             patch.object(inspection, 'installation_home', return_value=self.home):
+            inspection.inspect_profile(args, events.append)
+        self.assertEqual(events[-1]['status'], 'stopped')
+        self.assertEqual(events[-1]['source_root'], str(self.project.root))
+
     def test_inspection_rejects_oversized_metadata_before_loading_profile(self):
         self.prepared()
         (self.home / 'config/dev.profile.json').write_bytes(b' ' * (64 * 1024 + 1))
@@ -320,7 +332,7 @@ class DeveloperStartupTests(unittest.TestCase):
                  patch.object(operations, '_run_lifecycle') as start:
                 self.assertFalse(ensure.needs_preparation(self.project, args))
                 with self.assertRaises(ensure.Replan):
-                    ensure.claimed(self.project, 'start', args, lambda _: None)
+                    ensure.claimed(self.project, 'start', args, lambda _: None, run_lifecycle=start)
                 self.assertEqual(backend.call_count, 2)
                 start.assert_not_called()
 
@@ -334,7 +346,7 @@ class DeveloperStartupTests(unittest.TestCase):
             self.assertFalse(ensure.needs_preparation(self.project, args, before_lock=True))
             self.project.requirements.write_text('Django==5.3\n')
             with self.assertRaises(ensure.Replan) as change:
-                ensure.claimed(self.project, 'start', args, lambda _: None)
+                ensure.claimed(self.project, 'start', args, lambda _: None, run_lifecycle=start)
         self.assertEqual(change.exception.action, 'provision')
         start.assert_not_called()
 

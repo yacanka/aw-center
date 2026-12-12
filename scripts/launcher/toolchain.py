@@ -377,6 +377,106 @@ def _has_receipt(target: Path, artifact: Artifact) -> bool:
     return True
 
 
+def _reuse_inspection(home, python_executable, node_executable, verify, observed_runtime) -> list[dict] | None:
+    """Only a complete, ready snapshot for the same paths and policy can be reused."""
+    snapshot = _verified_inspection.get()
+    if snapshot is None or snapshot[0] != _inspection_identity(home, python_executable, node_executable, verify):
+        return None
+    if observed_runtime is not None:
+        observed_runtime.update(snapshot[2])
+    return [dict(row) for row in snapshot[1]]
+
+
+def _inspect_system_python(executable: Path) -> tuple[dict, Path | None]:
+    from .system_python import validate_python
+    try:
+        validated = validate_python(executable)
+    except OperationCancelled:
+        raise
+    except LauncherError:
+        return {'name': 'python', 'status': 'invalid',
+                'detail': 'Kayıtlı sistem Python 3.11 x64 kullanılamıyor; otomatik kurulum yapılmadı.'}, None
+    return {'name': 'python', 'status': 'ready',
+            'detail': 'Sistem CPython 3.11 x64 doğrulandı; yönetilen arşiv gerekmez.'}, validated
+
+
+def _inspect_system_node(executable: Path) -> tuple[dict, Path | None]:
+    from .system_node import SystemNodeError, validate_node
+    try:
+        validated = validate_node(executable)
+    except SystemNodeError:
+        return {'name': 'node', 'status': 'invalid',
+                'detail': 'Kayıtlı sistem Node kullanılamıyor; otomatik kurulum yapılmadı.'}, None
+    return {'name': 'node', 'status': 'ready',
+            'detail': 'Sistem Node x64 doğrulandı; yönetilen arşiv gerekmez.'}, validated
+
+
+def _verify_runtime_files(home, artifact, catalog, target, node_executable) -> None:
+    """Authenticate bytes even if the version receipt is missing."""
+    options = {'node': Path(node_executable)} if artifact.name == 'npm' and node_executable is not None else {}
+    current = _inventory(target)
+    if current != _trusted_inventory(home, artifact, catalog, current, **options):
+        raise ValueError("modified runtime")
+
+
+def _probe_managed_version(target: Path, artifact: Artifact, verified_node: Path | None) -> Path:
+    executable = target / _safe_member(artifact.executable)
+    _no_symlink(executable)
+    if not executable.is_file():
+        raise ValueError('runtime executable missing')
+    if artifact.name == 'npm' and verified_node is None:
+        raise ValueError('validated Node executable missing')
+    _check_version(executable, artifact.version, **({'node': verified_node} if artifact.name == 'npm' else {}))
+    return executable
+
+
+def _inspect_managed_runtime(home, artifact, catalog, *, verify, node_executable, verified_node) -> tuple[dict, Path | None]:
+    """Only a successful version probe can supply a managed Node path for executing npm."""
+    name = artifact.name
+    target = _directory(home, artifact)
+    if not target.exists():
+        return {'name': name, 'status': 'missing', 'detail': f"managed {name} {artifact.version} is missing"}, None
+    try:
+        _no_symlink(target)
+        has_receipt = _has_receipt(target, artifact)
+        runtime_path = target / artifact.executable if name == 'npm' else None
+        if verify:
+            _verify_runtime_files(home, artifact, catalog, target, node_executable)
+        elif has_receipt:
+            executable = _probe_managed_version(target, artifact, verified_node)
+            if name == 'node':
+                runtime_path = executable
+    except OperationCancelled:
+        raise
+    except (OSError, ValueError, KeyError, TypeError, LauncherError, tarfile.TarError, zipfile.BadZipFile):
+        return {'name': name, 'status': 'invalid',
+                'detail': f"managed {name} integrity check failed; provision requires reviewed files"}, None
+    if not has_receipt:
+        detail = (f"{name} dosyaları doğrulandı. Sürüm doğrulama kaydı eksik." if verify else
+                  f"{name}: tamamlanmış runtime doğrulama kaydı eksik; hazırlama gerekli.")
+        return {'name': name, 'status': 'missing', 'detail': detail}, None
+    detail = (f"managed {name} {artifact.version} verified" if verify else
+              f"{name} {artifact.version}: geliştirici hızlı kontrolü; tam dosya bütünlüğü doğrulanmadı.")
+    return {'name': name, 'status': 'ready', 'detail': detail}, runtime_path
+
+
+def _inspect_runtime(home, artifact, catalog, *, python_executable, node_executable,
+                     verified_node, verify) -> tuple[dict, Path | None]:
+    """System selections must validate. Only npm can fall back to a managed runtime."""
+    if artifact.name == 'python' and python_executable is not None:
+        return _inspect_system_python(python_executable)
+    if artifact.name == 'node' and node_executable is not None:
+        return _inspect_system_node(node_executable)
+    if artifact.name == 'npm' and node_executable is not None and verified_node is not None:
+        from .system_node import find_npm_cli
+        npm_cli = find_npm_cli(verified_node, artifact.version, compatible=True)
+        if npm_cli is not None:
+            return {'name': 'npm', 'status': 'ready',
+                    'detail': 'Uyumlu sistem npm doğrulandı; yönetilen arşiv gerekmez.'}, npm_cli
+    return _inspect_managed_runtime(home, artifact, catalog, verify=verify,
+                                    node_executable=node_executable, verified_node=verified_node)
+
+
 def inspect_toolchain(home: Path, *, python_executable: Path | None = None,
                       node_executable: Path | None = None, verify: bool = True,
                       observed_runtime: dict | None = None) -> list[dict]:
@@ -387,82 +487,31 @@ def inspect_toolchain(home: Path, *, python_executable: Path | None = None,
     """
     if observed_runtime is not None:
         observed_runtime.clear()
-    snapshot = _verified_inspection.get()
-    if snapshot is not None and snapshot[0] == _inspection_identity(home, python_executable, node_executable, verify):
-        if observed_runtime is not None:
-            observed_runtime.update(snapshot[2])
-        return [dict(row) for row in snapshot[1]]
+    reused = _reuse_inspection(home, python_executable, node_executable, verify, observed_runtime)
+    if reused is not None:
+        return reused
+    return _inspect_catalog(Path(home), python_executable, node_executable, verify, observed_runtime)
+
+
+def _inspect_catalog(home, python_executable, node_executable, verify, observed_runtime) -> list[dict]:
+    """Preserve catalog order so npm receives the Node identity checked in this pass."""
     checks = []
     catalog = load_catalog()
     verified_node = None
     for name, artifact in catalog.items():
-        if name == 'python' and python_executable is not None:
-            from .system_python import validate_python
-            try:
-                validated_python = validate_python(python_executable)
-                if observed_runtime is not None and Path(python_executable).name.casefold() == 'pythonw.exe':
-                    observed_runtime['validated_python'] = validated_python
-                checks.append({'name': 'python', 'status': 'ready', 'detail': 'Sistem CPython 3.11 x64 doğrulandı; yönetilen arşiv gerekmez.'})
-            except LauncherError as error:
-                if isinstance(error, OperationCancelled):
-                    raise
-                checks.append({'name': 'python', 'status': 'invalid', 'detail': 'Kayıtlı sistem Python 3.11 x64 kullanılamıyor; otomatik kurulum yapılmadı.'})
-            continue
-        if name == 'node' and node_executable is not None:
-            from .system_node import SystemNodeError, validate_node
-            try:
-                verified_node = validate_node(node_executable)
-                checks.append({'name': 'node', 'status': 'ready', 'detail': 'Sistem Node x64 doğrulandı; yönetilen arşiv gerekmez.'})
-            except SystemNodeError:
-                checks.append({'name': 'node', 'status': 'invalid', 'detail': 'Kayıtlı sistem Node kullanılamıyor; otomatik kurulum yapılmadı.'})
-            continue
-        if name == 'npm' and node_executable is not None and verified_node is not None:
-            from .system_node import find_npm_cli
-            npm_cli = find_npm_cli(verified_node, artifact.version, compatible=True)
-            if npm_cli is not None:
-                if observed_runtime is not None:
-                    observed_runtime['npm_cli'] = npm_cli
-                checks.append({'name': 'npm', 'status': 'ready', 'detail': 'Uyumlu sistem npm doğrulandı; yönetilen arşiv gerekmez.'})
-                continue
-        target = _directory(Path(home), artifact)
-        check = {"name": name, "status": "missing", "detail": f"managed {name} {artifact.version} is missing"}
-        if not target.exists():
-            checks.append(check)
-            continue
-        try:
-            _no_symlink(target)
-            has_receipt = _has_receipt(target, artifact)
-            if verify:
-                inventory_options = {'node': Path(node_executable)} if name == 'npm' and node_executable is not None else {}
-                current = _inventory(target)
-                if current != _trusted_inventory(Path(home), artifact, catalog, current, **inventory_options):
-                    raise ValueError("modified runtime")
-            elif has_receipt:
-                executable = target / _safe_member(artifact.executable)
-                _no_symlink(executable)
-                if not executable.is_file():
-                    raise ValueError('runtime executable missing')
-                if name == 'npm' and verified_node is None:
-                    raise ValueError('validated Node executable missing')
-                _check_version(executable, artifact.version,
-                               **({'node': verified_node} if name == 'npm' else {}))
-                if name == 'node':
-                    verified_node = executable
-            if has_receipt:
-                detail = (f"managed {name} {artifact.version} verified" if verify else
-                          f"{name} {artifact.version}: geliştirici hızlı kontrolü; tam dosya bütünlüğü doğrulanmadı.")
-                check.update(status="ready", detail=detail)
-                if name == 'npm' and observed_runtime is not None:
-                    observed_runtime['npm_cli'] = target / artifact.executable
-            else:
-                detail = (f"{name} dosyaları doğrulandı. Sürüm doğrulama kaydı eksik." if verify else
-                          f"{name}: tamamlanmış runtime doğrulama kaydı eksik; hazırlama gerekli.")
-                check.update(status="missing", detail=detail)
-        except OperationCancelled:
-            raise
-        except (OSError, ValueError, KeyError, TypeError, LauncherError, tarfile.TarError, zipfile.BadZipFile):
-            check.update(status="invalid", detail=f"managed {name} integrity check failed; provision requires reviewed files")
+        check, executable = _inspect_runtime(
+            home, artifact, catalog, python_executable=python_executable,
+            node_executable=node_executable, verified_node=verified_node, verify=verify)
         checks.append(check)
+        if name == 'node':
+            verified_node = executable
+        if observed_runtime is None or executable is None:
+            continue
+        if name == 'npm':
+            observed_runtime['npm_cli'] = executable
+        elif (name == 'python' and python_executable is not None
+              and Path(python_executable).name.casefold() == 'pythonw.exe'):
+            observed_runtime['validated_python'] = executable
     return checks
 
 

@@ -17,6 +17,21 @@ from scripts.launcher_test_support import create_project
 
 
 class InstallationParserTests(unittest.TestCase):
+    def test_parser_builds_without_loading_installation_dispatch(self):
+        with mock.patch.dict('sys.modules', {'scripts.launcher.installation_cli': None}):
+            args = build_parser().parse_args(['provision', '--profile', 'prod', '--backend-port', '8443'])
+        self.assertEqual((args.command, args.profile, args.backend_port), ('provision', 'prod', 8443))
+
+    def test_wizard_reuses_command_parser_after_profile_switch(self):
+        from scripts.launcher import installation_cli
+
+        project = mock.sentinel.project
+        with mock.patch('scripts.launcher.installation.require_windows'), \
+             mock.patch('builtins.input', side_effect=['4', '3', '0']), mock.patch('builtins.print'), \
+             mock.patch.object(installation_cli, 'dispatch_installation') as dispatch:
+            self.assertEqual(installation_cli.wizard(project, build_parser().parse_args(['wizard'])), 0)
+        dispatch.assert_called_once_with(project, build_parser().parse_args(['doctor', '--profile', 'prod']))
+
     def test_managed_commands_keep_existing_cli_available(self):
         parser = build_parser()
         for command in ("provision", "doctor", "start"):

@@ -70,6 +70,54 @@ class ToolchainTests(unittest.TestCase):
         with patch.object(toolchain, "load_catalog", return_value=self.artifacts):
             self.assertTrue(all(item["status"] == "ready" for item in toolchain.inspect_toolchain(self.root / "home")))
 
+    def test_inspection_reuses_only_complete_matching_runtime_checks(self):
+        environment = self.install()
+        home = self.root / 'home'
+        selected = self.root / 'python.exe'
+        npm = Path(environment['AWCENTER_MANAGED_NPM_CLI'])
+        with patch.object(toolchain, 'load_catalog', return_value=self.artifacts):
+            ready = toolchain.inspect_toolchain(home)
+            for label, proof, options, inventories, probes in (
+                ('same', ready, {}, 0, 0),
+                ('incomplete', ready[:-1], {}, 3, 0),
+                ('invalid', [*ready[:-1], dict(ready[-1], status='invalid')], {}, 3, 0),
+                ('different policy', ready, {'verify': False}, 0, 3),
+                ('different python', ready, {'python_executable': selected}, 2, 0),
+            ):
+                observed = {'stale': True}
+                with self.subTest(case=label), \
+                     toolchain.verified_toolchain_scope(home, proof, npm_cli=npm), \
+                     patch.object(toolchain, '_inventory', wraps=toolchain._inventory) as inventory, \
+                     patch.object(toolchain, '_check_version') as version, \
+                     patch('scripts.launcher.system_python.validate_python', return_value=selected) as validate:
+                    checks = toolchain.inspect_toolchain(home, observed_runtime=observed, **options)
+                    self.assertEqual([row['status'] for row in checks], ['ready'] * 3)
+                    self.assertEqual(observed, {'npm_cli': npm})
+                    self.assertEqual(inventory.call_count, inventories)
+                    self.assertEqual(version.call_count, probes)
+                    self.assertEqual(validate.call_count, int('python_executable' in options))
+
+    def test_missing_node_receipt_preserves_inventory_and_blocks_npm_execution(self):
+        environment = self.install()
+        home = self.root / 'home'
+        node = self.artifacts['node']
+        (toolchain._directory(home, node) / toolchain.RECEIPT).unlink()
+        for verify, tampered, node_status, npm_status in (
+            (True, False, 'missing', 'ready'),
+            (False, False, 'missing', 'invalid'),
+            (True, True, 'invalid', 'ready'),
+            (False, True, 'missing', 'invalid'),
+        ):
+            if tampered:
+                Path(environment['AWCENTER_MANAGED_NODE']).write_bytes(b'tampered')
+            with self.subTest(verify=verify, tampered=tampered), \
+                 patch.object(toolchain, 'load_catalog', return_value=self.artifacts), \
+                 patch.object(toolchain, '_check_version') as version:
+                checks = toolchain.inspect_toolchain(home, verify=verify)
+                self.assertEqual([row['status'] for row in checks], ['ready', node_status, npm_status])
+                self.assertEqual([call.args[0] for call in version.call_args_list],
+                                 [] if verify else [Path(environment['AWCENTER_MANAGED_PYTHON'])])
+
     def test_inspect_missing_is_read_only(self):
         home = self.root / "absent"
         with patch.object(toolchain, "load_catalog", return_value=self.artifacts):

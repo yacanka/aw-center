@@ -80,6 +80,8 @@ class PayloadTests(unittest.TestCase):
     def test_extracted_source_keeps_exact_manager_build_inputs_for_automatic_recovery(self):
         files = {'packaging/manager.spec': '# approved freeze specification\n',
                  'packaging/manager-requirements.txt': 'PyInstaller==6.22.3\n',
+                 'scripts/manager/tk_callbacks.py': '# window callback lifecycle\n',
+                 'scripts/manager/project_setup.py': '# profile and project resolution\n',
                  'scripts/build_manager.py': '# approved builder\n'}
         for name, content in files.items():
             path = self.source / name

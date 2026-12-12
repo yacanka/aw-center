@@ -131,7 +131,7 @@ class OneClickStartTests(unittest.TestCase):
              patch.object(ensure, 'needs_preparation', return_value=False), \
              patch.object(operations, '_dispatch', side_effect=[ensure.Replan('provision'), clash, clash, clash]) as run:
             with self.assertRaises(ConnectionError) as caught:
-                ensure.run(args, lambda event: None)
+                ensure.run(args, lambda event: None, dispatch=run, project_for=operations._project_for)
         self.assertEqual(caught.exception.field, 'frontend_port')
         self.assertEqual(run.call_count, 4)
 

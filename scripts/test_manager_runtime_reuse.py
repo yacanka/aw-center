@@ -217,8 +217,8 @@ class ManagerRuntimeReuseTests(unittest.TestCase):
             self.assertEqual(next(row['status'] for row in checks if row['name'] == 'node'), 'invalid')
 
         with patch.object(toolchain, '_check_version'), \
-             patch.object(operations, '_run_lifecycle', side_effect=start):
-            ensure.claimed(self.project, 'start', args, lambda _: None)
+             patch.object(operations, '_run_lifecycle', side_effect=start) as lifecycle:
+            ensure.claimed(self.project, 'start', args, lambda _: None, run_lifecycle=lifecycle)
 
     def test_start_does_not_reuse_verification_for_other_home_or_options(self):
         other = self.root / 'other-home'

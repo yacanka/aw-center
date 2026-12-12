@@ -27,7 +27,6 @@ def build_parser() -> argparse.ArgumentParser:
     add_development(commands)
     add_production(commands)
     add_offline_commands(commands)
-    from .installation_cli import add_installation_commands
     add_installation_commands(commands)
     return parser
 
@@ -111,6 +110,50 @@ def add_offline_commands(commands: Subparsers) -> None:
     )
     changes = commands.add_parser("package-changes", help="ZIP current Git changes.")
     changes.add_argument("--changes-zip")
+
+
+def add_installation_commands(commands) -> None:
+    """Register managed installation arguments for both CLI and wizard use."""
+    for name, help_text in (
+        ("wizard", "Windows kurulum ve çalıştırma menüsü."),
+        ("provision", "Ortamı kur veya eksik kurulum adımlarını tamamla."),
+        ("rehearse-restore", "Migration yedeğini izole bir kopyada sınayın veya son başarılı provayı gösterin."),
+        ("doctor", "Ortamı değiştirmeden kurulum durumunu denetle."),
+        ("start", "Kayıtlı dev/prod profilini foreground çalıştır."),
+        ("prepare-install-bundle", "Tam Windows offline kurulum paketi hazırla."),
+    ):
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("--profile", choices=("dev", "prod"), default="dev")
+        if name == "rehearse-restore":
+            source = command.add_mutually_exclusive_group(required=True)
+            source.add_argument("--snapshot-id", help="Profil yedeğinin 32 haneli klasör kimliği.")
+            source.add_argument("--last-success", action="store_true", help="Son başarılı prova zamanını ve süresini göster.")
+        if name in {"wizard", "provision", "prepare-install-bundle"}:
+            _sources(command)
+            command.add_argument("--assets", type=Path, help="Onaylı asset-manifest.json içeren dizin.")
+            command.add_argument("--feature-catalog", type=Path, help="Açıkça onaylanan yerel native araç kataloğu.")
+        if name == "provision":
+            command.add_argument("--host")
+            command.add_argument("--backend-port", type=int)
+            command.add_argument("--frontend-port", type=int)
+            command.add_argument("--tls-cert-file", type=Path)
+            command.add_argument("--tls-key-file", type=Path)
+            command.add_argument("--asset-set")
+            command.add_argument("--exclude-doors", action="store_true")
+            command.add_argument("--migrate", action="store_true", help="Mevcut DB için migration'ı açıkça uygula.")
+            command.add_argument("--no-admin", action="store_true", help="İlk yönetici oluşturmayı sonraya bırak.")
+        if name == "prepare-install-bundle":
+            command.add_argument("--output", type=Path, required=True)
+
+
+def _sources(command: argparse.ArgumentParser) -> None:
+    command.add_argument("--source-mode", choices=("online", "restricted", "corporate", "offline"), default="online",
+                         help="Online: genel/kurumsal/offline; corporate: seçili kaynaklar; offline: yalnız yerel paketler.")
+    command.add_argument("--repository", help="HTTPS artifact deposu veya yerel/UNC paket dizini.")
+    command.add_argument("--offline-dir", type=Path)
+    command.add_argument("--python-index-url", help="Alternatif HTTPS Python Simple API adresi.")
+    command.add_argument("--npm-registry-url", help="Alternatif HTTPS npm registry adresi.")
+    command.add_argument("--ca-file", type=Path, help="Kurumsal PEM CA bundle.")
 
 
 def add_scope(parser: argparse.ArgumentParser) -> None:

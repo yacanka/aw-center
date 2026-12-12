@@ -5,6 +5,7 @@ from scripts.launcher.installation import require_windows
 from scripts.launcher.installation_profiles import installation_home, load_profile
 from scripts.launcher.installation_permissions import require_unlinked, require_private
 from scripts.launcher.model import Project
+from .project_setup import project_from_layout, resolve_source
 
 
 def _metadata_inspection(args, home, path, emit):
@@ -24,8 +25,7 @@ def _metadata_inspection(args, home, path, emit):
         status = 'incomplete' if pending.exists() else 'blocked' if env.exists() else 'not_installed'
         tools = ''
     else:
-        from .operations import _project_from_layout
-        profile = load_profile(_project_from_layout(Path(args.source_root)), args.profile, home)
+        profile = load_profile(project_from_layout(Path(args.source_root)), args.profile, home)
         status = 'incomplete' if pending.exists() else 'stopped'
         tools = ' · '.join(f"{label}: {'sistem kurulumu' if profile.get(field) else 'yönetilen kurulum'}"
                           for label, field in (('Python 3.11', 'python_executable'), ('Node.js', 'node_executable')))
@@ -48,7 +48,6 @@ def inspect_profile(args, emit):
     home = installation_home()
     path = home / 'config' / (args.profile + '.profile.json')
     if getattr(args, 'source_selection', None) == 'automatic':
-        from .ensure import resolve_source
         resolve_source(args, home)
     if policy == 'developer':
         return _metadata_inspection(args, home, path, emit)

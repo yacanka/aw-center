@@ -105,7 +105,7 @@ class InspectionReuseTests(unittest.TestCase):
              patch.object(operations, '_run_lifecycle') as start:
             self.assertFalse(ensure.needs_preparation(self.project, args))
             with self.assertRaises(ensure.Replan):
-                ensure.claimed(self.project, 'start', args, lambda _: None)
+                ensure.claimed(self.project, 'start', args, lambda _: None, run_lifecycle=start)
         self.assertEqual(probe.call_count, 2)
         start.assert_not_called()
 

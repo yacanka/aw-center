@@ -15,6 +15,9 @@ from subprocess import TimeoutExpired
 
 from scripts.launcher.model import LauncherError
 from scripts.launcher.process import OperationCancelled, check_cancelled, operation_control
+from .project_setup import (
+    project_for as _project_for, project_from_layout as _project_from_layout, recorded_local_inputs, resolve_source,
+)
 from .task_policy import ACTION_LABELS
 
 PATH_FIELDS = {'bundle_import', 'offline_dir', 'ca_file', 'assets', 'feature_catalog', 'tls_cert_file', 'tls_key_file', 'output', 'env_file', 'manager_distribution'}
@@ -268,97 +271,6 @@ def execute(request, emit, admin_provider, stop):
         emit({'type': 'done', 'ok': False})
 
 
-def _project_for(action, args, *, before_lock=False):
-    """Plan from bounded layout only; verify selected source after taking leases."""
-    from scripts.launcher.discovery import discover_project
-    from scripts.launcher.installation import require_windows
-    from scripts.launcher.installation_profiles import installation_home
-    from scripts.launcher.validation_policy import require_validation_policy
-    policy = require_validation_policy(getattr(args, 'validation_policy', 'managed'),
-                                       profile=args.profile, source_selection=args.source_selection)
-    editable = policy == 'developer' and args.profile == 'dev' and action != 'bundle'
-    args.progress('Geliştirici kaynağının yerleşimi denetleniyor' if editable else
-                  'Proje kaynağı ve paket bütünlüğü doğrulanıyor')
-    require_windows()
-    source = Path(args.source_root)
-    if before_lock and not editable:
-        from .ensure import resolve_source
-        # Preliminary decisions inspect the recorded profile, even when the
-        # operator selected different media. Keep that explicit selection for
-        # full identity and source checks after the real leases are acquired.
-        preliminary = argparse.Namespace(**{**vars(args), 'source_selection': 'automatic'})
-        resolve_source(preliminary)
-        source = Path(preliminary.source_root)
-    if before_lock or editable:
-        return _project_from_layout(source)
-    if args.profile == 'prod' and action != 'bundle':
-        from .payload import resolve_production_source, stage_production_source
-        args.progress('Production kaynakları doğrulanıyor')
-        select = stage_production_source if action == 'provision' else resolve_production_source
-        source = select(source, installation_home())
-    elif getattr(sys, 'frozen', False) and not (source / '.git').exists():
-        from .payload import verify_source_payload
-        state = _local_source_state(source, args, action) if args.profile == 'dev' and action != 'bundle' else None
-        verify_source_payload(source, **({'local_state': state} if state is not None else {}))
-    return discover_project(source)
-
-
-def _local_source_state(source, args, action):
-    """Read accepted output history before checking a packaged local workspace."""
-    from scripts.launcher.installation_profiles import installation_home, load_profile
-    from scripts.launcher.installation_permissions import require_unlinked
-    from scripts.launcher.installation_local_config import resolve_local_configuration
-    project = _project_from_layout(source)
-    path = installation_home() / 'config' / 'dev.profile.json'
-    require_unlinked(path)
-    pending = path.with_name('dev.pending.json')
-    require_unlinked(pending)
-    if pending.exists():
-        candidate = _pending_source_profile(project, installation_home(), pending)
-        return candidate.get('local_configuration', {}).get('state_paths', {'files': [], 'directories': []})
-    profile = load_profile(project, 'dev') if path.exists() else None
-    selected = _recorded_local_inputs(profile, args) if profile and action in {'start', 'doctor'} else args
-    candidate, _values = resolve_local_configuration(project, selected, profile)
-    return candidate['local_configuration']['state_paths']
-
-
-def _pending_source_profile(project, home, pending):
-    """Admit source exclusions only; replay under write leases validates all bytes."""
-    from scripts.launcher.installation_bundle import _json_object
-    from scripts.launcher.installation_permissions import require_private
-    from scripts.launcher.installation_profiles import PROFILE_VERSION, _validate_options
-    for path in (home, pending.parent, pending):
-        require_private(path)
-    document = _json_object(pending, limit=512 * 1024)
-    candidate = document.get('profile')
-    if (document.get('version') != 1 or document.get('operation') not in {'create', 'assets', 'connection', 'local'}
-            or not isinstance(candidate, dict) or candidate.get('version') != PROFILE_VERSION
-            or candidate.get('name') != 'dev' or candidate.get('source_root') != str(project.root.resolve())
-            or candidate.get('installation_home') != str(home)
-            or candidate.get('env_file') != str(pending.with_name('dev.env'))):
-        raise LauncherError('Pending local source metadata is invalid; configuration values have been withheld')
-    _validate_options(candidate)
-    return candidate
-
-
-def _project_from_layout(source):
-    """Read the conventional project layout without a recursive source walk."""
-    from scripts.launcher.discovery import manifest_uses_vue
-    from scripts.launcher.installation_permissions import require_unlinked
-    from scripts.launcher.model import Project
-    require_unlinked(source)
-    source = source.resolve()
-    manage, package, requirements = (source / 'backend/manage.py', source / 'frontend/package.json',
-                                     source / 'requirements.txt')
-    for path in (manage, package, requirements):
-        require_unlinked(path)
-        if not path.is_file():
-            raise LauncherError('Proje yerleşimi backend/manage.py, frontend/package.json ve requirements.txt gerektirir.')
-    if package.stat().st_size > 1024 * 1024 or not manifest_uses_vue(package):
-        raise LauncherError('Vue package.json doğrulanamadı.')
-    return Project(source, manage, package, requirements)
-
-
 def _manager_distribution(source, args):
     if getattr(sys, 'frozen', False):
         return Path(sys.executable).parent
@@ -403,11 +315,10 @@ def _dispatch(action, args, emit):
             args._storage_check = storage_check
     if action == 'ensure':
         from .ensure import run
-        return run(args, emit)
+        return run(args, emit, dispatch=_dispatch, project_for=_project_for)
     if action in {'start', 'doctor'} and not getattr(args, 'manager_ensure', False):
         # Match inspection/ensure: updated media is not a new installed profile.
         # Resolve before start's leases so they protect the recorded source.
-        from .ensure import resolve_source
         resolve_source(args)
     if action in {'provision', 'start', 'bundle'}:
         from scripts.launcher.resource_locks import path_claims, resource_locks
@@ -474,22 +385,9 @@ def _check_environment_source(project, profile, args):
         check_selected_environment(project, profile, args.env_file)
         return
     from scripts.launcher.installation_local_config import configuration_changed
-    selected = _recorded_local_inputs(profile, args)
+    selected = recorded_local_inputs(profile, args)
     if configuration_changed(project, selected, profile):
         raise EnvironmentImportError('env_import_required')
-
-
-def _recorded_local_inputs(profile, args):
-    """Recover explicit inputs for legacy read-only actions, never resolved values."""
-    overrides = profile.get('local_configuration', {}).get('overrides', {})
-    selected = argparse.Namespace(**vars(args))
-    selected.host = overrides.get('host')
-    for field in ('backend_port', 'frontend_port'):
-        value = overrides.get(field)
-        setattr(selected, field, None if value == 'auto' else value)
-    selected.automatic_ports = tuple(field for field in ('backend_port', 'frontend_port')
-                                     if overrides.get(field) == 'auto')
-    return selected
 
 
 def _bundle(project, args, emit):
@@ -525,7 +423,7 @@ def _lifecycle(project, action, args, emit):
 def _run_lifecycle(project, action, args, emit, *, ensured=False, dev_schema_checked=False):
     if getattr(args, 'manager_ensure', False) and not ensured:
         from .ensure import claimed
-        return claimed(project, action, args, emit)
+        return claimed(project, action, args, emit, run_lifecycle=_run_lifecycle)
     from scripts.launcher.installation import provision, start_profile
     scope = nullcontext()
     if action == 'provision' and args.profile == 'prod':

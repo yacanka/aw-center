@@ -1,5 +1,4 @@
 """One explicit desktop action; choose and revalidate existing launcher branches."""
-import json
 from pathlib import Path
 
 from scripts.launcher import installation_profiles as profiles
@@ -8,6 +7,7 @@ from scripts.launcher.installation_connection import (CONNECTION_FIELDS, Connect
                                                     update_connection)
 from scripts.launcher.model import LauncherError
 from scripts.launcher.process import check_cancelled
+from .project_setup import project_for as _project_for, resolve_source
 
 
 class Replan(Exception):
@@ -16,30 +16,6 @@ class Replan(Exception):
     def __init__(self, action):
         super().__init__(action)
         self.action = action
-
-
-def resolve_source(args, home=None):
-    """Saved canonical identity wins over media defaults, never explicit input."""
-    if args.source_selection != 'automatic':
-        return
-    home = home if home is not None else profiles.installation_home()
-    path = home / 'config' / (args.profile + '.profile.json')
-    require_unlinked(path)
-    if not path.exists():
-        return
-    for item in (home, path.parent, path):
-        require_private(item)
-    try:
-        if path.stat().st_size > 64 * 1024:
-            raise ValueError
-        document = json.loads(path.read_text(encoding='utf-8'))
-        source = document['source_root']
-        if document['name'] != args.profile or not isinstance(source, str) or not Path(source).is_absolute():
-            raise ValueError
-    except (KeyError, TypeError, ValueError, UnicodeError):
-        raise LauncherError('Kayıtlı profil kaynağı doğrulanamadı.') from None
-    # Full profile/env and packaged source validation follows before any write.
-    args.source_root = source
 
 
 def _profile_path(args):
@@ -166,8 +142,7 @@ def needs_preparation(project, args, *, before_lock=False, observed_runtime=None
     return any(row['status'] not in {'ready', 'available'} for row in checks)
 
 
-def _initial_action(args):
-    from .operations import _project_for
+def _initial_action(args, project_for=_project_for):
     path = _profile_path(args)
     require_unlinked(path)
     pending = path.with_name(args.profile + '.pending.json')
@@ -180,15 +155,15 @@ def _initial_action(args):
         # Explicit prod media still needs the preliminary staging decision.
         if args.validation_policy == 'developer' and (args.profile == 'dev' or args.source_selection == 'automatic'):
             return 'start'
-        return 'provision' if needs_preparation(_project_for('doctor', args, before_lock=True), args,
+        return 'provision' if needs_preparation(project_for('doctor', args, before_lock=True), args,
                                                before_lock=True) else 'start'
     profiles.require_new_environment(path.with_name(args.profile + '.env'))
     _require_new_production_settings(args)
     return 'provision'
 
 
-def run(args, emit):
-    from .operations import _dispatch, _project_for
+def run(args, emit, *, dispatch, project_for):
+    """Ask the worker to dispatch each fresh plan under its own leases."""
     from scripts.launcher.runtime import PortUnavailable
     args.manager_ensure = True
     resolve_source(args)
@@ -198,9 +173,9 @@ def run(args, emit):
         check_cancelled()
         args.progress('Ortam ve uygulanacak ayarlar denetleniyor')
         if action is None:
-            action = _initial_action(args)
+            action = _initial_action(args, project_for)
         try:
-            _dispatch(action, args, emit)
+            dispatch(action, args, emit)
             return
         except Replan as change:
             branch_changes += 1
@@ -209,7 +184,7 @@ def run(args, emit):
             if args.profile != 'dev':
                 raise ConnectionError('backend_port', occupied=True) from None
             port_conflicts += 1
-            project = _project_for('doctor', args)
+            project = project_for('doctor', args)
             profile = profiles.load_profile(project, args.profile)
             field = next((key for key in ('backend_port', 'frontend_port') if profile[key] == error.port), None)
             if not field or profile.get('port_modes', {}).get(field) != 'automatic' or port_conflicts >= 3:
@@ -265,7 +240,7 @@ def prepare_connection(project, args):
     return bool(changes)
 
 
-def claimed(project, action, args, emit):
+def claimed(project, action, args, emit, *, run_lifecycle):
     """The branch decision is revalidated after its OS-owned leases are acquired."""
     observed_runtime, backend = {}, {}
     observations = {'observed_runtime': observed_runtime, 'observed_backend': backend}
@@ -278,7 +253,6 @@ def claimed(project, action, args, emit):
         updated = prepare_connection(project, args)
         if updated and not needs_preparation(project, args, **observations):
             action = 'start'
-    from .operations import _run_lifecycle
     if action == 'start' and observed_runtime:
         from scripts.launcher.toolchain import verified_toolchain_scope
         # These are the same leases used by the decision above. Provision may
@@ -286,5 +260,5 @@ def claimed(project, action, args, emit):
         with verified_toolchain_scope(**observed_runtime):
             schema_checked = (args.profile == 'dev' and args.validation_policy == 'developer'
                               and backend.get('dev_schema_checked') is True)
-            return _run_lifecycle(project, action, args, emit, ensured=True, dev_schema_checked=schema_checked)
-    _run_lifecycle(project, action, args, emit, ensured=True)
+            return run_lifecycle(project, action, args, emit, ensured=True, dev_schema_checked=schema_checked)
+    run_lifecycle(project, action, args, emit, ensured=True)
