@@ -358,7 +358,6 @@ def _provision(project: Project, args) -> list[dict]:
             package_options['reuse_current_packages'] = True
         install_dependencies(project, settings, tool_env,
                              expected_python=Path(tool_env['AWCENTER_MANAGED_PYTHON']),
-                             cache_root=home / 'cache' / 'packages',
                              repair_venv=bool(getattr(args, 'manager_ensure', False) or
                                               getattr(args, 'manager_repair_venv', False)), **package_options)
         if args.profile == 'prod':

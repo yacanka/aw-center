@@ -278,8 +278,28 @@ def _install(home: Path, artifact: Artifact, archive: Path | None, *, node: Path
     return target / artifact.executable
 
 
+def install_runtime(home, artifact, settings, *, node=None, progress=None, keep_archive=False):
+    private_directory(home / 'runtimes', root=home)
+    pinned = artifact.sha256 in INVENTORY_PINS
+    if pinned and _directory(home, artifact).exists() and not keep_archive:
+        return _install(home, artifact, None, node=node, progress=progress)
+    if callable(progress):
+        progress(f'{artifact.name} runtime arşivi hazırlanıyor')
+    cache = home / 'cache/runtimes'
+    _no_symlink(cache / artifact.filename)
+    # An unpinned installation needs the authenticated archive for later tree
+    # verification. Bundle builders also need the original bytes for export.
+    if keep_archive or not pinned or (cache / artifact.filename).exists():
+        archive = fetch_artifact(artifact, private_directory(cache, root=home), settings)
+        return _install(home, artifact, archive, node=node, progress=progress)
+    with tempfile.TemporaryDirectory(prefix='.archive-', dir=home / 'runtimes') as temporary:
+        archive = fetch_artifact(artifact, Path(temporary), settings)
+        return _install(home, artifact, archive, node=node, progress=progress)
+
+
 def ensure_toolchain(home: Path, settings: SourceSettings, *, python_executable: Path | None = None,
-                     node_executable: Path | None = None, progress=None, node_probe_deadline=None) -> dict[str, str]:
+                     node_executable: Path | None = None, progress=None, node_probe_deadline=None,
+                     keep_archives=False) -> dict[str, str]:
     """Install reviewed native artifacts; return environment overrides only.
 
     Hosts do not receive global PATH, registry or dependency-lock modifications.
@@ -305,8 +325,6 @@ def ensure_toolchain(home: Path, settings: SourceSettings, *, python_executable:
             if callable(progress):
                 progress('Kurulu npm sürümü denetleniyor')
             npm_cli = find_npm_cli(node_executable, catalog['npm'].version, compatible=True)
-    for directory in (home, home / "cache", home / "cache" / "runtimes", home / "runtimes"):
-        private_directory(directory, root=home)
     paths = {}
     for name in ("python", "node", "npm"):
         if name == "python" and python_executable is not None:
@@ -318,16 +336,8 @@ def ensure_toolchain(home: Path, settings: SourceSettings, *, python_executable:
         if name == "npm" and npm_cli is not None:
             paths[name] = npm_cli
             continue
-        artifact = catalog[name]
-        archive = None
-        if artifact.sha256 not in INVENTORY_PINS or not _directory(home, artifact).exists():
-            if callable(progress):
-                progress(f'{name} runtime arşivi hazırlanıyor')
-            archive = fetch_artifact(artifact, home / "cache/runtimes", settings)
-        options = {'node': paths.get('node') if name == 'npm' else None}
-        if progress is not None:
-            options['progress'] = progress
-        paths[name] = _install(home, artifact, archive, **options)
+        paths[name] = install_runtime(home, catalog[name], settings, node=paths.get('node') if name == 'npm' else None,
+                                      progress=progress, keep_archive=keep_archives)
     return _environment(home, catalog, python_executable=python_executable,
                         node_executable=node_executable, npm_cli=paths['npm'])
 

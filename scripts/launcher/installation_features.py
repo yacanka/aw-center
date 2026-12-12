@@ -356,12 +356,13 @@ def _install_tool(home: Path, name: str, artifact, settings) -> None:
         if _installed_tool(home, name, artifact) is None:
             raise LauncherError('existing managed optional tool is invalid; it was not overwritten')
         return
-    for directory in (home, home / 'cache', home / 'cache/optional-tools'):
-        _secure_directory(directory)
-    archive = fetch_artifact(artifact, home / 'cache' / 'optional-tools', settings)
     _secure_directory(home)
     _secure_directory(destination.parent)
     with tempfile.TemporaryDirectory(prefix='.optional-tool-', dir=destination.parent) as temporary:
+        cache = home / 'cache/optional-tools'
+        require_unlinked(cache / artifact.filename)
+        source = cache if (cache / artifact.filename).is_file() else Path(temporary)
+        archive = fetch_artifact(artifact, source, settings)
         staging = Path(temporary) / 'tool'
         safe_extract(archive, staging, artifact.archive)
         path = staging / _relative_path(artifact.executable)

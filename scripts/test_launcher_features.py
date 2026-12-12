@@ -120,6 +120,7 @@ class FeatureTests(unittest.TestCase):
                                            SourceSettings(offline_dir=source), feature_catalog=catalog)
         installed = self.root / 'home/tools/ffmpeg-1.0/bin/ffmpeg.exe'
         self.assertEqual(installed.read_bytes(), b'synthetic approved executable')
+        self.assertFalse((self.root / 'home/cache').exists())
         overrides = self.features.feature_environment(self.project, self.profile)
         self.assertEqual(overrides['FFMPEG_EXECUTABLE'], str(installed))
         self.assertTrue((self.root / 'home/config/features.catalog.json').is_file())

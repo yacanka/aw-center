@@ -324,6 +324,8 @@ class SelectedNodeToolchainTests(unittest.TestCase):
             values = toolchain.ensure_toolchain(self.home, SourceSettings(), python_executable=self.python,
                                                node_executable=self.node)
             self.assertEqual(self.fetches, [])
+            self.assertFalse((self.home / 'cache').exists())
+            self.assertFalse((self.home / 'runtimes').exists())
             self.assertEqual(values['AWCENTER_MANAGED_NODE'], str(self.node))
             self.assertEqual(values['AWCENTER_MANAGED_NPM_CLI'], str(self.npm))
             self.assertTrue(all(check['status'] == 'ready' for check in toolchain.inspect_toolchain(

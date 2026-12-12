@@ -104,7 +104,7 @@ def prepare_full_manager(project, output, settings, distribution=None, *, assets
     settings.report('Tam paket için sabitlenmiş araçlar ayrı hazırlık alanında kuruluyor')
     with tempfile.TemporaryDirectory(prefix='awcenter-full-manager-') as temporary:
         temporary_home = Path(temporary).resolve() / 'tools'
-        tools = ensure_toolchain(temporary_home, settings)
+        tools = ensure_toolchain(temporary_home, settings, keep_archives=True)
         # Tool preparation already acquired these pinned bytes. Keep them until
         # publication and reverify them through the ordinary artifact reader.
         bundle_settings = replace(settings, runtime_dirs=(temporary_home / 'cache/runtimes',

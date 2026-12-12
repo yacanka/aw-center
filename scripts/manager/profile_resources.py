@@ -19,9 +19,8 @@ from scripts.launcher.installation_dependencies import PackageCommandError, capt
 from scripts.launcher.installation_permissions import require_unlinked
 from scripts.launcher.installation_profiles import installation_home
 from scripts.launcher.installation_sources import (
-    SourceSettings, _https_url, fetch_artifact, load_catalog, stage_npm_lock as _stage_npm_lock,
+    SourceSettings, _https_url, load_catalog, stage_npm_lock as _stage_npm_lock,
 )
-from scripts.launcher.installation_state import private_directory
 from scripts.launcher.model import LauncherError, Project
 from scripts.launcher.process import OperationCancelled, check_cancelled, controlled_run, environment, frontend_environment
 from scripts.launcher import system_node
@@ -198,11 +197,8 @@ def _managed_tool(name, node=None, *, verify=True):
 
 
 def _install_tool(name, settings, *, node=None):
-    home, artifact = installation_home(), load_catalog()[name]
-    for directory in (home / 'cache/runtimes', home / 'runtimes'):
-        private_directory(directory, root=home)
-    archive = fetch_artifact(artifact, home / 'cache' / 'runtimes', settings)
-    return toolchain._install(home, artifact, archive, node=node, progress=settings.progress)
+    return toolchain.install_runtime(installation_home(), load_catalog()[name], settings,
+                                     node=node, progress=settings.progress)
 
 
 def _saved_node(root):

@@ -45,7 +45,7 @@ class ProfileResourceTests(unittest.TestCase):
     def test_check_lists_real_missing_names_and_leaves_fresh_project_untouched(self):
         self.project.requirements.write_text("Demo==1.0\nunused==2 ; python_version < '3'\n")
         with patch.object(resources, 'node_environment', return_value={}) as node, \
-                patch.object(resources, 'fetch_artifact', side_effect=AssertionError('download')), \
+                patch.object(resources.toolchain, 'fetch_artifact', side_effect=AssertionError('download')), \
                 patch.object(resources, 'capture', side_effect=AssertionError('install')):
             resources.execute('check', self.values, self.notify)
         self.assertIn('Demo 1.0', str(self.notifications))

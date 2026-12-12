@@ -145,8 +145,9 @@ class DistributionTests(unittest.TestCase):
             name = Path(url).stem
             destination.write_bytes(payloads[name])
             return True
-        def prepare_tools(temporary_home, settings):
+        def prepare_tools(temporary_home, settings, *, keep_archives):
             nonlocal connected
+            self.assertTrue(keep_archives)
             for artifact in catalog.values():
                 fetch_artifact(artifact, temporary_home / 'cache/runtimes', settings)
             connected = False  # The bundle stage must succeed after connectivity is lost.

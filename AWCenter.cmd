@@ -101,7 +101,7 @@ if errorlevel 1 goto integrity_error
 call :check_existing_home
 if errorlevel 1 goto unsafe_home
 if exist "%AWC_ARCHIVE%" goto verify_archive
-goto bootstrap
+goto launch
 :readonly
 rem Doctor and help never bootstrap, create directories or download files.
 if not exist "%AWC_PYTHON%" goto readonly_missing
@@ -255,8 +255,6 @@ rem Existing home permissions are checked, never repaired. Only a newly created
 rem home receives the exact owner-only descriptor, before any cache/private writes.
 "%AWC_CHECK_PYTHON%" -I -S -B -X utf8 -X frozen_modules=on "%AWC_ROOT%scripts\launcher\installation_verify_python.py" "%AWC_TRUST_RUNTIME%" "%AWC_ROOT%scripts\launcher\installation_python.sha256" "%AWC_ROOT%." initialize-home "%AWC_HOME%" >nul 2>nul
 if errorlevel 1 goto unsafe_home
-if not exist "%AWC_ARCHIVE%" move "%AWC_STAGE%\python.part" "%AWC_ARCHIVE%" >nul
-if errorlevel 1 goto failed
 if exist "%AWC_PYTHON%" goto verify_python
 if not exist "%AWC_HOME%\runtimes" mkdir "%AWC_HOME%\runtimes"
 if errorlevel 1 goto failed

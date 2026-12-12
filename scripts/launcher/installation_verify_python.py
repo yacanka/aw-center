@@ -100,8 +100,7 @@ def main():
                 require_private(home)
             else:
                 from scripts.launcher.installation_state import private_directory
-                for path in (home, home / "cache", home / "cache/runtimes", home / "runtimes"):
-                    private_directory(path, root=home)
+                private_directory(home / "runtimes", root=home)
             return 0
         if action != "launch":
             raise IntegrityError()

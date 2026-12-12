@@ -161,6 +161,14 @@ class ToolchainTests(unittest.TestCase):
             self.assertEqual(self.install(), first)
             self.assertEqual(extract.call_count, 0)
 
+    def test_fresh_pinned_installation_retains_only_verified_runtime_trees(self):
+        with patch.object(toolchain, 'INVENTORY_PINS', self.fixture_inventory_pins()):
+            first = self.install()
+            self.assertEqual(self.install(), first)
+            self.assertFalse((self.root / 'home/cache').exists())
+            self.assertEqual({p.name for p in (self.root / 'home/runtimes').iterdir()},
+                             {toolchain._directory(self.root / 'home', item).name for item in self.artifacts.values()})
+
     def test_archive_without_a_shipped_tree_pin_retains_strict_comparison(self):
         environment = self.install()
         Path(environment["AWCENTER_MANAGED_PYTHON"]).write_bytes(b"different build")
@@ -458,6 +466,7 @@ class NativeTrustChainSmokeTests(unittest.TestCase):
             result = run(f'start --profile dev --source-mode offline --offline-dir "{offline}"')
             runtime = local / "AWCenter/runtimes/python-3.11.18"
             self.assertTrue((runtime / python.executable).is_file(), result.stdout + result.stderr)
+            self.assertFalse((local / 'AWCenter/cache/runtimes' / python.filename).exists())
             self.assertFalse(traced.exists(), "curl must ignore hostile per-user configuration")
             marker_path = root / "untrusted-startup-ran.txt"
             injection = ('\nopen(' + repr(str(marker_path)) + ', "w").write("untrusted")\n').encode()
