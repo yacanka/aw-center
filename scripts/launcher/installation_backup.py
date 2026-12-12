@@ -2,7 +2,8 @@
 
 The caller owns exclusive installation lifecycle locks throughout. Django callbacks
 must use the launcher's bounded, cancellable child runner. A failed or interrupted
-migration never retries itself; only a fully applied plan may complete postchecks.
+migration never retries itself. Explicit maintenance can rehearse a verified
+atomic remainder before applying it to the original database.
 """
 from __future__ import annotations
 
@@ -13,6 +14,8 @@ import os
 from pathlib import Path
 import sqlite3
 import stat
+import re
+import shutil
 import time
 import uuid
 
@@ -20,6 +23,10 @@ from .installation_permissions import require_private, require_unlinked, secure_
 from .installation_profiles import read_profile_environment
 from .model import LauncherError
 from .process import OperationCancelled
+
+
+class MigrationCommandError(LauncherError):
+    """An operator-facing Django diagnostic assembled from allowlisted output."""
 
 
 def _digest_json(value):
@@ -94,7 +101,7 @@ def _flush_snapshot(directory, check):
 
 
 def _write_json(path, value):
-    temporary = path.with_suffix('.tmp')
+    temporary = path.with_name('.' + path.name + '.' + uuid.uuid4().hex + '.tmp')
     with temporary.open('x', encoding='utf-8') as stream:
         secure_path(temporary)
         json.dump(value, stream, sort_keys=True)
@@ -116,7 +123,42 @@ def _read_receipt(path):
         raise LauncherError('Migration receipt verification failed') from None
 
 
-def has_unresolved_migration(profile):
+def _fresh_record(home, database):
+    return home / 'config' / ('fresh-' + _digest_json(str(database.absolute())) + '.json')
+
+
+def record_fresh_database(profile, database, staged):
+    """Under the profile lease, bind old snapshot IDs only to the staged replacement."""
+    home = Path(profile['installation_home'])
+    backups = home / 'backups' / profile['name']
+    require_unlinked(backups)
+    if not backups.exists():
+        return
+    require_private(backups)
+    history = sorted(path.name for path in backups.iterdir())
+    if not history:
+        return
+    identity = _identity(staged)
+    identity['path_sha256'] = _digest_json(str(database.absolute()))
+    _write_json(_fresh_record(home, database), {
+        'profile': profile['name'], 'database_identity': identity, 'history': history})
+
+
+def _prior_history(profile, database):
+    if database is None or not database.is_file():
+        return set()
+    record = _fresh_record(Path(profile['installation_home']), database)
+    require_unlinked(record)
+    if not record.exists():
+        return set()
+    require_private(record)
+    data = json.loads(record.read_text(encoding='utf-8'))
+    if data['profile'] == profile['name'] and data['database_identity'] == _identity(database):
+        return set(data['history'])
+    return set()
+
+
+def has_unresolved_migration(profile, database=None):
     """Read-only Manager routing check; never create or repair receipt storage."""
     if profile['name'] not in {'dev', 'prod'}:
         raise LauncherError('Unknown migration profile')
@@ -125,7 +167,10 @@ def has_unresolved_migration(profile):
     if not backups.exists():
         return False
     require_private(backups)
+    history = _prior_history(profile, database)
     for directory in backups.iterdir():
+        if directory.name in history:
+            continue
         require_private(directory)
         path = directory / 'receipt.json'
         if not path.exists():
@@ -261,9 +306,89 @@ def _verify_backup(directory, manifest, check):
         raise LauncherError('Private artifact backup verification failed')
 
 
+def _purge_retired(path, trash):
+    require_unlinked(path)
+    if path.resolve().parent != trash.resolve() or not re.fullmatch('verified-[a-f0-9]{32}', path.name):
+        raise LauncherError('Geçersiz yedek temizleme yolu.')
+    if any(item.name not in {'receipt.json', 'manifest.json', 'private_media', 'database.sqlite3'} for item in path.iterdir()):
+        raise LauncherError('Temizlik alanında beklenmeyen içerik var.')
+    for directory, folders, files in os.walk(path, followlinks=False):
+        for name in folders + files:
+            require_unlinked(Path(directory) / name)
+    shutil.rmtree(path)
+
+
+def prune_verified_backups(backups, check, *, include_legacy=False):
+    """Caller holds this profile's exclusive lifecycle lease. Keep two full restore points per DB."""
+    require_unlinked(backups)
+    if not backups.is_dir():
+        return 0
+    require_private(backups)
+    trash = backups.parent.parent / 'cleanup' / backups.name
+    require_unlinked(trash)
+    if trash.is_dir():
+        require_private(trash)
+        for path in trash.glob('verified-*'):
+            check()
+            _purge_retired(path, trash)
+    groups = {}
+    failed_copies = {}
+    pending = set()
+    for directory in backups.iterdir():
+        check()
+        if not re.fullmatch('[a-f0-9]{32}', directory.name):
+            continue
+        require_private(directory)
+        receipt = _read_receipt(directory / 'receipt.json')
+        identity = _digest_json(receipt['database_identity'])
+        if receipt['status'] in {'started', 'failed'}:
+            pending.add(identity)
+        if receipt['status'] == 'snapshot_failed' and receipt.get('manifest_sha256'):
+            group = failed_copies.setdefault((identity, receipt['manifest_sha256']), [])
+        elif receipt['status'] == 'verified' and receipt.get('initialized') is False:
+            group = groups.setdefault(identity, [])
+        else:
+            continue
+        manifest_path = directory / 'manifest.json'
+        require_private(manifest_path)
+        group.append((manifest_path.stat().st_mtime_ns, directory, receipt))
+    removed = 0
+    batches = [(2, records) for identity, records in groups.items() if identity not in pending]
+    batches.extend((1, records) for records in failed_copies.values())
+    for keep, records in batches:
+        if len(records) <= keep:
+            continue
+        records.sort(key=lambda record: (record[0], record[1].name), reverse=True)
+        for index, (_, directory, receipt) in enumerate(records):
+            check()
+            manifest = json.loads((directory / 'manifest.json').read_text(encoding='utf-8'))
+            if (_digest_json(manifest) != receipt.get('manifest_sha256')
+                    or manifest.get('database_identity') != receipt['database_identity']):
+                raise LauncherError('Yedek manifesti doğrulanamadı.')
+            _verify_backup(directory, manifest, check)
+            if index < keep:
+                continue
+            if not include_legacy and receipt.get('retention') != 'automatic':
+                continue
+            if {p.name for p in directory.iterdir()} != {'receipt.json', 'manifest.json', 'private_media', 'database.sqlite3'}:
+                continue
+            require_unlinked(directory)
+            if directory.resolve().parent != backups.resolve():
+                raise LauncherError('Yedek klasörü profil dışında.')
+            # Remove from the active receipt namespace atomically; interruption
+            # during deletion must not leave an incomplete migration fence.
+            from .installation_state import private_directory
+            private_directory(trash)
+            retired = trash / ('verified-' + directory.name)
+            _publish(directory, retired)
+            _purge_retired(retired, trash)
+            removed += 1
+    return removed
+
+
 def run_backed_up_migrations(project, profile, inspect_backend, migrate, postcheck,
                              progress=None, *, cancelled=None, timeout=120, before_migrate=None, storage=None,
-                             maintenance_check=None):
+                             maintenance_check=None, rehearse_pending=None):
     """Prepare a verified snapshot then invoke zero-argument migration callbacks.
 
     Returns a sanitized receipt dict, with ``backup_directory`` when applicable.
@@ -320,18 +445,31 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
     _reject_journals(database)
     state = inspect_backend()
     if maintenance_check and any(item.get('name') == 'schema_columns' for item in state.get('diagnostics', [])):
-        raise LauncherError('Migration kayıtları tamamlanmış görünüyor ancak beklenen tablo veya sütun eksik. '
+        raise LauncherError('Uygulanmış migration kayıtlarına göre beklenen bir tablo veya sütun eksik. '
                             'Şema ve yedeğin birlikte incelenmesi gerekiyor.')
     binding = {'profile_sha256': _digest_json(profile), 'environment_sha256': environment_hash(),
                'source_sha256': _source_hash(project, check)}
     backups = home / 'backups' / profile['name']
-    for path in (home / 'backups', backups):
-        require_unlinked(path)
-        if not path.exists():
-            _mkdir_private(path)
-        require_private(path)
+    require_unlinked(backups)
+    if backups.exists():
+        require_private(backups)
+
+    def retain_recent():
+        try:
+            removed = prune_verified_backups(backups, check)
+        except OperationCancelled:
+            raise
+        except (OSError, LauncherError, ValueError, KeyError):
+            notify('Eski yedeklerin temizliği ertelendi.')
+        else:
+            if removed:
+                notify(f'Eski doğrulanmış yedekler temizlendi: {removed}')
     # Incomplete receipts are a durable boundary, even after a process crash.
-    for directory in sorted(backups.iterdir()):
+    history = _prior_history(profile, database) if storage is not None else set()
+    resume = []
+    for directory in sorted(backups.iterdir()) if backups.exists() else ():
+        if directory.name in history:
+            continue
         require_private(directory)
         receipt_path = directory / 'receipt.json'
         if not receipt_path.is_file():
@@ -339,17 +477,27 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
         previous = _read_receipt(receipt_path)
         if previous['status'] in {'verified', 'snapshot_started', 'snapshot_verified', 'snapshot_failed'}:
             continue
-        if maintenance_check and state['schema'] == 'pending':
+        resuming = maintenance_check and state['schema'] == 'pending'
+        if resuming and not (rehearse_pending and state.get('atomic_resume_safe')
+                             and set(map(tuple, previous.get('plan', {}).get('applied', [])))
+                             <= set(map(tuple, state['migration_plan']['applied']))):
             pending = state.get('migration_plan', {}).get('pending', [])
             raise LauncherError(f'Önceki migration tamamlanmamış. Bekleyen migration sayısı {len(pending)}. '
                                 f'Yedek ile migration geçmişi birlikte incelenmeli. Yedek klasörü: {directory}')
-        if (state['schema'] != 'ready' or not state.get('auto_migrate_safe') or previous.get('binding') != binding
+        previous_binding = previous.get('binding', {})
+        binding_matches = previous_binding == binding or (
+            maintenance_check and storage is not None
+            and all(previous_binding.get(key) == binding[key] for key in ('environment_sha256', 'source_sha256')))
+        if (not (state['schema'] == 'ready' or resuming) or not state.get('auto_migrate_safe') or not binding_matches
                 or previous.get('database_identity') != _identity(database)
                 or state.get('migration_plan', {}).get('required') != previous.get('plan', {}).get('required')
                 or state.get('migration_plan', {}).get('source_sha256') != previous.get('plan', {}).get('source_sha256')):
             if maintenance_check:
                 raise LauncherError('Migration kaydı mevcut profil, kaynak veya veritabanı ile doğrulanamadı. '
                                     f'İlk denemedeki .env dosyasını ve proje sürümünü kontrol edin. Kayıt: {directory}')
+            if storage is not None:
+                raise LauncherError('Önceki migration kaydı açık. Veritabanını denetle ve onar ile '
+                                    'uygulanan adımları doğrulayın.')
             raise LauncherError('Incomplete migration requires operator inspection; automatic retry refused')
         if not previous.get('initialized'):
             manifest_path = directory / 'manifest.json'
@@ -358,6 +506,9 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
             if _digest_json(manifest) != previous.get('manifest_sha256'):
                 raise LauncherError('Migration manifest verification failed')
             _verify_backup(directory, manifest, check)
+        if resuming:
+            resume.append((receipt_path, previous))
+            continue
         postcheck()
         previous['status'] = 'verified'
         _write_json(receipt_path, previous)
@@ -367,8 +518,12 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
         if not state.get('auto_migrate_safe'):
             raise LauncherError('Unknown or unsupported database schema; automatic migration refused')
         postcheck()
+        if maintenance_check:
+            retain_recent()
         return {'status': 'verified'}
-    if maintenance_check:
+    repair_pending = (maintenance_check and rehearse_pending and state['schema'] == 'pending'
+                      and state.get('atomic_resume_safe'))
+    if maintenance_check and not repair_pending:
         if state['schema'] == 'pending' and state.get('auto_migrate_safe'):
             pending = state['migration_plan']['pending']
             notify(f'Bekleyen migration sayısı {len(pending)}. Güncellemek için “Bekleyen migration’ları uygula” '
@@ -376,6 +531,8 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
             return {'status': 'pending'}
         raise LauncherError('Django şeması veya migration geçmişi doğrulanamadı. Seçili .env, Python ortamı '
                             've veritabanının bu proje sürümüne ait olduğunu kontrol edin.')
+    if resume:
+        notify('Yarım kalan güncelleme doğrulandı. Mevcut durum yedeklenip kalan migration’lar uygulanacak.')
     fresh = not database.exists() or database.stat().st_size == 0
     initializing = state['schema'] == 'missing' and fresh
     if not initializing and (state['schema'] != 'pending' or not state.get('auto_migrate_safe')):
@@ -384,11 +541,16 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
         database.touch(mode=0o600)
         secure_path(database)
     require_private(database)
+    for path in (home / 'backups', backups):
+        require_unlinked(path)
+        if not path.exists():
+            _mkdir_private(path)
+        require_private(path)
     notify('Boş veritabanı hazırlanıyor' if initializing else 'Veritabanı ve özel dosya yedeği doğrulanıyor')
     directory = backups / uuid.uuid4().hex
     _mkdir_private(directory)
     receipt_path = directory / 'receipt.json'
-    receipt = {'status': 'snapshot_started', 'binding': binding, 'database_identity': _identity(database),
+    receipt = {'status': 'snapshot_started', 'retention': 'automatic', 'binding': binding, 'database_identity': _identity(database),
                'plan': state['migration_plan'], 'backup_directory': str(directory), 'initialized': initializing}
     _write_json(receipt_path, receipt)
     confirmation_pending = False
@@ -453,6 +615,9 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
             receipt['manifest_sha256'] = _digest_json(manifest)
             receipt['status'] = 'snapshot_verified'
             _write_json(receipt_path, receipt)
+            if repair_pending:
+                notify('Bekleyen migration’lar yedeğin ayrı bir kopyasında deneniyor.')
+                rehearse_pending(directory, inventory, check)
             confirmation_pending = True
             if before_migrate:
                 before_migrate()
@@ -481,13 +646,24 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
         postcheck()
         receipt['status'] = 'verified'
         _write_json(receipt_path, receipt)
+        for old_path, old_receipt in resume:
+            old_receipt['status'] = 'verified'
+            old_receipt['completed_by'] = directory.name
+            _write_json(old_path, old_receipt)
+        retain_recent()
         return receipt
     except BaseException as error:
-        if confirmation_pending:
+        if confirmation_pending or receipt['status'] == 'verified':
             raise
         receipt['status'] = 'failed' if receipt['status'] == 'started' else 'snapshot_failed'
         _write_json(receipt_path, receipt)
         if isinstance(error, (KeyboardInterrupt, SystemExit, OperationCancelled)):
             raise
+        if maintenance_check and receipt['status'] == 'snapshot_failed' and receipt.get('manifest_sha256'):
+            retain_recent()
+        if isinstance(error, MigrationCommandError):
+            raise LauncherError(f'{error} Yedek klasörü: {directory}') from None
+        if maintenance_check:
+            raise LauncherError(f'Kurtarma tamamlanamadı. Son işlem çıktısını kontrol edin. Yedek: {directory}') from None
         raise LauncherError('Migration stopped; snapshot retained for operator inspection. '
                             'Manager’da “Veritabanını denetle ve onar” düğmesini kullanın.') from None

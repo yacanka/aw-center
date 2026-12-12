@@ -80,9 +80,12 @@ except LauncherError: pass
     def test_inherited_lock_recovery_preserves_real_contention(self):
         from scripts.launcher.installation_permissions import PermissionCheckError, require_private
         with self.locks.resource_locks(self.home, {'runtime': True}):
-            pass
-        path, = (self.home / 'locks').glob('*.lock')
+            path, = (self.home / 'locks').glob('*.lock')
+            self.assertEqual(self.locks.discard_idle_windows_locks(self.home), 0)
+        self.assertFalse(path.exists())
         path.write_bytes(b'keep')
+        from scripts.launcher.installation_permissions import secure_path
+        secure_path(path)
         icacls = str(Path(os.environ['SystemRoot']) / 'System32/icacls.exe')
         subprocess.run([icacls, str(path), '/inheritance:e'],
                        check=True, capture_output=True, timeout=30)

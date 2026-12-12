@@ -124,12 +124,18 @@ def installation_lock(home: Path):
 def open_private_lock(path: Path):
     """Secure a proven new lock or prepare an existing one without owner writes."""
     require_unlinked(path)
-    try:
-        stream = path.open('x+b')
-        created = True
-    except FileExistsError:
-        stream = path.open('r+b')
-        created = False
+    while True:
+        try:
+            stream = path.open('x+b')
+            created = True
+        except FileExistsError:
+            try:
+                stream = path.open('r+b')
+            except FileNotFoundError:
+                # The previous Windows lease closed between our two opens.
+                continue
+            created = False
+        break
     try:
         if created:
             secure_path(path, file_descriptor=stream.fileno())

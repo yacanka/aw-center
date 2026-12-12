@@ -6,6 +6,8 @@ import errno
 import hashlib
 import os
 from pathlib import Path
+import re
+import stat
 
 from .installation_permissions import require_unlinked
 from .installation_state import open_private_lock, private_directory
@@ -44,6 +46,7 @@ def path_claims(path: Path, *, write=False) -> dict[str, bool]:
 
 class _Lease:
     def __init__(self, path, write):
+        self.path = path
         self.stream = open_private_lock(path)
         self.write = write
         try:
@@ -99,6 +102,34 @@ class _Lease:
     def close(self):
         # Closing the handle releases even overlapping Windows locks on errors.
         self.stream.close()
+        if os.name == 'nt':
+            _discard_idle_lock(self.path)
+
+
+def _discard_idle_lock(path):
+    # Windows refuses unlink while any GUI/CLI lock stream is open (including
+    # shared readers). POSIX unlink would split the lease across two inodes.
+    if os.name != 'nt' or not re.fullmatch('[0-9a-f]{64}\\.lock', path.name):
+        return False
+    try:
+        require_unlinked(path)
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size or info.st_nlink != 1:
+            return False
+        path.unlink()
+        return True
+    except (LauncherError, OSError):
+        return False
+
+
+def discard_idle_windows_locks(home):
+    directory = Path(home) / 'locks'
+    require_unlinked(directory)
+    if os.name != 'nt' or not directory.is_dir():
+        return 0
+    from .installation_permissions import require_private
+    require_private(directory)
+    return sum(_discard_idle_lock(path) for path in directory.glob('*.lock'))
 
 
 @contextmanager

@@ -83,12 +83,13 @@ def inspect_backend(*, startup_only=False) -> dict:
             parents = {node.key for node in loader.graph.node_map[key].parents}
             if not parents <= applied:
                 result['auto_migrate_safe'] = False
-    if os.environ.get('AWCENTER_MANAGER_SCHEMA_CHECK') == '1' and result['schema'] == 'ready':
+    if (os.environ.get('AWCENTER_MANAGER_SCHEMA_CHECK') == '1' and result['auto_migrate_safe']
+            and result['schema'] in {'ready', 'pending'}):
         from django.db import connection
         # Compare migration-state models, including automatically created M2M tables.
         with contextlib.closing(sqlite3.connect(Path(database['NAME']).resolve().as_uri()
                                                 + '?mode=ro&immutable=1', uri=True)) as db:
-            for model in loader.project_state().apps.get_models(include_auto_created=True):
+            for model in loader.project_state(nodes=sorted(applied)).apps.get_models(include_auto_created=True):
                 meta = model._meta
                 if not meta.can_migrate(connection):
                     continue
@@ -98,6 +99,8 @@ def inspect_backend(*, startup_only=False) -> dict:
                     result['auto_migrate_safe'] = False
                     result['diagnostics'].append({'name': 'schema_columns', 'status': 'error'})
                     break
+        result['atomic_resume_safe'] = (result['auto_migrate_safe'] and not loader.detect_conflicts()
+                                        and all(loader.disk_migrations[key].atomic for key in required - applied))
     if startup_only:
         if loader.detect_conflicts():
             result['auto_migrate_safe'] = False

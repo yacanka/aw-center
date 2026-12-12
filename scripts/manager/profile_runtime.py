@@ -14,7 +14,9 @@ import time
 
 from scripts.launcher import installation_profiles as profiles
 from scripts.launcher import process, runtime
-from scripts.launcher.installation_backup import has_unresolved_migration, run_backed_up_migrations
+from scripts.launcher.installation_backup import (
+    MigrationCommandError, has_unresolved_migration, record_fresh_database, run_backed_up_migrations,
+)
 from scripts.launcher.installation_env import read_application_environment
 from scripts.launcher.installation_local_config import IDENTITY_KEYS, _database_identity, _identity_file, _read_keys
 from scripts.launcher.installation_permissions import repair_profile_permissions, require_unlinked, secure_path
@@ -187,13 +189,22 @@ def _django(project, settings, args, *, timeout=180):
              timeout=timeout, failure=failure, safe_boundary=args == ['migrate', '--noinput'])
 
 
-def _first_database(project, database, settings, ask, notify):
+def _check_orphan_journals(database):
+    journals = [path.name for suffix in ('-wal', '-shm', '-journal')
+                if (path := database.with_name(database.name + suffix)).exists()]
+    if journals:
+        raise LauncherError(f'SQLite günlük dosyaları mevcut ancak {database.name} eksik. '
+                            f'Eski verileri kurtarmak için eşleşen ana dosyayı ve günlükleri birlikte inceleyin. '
+                            f'Yeni kurulum seçildiyse profil dururken bu günlükleri ayrı bir yedek klasörüne '
+                            f'taşıdıktan sonra Çalıştır’a basın. Klasör: {database.parent}. Dosyalar: {", ".join(journals)}')
+
+
+def _first_database(project, database, settings, ask, notify, profile=None):
     if database.exists():
         if not database.is_file():
             raise LauncherError('Veritabanı yolu normal bir dosya olmalıdır.')
         return
-    if any(database.with_name(database.name + suffix).exists() for suffix in ('-wal', '-shm', '-journal')):
-        raise LauncherError('SQLite günlük dosyası mevcut, ana veritabanı dosyası eksik. Veritabanı yedeğini kontrol edin.')
+    _check_orphan_journals(database)
     credentials = ask()
     if not credentials:
         raise process.OperationCancelled('İlk yönetici oluşturma iptal edildi.')
@@ -219,6 +230,8 @@ def _first_database(project, database, settings, ask, notify):
                  'İlk yönetici oluşturulamadı.', failure=rejection,
                  payload=json.dumps({'username': credentials[0], 'password': credentials[1]}))
         process.check_cancelled()
+        if profile:
+            record_fresh_database(profile, database, stage)
         try:
             os.link(stage, database)
         except FileExistsError:
@@ -237,10 +250,44 @@ def _migrate_existing_database(project, profile, database, settings, notify, *, 
 
     def maintenance_check():
         from .database_repair import check_and_recover
+        from scripts.launcher.resource_locks import discard_idle_windows_locks
+        discard_idle_windows_locks(Path(profile['installation_home']))
         root = Path(profile['installation_home']) / 'recovery' / profile['name']
         if database.is_relative_to(root.parent) or root.is_relative_to(media):
             raise LauncherError('Kurtarma klasörü veritabanı ve özel dosya alanından ayrı olmalıdır.')
         check_and_recover(database, root, notify)
+
+    def rehearse_pending(snapshot, inventory, check):
+        from scripts.launcher.installation_backup import _copy_media, _hash
+        from scripts.launcher.restore_rehearsal import rehearsal_environment
+        from .profile_diagnostics import django_failure
+        work = private_directory(Path(profile['installation_home']) / 'recovery' / profile['name'])
+        with tempfile.TemporaryDirectory(dir=work) as temp:
+            clone = Path(temp)
+            secure_path(clone)
+            env = rehearsal_environment(clone)
+            files = {'database.sqlite3': _hash(snapshot / 'database.sqlite3', check)}
+            _copy_media(snapshot, clone / 'db', files, check)
+            env['DATABASE_URL'] = _sqlite_url(clone / 'db' / 'database.sqlite3')
+            _copy_media(snapshot / 'private_media', clone / 'private_media', inventory, check)
+            for option in ('--noinput', '--check'):
+                check()
+                result = process.controlled_run([str(project.python), str(project.manage_py), 'migrate', option],
+                            cwd=project.backend, env=env, capture_output=True, text=True, encoding='utf-8',
+                            errors='replace', timeout=1800)
+                if result.returncode:
+                    steps = re.findall(r'^\s*Applying ([A-Za-z0-9_]+\.\d{4}_[A-Za-z0-9_]+)\.\.\.', result.stdout, re.M)
+                    step = f' Son adım: {steps[-1]}.' if steps else ''
+                    raise MigrationCommandError('Kopyada migration başarısız oldu.' + step + ' '
+                                                + django_failure('migrate', result.stderr, env))
+
+    def migrate():
+        try:
+            _django(project, settings, ['migrate', '--noinput'], timeout=1800)
+        except process.OperationCancelled:
+            raise
+        except LauncherError as error:
+            raise MigrationCommandError(f'Veritabanı güncellenemedi. {error}') from None
 
     if repair:
         inspection_env['AWCENTER_MANAGER_SCHEMA_CHECK'] = '1'
@@ -248,11 +295,12 @@ def _migrate_existing_database(project, profile, database, settings, notify, *, 
     result = run_backed_up_migrations(
         project, profile,
         lambda: backend_inspection(project, profile, configuration=inspection_env),
-        lambda: _django(project, settings, ['migrate', '--noinput'], timeout=1800),
+        migrate,
         lambda: _django(project, settings, ['migrate', '--check']),
         lambda message: notify('phase', message),
         storage=(database, media), cancelled=cancelled, timeout=1800,
         maintenance_check=maintenance_check if repair else None,
+        rehearse_pending=rehearse_pending if repair else None,
     )
     if repair and result['status'] == 'verified':
         notify('phase', 'Veritabanı ve migration denetimi tamamlandı. Profili çalıştırabilirsiniz.')
@@ -456,7 +504,8 @@ def _execute_profile(action, values, notify, ask):
             raise LauncherError('Backend ve frontend portları farklı olmalıdır.')
         runtime.require_port(connection['host'], connection['frontend_port'])
     if action == 'repair' and not database.is_file():
-        raise LauncherError('Seçili profilde denetlenecek bir SQLite veritabanı bulunamadı.')
+        _check_orphan_journals(database)
+        raise LauncherError('SQLite veritabanı bulunamadı. Yeni kurulum ve ilk yönetici hesabı için Çalıştır’a basın.')
     claim_storage(project, values['profile'], database, settings['PRIVATE_MEDIA_ROOT'])
     home = profiles.installation_home()
     _identity(project, home, database, settings, stored)
@@ -471,9 +520,9 @@ def _execute_profile(action, values, notify, ask):
             return _migrate_existing_database(project, migration_profile, database, settings, notify, repair=True)
         _migrate_existing_database(project, migration_profile, database, settings, notify)
     else:
-        if has_unresolved_migration(migration_profile):
+        if database.exists() and has_unresolved_migration(migration_profile, database):
             raise LauncherError('Önceki migration tamamlanamadı. “Veritabanını denetle ve onar” düğmesini kullanın.')
-        _first_database(project, database, settings, ask, notify)
+        _first_database(project, database, settings, ask, notify, migration_profile)
     if values['profile'] == 'prod':
         _gates(project, values, settings, notify)
     _serve(project, values, connection, settings, notify)

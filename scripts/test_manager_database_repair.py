@@ -75,6 +75,15 @@ os._exit(0)
             self.repair()
         self.assertFalse(self.db.exists())
 
+    def test_repeated_recovery_of_same_unsupported_journal_keeps_one_original(self):
+        journal = Path(str(self.db) + '-journal')
+        journal.write_bytes(bytes.fromhex('d9d505f920a163d7'))
+        for _ in range(2):
+            with self.assertRaisesRegex(LauncherError, 'uzman incelemesi'):
+                self.repair()
+        self.assertEqual(len(list((self.root / 'recovery').glob('*/original'))), 1)
+        self.assertTrue(journal.exists())
+
     @unittest.skipUnless(os.name == 'nt', 'Windows ACL inheritance')
     def test_repair_isolates_inherited_database_acl_and_preserves_records(self):
         private = self.root / 'private'

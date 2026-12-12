@@ -49,5 +49,11 @@ def django_failure(command, stderr, settings):
     if command == 'collectstatic':
         return 'STATIC_ROOT yolunu ve yazma iznini kontrol edin.'
     if command in ('migrate', 'showmigrations'):
+        if 'database is locked' in stderr:
+            return 'SQLite başka bir bağlantıda kilitli. Veritabanını kullanan uygulamaları kapatın.'
+        if 'IntegrityError' in stderr:
+            return 'Mevcut veriler migration kısıtını karşılamıyor. Yedek kopyada ilgili veri migration’ını inceleyin.'
+        if 'already exists' in stderr or 'duplicate column name' in stderr:
+            return 'Tablo veya sütun zaten mevcut. Fiziksel şemayı migration geçmişiyle karşılaştırın.'
         return 'DATABASE_URL, SQLite erişimi ve migration geçmişini kontrol edin.'
     return ''

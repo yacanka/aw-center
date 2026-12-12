@@ -14,11 +14,19 @@ Her profil kendi `.env` dosyasını seçebilir. Seçili dosyadaki bağlantı de�
 
 ## Veritabanı bakımı
 
+**Disk kullanımı.** Manager aynı SQLite dosya kimliği için en yeni iki tamamlanmış migration yedeğini tutar. Eski kopyayı kaldırmadan önce kalan yedeklerin veritabanını, özel dosyalarını ve manifestlerini doğrular. Açık migration bulunan veritabanının doğrulanmış yedekleri inceleme süresince korunur. Migration başlamadan duran, aynı manifest ve içeriğe sahip başarısız prova kopyalarından en yenisi kalır.
+
+SQLite günlük kurtarması aynı girdiler için saklanan kopyayı yeniden kullanır. Yeni kurtarma başarıyla tamamlanınca aynı veritabanı yolunun önceki başarılı günlük kopyası kaldırılır. Farklı başarısız kurtarmalar inceleme için saklanır. Windows kaynak kilitleri işlem bitince bırakılır ve boş kilit dosyası temizlenir. Çökmeden kalan boş kilit dosyaları sonraki veritabanı bakımında temizlenir.
+
+Otomatik yedek temizliği bu sürümle oluşturulan kopyalar için geçerlidir. Önceki sürümlerde oluşturulmuş yedeklerin kaldırılması ayrı bir operatör kararıdır.
+
 Windows’ta bakım işlemi, seçili SQLite dosyasında ve denetim sırasında okuduğu yönetilen profil dosyalarında üst klasörden devralınan izinleri gerektiğinde otomatik olarak kullanıcıya özel hale getirir. İşlem çıktısında düzenlenen yol görünür. Başka bir hesap dosyanın sahibiyse veya güvenilmeyen bir hesaba yazma izni verilmişse Manager ilgili yolu bildirir.
 
 **Veritabanını denetle ve onar** düğmesi durdurulmuş Local veya Prod profilinde çalışır. Seçili profilin SQLite dosyasını kullanan diğer araçları kapatın. İşlem çıktısı SQLite bütünlük ve ilişki kontrollerini, bekleyen migration durumunu ve tamamlanmış bir migration kaydının doğrulama sonucunu gösterir. Günlük bulunursa Manager ana veritabanını ve işlem günlüklerini `%LOCALAPPDATA%\AWCenter\recovery\<profil>\<işlem>\original` altında saklar ve SQLite kurtarmasını önce ayrı bir kopyada dener. Daha önce elle taşınmış bir günlüğü veritabanının yanına geri koymayın.
 
-Sağlam bir veritabanında bekleyen güncellemeler için **Bekleyen migration’ları uygula** seçeneğiyle profili çalıştırın. Yarım kalmış bir migration saptanırsa Manager inceleme için ilgili yedek klasörünü bildirir. Tamamlanmış bir migration’ın açık kaydı ancak kaynak, veritabanı kimliği, migration planı, şema ve ilgili yedek doğrulamalarından sonra kapatılır.
+Yarım kalan güncellemede **Veritabanını denetle ve onar** önce uygulanmış adımları, kayıtlı planı, yedeği ve fiziksel şemayı doğrular. Kalan migration’lar atomikse mevcut veritabanının ve özel dosyaların yeni yedeğini alır. Migration’ları ayrı kopyada çalıştırır ve prova başarılı olduğunda asıl veritabanına uygular. Son doğrulamadan sonra profili **Çalıştır** ile açabilirsiniz. Prova hatasının ayrıntısı işlem çıktısında görünür.
+
+SQLite dosyası silindiyse **Çalıştır**, ilk yönetici hesabını sorarak yeni bir veritabanı hazırlar. Önceki yedekler ve migration kayıtları korunur. Yeni veritabanı kendi işlem geçmişiyle açılır. Ana dosyaya ait SQLite günlükleri hâlâ duruyorsa ilk kurulumdan önce eski veritabanı ve günlükleri birlikte kurtarma açısından değerlendirin.
 
 ## Python ve paketler
 

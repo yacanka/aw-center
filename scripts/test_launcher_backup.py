@@ -61,6 +61,31 @@ class BackupTests(unittest.TestCase):
         self.assertEqual((directory / 'private_media' / 'artifact').read_bytes(), b'private artifact')
         self.assertNotIn('secret-never-manifest', (directory / 'manifest.json').read_text())
 
+    def test_verified_migrations_keep_two_complete_snapshots(self):
+        snapshots = []
+        for _ in range(3):
+            with closing(sqlite3.connect(self.db)) as connection, connection:
+                connection.execute("DELETE FROM django_migrations WHERE name = '0002_next'")
+            snapshots.append(Path(self.run_migration()['backup_directory']))
+        self.assertEqual([path.exists() for path in snapshots], [False, True, True])
+        for directory in snapshots[1:]:
+            self.assertEqual((directory / 'private_media/artifact').read_bytes(), b'private artifact')
+
+    def test_older_manager_backup_requires_explicit_retirement(self):
+        from scripts.launcher.installation_backup import prune_verified_backups
+        directory = Path(self.run_migration()['backup_directory'])
+        receipt_path = directory / 'receipt.json'
+        receipt = json.loads(receipt_path.read_text())
+        receipt.pop('retention')
+        receipt_path.write_text(json.dumps(receipt))
+        for _ in range(2):
+            with closing(sqlite3.connect(self.db)) as connection, connection:
+                connection.execute("DELETE FROM django_migrations WHERE name = '0002_next'")
+            self.run_migration()
+        self.assertTrue(directory.is_dir())
+        self.assertEqual(prune_verified_backups(directory.parent, lambda: None, include_legacy=True), 1)
+        self.assertFalse(directory.exists())
+
     def test_v2_checks_sizes_and_legacy_manifest_still_verifies(self):
         from scripts.launcher.installation_backup import _verify_backup
         directory = Path(self.run_migration()['backup_directory'])
@@ -142,6 +167,29 @@ class BackupTests(unittest.TestCase):
         result = self.run_migration(maintenance_check=lambda: None)
         self.assertEqual(result['status'], 'pending')
         self.assertEqual(inspect_sqlite(self.db, self.required)['schema'], 'pending')
+
+    def test_failed_rehearsal_preserves_interrupted_receipt_and_live_data(self):
+        from unittest.mock import Mock
+        from scripts.launcher.installation_backup import run_backed_up_migrations
+
+        with self.assertRaises(LauncherError):
+            self.run_migration(Mock(side_effect=RuntimeError('interrupted')))
+        original, = (self.home / 'backups/dev').glob('*/receipt.json')
+        before = self.db.read_bytes(), original.read_bytes()
+        migrate = Mock()
+        def inspection():
+            return dict(inspect_sqlite(self.db, self.required), atomic_resume_safe=True)
+        def reject(snapshot, inventory, check):
+            self.assertTrue((snapshot / 'database.sqlite3').is_file())
+            self.assertIn('artifact', inventory)
+            raise LauncherError('Rehearsal failed')
+        for _ in range(2):
+            with self.assertRaisesRegex(LauncherError, 'Kurtarma tamamlanamadı'):
+                run_backed_up_migrations(self.project, self.profile, inspection, migrate, Mock(),
+                                         maintenance_check=lambda: None, rehearse_pending=reject)
+        self.assertEqual((self.db.read_bytes(), original.read_bytes()), before)
+        self.assertEqual(len(list((self.home / 'backups/dev').glob('*/receipt.json'))), 2)
+        migrate.assert_not_called()
 
     def test_cancelled_snapshot_does_not_migrate(self):
         with self.assertRaises(LauncherError):

@@ -4,10 +4,10 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import time
-import uuid
+import shutil
 
-from scripts.launcher.installation_backup import _copy_media, _hash
-from scripts.launcher.installation_permissions import ensure_maintenance_private, require_unlinked
+from scripts.launcher.installation_backup import _copy_media, _digest_json, _hash, _publish
+from scripts.launcher.installation_permissions import ensure_maintenance_private, require_private, require_unlinked, secure_path
 from scripts.launcher.installation_state import private_directory
 from scripts.launcher.model import LauncherError
 from scripts.launcher.process import check_cancelled
@@ -72,12 +72,23 @@ def check_and_recover(database, recovery_root, notify):
         if sidecar.exists() and (not sidecar.is_file() or sidecar.stat().st_nlink != 1):
             raise LauncherError('SQLite günlük yolu güvenli bir dosya olmalıdır.')
     journal = Path(str(database) + '-journal')
+    directory = None
     if journal.exists() or Path(str(database) + '-wal').exists():
         notify('phase', 'SQLite günlükleri bulundu. Kurtarma öncesi kopya doğrulanıyor.')
         files = _inventory(database, check)
-        directory = private_directory(recovery_root / uuid.uuid4().hex)
+        prefix = _digest_json(str(database))[:24] + '-'
+        directory = private_directory(recovery_root / (prefix + _digest_json(files)))
         original = directory / 'original'
-        _copy_media(database.parent, original, files, check)
+        require_unlinked(original)
+        if original.exists():
+            require_private(original)
+            if _inventory(original / database.name, check) != files:
+                raise LauncherError('Mevcut kurtarma kopyası doğrulanamadı.')
+        else:
+            with tempfile.TemporaryDirectory(dir=directory) as staging:
+                staged = Path(staging) / 'original'
+                _copy_media(database.parent, staged, files, check)
+                _publish(staged, original)
         notify('phase', 'Kurtarma öncesi dosyalar saklandı. ' + str(original))
         # A multi-database journal can refer to a master journal outside our copy.
         backup_journal = original / journal.name
@@ -96,4 +107,25 @@ def check_and_recover(database, recovery_root, notify):
     _verify(database, check)
     if journal.exists() or Path(str(database) + '-wal').exists():
         raise LauncherError('SQLite günlüğü hâlâ açık. Diğer bağlantıları kapatıp yeniden denetleyin.')
+    if directory:
+        marker = directory / 'verified'
+        require_unlinked(marker)
+        if not marker.exists():
+            marker.touch(exist_ok=False)
+            secure_path(marker)
+        for previous in recovery_root.glob(prefix + '*'):
+            if previous == directory:
+                continue
+            require_unlinked(previous)
+            completed = previous / 'verified'
+            if not completed.is_file() or {p.name for p in previous.iterdir()} != {'original', 'verified'}:
+                continue
+            require_private(completed)
+            prior = previous / 'original'
+            require_private(prior)
+            inventory = _inventory(prior / database.name, check)
+            if (previous.name == prefix + _digest_json(inventory)
+                    and previous.resolve().parent == recovery_root.resolve()
+                    and {p.name for p in prior.iterdir()} == set(inventory)):
+                shutil.rmtree(previous)
     notify('phase', 'SQLite bütünlüğü ve yabancı anahtar ilişkileri doğrulandı.')

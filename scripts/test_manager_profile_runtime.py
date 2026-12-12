@@ -358,6 +358,83 @@ class ProfileRuntimeTests(unittest.TestCase):
 @unittest.skipUnless(importlib.util.find_spec('django') and importlib.util.find_spec('cryptography'),
                      'requires the installed AW Center application dependencies')
 class ProfileFirstStartIntegrationTests(unittest.TestCase):
+    def test_run_repair_restart_then_replace_deleted_database(self):
+        for profile_name in ('dev', 'prod'):
+            with self.subTest(profile=profile_name):
+                self._check_database_lifecycle(profile_name)
+
+    def _check_database_lifecycle(self, profile_name):
+        from scripts.manager.profile_resources import ProfileProject
+        from scripts.launcher.installation_backup import has_unresolved_migration
+
+        source = Path(__file__).resolve().parents[1]
+        project = ProfileProject(source, source / 'backend/manage.py', source / 'frontend/package.json',
+                                 source / 'requirements.txt', Path(sys.prefix))
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            home = root / 'installation'
+            db = root / 'data.sqlite3'
+            db.touch()
+            runner.secure_path(db)
+            media = runner.private_directory(root / 'media')
+            env = root / 'selected.env'
+            env.write_text(f'DATABASE_URL={runner._sqlite_url(db)}\nPRIVATE_MEDIA_ROOT="{media.as_posix()}"\n'
+                           'SECRET_KEY=disposable-migration-test-secret-with-more-than-fifty-characters\n')
+            values = dict(profile=profile_name, host='127.0.0.1', env_file=str(env),
+                          source_root=str(source), migrate_on_start=True)
+            profile = dict(name=profile_name, installation_home=str(home), source_root=str(source))
+            notify = Mock()
+            ask = Mock(return_value=('A98765', 'Fixture-qG!13479'))
+            django = runner._django
+            with patch.object(runner.profiles, 'installation_home', return_value=home), \
+                 patch('scripts.manager.profile_resources.selected_project', return_value=project), \
+                 patch.object(runner.runtime, 'require_port'), patch.object(runner, '_serve') as serve:
+                connection = runner.effective_connection(values)
+                if profile_name == 'prod':
+                    runner._create_tls(project, connection)
+                settings, _, stored = runner._settings(project, values, connection, runner._selected(values))
+                runner._identity(project, home, db, settings, stored)
+                django(project, settings, ['migrate', 'integrations', '0002', '--noinput'])
+
+                def interrupted(project, settings, args, **kwargs):
+                    if args == ['migrate', '--noinput']:
+                        django(project, settings, ['migrate', 'integrations', '0003', '--noinput'])
+                        raise LauncherError('Interrupted after one committed migration')
+                    return django(project, settings, args, **kwargs)
+
+                with patch.object(runner, '_django', side_effect=interrupted), self.assertRaises(LauncherError):
+                    runner.execute('run', values, notify, ask)
+                values['migrate_on_start'] = False
+                with self.assertRaisesRegex(LauncherError, 'denetle ve onar'):
+                    runner.execute('run', values, notify, ask)
+                serve.assert_not_called()
+                runner.execute('repair', values, notify, ask)
+                runner.execute('run', values, notify, ask)
+                serve.assert_called_once()
+                receipts = list((home / 'backups' / profile_name).glob('*/receipt.json'))
+                self.assertEqual(len(receipts), 2)
+                for receipt in receipts:
+                    self.assertEqual(json.loads(receipt.read_text())['status'], 'verified')
+                # Delete the disposable database with a previous attempt still fenced.
+                record = json.loads(receipts[0].read_text())
+                record['status'] = 'failed'
+                receipts[0].write_text(json.dumps(record))
+                db.unlink()
+                with self.assertRaisesRegex(LauncherError, 'Çalıştır'):
+                    runner.execute('repair', values, notify, ask)
+                with self.assertRaises(runner.process.OperationCancelled):
+                    runner.execute('run', values, notify, Mock(return_value=None))
+                self.assertFalse(db.exists())
+                runner.execute('run', values, notify, ask)
+                self.assertFalse(has_unresolved_migration(profile, db))
+                runner.execute('run', dict(values, migrate_on_start=True), notify, ask)
+                runner.execute('repair', values, notify, ask)
+                self.assertEqual(json.loads(receipts[0].read_text())['status'], 'failed')
+                with closing(sqlite3.connect(db)) as connection:
+                    self.assertEqual(connection.execute('SELECT username FROM auth_user WHERE is_superuser=1').fetchall(),
+                                     [('A98765',)])
+                ask.assert_called_once()
+
     def test_run_upgrades_existing_sqlite_and_preserves_the_verified_backup(self):
         from scripts.manager.profile_resources import ProfileProject
 
