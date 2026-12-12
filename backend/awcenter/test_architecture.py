@@ -34,8 +34,28 @@ FEATURE_PACKAGES = frozenset(
         "word",
     }
 )
-JIRA_ADAPTERS = frozenset(
-    {"clear_jira_session", "client", "contracts", "create_contract", "effectivity", "failures", "publisher", "sessions"}
+# Approve individual exports. Adapter modules can also expose imported ORM models.
+AUTOMATION_JIRA_IMPORTS = frozenset(
+    {
+        "integrations.jira.clear_jira_session",
+        "integrations.jira.client.JiraConnector",
+        "integrations.jira.contracts.JiraDraftPreflightBlocked",
+        "integrations.jira.contracts.JiraDraftPreflightUnavailable",
+        "integrations.jira.contracts.normalize_project_key",
+        "integrations.jira.contracts.validate_extra_fields",
+        "integrations.jira.contracts.validate_issue_key",
+        "integrations.jira.create_contract.inspect_create_contract",
+        "integrations.jira.create_contract.public_field",
+        "integrations.jira.create_contract.safe_identity",
+        "integrations.jira.effectivity.match_effectivity_options",
+        "integrations.jira.effectivity.split_effectivity_values",
+        "integrations.jira.failures.create_result_is_uncertain",
+        "integrations.jira.publisher.build_create_fields",
+        "integrations.jira.sessions.JiraSessionError",
+        "integrations.jira.sessions.has_legacy_jira_credential",
+        "integrations.jira.sessions.jira_connector_for",
+        "integrations.jira.sessions.require_jira_session",
+    }
 )
 LEGACY_PROJECT_PACKAGES = frozenset(
     {"aesa", "blok30", "blok4050", "gokbey", "havasoj", "hys", "ozgur", "piku"}
@@ -148,7 +168,7 @@ class ArchitectureFitnessTests(SimpleTestCase):
                 if (
                     parts[0] == "jira"
                     or parts[:2] == ["integrations", "models"]
-                    or (parts[:2] == ["integrations", "jira"] and len(parts) > 2 and parts[2] not in JIRA_ADAPTERS)
+                    or (parts[:2] == ["integrations", "jira"] and imported not in AUTOMATION_JIRA_IMPORTS)
                 ):
                     violations.append(f"{module}:{line} -> {imported}")
         self.assertEqual(violations, [])
@@ -223,7 +243,8 @@ class JobBoundaryRuleTests(SimpleTestCase):
     def test_local_imports_and_public_adapters_are_allowed(self):
         self.check_boundary("jobs", "from . import models, retention as cleanup")
         self.check_boundary("jobs", "from awcenter import job_retention")
-        self.check_boundary("automations", "from integrations.jira import sessions, client as adapter")
+        self.check_boundary("automations", "from integrations.jira.client import JiraConnector as adapter")
+        self.check_boundary("automations", "from integrations.jira.sessions import JiraSessionError, jira_connector_for")
         self.check_boundary("automations", "from integrations.jira.contracts import validate_issue_key")
         self.check_boundary("automations", "from integrations.jira import clear_jira_session")
 
@@ -244,6 +265,12 @@ class JobBoundaryRuleTests(SimpleTestCase):
             "from integrations.jira import client, issue_draft_models as drafts",
             "from ..integrations.jira.credential_models import JiraSavedToken",
             "from integrations.models import JiraIssueDraft",
+            "from integrations.jira.sessions import JiraSavedToken",
+            "from integrations.jira import sessions, client as adapter",
+            "import integrations.jira.sessions as sessions",
+            "from integrations import jira",
+            "from ..integrations.jira.sessions import JiraSessionError, JiraSavedToken as token",
+            "from integrations.jira.sessions import *",
             "from integrations.jira.issue_draft_services import approve",
         ):
             with self.subTest(source=source), self.assertRaises(AssertionError):
