@@ -11,6 +11,7 @@ import { withCompdocDisplayStatus } from '@/features/compliance/api/compdocStatu
 export function useCompdocWorkspace(store: CompdocController) {
   const selectedDocument = toRef(store, 'selectedDocument')
   const workspaceVisible = ref(false)
+  let selectionId = 0
   const activeDocument = computed(() => {
     const document = selectedDocument.value && currentCompdoc(store, selectedDocument.value)
     return document ? withCompdocDisplayStatus(document) : null
@@ -19,11 +20,13 @@ export function useCompdocWorkspace(store: CompdocController) {
   function openWorkspace(document: ICompDoc) {
     const latest = currentCompdoc(store, document)
     if (!latest) return
+    selectionId += 1
     selectedDocument.value = latest
     workspaceVisible.value = true
   }
 
   function closeWorkspace() {
+    selectionId += 1
     workspaceVisible.value = false
     selectedDocument.value = null
   }
@@ -45,6 +48,12 @@ export function useCompdocWorkspace(store: CompdocController) {
   }
 
   function confirmDocumentDeletion(document: ICompDoc) {
+    const scope = store.scope
+    const selection = selectionId
+    const isCurrent = () =>
+      store.scope === scope &&
+      selectionId === selection &&
+      selectedDocument.value?.id === document.id
     const reason = ref('')
     const restoring = Boolean(document.is_archived)
     window.$dialog.error({
@@ -58,22 +67,20 @@ export function useCompdocWorkspace(store: CompdocController) {
         }),
       positiveText: restoring ? 'Restore document' : 'Archive document',
       negativeText: 'Cancel',
-      onPositiveClick: () => changeArchiveState(document, reason.value)
-    })
-  }
-
-  async function changeArchiveState(document: ICompDoc, reason: string) {
-    if (!document.id || !document.version) return
-    try {
-      if (document.is_archived) {
-        await store.restoreCompdoc(document.id, document.version, reason)
-      } else {
-        await store.archiveCompdoc(document.id, document.version, reason)
+      onPositiveClick: async () => {
+        if (!isCurrent() || !document.id || !document.version) return
+        try {
+          if (document.is_archived) {
+            await store.restoreCompdoc(document.id, document.version, reason.value)
+          } else {
+            await store.archiveCompdoc(document.id, document.version, reason.value)
+          }
+          if (isCurrent()) closeWorkspace()
+        } catch {
+          // The shared request handler presents the recoverable API error.
+        }
       }
-      if (selectedDocument.value?.id === document.id) closeWorkspace()
-    } catch {
-      // The shared request handler presents the recoverable API error.
-    }
+    })
   }
 
   return {

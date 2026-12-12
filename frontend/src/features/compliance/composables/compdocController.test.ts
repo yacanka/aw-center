@@ -180,3 +180,63 @@ it('coalesces filtered writes without losing a newer query or leaking rows into 
   expect(get.mock.lastCall?.[1].params).toEqual({ search: 'another' })
   expect(store.getCompdocs).toEqual([])
 })
+
+it.each(['same', 'different', 'unchanged'])(
+  'archive completion respects the %s workspace selection',
+  async (scenario) => {
+    let confirm!: () => Promise<void>
+    let finish!: (value: unknown) => void
+    vi.stubGlobal('window', {
+      $dialog: {
+        error: (options: { onPositiveClick: typeof confirm }) => {
+          confirm = options.onPositiveClick
+        }
+      }
+    })
+    try {
+      post.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+      const store = createCompdocController()
+      const workspace = useCompdocWorkspace(store)
+      store.setProjectName('hys')
+      const original = store.acceptCreatedCompdoc(doc(1))
+      workspace.openWorkspace(original)
+      workspace.confirmDocumentDeletion(original)
+      const pending = confirm()
+      if (scenario !== 'unchanged') {
+        workspace.closeWorkspace()
+        if (scenario === 'different') store.setProjectName('ozgur')
+        workspace.openWorkspace(normalizeCompdoc({ ...doc(1), project_slug: store.projectName }))
+      }
+      finish({ status: 200, data: { id: 'audit', version: 2, is_archived: true } })
+      await pending
+      expect(workspace.workspaceVisible.value).toBe(scenario !== 'unchanged')
+      if (scenario !== 'unchanged')
+        expect(workspace.activeDocument.value?.project).toBe(store.projectName)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  }
+)
+
+it('applies the archive revision to the newest detail when the filtered row is stale', async () => {
+  get
+    .mockReset()
+    .mockResolvedValueOnce(list(doc(1)))
+    .mockResolvedValueOnce({ status: 200, data: doc(2) })
+    .mockResolvedValue(list())
+  post.mockResolvedValueOnce({ status: 200, data: { id: 'audit', version: 3, is_archived: true } })
+  const store = createCompdocController()
+  const workspace = useCompdocWorkspace(store)
+  store.setProjectName('hys')
+  await store.fetchCompdocs({ search: 'revision' })
+  const detail = await store.fetchCompdoc('audit')
+  expect(store.getCompdocs[0].version).toBe(1)
+  await store.archiveCompdoc('audit', 2, '')
+  await flushPromises()
+  workspace.openWorkspace(detail)
+  expect(workspace.activeDocument.value).toMatchObject({
+    version: 3,
+    is_archived: true,
+    document_name: 'revision2'
+  })
+})

@@ -361,8 +361,13 @@ async function setArchiveState(
     ),
     (result) => {
       if (scope !== state.scope || result.id !== id) return
-      const row = state.compdocs.find((document) => document.id === id) ?? scope.revisions.get(id)
-      if (row) applyDocument(state, { ...row, version: result.version, is_archived: archived })
+      const row =
+        state.compdocs.find((document) => document.id === id) ??
+        scope.revisions.get(id) ??
+        (state.selectedDocument?.id === id ? state.selectedDocument : null)
+      const latest = row && currentCompdoc(state, row)
+      if (latest)
+        applyDocument(state, { ...latest, version: result.version, is_archived: archived })
       state.compdocs = state.compdocs.filter(
         (document) => document.id !== id || (document.version ?? 0) > result.version
       )
