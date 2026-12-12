@@ -370,12 +370,12 @@ def _manager_distribution(source, args):
     return None
 
 
-def _bundle_output(args, home, source):
+def _bundle_output(args, source):
     from .paths import new_bundle_output
     from scripts.launcher.installation_permissions import require_unlinked
     from scripts.launcher.installation import source_settings
     from scripts.launcher.installation_bundle import bundle_input_roots
-    output = args.output or new_bundle_output(home / 'exports')
+    output = args.output or new_bundle_output()
     require_unlinked(output)
     if output.exists():
         if not output.is_dir():
@@ -385,10 +385,10 @@ def _bundle_output(args, home, source):
                                          manager_distribution=_manager_distribution(source, args)))
     roots = tuple(Path(os.path.abspath(root)) for root in inputs)
     if any(Path(os.path.abspath(output)).is_relative_to(root) for root in roots):
-        output = new_bundle_output(home / 'exports')
+        output = new_bundle_output()
         if any(output.is_relative_to(root) for root in roots):
             raise LauncherError('installation bundle output must be outside all input directories')
-        args.progress('Paket hedefi girdilerle çakışıyor; %LOCALAPPDATA%\\AWCenter\\exports altında yeni hedef seçildi')
+        args.progress('Paket hedefi girdilerle çakışıyor. Kullanıcı klasöründeki Downloads/AWCenter altında yeni hedef seçildi.')
     return output
 
 
@@ -422,7 +422,7 @@ def _dispatch(action, args, emit):
         if action == 'bundle':
             claims['bundle-preparation'] = True
             args.bundle_workspace = home / 'cache' / 'bp'
-            args.output = _bundle_output(args, home, source)
+            args.output = _bundle_output(args, source)
             claims.update(path_claims(args.output, write=True))
         else:
             claims.update({'profile:' + args.profile: True, 'runtime': action == 'provision'})
@@ -505,14 +505,12 @@ def _bundle(project, args, emit):
                                  if getattr(args, 'bundle_host_' + name)}
     result = prepare_full_manager(project, args.output, source_settings(args, project), distribution,
                          assets=args.assets, feature_catalog=args.feature_catalog, **options)
-    from scripts.launcher.installation_profiles import installation_home
+    from .paths import bundle_export_directory
     if isinstance(result, Path):
         args.output = result
     # Show the known destination without recording the operator's home path.
-    local = os.environ.get('LOCALAPPDATA')
-    exports = installation_home() / 'exports' if local else None
-    detail = (f'%LOCALAPPDATA%\\AWCenter\\exports\\{args.output.name}'
-              if exports is not None and args.output.parent == exports else
+    detail = (f'Downloads/AWCenter/{args.output.name}'
+              if args.output.parent == bundle_export_directory() else
               f'Seçilen çıktı klasöründe hazır: {args.output.name}')
     emit({'type': 'checks', 'checks': [{'name': 'Çevrimdışı paket', 'status': 'ready', 'detail': detail}]})
 

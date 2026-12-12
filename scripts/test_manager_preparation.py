@@ -76,7 +76,7 @@ class PreparationTests(unittest.TestCase):
              patch('scripts.launcher.resource_locks.resource_locks', return_value=nullcontext()), \
              patch.object(operations, '_dispatch_claimed'):
             operations._dispatch('bundle', args, lambda event: None)
-        self.assertEqual(args.output.parent, self.home / 'exports')
+        self.assertEqual(args.output.parent, Path.home() / 'Downloads/AWCenter')
         self.assertFalse(args.output.exists())
 
     def test_adjacent_distribution_is_found_without_an_extra_form_field(self):
@@ -168,7 +168,7 @@ class PreparationTests(unittest.TestCase):
                      patch('scripts.launcher.resource_locks.resource_locks', return_value=nullcontext()) as leases, \
                      patch.object(operations, '_dispatch_claimed'):
                     operations._dispatch('bundle', args, lambda event: None)
-                self.assertEqual(args.output.parent, self.home / 'exports')
+                self.assertEqual(args.output.parent, Path.home() / 'Downloads/AWCenter')
                 self.assertFalse(args.output.exists())
                 self.assertTrue(leases.call_args.args[1][path_key(args.output)])
                 self.assertEqual(marker.read_text(), 'keep')

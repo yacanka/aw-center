@@ -135,13 +135,12 @@ class ManagerController:
         form_values = dict(snapshot) if action in {'ensure', 'start', 'provision'} else None
         snapshot['source_root'] = snapshot.get('source_root') or self.source_root
         if action == 'bundle' and not snapshot.get('output'):
-            from scripts.launcher.model import LauncherError
             try:
                 snapshot['output'] = str(new_bundle_output())
-            except LauncherError:
+            except RuntimeError:
                 self.view.handle_event({'type': 'error', 'code': 'profile_unavailable',
-                    'message': 'Otomatik paket hedefi için Windows kullanıcı kayıt alanı bulunamadı.',
-                    'remedy': 'LOCALAPPDATA kullanıcı profilini kontrol edin veya bir çıktı klasörü seçin.'})
+                    'message': 'Otomatik paket hedefi için kullanıcı klasörü bulunamadı.',
+                    'remedy': 'Paket için bir çıktı klasörü seçin.'})
                 return None
         snapshot = normalize_task_paths(snapshot)
         if action == 'ensure':

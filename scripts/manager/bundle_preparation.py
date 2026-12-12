@@ -31,13 +31,15 @@ class BundleInputsError(LauncherError):
         super().__init__('Dosya bekleniyor · Windows x64\n' + '\n'.join(items))
 
 
-def _import_runtime(source, catalog, cache):
+def _import_runtime(source, catalog, cache=None):
     require_unlinked(source)
     artifact = next((item for item in catalog.values() if item.filename == source.name), None)
     if artifact is None:
         raise BundleInputsError(['Dosya adı Windows x64 runtime kataloğunda bulunamadı.'])
     try:
         _verify(source, artifact)
+        if cache is None:
+            return
         with tempfile.TemporaryDirectory(dir=cache) as temporary:
             staged = Path(temporary) / artifact.filename
             shutil.copyfile(source, staged)
@@ -47,7 +49,7 @@ def _import_runtime(source, catalog, cache):
         raise BundleInputsError([f'{artifact.filename} · dosya eksik veya SHA-256 uyuşmuyor.']) from None
 
 
-def _acquire_runtime(artifact, cache, settings, issues):
+def _acquire_runtime(artifact, cache, settings, issues, previous_archives=None):
     try:
         return fetch_artifact(artifact, cache, settings)
     except OperationCancelled:
@@ -61,11 +63,18 @@ def _acquire_runtime(artifact, cache, settings, issues):
             reason = 'SHA-256 doğrulaması başarısız'
         else:
             raise
+        if previous_archives and (isinstance(error, ArtifactDownloadError) or 'artifact unavailable' in str(error)):
+            # A previously published runtime can fill a missing input. Its
+            # checksum is pinned independently of the package source policy.
+            if (previous_archives / artifact.filename).is_file():
+                local = replace(settings, mode='offline', repository=None, offline_dir=None,
+                                runtime_dirs=(previous_archives,))
+                return fetch_artifact(artifact, cache, local)
         issues.append(f'{artifact.filename} ({artifact.version}) · {reason}')
         return None
 
 
-def _prepare_tools(home, catalog, settings, hosts, issues):
+def _prepare_tools(home, catalog, settings, hosts, issues, previous_archives=None):
     from scripts.launcher.system_python import discover_python, SystemPythonError
     from scripts.launcher.system_node import discover_node, find_npm_cli, SystemNodeError
     paths = {}
@@ -86,7 +95,7 @@ def _prepare_tools(home, catalog, settings, hosts, issues):
             else:
                 issues.append(bundle.BundleHostRuntimeError('npm').remedy)
             continue
-        archive = _acquire_runtime(artifact, cache, settings, issues)
+        archive = _acquire_runtime(artifact, cache, settings, issues, previous_archives)
         if archive is None:
             continue
         if name != 'npm' or 'node' in paths:
@@ -237,10 +246,64 @@ def _reuse_output(project, output, saved, external, settings):
     return output
 
 
-def _save_progress(temporary, receipt, values):
-    pending = temporary / 'receipt.json'
-    pending.write_text(json.dumps(values), encoding='utf-8')
-    os.replace(pending, receipt)
+def _save_progress(work, destination, values):
+    """The bundle lease covers this single same-volume atomic write."""
+    require_unlinked(destination)
+    pending = work / '.bundle-record.tmp'
+    require_unlinked(pending)
+    pending.unlink(missing_ok=True)
+    try:
+        with pending.open('x', encoding='utf-8') as record:
+            json.dump(values, record)
+        os.replace(pending, destination)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def _clear_acquisition(slot, identity):
+    """Remove only the trees created by this locked bundle acquisition."""
+    marker = slot / 'identity'
+    require_unlinked(marker)
+    children = set(slot.iterdir())
+    if not children:
+        slot.rmdir()
+        return
+    managed = [slot / name for name in ('p', 'runtimes', 'cache')]
+    if children.difference([marker, *managed]) or _slot_identity(slot) != identity:
+        raise LauncherError('Manager hazırlık klasörünün kaydı doğrulanamadı.')
+    for path in managed:
+        require_unlinked(path)
+        if path.exists():
+            shutil.rmtree(path)
+    marker.unlink()
+    slot.rmdir()
+
+
+def _slot_identity(slot):
+    marker = slot / 'identity'
+    require_unlinked(marker)
+    if marker.is_file():
+        return bundle._json_object(marker).get('identity')
+    return None
+
+
+def _previous_preparation(work, slot, identity):
+    receipt = work / 'current.json'
+    require_unlinked(receipt)
+    saved = {}
+    if receipt.is_file():
+        saved = bundle._json_object(receipt)
+    else:
+        legacy = work / (identity + '.json')
+        require_unlinked(legacy)
+        if legacy.is_file():
+            saved = dict(bundle._json_object(legacy), identity=identity)
+    if slot.exists():
+        if not re.fullmatch('[0-9a-f]{64}', str(saved.get('identity', ''))) or saved.get('status') not in {'waiting', 'ready'}:
+            raise LauncherError('Manager hazırlık klasörünün kaydı doğrulanamadı.')
+        if saved['identity'] != identity or saved['status'] == 'ready':
+            _clear_acquisition(slot, saved['identity'])
+    return saved
 
 
 def prepare(project, output, settings, distribution, workspace, hosts, import_file, assets, feature_catalog):
@@ -249,17 +312,27 @@ def prepare(project, output, settings, distribution, workspace, hosts, import_fi
     target = bundle._require_windows_target()
     catalog = bundle._catalog()
     work = private_directory(workspace)
-    cache = private_directory(work / 'cache/runtimes', root=work)
+    # The bundle-preparation lease serializes this one resumable acquisition.
+    slot = work / 'w'
+    receipt = work / 'current.json'
+    require_unlinked(slot)
+    require_unlinked(receipt)
+    inputs = bundle.bundle_input_roots(settings, assets=assets, manager_distribution=distribution)
+    for path in (*inputs, project.root, import_file, feature_catalog, settings.ca_file, output):
+        if path is not None and Path(path).resolve().is_relative_to(slot.resolve()):
+            raise LauncherError('Manager hazırlık alanı girdi veya çıktı klasörü olarak kullanılamaz.')
     features = read_feature_catalog(feature_catalog) if feature_catalog else {}
     if import_file:
-        _import_runtime(import_file, {**catalog, **features}, cache)
+        _import_runtime(import_file, {**catalog, **features})
     packages = _locked_inputs(project)
     settings.report(f'Windows x64 · {len(packages["wheels"])} Python ve {len(packages["npm"])} npm kilit girdisi')
-    settings = replace(settings, mode='restricted' if settings.mode == 'online' else settings.mode, runtime_dirs=(cache, *settings.runtime_dirs))
+    # Verified archives imported by older versions remain available as inputs.
+    settings = replace(settings, mode='restricted' if settings.mode == 'online' else settings.mode,
+                       runtime_dirs=(work / 'cache/runtimes', *settings.runtime_dirs))
     external = set(hosts)
     if 'node' in hosts:
         external.add('npm')
-    with tempfile.TemporaryDirectory(dir=work, prefix='.b-') as stage:
+    with tempfile.TemporaryDirectory(prefix='aw-b-') as stage:
         temporary = Path(stage)
         fingerprint = prepare_source_payload(project, temporary / 'source')['fingerprint']
         identity = hashlib.sha256(json.dumps([fingerprint, target, sorted(external),
@@ -267,48 +340,55 @@ def prepare(project, output, settings, distribution, workspace, hosts, import_fi
             bundle._runtime_metadata(catalog), bundle.verify_asset_source(assets) if assets else None,
             file_sha256(feature_catalog) if feature_catalog else None,
             file_sha256(distribution / MANIFEST) if distribution else None], sort_keys=True).encode()).hexdigest()
-        receipt = work / (identity + '.json')
-        require_unlinked(receipt)
-        if receipt.is_file():
-            saved = bundle._json_object(receipt)
-            if saved.get('status') == 'waiting':
-                settings.report('Kayıtlı hazırlık açıldı; eksik girdiler yeniden denetleniyor')
-            else:
+        saved = _previous_preparation(work, slot, identity)
+        if saved.get('identity') == identity:
+            if saved.get('status') == 'ready':
                 reused = _reuse_output(project, output, saved, external, settings)
                 if reused:
+                    if not receipt.exists() or str(reused) != saved['output']:
+                        _save_progress(work, receipt, dict(saved, output=str(reused)))
                     return reused
+            else:
+                settings.report('Kayıtlı hazırlık açıldı; eksik girdiler yeniden denetleniyor')
+        _save_progress(work, receipt, {'identity': identity, 'status': 'waiting'})
+        private_directory(slot, root=work)
+        if not any(slot.iterdir()):
+            _save_progress(work, slot / 'identity', {'identity': identity})
+        elif _slot_identity(slot) != identity:
+            raise LauncherError('Manager hazırlık klasörünün kaydı doğrulanamadı.')
+        cache = private_directory(slot / 'cache/runtimes', root=work)
+        if import_file:
+            _import_runtime(import_file, {**catalog, **features}, cache)
+        settings = replace(settings, runtime_dirs=(cache, *settings.runtime_dirs))
         issues = []
         settings.report('Windows x64 · Python, Node.js, npm, wheels ve npm-cache kaynakları denetleniyor')
-        sources = ['kalıcı önbellek', 'seçili yerel depolar']
+        sources = ['bu hazırlığın doğrulanmış dosyaları', 'seçili yerel depolar']
         if settings.mode != 'offline' and settings.repository:
             sources.append('seçili kurum deposu')
         if settings.mode == 'restricted':
             sources.append('resmî kaynak')
         settings.report('Aranacak kaynaklar · ' + ', '.join(sources))
-        paths = _prepare_tools(work, catalog, settings, hosts, issues)
+        previous_archives = Path(saved['output']) / 'runtimes' if saved.get('status') == 'ready' else None
+        paths = _prepare_tools(slot, catalog, settings, hosts, issues, previous_archives)
         for artifact in features.values():
             _acquire_runtime(artifact, cache, settings, issues)
-        frozen_manager = work / ('manager-' + fingerprint[:16])
-        require_unlinked(frozen_manager)
-        if distribution is None and not frozen_manager.exists() and settings.mode == 'offline' and not _builder_wheels(settings):
+        if distribution is None and settings.mode == 'offline' and not _builder_wheels(settings):
             issues.append('AWCenterManager.exe + _internal · aynı sürümün hazır Manager dizinini seçin '
                           'veya depoya manager-wheels ekleyin.')
         try:
-            dependencies = _packages(project, work, temporary, settings, paths, fingerprint, issues)
+            dependencies = _packages(project, slot, temporary, settings, paths, fingerprint, issues)
         except BundleInputsError as error:
             _report_pending_packages(settings, packages, issues)
-            _save_progress(temporary, receipt, {'status': 'waiting', 'inputs': issues})
             issues.append('Aranan kaynaklar · ' + ', '.join(sources))
             raise BundleInputsError(issues) from error
         if distribution is None:
             from .distribution import verify_distribution
-            distribution = frozen_manager
-            if not distribution.exists():
-                frozen = freeze_manager(project, temporary / 'manager', settings, python=paths['python'])
-                frozen.rename(distribution)
+            distribution = freeze_manager(project, temporary / 'manager', settings, python=paths['python'])
             if verify_distribution(distribution)['source_fingerprint'] != fingerprint:
                 raise LauncherError('Manager source fingerprint verification failed')
         result = bundle.prepare_install_bundle(project, output, settings, assets=assets, feature_catalog=feature_catalog,
             manager_distribution=distribution, external_runtimes=external, prepared_dependencies=dependencies)
-        _save_progress(temporary, receipt, {'status': 'ready', 'output': str(result), 'digest': file_sha256(result / MANIFEST)})
+        _save_progress(work, receipt, {'identity': identity, 'status': 'ready', 'output': str(result),
+                                      'digest': file_sha256(result / MANIFEST)})
+        _clear_acquisition(slot, identity)
         return result

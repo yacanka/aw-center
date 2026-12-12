@@ -98,6 +98,7 @@ npm --prefix frontend run build
 
 ## Kullanıcı tercihleri ve içerik
 
+- Kalıcı karar: `%LOCALAPPDATA%\AWCenter` altında yalnız çalıştırma, doğrulama veya kurtarma sırasında yeniden okunacak verileri tut. Kurulum indirmelerini ve paketleme ara çıktılarını işlemle birlikte temizle. Çevrimdışı paket hazırlığı yalnız bir eksik hazırlığı sürdürebilir; tamamlanınca son doğrulanmış çıktının küçük kaydı yeterlidir. Kullanıcının dışa aktardığı paketleri seçtiği konuma yaz. Yedek saklama sınırlarını uygularken etkin veritabanını, özel dosyaları ve çözümlenmemiş kurtarma verilerini koru.
 - Kullanıcıya gösterilen tüm tarihleri `dd.MM.yyyy`, saatleri 24 saat biçiminde ve `Europe/Istanbul` (UTC+3) saat diliminde sun. Takvim tarihlerini saat dilimi dönüşümüyle kaydırma. API, storage, vendor payload ve date-picker value formatlarında ISO sözleşmesini koru; yalnız sunum biçimini TR standardına çevir. Frontend ortak biçimleyicileri `shared/utils/time.ts` içindedir.
 
 - AW Center ilk kez ürün olarak kullanılacak; bu ayrım/taşıma kapsamında eski API uyumu ve alias gerekmez. Mevcut veriler ve migration geçmişi korunur.

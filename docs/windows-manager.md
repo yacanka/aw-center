@@ -58,6 +58,8 @@ Bildirim worker’ı kuyruk tablolarına erişince açılış için hazır sayı
 
 ## Windows paketi
 
+Tam çevrimdışı paket için hedef seçerseniz Manager oraya yazar. Varsayılan hedef kullanıcı klasörünüzdeki `Downloads\AWCenter` dizinidir. Aynı içerik yeniden istendiğinde Manager önce son çıktının bütünlüğünü doğrular. Eksik dosya bekleyen tek bir hazırlığın doğrulanmış girdileri yeniden kullanılabilir. Hazırlık tamamlanınca ara kopyalar kaldırılır.
+
 Kurulan Python ve npm paketleri çalışma ortamında kalır. Paket indirmeleri geçicidir. Manager’ın yönettiği sürümlerde kurulu dosyalar katalogdaki bütünlük kaydıyla doğrulanabiliyorsa kurulum ayrıca arşiv saklamaz. Tamamen çevrimdışı yeniden kurulum için seçtiğiniz depoyu veya dışa aktardığınız paketi saklayın.
 
 Windows x64 üzerinde CPython 3.11 ve Tk ile repository kökünden `python scripts/build_manager.py --output AWCenterManager-windows-x64.zip` komutunu çalıştırın. Derleyici ZIP’i ve arşivin SHA-256 değerini içeren `.sha256` dosyasını üretir. Dosya bazında bütünlük manifesti ZIP’in içinde bulunur. Paketleme ve dağıtım doğrulamaları günlük Manager çalıştırmasından bağımsızdır.

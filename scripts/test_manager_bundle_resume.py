@@ -104,7 +104,9 @@ class ResumablePreparationTests(unittest.TestCase):
         self.wheels.assert_called_once()
         self.npm.assert_not_called()
         self.assertFalse((self.root / 'first').exists())
+        self.assertTrue((self.root / 'cache/w/p/wheels').is_dir())
         output = self.prepare(imported=moved)
+        self.assertEqual({p.name for p in (self.root / 'cache').iterdir()}, {'current.json'})
         self.assertTrue(distribution.verify_distribution(output)['complete'])
         with patch.object(prep, '_prepare_tools', side_effect=AssertionError('warm installation')):
             self.assertEqual(self.prepare(output='AWCenter-offline-second'), output)
@@ -135,14 +137,39 @@ class ResumablePreparationTests(unittest.TestCase):
             self.assertTrue(distribution.verify_distribution(self.prepare())['complete'])
         calls.assert_called_once()
 
+    def test_changed_preparation_replaces_only_its_owned_staging(self):
+        node = self.depot / 'node.zip'
+        node.rename(self.root / 'node.zip')
+        with self.assertRaises(prep.BundleInputsError):
+            self.prepare()
+        old_entry, = (self.root / 'cache/w/p/wheels').iterdir()
+        legacy = self.root / 'cache/previous-export.txt'
+        legacy.write_text('keep')
+        other = self.root / 'alternate'
+        other.mkdir()
+        with self.assertRaises(prep.BundleInputsError):
+            self.prepare(settings=SourceSettings(mode='offline', offline_dir=other))
+        self.assertFalse(old_entry.exists())
+        self.assertEqual(legacy.read_text(), 'keep')
+        self.assertEqual({p.name for p in legacy.parent.iterdir()}, {'current.json', 'w', legacy.name})
+
+    def test_interrupted_post_publication_cleanup_finishes_on_retry(self):
+        with patch.object(prep, '_clear_acquisition', side_effect=PermissionError('busy')), self.assertRaises(PermissionError):
+            self.prepare()
+        with patch.object(prep, '_prepare_tools', side_effect=AssertionError('unexpected rebuild')):
+            output = self.prepare(output='AWCenter-offline-again')
+        self.assertEqual(output, self.root / 'first')
+        self.assertEqual({p.name for p in (self.root / 'cache').iterdir()}, {'current.json'})
+
     def test_used_media_never_transfers_local_environment(self):
         output = self.prepare()
         (output / 'backend/.env').write_text('private local settings')
         other = self.prepare(output='other')
         self.assertNotEqual(output, other)
         self.assertFalse((other / 'backend/.env').exists())
-        self.wheels.assert_called_once()
-        self.npm.assert_called_once()
+        self.assertEqual((output / 'backend/.env').read_text(), 'private local settings')
+        self.assertEqual(self.wheels.call_count, 2)
+        self.assertEqual(self.npm.call_count, 2)
 
     def test_target_host_tools_are_explicit_and_start_offline(self):
         with patch('scripts.launcher.system_node.discover_node', return_value=self.root / 'node.exe'), \

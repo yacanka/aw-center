@@ -17,11 +17,14 @@ _GLOBAL_CONNECTION_FIELDS = {
 }
 
 
+def bundle_export_directory() -> Path:
+    return Path.home() / 'Downloads' / 'AWCenter'
+
+
 def new_bundle_output(parent: Path | None = None) -> Path:
     """Choose a new destination without filesystem I/O on the Tk thread."""
     if parent is None:
-        from scripts.launcher.installation_profiles import installation_home
-        parent = installation_home() / 'exports'
+        parent = bundle_export_directory()
     stamp = datetime.now(timezone(timedelta(hours=3))).strftime('%d.%m.%Y-%H%M%S')
     return Path(parent) / f'AWCenter-offline-{stamp}-{uuid.uuid4().hex[:12]}'
 

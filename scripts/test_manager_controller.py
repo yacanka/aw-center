@@ -118,7 +118,7 @@ class ControllerTests(unittest.TestCase):
         first_output = self.controller.tasks[first].values['output']
         second_output = self.controller.tasks[second].values['output']
         self.assertNotEqual(first_output, second_output)
-        self.assertEqual(Path(first_output).parent, local / 'AWCenter' / 'exports')
+        self.assertEqual(Path(first_output).parent, Path.home() / 'Downloads/AWCenter')
         self.assertEqual(self.sessions[0].request['output'], first_output)
         self.assertTrue(any(claim.path and claim.write and Path(claim.resource) == Path(first_output)
                             for claim in self.controller.tasks[first].claims))
