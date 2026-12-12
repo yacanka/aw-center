@@ -1,7 +1,7 @@
 """Authentication selection at the outbound Jira transport boundary."""
 
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import requests
 from jira import JIRAError
@@ -51,6 +51,61 @@ class JiraAuthenticationTests(SimpleTestCase):
                     with self.assertRaises(JIRAError):
                         connector.create_subtask_from_fields(fields, "example")
                     create.assert_called_once()
+
+    def test_structured_assignee_error_replaces_only_the_assignee_once(self):
+        connector = JiraConnector("https://jira.example.test", "fixture-session")
+        common = {"summary": "Example", "labels": ["marker"], "priority": {"name": "Low"}}
+        fields = {**common, "assignee": {"name": "example"}}
+        response = requests.Response()
+        response.status_code = 400
+        response._content = b'{"errors":{"assignee":"Cannot be set"},"errorMessages":[]}'
+        error = JIRAError("Cannot be set", status_code=400, response=response)
+        with patch.object(connector.jira, "create_issue", side_effect=[error, "created"]) as create:
+            self.assertEqual(connector.create_subtask_from_fields(fields, "example"), "created")
+        self.assertEqual(fields, {**common, "assignee": {"name": "example"}})
+        self.assertEqual(create.call_args_list, [
+            call(fields=fields, prefetch=False),
+            call(fields={**common, "customfield_28701": {"name": "example"}}, prefetch=False),
+        ])
+
+    def test_plain_text_field_validation_can_identify_the_assignee(self):
+        response = requests.Response()
+        response.status_code = 400
+        response._content = b"Field 'assignee' cannot be set. It is not on the appropriate screen, or unknown."
+        error = JIRAError(response.text, status_code=400, response=response)
+        self.assertTrue(JiraConnector.is_default_assignee_error(error))
+
+    def test_unrelated_or_ambiguous_rejections_do_not_repeat_a_post(self):
+        connector = JiraConnector("https://jira.example.test", "fixture-session")
+        fields = {"assignee": {"name": "example"}}
+        for body in (
+            b'{"errors":{"priority":"Field priority is unknown"}}',
+            b'{"errors":{"assignee":"Invalid","priority":"Unknown"}}',
+            b'{"errors":{"assignee":"Invalid"},"errorMessages":["Other error"]}',
+            b'{"errors":null}',
+        ):
+            response = requests.Response()
+            response.status_code = 400
+            response._content = body
+            error = JIRAError("Assignee field is not on this screen", status_code=400, response=response)
+            with self.subTest(body=body):
+                self.assert_single_subtask_write(connector, fields, error)
+        for error in (
+            JIRAError("Field priority is unknown", status_code=400),
+            JIRAError("Field is not on this screen", status_code=400),
+            JIRAError("Could not check assignee", status_code=400),
+            requests.Timeout("Response lost"),
+            requests.ConnectionError("Response lost"),
+        ):
+            with self.subTest(error=error):
+                self.assert_single_subtask_write(connector, fields, error)
+
+    def assert_single_subtask_write(self, connector, fields, error):
+        with patch.object(connector.jira, "create_issue", side_effect=error) as create:
+            with self.assertRaises(type(error)) as raised:
+                connector.create_subtask_from_fields(fields, "example")
+            self.assertIs(raised.exception, error)
+            create.assert_called_once_with(fields=fields, prefetch=False)
 
     @patch("integrations.jira.client.JIRA")
     def test_pat_uses_bearer_transport_without_a_session_cookie(self, jira):

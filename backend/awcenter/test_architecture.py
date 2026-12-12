@@ -30,8 +30,12 @@ FEATURE_PACKAGES = frozenset(
         "pdf",
         "pptxgallery",
         "projects",
+        "users",
         "word",
     }
+)
+JIRA_ADAPTERS = frozenset(
+    {"clear_jira_session", "client", "contracts", "create_contract", "effectivity", "failures", "publisher", "sessions"}
 )
 LEGACY_PROJECT_PACKAGES = frozenset(
     {"aesa", "blok30", "blok4050", "gokbey", "havasoj", "hys", "ozgur", "piku"}
@@ -56,27 +60,19 @@ class ArchitectureFitnessTests(SimpleTestCase):
         violations = []
         for module, path in boundary_modules.items():
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    imports = [alias.name for alias in node.names]
-                elif isinstance(node, ast.ImportFrom):
-                    base = resolve_from_module(module, path.name == "__init__.py", node)
-                    imports = [f"{base}.{alias.name}" for alias in node.names]
-                else:
-                    continue
-                for imported in imports:
-                    root = imported.split(".", 1)[0]
-                    forbidden_feature = root in FEATURE_PACKAGES or root in {"jobs", "users"}
-                    within_ai = module in ai_modules and (
-                        imported == "integrations.ai" or imported.startswith("integrations.ai.")
-                    )
-                    within_tls = longest_module_prefix(imported, modules) == "integrations.tls"
-                    forbidden_django = imported.startswith("django.") and not (
-                        module == "integrations.ai.config"
-                        and (imported == "django.conf" or imported.startswith("django.conf."))
-                    )
-                    if (forbidden_feature and not (within_ai or within_tls)) or forbidden_django or root == "awcenter":
-                        violations.append(f"{module}:{node.lineno} -> {imported}")
+            for line, imported in imported_names(module, path, tree):
+                root = imported.split(".", 1)[0]
+                forbidden_feature = root in FEATURE_PACKAGES or root == "jobs"
+                within_ai = module in ai_modules and (
+                    imported == "integrations.ai" or imported.startswith("integrations.ai.")
+                )
+                within_tls = longest_module_prefix(imported, modules) == "integrations.tls"
+                forbidden_django = imported.startswith("django.") and not (
+                    module == "integrations.ai.config"
+                    and (imported == "django.conf" or imported.startswith("django.conf."))
+                )
+                if (forbidden_feature and not (within_ai or within_tls)) or forbidden_django or root == "awcenter":
+                    violations.append(f"{module}:{line} -> {imported}")
         self.assertEqual(violations, [])
 
     def test_production_import_graph_is_acyclic(self):
@@ -92,10 +88,9 @@ class ArchitectureFitnessTests(SimpleTestCase):
             if module != "jobs" and not module.startswith("jobs."):
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
-                imported = imported_root(node)
-                if imported in FEATURE_PACKAGES:
-                    violations.append(f"{module}:{getattr(node, 'lineno', 0)} -> {imported}")
+            for line, imported in imported_names(module, path, tree):
+                if imported.split(".", 1)[0] in FEATURE_PACKAGES:
+                    violations.append(f"{module}:{line} -> {imported}")
         self.assertEqual(violations, [])
 
     def test_composition_root_does_not_own_vendor_adapters(self):
@@ -148,9 +143,14 @@ class ArchitectureFitnessTests(SimpleTestCase):
             if module != "automations" and not module.startswith("automations."):
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
-                if imported_root(node) == "jira":
-                    violations.append(f"{module}:{getattr(node, 'lineno', 0)}")
+            for line, imported in imported_names(module, path, tree):
+                parts = imported.split(".")
+                if (
+                    parts[0] == "jira"
+                    or parts[:2] == ["integrations", "models"]
+                    or (parts[:2] == ["integrations", "jira"] and len(parts) > 2 and parts[2] not in JIRA_ADAPTERS)
+                ):
+                    violations.append(f"{module}:{line} -> {imported}")
         self.assertEqual(violations, [])
 
     def test_legacy_runtime_packages_and_model_identity_are_absent(self):
@@ -207,6 +207,47 @@ class ArchitectureFitnessTests(SimpleTestCase):
             }:
                 continue
             self.assertTrue(route.startswith("api/"), route)
+
+
+class JobBoundaryRuleTests(SimpleTestCase):
+    def check_boundary(self, package, source):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / package / "worker.py"
+            path.parent.mkdir()
+            path.write_text(source, encoding="utf-8")
+            with patch(__name__ + ".BACKEND_ROOT", Path(directory)):
+                checks = ArchitectureFitnessTests()
+                checks.test_jobs_kernel_does_not_import_feature_executors()
+                checks.test_automations_do_not_import_dcc_implementation_modules()
+
+    def test_local_imports_and_public_adapters_are_allowed(self):
+        self.check_boundary("jobs", "from . import models, retention as cleanup")
+        self.check_boundary("jobs", "from awcenter import job_retention")
+        self.check_boundary("automations", "from integrations.jira import sessions, client as adapter")
+        self.check_boundary("automations", "from integrations.jira.contracts import validate_issue_key")
+        self.check_boundary("automations", "from integrations.jira import clear_jira_session")
+
+    def test_feature_imports_are_rejected_in_jobs(self):
+        for source in (
+            "import pathlib, compliance.models as records",
+            "from ..integrations.jira import client",
+            "from .. import jobs, automations as executors",
+            "from users.models import User",
+        ):
+            with self.subTest(source=source), self.assertRaises(AssertionError):
+                self.check_boundary("jobs", source)
+
+    def test_jira_implementation_imports_are_rejected_in_automations(self):
+        for source in (
+            "import pathlib, jira as vendor",
+            "import integrations.jira.workflow_models as records",
+            "from integrations.jira import client, issue_draft_models as drafts",
+            "from ..integrations.jira.credential_models import JiraSavedToken",
+            "from integrations.models import JiraIssueDraft",
+            "from integrations.jira.issue_draft_services import approve",
+        ):
+            with self.subTest(source=source), self.assertRaises(AssertionError):
+                self.check_boundary("automations", source)
 
 
 class AIBoundaryRuleTests(SimpleTestCase):
@@ -330,12 +371,16 @@ def longest_module_prefix(candidate: str, modules: dict[str, Path]) -> str | Non
     return None
 
 
-def imported_root(node) -> str | None:
-    if isinstance(node, ast.Import) and node.names:
-        return node.names[0].name.split(".", 1)[0]
-    if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-        return node.module.split(".", 1)[0]
-    return None
+def imported_names(module: str, path: Path, tree: ast.Module):
+    """Resolve each import target before any local alias is applied."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield node.lineno, alias.name
+        elif isinstance(node, ast.ImportFrom):
+            base = resolve_from_module(module, path.name == "__init__.py", node)
+            for alias in node.names:
+                yield node.lineno, f"{base}.{alias.name}" if base else alias.name
 
 
 def strongly_connected_components(graph: dict[str, set[str]]) -> list[list[str]]:

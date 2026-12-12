@@ -11,6 +11,12 @@ from jira import JIRA, JIRAError
 
 from integrations.tls import configure_session_tls
 
+ASSIGNEE_FIELD_REJECTION = re.compile(
+    r"(?:assignee field|field (?:'assignee'|\"assignee\"|assignee)) "
+    r"(?:is not on (?:this|the appropriate) screen|is unknown|"
+    r"cannot be set(?:\. It is not on the appropriate screen, or unknown)?)\.?",
+    re.IGNORECASE,
+)
 ISSUE_KEY_PATTERN = re.compile(r"(?<![A-Z0-9_])[A-Z][A-Z0-9_]*-\d+(?![A-Z0-9_])")
 logger = logging.getLogger(__name__)
 
@@ -212,13 +218,14 @@ class JiraConnector:
         try:
             return self._write_once(self.jira.create_issue, fields=prepared_fields, prefetch=False)
         except JIRAError as error:
-            if not assignee or not self.is_default_assignee_error(error):
+            if not assignee or "assignee" not in prepared_fields or not self.is_default_assignee_error(error):
                 logger.warning("JIRA sub-task creation was rejected.")
                 raise
-        prepared_fields.pop("assignee", None)
-        prepared_fields["customfield_28701"] = {"name": assignee}
+        fallback_fields = prepared_fields.copy()
+        del fallback_fields["assignee"]
+        fallback_fields["customfield_28701"] = {"name": assignee}
         try:
-            return self._write_once(self.jira.create_issue, fields=prepared_fields, prefetch=False)
+            return self._write_once(self.jira.create_issue, fields=fallback_fields, prefetch=False)
         except JIRAError:
             logger.warning("JIRA fallback sub-task creation was rejected.")
             raise
@@ -228,12 +235,27 @@ class JiraConnector:
         # Only a validation rejection establishes that the first POST did not create a subtask.
         if error.status_code != 400:
             return False
-        error_text = str(error.text or "").lower()
-        return (
-            "assignee" in error_text
-            or "field" in error_text and "screen" in error_text
-            or "field" in error_text and "unknown" in error_text
-        )
+        # The SDK flattens errors to their values, losing the rejected field name.
+        if error.response is not None:
+            try:
+                payload = error.response.json()
+            except ValueError:
+                return bool(ASSIGNEE_FIELD_REJECTION.fullmatch(error.response.text.strip()))
+            if not isinstance(payload, dict):
+                return False
+            if "errors" in payload:
+                errors = payload["errors"]
+                return (
+                    isinstance(errors, dict)
+                    and errors.keys() == {"assignee"}
+                    and isinstance(errors["assignee"], str)
+                    and bool(errors["assignee"].strip())
+                    and payload.get("errorMessages", []) == []
+                    and not payload.get("message")
+                    and not payload.get("errorMessage")
+                )
+        # Older servers may only identify the field in a validation message.
+        return bool(ASSIGNEE_FIELD_REJECTION.fullmatch(str(error.text or "").strip()))
 
     def get_subtask_fields(self):
         self.check_issue_key()
