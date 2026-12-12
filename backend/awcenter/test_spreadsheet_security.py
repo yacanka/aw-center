@@ -1,5 +1,6 @@
 from io import BytesIO
 import tracemalloc
+from unittest.mock import Mock
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from django.test import SimpleTestCase
@@ -48,8 +49,8 @@ class WorksheetScannerTests(SimpleTestCase):
         output.seek(0)
         return output
 
-    def scanner_peak(self, count):
-        rows = "".join(f'<row r="{index}"/>' for index in range(1, count + 1))
+    def scanner_peak(self, count, content=""):
+        rows = "".join(f'<row r="{index}">{content}</row>' for index in range(1, count + 1))
         with pd.ExcelFile(self.worksheet_package(rows)) as workbook:
             tracemalloc.start()
             try:
@@ -66,6 +67,42 @@ class WorksheetScannerTests(SimpleTestCase):
         # XML parser chunk buffers may vary, but keeping every cleared row
         # attached to sheetData grows by over a megabyte for this input.
         self.assertLess(large_peak - small_peak, 256 * 1024)
+
+    def test_completed_populated_rows_do_not_accumulate(self):
+        content = '<c t="inlineStr"><is><t>Example</t></is></c><c><v>2</v></c>'
+        small_peak = self.scanner_peak(1000, content)
+        large_peak = self.scanner_peak(10000, content)
+        self.assertLess(large_peak - small_peak, 256 * 1024)
+
+    def test_sparse_cells_use_rectangular_area_and_exclude_only_headers(self):
+        rows = '<row r="2"><c r="D2"/><c/></row><row><c r="A6"/></row>'
+        limits = dict(max_columns=5, max_rows=6, max_cells=20, header_rows=2)
+        with pd.ExcelFile(self.worksheet_package(rows)) as workbook:
+            validate_worksheet_bounds(workbook, **limits)
+            for key, kind in (("max_columns", "columns"), ("max_rows", "rows"), ("max_cells", "cells")):
+                with self.subTest(key=key), self.assertRaises(SpreadsheetLimitError) as rejected:
+                    validate_worksheet_bounds(workbook, **{**limits, key: limits[key] - 1})
+                self.assertEqual(rejected.exception.limit_kind, kind)
+
+    def test_header_scan_stops_at_sparse_row_before_reading_its_cells(self):
+        rows = '<row><c/></row><row r="4"><c r="Z4"/></row>'
+        with pd.ExcelFile(self.worksheet_package(rows)) as workbook:
+            validate_worksheet_bounds(workbook, max_columns=1, max_rows=2, scan_rows=2)
+            with self.assertRaises(SpreadsheetLimitError) as rejected:
+                validate_worksheet_bounds(workbook, max_columns=1)
+            self.assertEqual(rejected.exception.limit_kind, "columns")
+
+    def test_xlrd_header_scan_only_checks_selected_rows(self):
+        workbook = Mock(engine="xlrd")
+        sheet = Mock(nrows=3, ncols=5, row_len=lambda index: (1, 2, 5)[index])
+        workbook.book.sheet_by_name.return_value = sheet
+        workbook.book.sheet_by_index.return_value = sheet
+        validate_worksheet_bounds(workbook, sheet_name="Data", max_columns=2, scan_rows=2)
+        workbook.book.sheet_by_name.assert_called_once_with("Data")
+        with self.assertRaises(SpreadsheetLimitError) as rejected:
+            validate_worksheet_bounds(workbook, max_columns=2)
+        workbook.book.sheet_by_index.assert_called_once_with(0)
+        self.assertEqual(rejected.exception.limit_kind, "columns")
 
     def test_streaming_scanner_keeps_dimension_and_text_guards(self):
         rows = '<row r="3"><c r="B3" t="inlineStr"><is><t>Example</t></is></c></row>'

@@ -1,6 +1,7 @@
 import mermaid from 'mermaid'
-import { MAX_SOURCE, THEMES, type DiagramTheme } from '../models/project'
+import { MAX_SOURCE, type DiagramTheme } from '../models/project'
 import { normalizedSource } from '../services/sourceText'
+import { readCommand, type ExportCommand, type RendererCommand, type ViewAction } from './commands'
 import { validateSvg } from './svgSecurity'
 import { backgrounds, themeConfig } from './theme'
 
@@ -111,13 +112,7 @@ function serializedSvg(transparent: boolean): string {
   validateSvg(source)
   return '<?xml version="1.0" encoding="UTF-8"?>\n' + source
 }
-async function exportDiagram(data: {
-  revision: number
-  requestId: string
-  format: 'svg' | 'png'
-  factor: number
-  transparent: boolean
-}) {
+async function exportDiagram(data: ExportCommand) {
   let url: string | undefined
   try {
     if (!svg || data.revision !== revision || validRevision !== revision)
@@ -173,45 +168,37 @@ async function exportDiagram(data: {
     if (url) URL.revokeObjectURL(url)
   }
 }
+function invalidate(nextRevision: number, clear: boolean) {
+  revision = nextRevision
+  validRevision = -1
+  if (clear) {
+    svg = null
+    diagram.replaceChildren()
+  }
+}
+function changeView(action: ViewAction) {
+  if (action === 'fit') fit()
+  if (action === 'in') zoom(scale * 1.2)
+  if (action === 'out') zoom(scale / 1.2)
+  if (action === 'actual') zoom(1)
+}
+function dispatch(command: RendererCommand) {
+  switch (command.type) {
+    case 'render':
+      invalidate(command.revision, false)
+      queue = queue.then(() => render(command.code, command.theme, command.revision))
+      return
+    case 'invalidate':
+      return invalidate(command.revision, command.clear)
+    case 'view':
+      return changeView(command.action)
+    case 'export':
+      void exportDiagram(command)
+  }
+}
 window.addEventListener('message', (event) => {
-  const data = event.data
-  if (event.source !== parent || event.origin !== parentOrigin || !data || data.channel !== channel)
-    return
-  if (
-    data.type === 'render' &&
-    Number.isSafeInteger(data.revision) &&
-    data.revision >= revision &&
-    typeof data.code === 'string' &&
-    THEMES.includes(data.theme)
-  ) {
-    revision = data.revision
-    validRevision = -1
-    queue = queue.then(() => render(data.code, data.theme, data.revision))
-  } else if (
-    data.type === 'invalidate' &&
-    Number.isSafeInteger(data.revision) &&
-    data.revision >= revision
-  ) {
-    revision = data.revision
-    validRevision = -1
-    if (data.clear) {
-      svg = null
-      diagram.replaceChildren()
-    }
-  } else if (data.type === 'view') {
-    if (data.action === 'fit') fit()
-    if (data.action === 'in') zoom(scale * 1.2)
-    if (data.action === 'out') zoom(scale / 1.2)
-    if (data.action === 'actual') zoom(1)
-  } else if (
-    data.type === 'export' &&
-    typeof data.requestId === 'string' &&
-    Number.isSafeInteger(data.revision) &&
-    ['svg', 'png'].includes(data.format) &&
-    [1, 2, 3].includes(data.factor) &&
-    typeof data.transparent === 'boolean'
-  )
-    void exportDiagram(data)
+  const command = readCommand(event, parent, parentOrigin, channel, revision)
+  if (command) dispatch(command)
 })
 let pointer: { id: number; x: number; y: number; panX: number; panY: number } | null = null
 viewport.addEventListener('pointerdown', (event) => {
