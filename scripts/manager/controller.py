@@ -8,6 +8,7 @@ import time
 import uuid
 import webbrowser
 
+from .tk_callbacks import WindowCallbacks
 from .task_policy import ACTION_LABELS, claims_for, conflicts
 from .paths import new_bundle_output, normalize_task_paths
 from .transport import WorkerSession
@@ -44,6 +45,7 @@ class ManagerTask:
 class ManagerController:
     def __init__(self, root, view_factory, source_root, *, session_factory=None, browser_opener=None, inspect_on_open=True):
         self.root = root
+        self._callbacks = WindowCallbacks.for_window(self.root)
         self.source_root = str(source_root)
         self.events = queue.Queue()
         self.tasks: dict[str, ManagerTask] = {}
@@ -59,8 +61,8 @@ class ManagerController:
         self.view.on_exit = self.close
         self.view.on_inspect = self.inspect_selected
         if inspect_on_open:
-            root.after_idle(self.inspect_selected)
-        root.after(100, self.poll)
+            self._callbacks.after_idle(self.inspect_selected)
+        self._callbacks.after(100, self.poll)
 
     def show_window(self):
         self.window_generation += 1
@@ -218,7 +220,7 @@ class ManagerController:
     def close(self):
         if not self.busy:
             self.closed = True
-            self.root.destroy()
+            self._callbacks.destroy()
         elif self.view.confirm_stop():
             self.closing = True
             self.restarts.clear()
@@ -248,7 +250,7 @@ class ManagerController:
                         return
         finally:
             if not self.closed:
-                self.root.after(100, self.poll)
+                self._callbacks.after(100, self.poll)
 
     def _consume_event(self, event):
         try:
@@ -269,80 +271,96 @@ class ManagerController:
         if task is None or not task.active:
             return
         kind = event['type']
-        if task.action == 'inspect' and kind != '_closed':
-            if self.inspection_ids.get(task.values['profile']) != task.id:
-                return
-            if kind == 'profile':
-                self.view.handle_event({**event, 'task_id': None})
-            elif kind in {'phase', 'status'}:
-                self.view.handle_event({'type': 'profile', 'profile': task.values['profile'],
-                    'status': 'inspecting', 'detail': event.get('message', '')})
-            elif kind == 'error':
-                # Ensure can prepare managed directory inheritance or replace
-                # selected TLS paths. Persisted data and other ACL failures
-                # still face the same strict checks during that action.
-                recoverable = event.get('code') in {'tls_file_missing', 'tls_file_absolute',
-                                                   'tls_file_unavailable', 'tls_file_internal',
-                                                   'storage_acl_inheritance'}
-                self.view.handle_event({'type': 'profile', 'profile': task.values['profile'],
-                    'status': 'incomplete' if recoverable else 'blocked',
-                    'detail': event.get('message', 'Ortam doğrulanamadı.') +
-                    ' ' + event.get('remedy', '')})
-            elif kind == 'done':
-                task.result = event
-            return
+        # A superseded inspection still owns its session until worker cleanup.
         if kind == '_closed':
-            task.session = None
-            result = task.result or {'ok': False}
-            task.status = ('failed' if not result.get('ok') else
-                           'cancelled' if result.get('cancelled') or task.cancel_requested else 'done')
-            try:
-                self.view.dismiss_admin(task.id)
-                self._publish_tasks()
-                restart = self.restarts.pop(task.id, None)
-                if restart and result.get('ok') and not self.closing:
-                    self.root.after_idle(lambda values=restart: self.action('ensure', values))
-                elif task.action in {'start', 'provision', 'ensure'} and not self.closing:
-                    self.root.after_idle(self.inspect_selected)
-            finally:
-                if self.closing and not self.busy:
-                    self.closed = True
-                    self.root.destroy()
+            self._finish_task(task)
+        elif task.action == 'inspect':
+            if self.inspection_ids.get(task.values['profile']) == task.id:
+                self._handle_inspection(task, event)
+        elif kind == '_browser_result':
+            self._handle_browser_result(task, event)
+        elif kind == 'resources':
+            self._update_resources(task, event)
+        elif kind == 'admin_complete':
+            self.view.dismiss_admin(task.id)
+        elif kind == 'input' and event.get('kind') == 'admin':
+            self._request_admin(task, event)
+        else:
+            self._handle_task_update(task, event)
+
+    def _handle_inspection(self, task, event):
+        kind = event['type']
+        if kind == 'profile':
+            self.view.handle_event({**event, 'task_id': None})
+        elif kind in {'phase', 'status'}:
+            self.view.handle_event({'type': 'profile', 'profile': task.values['profile'],
+                'status': 'inspecting', 'detail': event.get('message', '')})
+        elif kind == 'error':
+            # Ensure can prepare managed directory inheritance or replace
+            # selected TLS paths. Persisted data and other ACL failures
+            # still face the same strict checks during that action.
+            recoverable = event.get('code') in {'tls_file_missing', 'tls_file_absolute',
+                                               'tls_file_unavailable', 'tls_file_internal',
+                                               'storage_acl_inheritance'}
+            self.view.handle_event({'type': 'profile', 'profile': task.values['profile'],
+                'status': 'incomplete' if recoverable else 'blocked',
+                'detail': event.get('message', 'Ortam doğrulanamadı.') +
+                ' ' + event.get('remedy', '')})
+        elif kind == 'done':
+            task.result = event
+
+    def _finish_task(self, task):
+        task.session = None
+        result = task.result or {'ok': False}
+        task.status = ('failed' if not result.get('ok') else
+                       'cancelled' if result.get('cancelled') or task.cancel_requested else 'done')
+        try:
+            self.view.dismiss_admin(task.id)
+            self._publish_tasks()
+            restart = self.restarts.pop(task.id, None)
+            if restart and result.get('ok') and not self.closing:
+                self._callbacks.after_idle(lambda values=restart: self.action('ensure', values))
+            elif task.action in {'start', 'provision', 'ensure'} and not self.closing:
+                self._callbacks.after_idle(self.inspect_selected)
+        finally:
+            if self.closing and not self.busy:
+                self.closed = True
+                self._callbacks.destroy()
+
+    def _handle_browser_result(self, task, event):
+        task.opening_browser = False
+        if task.status != 'ready' or self.closing:
             return
-        if kind == '_browser_result':
-            task.opening_browser = False
-            if task.status != 'ready' or self.closing:
-                return
-            if event['opened']:
-                self._render(task, {'type': 'browser_opened'})
-                if self.window_generation == event['generation']:
-                    self.root.iconify()
-            else:
-                task.last_open = float('-inf')  # An explicit retry can run immediately.
-                self.show_window()
-                if self.view.variables['profile'].get() != task.values['profile']:
-                    self.view.variables['profile'].set(task.values['profile'])
-                self.view.tabs.select(self.view.run_tab)
-                self._render(task, {'type': 'browser_failed'})
-            return
-        if kind == 'resources':
-            if event.get('action') in {'start', 'provision'} and isinstance(event.get('source_root'), str):
-                task.resource_values = {**task.values, 'source_root': event['source_root']}
-                task.claims = claims_for(event['action'], task.resource_values)
-            return
+        if event['opened']:
+            self._render(task, {'type': 'browser_opened'})
+            if self.window_generation == event['generation']:
+                self.root.iconify()
+        else:
+            task.last_open = float('-inf')  # An explicit retry can run immediately.
+            self.show_window()
+            if self.view.variables['profile'].get() != task.values['profile']:
+                self.view.variables['profile'].set(task.values['profile'])
+            self.view.tabs.select(self.view.run_tab)
+            self._render(task, {'type': 'browser_failed'})
+
+    @staticmethod
+    def _update_resources(task, event):
+        if event.get('action') in {'start', 'provision'} and isinstance(event.get('source_root'), str):
+            task.resource_values = {**task.values, 'source_root': event['source_root']}
+            task.claims = claims_for(event['action'], task.resource_values)
+
+    def _request_admin(self, task, event):
+        if self.closing or task.cancel_requested:
+            self.stop(task.id)
+        else:
+            self.show_window()
+            options = {'rejection': event['rejection']} if 'rejection' in event else {}
+            self.view.request_admin(task.id, lambda value: self._admin_response(task.id, value), **options)
+
+    def _handle_task_update(self, task, event):
+        kind = event['type']
         if kind == 'error' or (kind == 'health' and task.status == 'ready' and not event.get('healthy')):
             self.show_window()
-        if kind == 'admin_complete':
-            self.view.dismiss_admin(task.id)
-            return
-        if kind == 'input' and event.get('kind') == 'admin':
-            if self.closing or task.cancel_requested:
-                self.stop(task.id)
-            else:
-                self.show_window()
-                options = {'rejection': event['rejection']} if 'rejection' in event else {}
-                self.view.request_admin(task.id, lambda value: self._admin_response(task.id, value), **options)
-            return
         if kind == 'done':
             task.result = event
             task.status = 'finishing'

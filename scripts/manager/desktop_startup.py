@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 from queue import Empty, SimpleQueue
 
+from .tk_callbacks import WindowCallbacks
 from . import preferences
 
 
@@ -46,6 +47,7 @@ class DesktopStartup:
     def __init__(self, controller, owner, directory, initial_values):
         self.controller = controller
         self.root = controller.root
+        self._callbacks = WindowCallbacks.for_window(self.root)
         self.owner = owner
         self.directory = directory
         self.metadata = {key: initial_values[key] for key in ('_contexts', '_media_context', '_startup_profile')
@@ -60,8 +62,8 @@ class DesktopStartup:
         controller.on_desktop_ready = self.ready
 
     def start(self, settings):
-        self.root.after_idle(self.settings if settings else self.open)
-        self.root.after(100, self.poll)
+        self._callbacks.after_idle(self.settings if settings else self.open)
+        self._callbacks.after(100, self.poll)
 
     def settings(self):
         self.discovering = False
@@ -154,7 +156,7 @@ class DesktopStartup:
             self.controller.show_window()
             messagebox.showwarning('AW Center', warning, parent=self.root)
         finally:
-            self.root.after(100, self.poll)
+            self._callbacks.after(100, self.poll)
 
     def ready(self, profile):
         self.discovering = self.production_form = False

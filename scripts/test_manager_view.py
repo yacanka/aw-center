@@ -283,6 +283,8 @@ class HeadlessWindowBehaviorTests(unittest.TestCase):
         self.window.on_action = lambda action, values: self.actions.append((action, values))
         self.window.on_open = None
         self.window.root = Mock()
+        from scripts.manager.tk_callbacks import WindowCallbacks
+        self.window._callbacks = WindowCallbacks.for_window(self.window.root)
         self.window.run_tab = object()
         self.window.source_tab = object()
         self.window.tabs = Mock()

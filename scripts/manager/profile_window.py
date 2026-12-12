@@ -12,6 +12,7 @@ import webbrowser
 
 from scripts.launcher.installation_profiles import installation_home
 from scripts.launcher.model import LauncherError
+from .tk_callbacks import WindowCallbacks
 from . import preferences
 from .profile_resources import python_choices
 from .profile_runtime import env_fields
@@ -90,6 +91,7 @@ def _load_python_list(events, refresh):
 class ProfileWindow:
     def __init__(self, root, source: Path):
         self.root, self.source = root, Path(source)
+        self._callbacks = WindowCallbacks.for_window(self.root)
         self.profile = self.task = self.admin = None
         self.archive_dialog = None
         self.archive_available = False
@@ -135,7 +137,7 @@ class ProfileWindow:
             self.select(last)
         else:
             self.back()
-        self.root.after(75, self._poll)
+        self._callbacks.after(75, self._poll)
         threading.Thread(target=self._discover_defaults, daemon=True).start()
         threading.Thread(target=self._discover_archive_git, daemon=True).start()
         self._start_python_scan()
@@ -589,80 +591,106 @@ class ProfileWindow:
         self.status.set(message[:180])
 
     def drain(self):
-        while True:
+        """Process queued worker notifications on Tk's thread until empty or destroyed."""
+        while not self._callbacks.closed:
             try:
                 kind, value = self.events.get_nowait()
             except Empty:
                 return
-            if kind == 'lan':
-                if self.profile == 'prod':
-                    self._capture()
-                if not self.forms['prod']['host']:
-                    self.forms['prod']['host'] = value
-                    if self.profile == 'prod' and 'host' not in self.locked:
-                        self.variables['host'].set(value)
-            elif kind == 'python-scanning':
-                self.python_scan_message = value
-                self._python_refresh_hint(False)
-            elif kind == 'python':
-                choices, self.python_scan_message = value
-                self.python_scanning = False
-                if choices is not None:
-                    self.interpreters = choices
-                self._python_refresh_hint(False)
-                if self.profile:
-                    self._show_python()
-                    self._update_buttons()
-            elif kind == 'archive-availability':
-                self.archive_available = value
-                if self.profile:
-                    self._show_archive_tools()
-            elif kind == 'archive-history' and self.archive_dialog and not self.closing:
-                self.archive_dialog.append_page(value)
-            elif kind == 'archive-result':
-                message = value['message']
-                path = value['path']
-                self.archive_summary = message + (' ' + path if path else '')
-                self._log_message(self.archive_summary)
-            elif kind == 'admin':
-                self._prompt_admin(value)
-            elif kind == 'ready' and not self.closing:
-                url = _ready_url(value)
-                first = url and url != self.ready_url
-                self.ready_url = url
-                self.status.set('Sunucu hazır. ' + url)
-                self._update_buttons()
-                if first:
-                    self._browser()
-            elif kind == 'tls' and isinstance(value, dict):
-                for key in ('tls_cert_file', 'tls_key_file'):
-                    if key in value and key not in self.locked:
-                        self.variables[key].set(str(value[key]))
-                self.save()
-            elif kind == 'done':
-                self.task = None
-                stopped = self.stopping
-                self.stopping = False
-                self.ready_url = ''
-                self._update_buttons()
-                message = safe_text(value)
-                if self.archive_dialog and not self.closing:
-                    self.archive_dialog.complete(self.last_error or (message if stopped else ''))
-                self.status.set((self.last_error or self.archive_summary or message or 'İşlem tamamlandı.')[:180])
-                if self.closing:
-                    self.root.destroy()
-                    return
-            elif kind in ('status', 'error'):
-                message = safe_text(value, limit=len(value)) if isinstance(value, str) else ''
-                self._log_message(message)
-                if kind == 'error':
-                    self.last_error = message
-                    self.error_details.grid()
+            self._handle_event(kind, value)
+
+    def _handle_event(self, kind, value):
+        if kind == 'lan':
+            self._apply_host_default(value)
+        elif kind in ('python-scanning', 'python'):
+            self._apply_python_scan(kind, value)
+        elif kind in ('archive-availability', 'archive-history', 'archive-result'):
+            self._handle_archive(kind, value)
+        elif kind == 'admin':
+            self._prompt_admin(value)
+        elif kind == 'ready' and not self.closing:
+            self._show_ready(value)
+        elif kind == 'tls' and isinstance(value, dict):
+            self._apply_tls(value)
+        elif kind == 'done':
+            self._finish_task(value)
+        elif kind in ('status', 'error'):
+            self._show_message(kind, value)
+
+    def _apply_host_default(self, value):
+        if self.profile == 'prod':
+            self._capture()
+        if not self.forms['prod']['host']:
+            self.forms['prod']['host'] = value
+            if self.profile == 'prod' and 'host' not in self.locked:
+                self.variables['host'].set(value)
+
+    def _apply_python_scan(self, kind, value):
+        if kind == 'python-scanning':
+            self.python_scan_message = value
+            self._python_refresh_hint(False)
+            return
+        choices, self.python_scan_message = value
+        self.python_scanning = False
+        if choices is not None:
+            self.interpreters = choices
+        self._python_refresh_hint(False)
+        if self.profile:
+            self._show_python()
+            self._update_buttons()
+
+    def _handle_archive(self, kind, value):
+        if kind == 'archive-availability':
+            self.archive_available = value
+            if self.profile:
+                self._show_archive_tools()
+        elif kind == 'archive-history' and self.archive_dialog and not self.closing:
+            self.archive_dialog.append_page(value)
+        elif kind == 'archive-result':
+            message = value['message']
+            path = value['path']
+            self.archive_summary = message + (' ' + path if path else '')
+            self._log_message(self.archive_summary)
+
+    def _show_ready(self, value):
+        url = _ready_url(value)
+        first = url and url != self.ready_url
+        self.ready_url = url
+        self.status.set('Sunucu hazır. ' + url)
+        self._update_buttons()
+        if first:
+            self._browser()
+
+    def _apply_tls(self, value):
+        for key in ('tls_cert_file', 'tls_key_file'):
+            if key in value and key not in self.locked:
+                self.variables[key].set(str(value[key]))
+        self.save()
+
+    def _finish_task(self, value):
+        self.task = None
+        stopped = self.stopping
+        self.stopping = False
+        self.ready_url = ''
+        self._update_buttons()
+        message = safe_text(value)
+        if self.archive_dialog and not self.closing:
+            self.archive_dialog.complete(self.last_error or (message if stopped else ''))
+        self.status.set((self.last_error or self.archive_summary or message or 'İşlem tamamlandı.')[:180])
+        if self.closing:
+            self._callbacks.destroy()
+
+    def _show_message(self, kind, value):
+        message = safe_text(value, limit=len(value)) if isinstance(value, str) else ''
+        self._log_message(message)
+        if kind == 'error':
+            self.last_error = message
+            self.error_details.grid()
 
     def _poll(self):
         self.drain()
         if not self.closing or self.task:
-            self.root.after(75, self._poll)
+            self._callbacks.after(75, self._poll)
 
     def close(self):
         if self.closing:
@@ -672,4 +700,4 @@ class ProfileWindow:
         if self.task:
             self.stop()
         else:
-            self.root.destroy()
+            self._callbacks.destroy()

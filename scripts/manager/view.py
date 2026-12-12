@@ -10,6 +10,7 @@ from threading import Thread
 from typing import Callable
 import webbrowser
 
+from .tk_callbacks import WindowCallbacks
 from .view_model import (DEFAULT_VALUES, PROFILE_OVERRIDE_FIELDS, FormError, ManagerTaskStates,
                          normalize_values, safe_text, validate_admin)
 from .task_policy import ACTION_LABELS
@@ -22,6 +23,13 @@ _TASK_STATUSES = {"running": "Çalışıyor", "ready": "Hazır / çalışıyor",
                   "degraded": "Sağlık sorunu",
                   "finishing": "Tamamlanıyor", "done": "Tamamlandı", "failed": "Başarısız",
                   "cancelled": "Durduruldu"}
+
+
+class _Progressbar(ttk.Progressbar):
+    def destroy(self):
+        # ttk schedules its own recurring Tcl timer outside WindowCallbacks.
+        self.stop()
+        super().destroy()
 
 
 class _Card(ttk.Frame):
@@ -130,6 +138,7 @@ class ManagerWindow:
     def __init__(self, root, on_action: Callable, on_stop: Callable,
                  on_close: Callable, source_root=None, *, initial_values=None):
         self.root = root
+        self._callbacks = WindowCallbacks.for_window(self.root)
         self.on_action = on_action
         self.on_stop = on_stop
         self.task_states = ManagerTaskStates()
@@ -189,16 +198,16 @@ class ManagerWindow:
         for key in (self._advanced_fields | {'assets', 'feature_catalog'}) - {'profile', 'source_root', 'validation_policy'}:
             self.variables[key].trace_add('write', lambda *_: self._update_controls())
         self._update_controls()
-        self.root.after(1000, self._tick_progress)
+        self._callbacks.after(1000, self._tick_progress)
 
     def _schedule_inspection(self):
         if self._inspection_job is not None:
-            self.root.after_cancel(self._inspection_job)
+            self._callbacks.cancel(self._inspection_job)
         def inspect():
             self._inspection_job = None
             if self.on_inspect:
                 self.on_inspect()
-        self._inspection_job = self.root.after(250, inspect)
+        self._inspection_job = self._callbacks.after(250, inspect)
 
     def _source_changed(self):
         self.variables['validation_policy'].set('developer')
@@ -229,7 +238,7 @@ class ManagerWindow:
         if state and state.busy:
             elapsed = max(0, int(time.monotonic() - state.started_at))
             self.status_var.set(f'{state.status} · {elapsed // 60:02d}:{elapsed % 60:02d}')
-        self.root.after(1000, self._tick_progress)
+        self._callbacks.after(1000, self._tick_progress)
 
     def form_values(self, *, include_profiles=False):
         """Snapshot the current form. Only preference storage needs both profiles."""
@@ -435,7 +444,7 @@ class ManagerWindow:
         footer = ttk.Frame(shell, padding=(30, 8, 30, 10), style="Manager.TFrame")
         footer.grid(row=4, column=0, sticky="ew")
         footer.columnconfigure(0, weight=1)
-        self.progress = ttk.Progressbar(footer, mode="indeterminate", takefocus=False)
+        self.progress = _Progressbar(footer, mode="indeterminate", takefocus=False)
         self.progress.grid(row=0, column=0, sticky="ew", pady=(0, 6))
         self.progress.grid_remove()
         controls = ttk.Frame(footer, style="Manager.TFrame")
@@ -1056,7 +1065,7 @@ class ManagerWindow:
 
     def _refresh(self):
         if self._refresh_job is not None:
-            self.root.after_cancel(self._refresh_job)
+            self._callbacks.cancel(self._refresh_job)
             self._refresh_job = None
         state = self._visible_state()
         task_id = (self._profile_presentation()['task_id'] if self.tabs.select() == str(self.run_tab)
@@ -1122,7 +1131,7 @@ class ManagerWindow:
         # The model consumes every event immediately. A poll's burst needs one
         # paint, and hidden/background reports must not interrupt operator input.
         if self._refresh_job is None:
-            self._refresh_job = self.root.after_idle(self._refresh)
+            self._refresh_job = self._callbacks.after_idle(self._refresh)
 
     def selected_task_id(self) -> str | None:
         return self.task_states.selected_id

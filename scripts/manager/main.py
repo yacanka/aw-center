@@ -63,7 +63,7 @@ def main(argv=None):
     parser.add_argument('--settings', action='store_true', help='Uygulamayı başlatmadan ayarları aç')
     parser.add_argument('--smoke-test', type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(values)
-    root = None
+    callbacks = None
     owner = None
     callback_error_count = 0
     smoke_ready = False
@@ -83,7 +83,9 @@ def main(argv=None):
         import tkinter as tk
         from .paths import worker_directory
         from .profile_window import ProfileWindow
+        from .tk_callbacks import WindowCallbacks
         root = tk.Tk()
+        callbacks = WindowCallbacks.for_window(root)
         def callback_error(*_):
             nonlocal callback_error_count
             callback_error_count += 1
@@ -97,8 +99,8 @@ def main(argv=None):
                 action = owner.poll()
                 if action:
                     window.activate(settings=action == 'settings')
-                root.after(100, poll_activation)
-            root.after(100, poll_activation)
+                callbacks.after(100, poll_activation)
+            callbacks.after(100, poll_activation)
         if args.smoke_test:
             def complete_smoke():
                 nonlocal smoke_metadata, smoke_ready
@@ -107,8 +109,8 @@ def main(argv=None):
                     smoke_metadata = _smoke_metadata(root)
                     smoke_ready = bool(root.winfo_viewable())
                 finally:
-                    root.destroy()
-            root.after(300, complete_smoke)
+                    callbacks.destroy()
+            callbacks.after(300, complete_smoke)
         root.mainloop()
         if args.smoke_test:
             smoke_ready = smoke_ready and callback_error_count == 0
@@ -116,8 +118,8 @@ def main(argv=None):
                 'callback_error_count': callback_error_count}), encoding='utf-8')
         return int(bool(args.smoke_test) and not smoke_ready)
     except Exception:
-        if root is not None:
-            root.destroy()
+        if callbacks is not None:
+            callbacks.destroy()
         if args.smoke_test:
             args.smoke_test.write_text(json.dumps({**_smoke_metadata(), 'ready': False,
                 'callback_error_count': callback_error_count}), encoding='utf-8')
