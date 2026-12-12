@@ -7,7 +7,9 @@ atomic remainder before applying it to the original database.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 import contextlib
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -21,7 +23,7 @@ import uuid
 
 from .installation_permissions import require_private, require_unlinked, secure_path
 from .installation_profiles import read_profile_environment
-from .model import LauncherError
+from .model import LauncherError, Project
 from .process import OperationCancelled
 
 
@@ -386,6 +388,338 @@ def prune_verified_backups(backups, check, *, include_legacy=False):
     return removed
 
 
+@dataclass(frozen=True)
+class _MigrationInputs:
+    project: Project
+    profile: dict
+    database: Path
+    media: Path
+    backups: Path
+    environment_file: Path | None
+    explicit_storage: bool
+    check: Callable[[], None]
+    notify: Callable[[str], None]
+
+    def environment_hash(self):
+        file_hash = _hash(self.environment_file, self.check) if self.environment_file is not None else None
+        if self.explicit_storage:
+            return _digest_json([str(self.database), str(self.media), file_hash])
+        return file_hash
+
+    def binding(self):
+        return {'profile_sha256': _digest_json(self.profile), 'environment_sha256': self.environment_hash(),
+                'source_sha256': _source_hash(self.project, self.check)}
+
+    def retain_recent(self):
+        try:
+            removed = prune_verified_backups(self.backups, self.check)
+        except OperationCancelled:
+            raise
+        except (OSError, LauncherError, ValueError, KeyError):
+            self.notify('Eski yedeklerin temizliği ertelendi.')
+        else:
+            if removed:
+                self.notify(f'Eski doğrulanmış yedekler temizlendi: {removed}')
+
+
+def _migration_inputs(project, profile, storage, check, notify):
+    home = Path(profile['installation_home'])
+    require_private(home)
+    if profile['name'] not in {'dev', 'prod'}:
+        raise LauncherError('Unknown migration profile')
+    environment_file = Path(profile['env_file']) if profile.get('env_file') else None
+    if storage is None:
+        environment = read_profile_environment(profile)
+        url = environment.get('DATABASE_URL', '')
+        if not url.startswith('sqlite:///'):
+            raise LauncherError('Automatic migration requires isolated SQLite storage')
+        database = Path(url[len('sqlite:///'):])
+        media = Path(environment['PRIVATE_MEDIA_ROOT'])
+    else:
+        database, media = storage
+    if not database.is_absolute() or not media.is_absolute() or media == database or database.is_relative_to(media):
+        raise LauncherError('Unsafe migration storage paths')
+    require_unlinked(database)
+    require_unlinked(media)
+    backup_root = home / 'backups'
+    if (media.is_relative_to(backup_root) or backup_root.is_relative_to(media)
+            or database.is_relative_to(backup_root) or project.root.is_relative_to(media)
+            or environment_file is not None and (environment_file.is_relative_to(media) or database == environment_file)):
+        raise LauncherError('Migration storage overlaps a protected namespace')
+    if Path(profile['source_root']).resolve() != project.root.resolve():
+        raise LauncherError('Migration source identity mismatch')
+    return _MigrationInputs(project, profile, database, media, backup_root / profile['name'],
+                            environment_file, storage is not None, check, notify)
+
+
+def _migration_action(state, *, maintenance, resume, fresh):
+    """Only validated interrupted receipts can authorize a maintenance upgrade."""
+    schema = state['schema']
+    if schema == 'ready' and state.get('auto_migrate_safe'):
+        return 'verify'
+    if schema == 'pending' and state.get('auto_migrate_safe'):
+        if maintenance:
+            return 'repair' if resume else 'report'
+        return 'upgrade'
+    if maintenance and schema != 'ready':
+        raise LauncherError('Django şeması veya migration geçmişi doğrulanamadı. Seçili .env, Python ortamı '
+                            've veritabanının bu proje sürümüne ait olduğunu kontrol edin.')
+    if schema == 'missing' and fresh:
+        return 'initialize'
+    raise LauncherError('Unknown or unsupported database schema; automatic migration refused')
+
+
+def _incomplete_receipts(inputs):
+    backups = inputs.backups
+    require_unlinked(backups)
+    if backups.exists():
+        require_private(backups)
+    history = _prior_history(inputs.profile, inputs.database) if inputs.explicit_storage else set()
+    for directory in sorted(backups.iterdir()) if backups.exists() else ():
+        if directory.name in history:
+            continue
+        require_private(directory)
+        receipt_path = directory / 'receipt.json'
+        if not receipt_path.is_file():
+            raise LauncherError('Incomplete migration snapshot requires operator inspection')
+        previous = _read_receipt(receipt_path)
+        if previous['status'] in {'verified', 'snapshot_started', 'snapshot_verified', 'snapshot_failed'}:
+            continue
+        yield receipt_path, previous
+
+
+def _can_rehearse(state, previous):
+    return (state.get('atomic_resume_safe')
+            and set(map(tuple, previous.get('plan', {}).get('applied', [])))
+            <= set(map(tuple, state['migration_plan']['applied'])))
+
+
+def _binding_matches(previous, binding, *, allow_profile_change):
+    recorded = previous.get('binding', {})
+    return recorded == binding or (
+        allow_profile_change
+        and all(recorded.get(key) == binding[key] for key in ('environment_sha256', 'source_sha256')))
+
+
+def _verify_interrupted_backup(directory, previous, check):
+    if previous.get('initialized'):
+        return
+    manifest_path = directory / 'manifest.json'
+    require_private(manifest_path)
+    manifest = json.loads(manifest_path.read_text())
+    if _digest_json(manifest) != previous.get('manifest_sha256'):
+        raise LauncherError('Migration manifest verification failed')
+    _verify_backup(directory, manifest, check)
+
+
+def _matches_interruption(inputs, previous, state, binding, *, resuming, maintenance):
+    matches = _binding_matches(previous, binding, allow_profile_change=maintenance and inputs.explicit_storage)
+    plan = state.get('migration_plan', {})
+    recorded = previous.get('plan', {})
+    return ((state['schema'] == 'ready' or resuming) and state.get('auto_migrate_safe') and matches
+            and previous.get('database_identity') == _identity(inputs.database)
+            and plan.get('required') == recorded.get('required')
+            and plan.get('source_sha256') == recorded.get('source_sha256'))
+
+
+def _validate_interruption(inputs, directory, previous, state, binding, *, maintenance, rehearsal_available):
+    resuming = maintenance and state['schema'] == 'pending'
+    if resuming and not (rehearsal_available and _can_rehearse(state, previous)):
+        pending = state.get('migration_plan', {}).get('pending', [])
+        raise LauncherError(f'Önceki migration tamamlanmamış. Bekleyen migration sayısı {len(pending)}. '
+                            f'Yedek ile migration geçmişi birlikte incelenmeli. Yedek klasörü: {directory}')
+    if not _matches_interruption(inputs, previous, state, binding, resuming=resuming, maintenance=maintenance):
+        if maintenance:
+            raise LauncherError('Migration kaydı mevcut profil, kaynak veya veritabanı ile doğrulanamadı. '
+                                f'İlk denemedeki .env dosyasını ve proje sürümünü kontrol edin. Kayıt: {directory}')
+        if inputs.explicit_storage:
+            raise LauncherError('Önceki migration kaydı açık. Veritabanını denetle ve onar ile '
+                                'uygulanan adımları doğrulayın.')
+        raise LauncherError('Incomplete migration requires operator inspection; automatic retry refused')
+    _verify_interrupted_backup(directory, previous, inputs.check)
+    return resuming
+
+
+def _recover_interruptions(inputs, state, binding, postcheck, *, maintenance, rehearsal_available):
+    resume = []
+    for receipt_path, previous in _incomplete_receipts(inputs):
+        if _validate_interruption(inputs, receipt_path.parent, previous, state, binding,
+                                  maintenance=maintenance, rehearsal_available=rehearsal_available):
+            resume.append((receipt_path, previous))
+            continue
+        postcheck()
+        previous['status'] = 'verified'
+        _write_json(receipt_path, previous)
+        if maintenance:
+            inputs.notify('Tamamlanmış migration ve yedeği doğrulandı. Kesintiye uğrayan işlem kaydı kapatıldı.')
+    return resume
+
+
+@dataclass
+class _MigrationAttempt:
+    directory: Path
+    receipt: dict
+    confirmation_pending: bool = False
+
+    def mark(self, status):
+        self.receipt['status'] = status
+        _write_json(self.directory / 'receipt.json', self.receipt)
+
+    def confirm(self, before_migrate):
+        # A declined prompt leaves a verified snapshot, with no migration fence.
+        self.confirmation_pending = True
+        if before_migrate:
+            before_migrate()
+        self.confirmation_pending = False
+
+
+def _begin_snapshot(inputs, binding, state, *, initializing):
+    database = inputs.database
+    if initializing and not database.exists():
+        database.touch(mode=0o600)
+        secure_path(database)
+    require_private(database)
+    for path in (inputs.backups.parent, inputs.backups):
+        require_unlinked(path)
+        if not path.exists():
+            _mkdir_private(path)
+        require_private(path)
+    inputs.notify('Boş veritabanı hazırlanıyor' if initializing else 'Veritabanı ve özel dosya yedeği doğrulanıyor')
+    directory = inputs.backups / uuid.uuid4().hex
+    _mkdir_private(directory)
+    receipt = {'status': 'snapshot_started', 'retention': 'automatic', 'binding': binding,
+               'database_identity': _identity(database), 'plan': state['migration_plan'],
+               'backup_directory': str(directory), 'initialized': initializing}
+    _write_json(directory / 'receipt.json', receipt)
+    return _MigrationAttempt(directory, receipt)
+
+
+def _copy_database(database, directory, check):
+    target = directory / '.database.pending'
+    target.touch(mode=0o600)
+    secure_path(target)
+    with contextlib.closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=1)) as source:
+        with contextlib.closing(sqlite3.connect(target)) as destination:
+            source.backup(destination, pages=128, progress=lambda *_: check(), sleep=0.01)
+    with target.open('r+b') as stream:
+        os.fsync(stream.fileno())
+    _publish(target, directory / 'database.sqlite3')
+    return directory / 'database.sqlite3'
+
+
+def _source_changed(inputs, manifest, original_hash):
+    return (manifest['media'] != _media_inventory(inputs.media, inputs.check)
+            or original_hash != _hash(inputs.database, inputs.check)
+            or _identity(inputs.database) != manifest['database_identity'])
+
+
+def _create_verified_backup(inputs, attempt):
+    directory, receipt = attempt.directory, attempt.receipt
+    original_hash = _hash(inputs.database, inputs.check)
+    inventory = _media_inventory(inputs.media, inputs.check)
+    target = _copy_database(inputs.database, directory, inputs.check)
+    _copy_media(inputs.media, directory / 'private_media', inventory, inputs.check)
+    manifest = {'format_version': 2, 'purpose': 'pre_migration',
+                'database_size': target.stat().st_size,
+                'media_sizes': {name: (directory / 'private_media' / name).stat().st_size
+                                for name, digest in inventory.items() if digest is not None},
+                'binding': receipt['binding'], 'database_identity': receipt['database_identity'],
+                'plan': receipt['plan'], 'database_sha256': _hash(target, inputs.check), 'media': inventory}
+    _verify_backup(directory, manifest, inputs.check)
+    if _source_changed(inputs, manifest, original_hash):
+        raise LauncherError('Source data changed during migration snapshot')
+    if receipt['binding'] != inputs.binding():
+        raise LauncherError('Migration inputs changed during snapshot')
+    _write_json(directory / 'manifest.json', manifest)
+    receipt['manifest_sha256'] = _digest_json(manifest)
+    return manifest, original_hash
+
+
+def _recheck_confirmation(inputs, attempt, inspect_backend, manifest, original_hash):
+    inputs.check()
+    receipt = attempt.receipt
+    binding = receipt['binding']
+
+    def configuration_changed():
+        return (binding['environment_sha256'] != inputs.environment_hash()
+                or binding['source_sha256'] != _source_hash(inputs.project, inputs.check))
+
+    if receipt['initialized']:
+        if (configuration_changed() or _identity(inputs.database) != receipt['database_identity']
+                or inputs.database.stat().st_size != 0
+                or inspect_backend().get('migration_plan') != receipt['plan']):
+            raise LauncherError('Initialization inputs changed during confirmation')
+        return
+    if (_source_changed(inputs, manifest, original_hash) or configuration_changed()
+            or inspect_backend().get('migration_plan') != receipt['plan']):
+        raise LauncherError('Migration inputs changed during confirmation')
+    _verify_backup(attempt.directory, manifest, inputs.check)
+
+
+def _prepare_migration(inputs, attempt, inspect_backend, before_migrate, rehearse):
+    """Hold the SQLite reservation through approval, recheck and the durable start marker."""
+    initializing = attempt.receipt['initialized']
+    reservation = (contextlib.nullcontext() if initializing else
+                   contextlib.closing(sqlite3.connect(inputs.database, timeout=0.1)))
+    with reservation as guard:
+        manifest = original_hash = None
+        if guard is not None:
+            guard.execute('BEGIN IMMEDIATE')
+            manifest, original_hash = _create_verified_backup(inputs, attempt)
+        attempt.mark('snapshot_verified')
+        if rehearse is not None:
+            inputs.notify('Bekleyen migration’lar yedeğin ayrı bir kopyasında deneniyor.')
+            rehearse(attempt.directory, manifest['media'], inputs.check)
+        attempt.confirm(before_migrate)
+        _recheck_confirmation(inputs, attempt, inspect_backend, manifest, original_hash)
+        _flush_snapshot(attempt.directory, inputs.check)
+        attempt.mark('started')
+        if guard is not None:
+            guard.rollback()
+
+
+def _complete_migration(inputs, attempt, inspect_backend, postcheck, resume):
+    inputs.check()
+    result = inspect_backend()
+    if (result['schema'] != 'ready' or not result.get('auto_migrate_safe')
+            or _identity(inputs.database) != attempt.receipt['database_identity']):
+        if attempt.receipt['initialized']:
+            raise LauncherError('Database initialization verification failed')
+        raise LauncherError('Migration result verification failed')
+    postcheck()
+    attempt.mark('verified')
+    for old_path, old_receipt in resume:
+        old_receipt['status'] = 'verified'
+        old_receipt['completed_by'] = attempt.directory.name
+        _write_json(old_path, old_receipt)
+    if not attempt.receipt['initialized']:
+        inputs.retain_recent()
+    return attempt.receipt
+
+
+@contextlib.contextmanager
+def _record_failures(inputs, attempt, *, maintenance):
+    """Keep approval exceptions retryable and every started migration fenced."""
+    try:
+        yield
+    except BaseException as error:
+        receipt = attempt.receipt
+        if attempt.confirmation_pending or receipt['status'] == 'verified':
+            raise
+        attempt.mark('failed' if receipt['status'] == 'started' else 'snapshot_failed')
+        if isinstance(error, (KeyboardInterrupt, SystemExit, OperationCancelled)):
+            raise
+        if maintenance and receipt['status'] == 'snapshot_failed' and receipt.get('manifest_sha256'):
+            inputs.retain_recent()
+        if isinstance(error, MigrationCommandError):
+            raise LauncherError(f'{error} Yedek klasörü: {attempt.directory}') from None
+        if maintenance:
+            raise LauncherError('Kurtarma tamamlanamadı. Son işlem çıktısını kontrol edin. '
+                                f'Yedek: {attempt.directory}') from None
+        raise LauncherError('Migration stopped; snapshot retained for operator inspection. '
+                            'Manager’da “Veritabanını denetle ve onar” düğmesini kullanın.') from None
+
+
 def run_backed_up_migrations(project, profile, inspect_backend, migrate, postcheck,
                              progress=None, *, cancelled=None, timeout=120, before_migrate=None, storage=None,
                              maintenance_check=None, rehearse_pending=None):
@@ -410,36 +744,8 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
             progress(message)
 
     check()
-    home = Path(profile['installation_home'])
-    require_private(home)
-    if profile['name'] not in {'dev', 'prod'}:
-        raise LauncherError('Unknown migration profile')
-    environment_file = Path(profile['env_file']) if profile.get('env_file') else None
-    if storage is None:
-        environment = read_profile_environment(profile)
-        url = environment.get('DATABASE_URL', '')
-        if not url.startswith('sqlite:///'):
-            raise LauncherError('Automatic migration requires isolated SQLite storage')
-        database = Path(url[len('sqlite:///'):])
-        media = Path(environment['PRIVATE_MEDIA_ROOT'])
-    else:
-        database, media = storage
-
-    def environment_hash():
-        file_hash = _hash(environment_file, check) if environment_file is not None else None
-        return file_hash if storage is None else _digest_json([str(database), str(media), file_hash])
-
-    if not database.is_absolute() or not media.is_absolute() or media == database or database.is_relative_to(media):
-        raise LauncherError('Unsafe migration storage paths')
-    require_unlinked(database)
-    require_unlinked(media)
-    backup_root = home / 'backups'
-    if (media.is_relative_to(backup_root) or backup_root.is_relative_to(media)
-            or database.is_relative_to(backup_root) or project.root.is_relative_to(media)
-            or environment_file is not None and (environment_file.is_relative_to(media) or database == environment_file)):
-        raise LauncherError('Migration storage overlaps a protected namespace')
-    if Path(profile['source_root']).resolve() != project.root.resolve():
-        raise LauncherError('Migration source identity mismatch')
+    inputs = _migration_inputs(project, profile, storage, check, notify)
+    database = inputs.database
     if maintenance_check is not None:
         maintenance_check()
     _reject_journals(database)
@@ -447,224 +753,30 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
     if maintenance_check and any(item.get('name') == 'schema_columns' for item in state.get('diagnostics', [])):
         raise LauncherError('Uygulanmış migration kayıtlarına göre beklenen bir tablo veya sütun eksik. '
                             'Şema ve yedeğin birlikte incelenmesi gerekiyor.')
-    binding = {'profile_sha256': _digest_json(profile), 'environment_sha256': environment_hash(),
-               'source_sha256': _source_hash(project, check)}
-    backups = home / 'backups' / profile['name']
-    require_unlinked(backups)
-    if backups.exists():
-        require_private(backups)
-
-    def retain_recent():
-        try:
-            removed = prune_verified_backups(backups, check)
-        except OperationCancelled:
-            raise
-        except (OSError, LauncherError, ValueError, KeyError):
-            notify('Eski yedeklerin temizliği ertelendi.')
-        else:
-            if removed:
-                notify(f'Eski doğrulanmış yedekler temizlendi: {removed}')
-    # Incomplete receipts are a durable boundary, even after a process crash.
-    history = _prior_history(profile, database) if storage is not None else set()
-    resume = []
-    for directory in sorted(backups.iterdir()) if backups.exists() else ():
-        if directory.name in history:
-            continue
-        require_private(directory)
-        receipt_path = directory / 'receipt.json'
-        if not receipt_path.is_file():
-            raise LauncherError('Incomplete migration snapshot requires operator inspection')
-        previous = _read_receipt(receipt_path)
-        if previous['status'] in {'verified', 'snapshot_started', 'snapshot_verified', 'snapshot_failed'}:
-            continue
-        resuming = maintenance_check and state['schema'] == 'pending'
-        if resuming and not (rehearse_pending and state.get('atomic_resume_safe')
-                             and set(map(tuple, previous.get('plan', {}).get('applied', [])))
-                             <= set(map(tuple, state['migration_plan']['applied']))):
-            pending = state.get('migration_plan', {}).get('pending', [])
-            raise LauncherError(f'Önceki migration tamamlanmamış. Bekleyen migration sayısı {len(pending)}. '
-                                f'Yedek ile migration geçmişi birlikte incelenmeli. Yedek klasörü: {directory}')
-        previous_binding = previous.get('binding', {})
-        binding_matches = previous_binding == binding or (
-            maintenance_check and storage is not None
-            and all(previous_binding.get(key) == binding[key] for key in ('environment_sha256', 'source_sha256')))
-        if (not (state['schema'] == 'ready' or resuming) or not state.get('auto_migrate_safe') or not binding_matches
-                or previous.get('database_identity') != _identity(database)
-                or state.get('migration_plan', {}).get('required') != previous.get('plan', {}).get('required')
-                or state.get('migration_plan', {}).get('source_sha256') != previous.get('plan', {}).get('source_sha256')):
-            if maintenance_check:
-                raise LauncherError('Migration kaydı mevcut profil, kaynak veya veritabanı ile doğrulanamadı. '
-                                    f'İlk denemedeki .env dosyasını ve proje sürümünü kontrol edin. Kayıt: {directory}')
-            if storage is not None:
-                raise LauncherError('Önceki migration kaydı açık. Veritabanını denetle ve onar ile '
-                                    'uygulanan adımları doğrulayın.')
-            raise LauncherError('Incomplete migration requires operator inspection; automatic retry refused')
-        if not previous.get('initialized'):
-            manifest_path = directory / 'manifest.json'
-            require_private(manifest_path)
-            manifest = json.loads(manifest_path.read_text())
-            if _digest_json(manifest) != previous.get('manifest_sha256'):
-                raise LauncherError('Migration manifest verification failed')
-            _verify_backup(directory, manifest, check)
-        if resuming:
-            resume.append((receipt_path, previous))
-            continue
+    binding = inputs.binding()
+    maintenance = bool(maintenance_check)
+    resume = _recover_interruptions(inputs, state, binding, postcheck, maintenance=maintenance,
+                                    rehearsal_available=bool(rehearse_pending))
+    fresh = state['schema'] == 'missing' and (not database.exists() or database.stat().st_size == 0)
+    action = _migration_action(state, maintenance=maintenance, resume=bool(resume), fresh=fresh)
+    if action == 'verify':
         postcheck()
-        previous['status'] = 'verified'
-        _write_json(receipt_path, previous)
-        if maintenance_check:
-            notify('Tamamlanmış migration ve yedeği doğrulandı. Kesintiye uğrayan işlem kaydı kapatıldı.')
-    if state['schema'] == 'ready':
-        if not state.get('auto_migrate_safe'):
-            raise LauncherError('Unknown or unsupported database schema; automatic migration refused')
-        postcheck()
-        if maintenance_check:
-            retain_recent()
+        if maintenance:
+            inputs.retain_recent()
         return {'status': 'verified'}
-    # A safe plan alone is not consent to start an upgrade during inspection.
-    repair_pending = (bool(resume) and maintenance_check and rehearse_pending and state['schema'] == 'pending'
-                      and state.get('atomic_resume_safe'))
-    if maintenance_check and not repair_pending:
-        if state['schema'] == 'pending' and state.get('auto_migrate_safe'):
-            pending = state['migration_plan']['pending']
-            notify(f'Bekleyen migration sayısı {len(pending)}. Güncellemek için “Bekleyen migration’ları uygula” '
-                   'seçeneğiyle profili çalıştırın.')
-            return {'status': 'pending'}
-        raise LauncherError('Django şeması veya migration geçmişi doğrulanamadı. Seçili .env, Python ortamı '
-                            've veritabanının bu proje sürümüne ait olduğunu kontrol edin.')
-    if resume:
+    if action == 'report':
+        pending = state['migration_plan']['pending']
+        notify(f'Bekleyen migration sayısı {len(pending)}. Güncellemek için “Bekleyen migration’ları uygula” '
+               'seçeneğiyle profili çalıştırın.')
+        return {'status': 'pending'}
+    if action == 'repair':
         notify('Yarım kalan güncelleme doğrulandı. Mevcut durum yedeklenip kalan migration’lar uygulanacak.')
-    fresh = not database.exists() or database.stat().st_size == 0
-    initializing = state['schema'] == 'missing' and fresh
-    if not initializing and (state['schema'] != 'pending' or not state.get('auto_migrate_safe')):
-        raise LauncherError('Unknown or unsupported database schema; automatic migration refused')
-    if initializing and not database.exists():
-        database.touch(mode=0o600)
-        secure_path(database)
-    require_private(database)
-    for path in (home / 'backups', backups):
-        require_unlinked(path)
-        if not path.exists():
-            _mkdir_private(path)
-        require_private(path)
-    notify('Boş veritabanı hazırlanıyor' if initializing else 'Veritabanı ve özel dosya yedeği doğrulanıyor')
-    directory = backups / uuid.uuid4().hex
-    _mkdir_private(directory)
-    receipt_path = directory / 'receipt.json'
-    receipt = {'status': 'snapshot_started', 'retention': 'automatic', 'binding': binding, 'database_identity': _identity(database),
-               'plan': state['migration_plan'], 'backup_directory': str(directory), 'initialized': initializing}
-    _write_json(receipt_path, receipt)
-    confirmation_pending = False
-    try:
-        if initializing:
-            receipt['status'] = 'snapshot_verified'
-            _write_json(receipt_path, receipt)
-            confirmation_pending = True
-            if before_migrate:
-                before_migrate()
-            confirmation_pending = False
-            check()
-            if (binding['environment_sha256'] != environment_hash()
-                    or binding['source_sha256'] != _source_hash(project, check)
-                    or _identity(database) != receipt['database_identity']
-                    or database.stat().st_size != 0
-                    or inspect_backend().get('migration_plan') != state.get('migration_plan')):
-                raise LauncherError('Initialization inputs changed during confirmation')
-            _flush_snapshot(directory, check)
-            receipt['status'] = 'started'
-            _write_json(receipt_path, receipt)
-            migrate()
-            check()
-            result = inspect_backend()
-            if (result['schema'] != 'ready' or not result.get('auto_migrate_safe')
-                    or _identity(database) != receipt['database_identity']):
-                raise LauncherError('Database initialization verification failed')
-            postcheck()
-            receipt['status'] = 'verified'
-            _write_json(receipt_path, receipt)
-            return receipt
-        with contextlib.closing(sqlite3.connect(database, timeout=0.1)) as guard:
-            # A reserved write lock detects other writers and prevents writes until
-            # DB and media snapshots and their source hashes have been verified.
-            guard.execute('BEGIN IMMEDIATE')
-            original_hash = _hash(database, check)
-            inventory = _media_inventory(media, check)
-            target = directory / '.database.pending'
-            target.touch(mode=0o600)
-            secure_path(target)
-            with contextlib.closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=1)) as source:
-                with contextlib.closing(sqlite3.connect(target)) as destination:
-                    source.backup(destination, pages=128, progress=lambda *_: check(), sleep=0.01)
-            with target.open('r+b') as stream:
-                os.fsync(stream.fileno())
-            _publish(target, directory / 'database.sqlite3')
-            target = directory / 'database.sqlite3'
-            _copy_media(media, directory / 'private_media', inventory, check)
-            manifest = {'format_version': 2, 'purpose': 'pre_migration',
-                        'database_size': target.stat().st_size,
-                        'media_sizes': {name: (directory / 'private_media' / name).stat().st_size
-                                        for name, digest in inventory.items() if digest is not None},
-                        'binding': binding, 'database_identity': receipt['database_identity'],
-                        'plan': receipt['plan'], 'database_sha256': _hash(target, check), 'media': inventory}
-            _verify_backup(directory, manifest, check)
-            if (inventory != _media_inventory(media, check) or original_hash != _hash(database, check)
-                    or _identity(database) != receipt['database_identity']):
-                raise LauncherError('Source data changed during migration snapshot')
-            if binding != {'profile_sha256': _digest_json(profile), 'environment_sha256': environment_hash(), 'source_sha256': _source_hash(project, check)}:
-                raise LauncherError('Migration inputs changed during snapshot')
-            _write_json(directory / 'manifest.json', manifest)
-            receipt['manifest_sha256'] = _digest_json(manifest)
-            receipt['status'] = 'snapshot_verified'
-            _write_json(receipt_path, receipt)
-            if repair_pending:
-                notify('Bekleyen migration’lar yedeğin ayrı bir kopyasında deneniyor.')
-                rehearse_pending(directory, inventory, check)
-            confirmation_pending = True
-            if before_migrate:
-                before_migrate()
-            confirmation_pending = False
-            check()
-            # Confirmation may wait for an operator. Revalidate mutable inputs
-            # while the SQLite reservation still excludes concurrent writers.
-            if (inventory != _media_inventory(media, check) or original_hash != _hash(database, check)
-                    or _identity(database) != receipt['database_identity']
-                    or binding['environment_sha256'] != environment_hash()
-                    or binding['source_sha256'] != _source_hash(project, check)
-                    or inspect_backend().get('migration_plan') != state.get('migration_plan')):
-                raise LauncherError('Migration inputs changed during confirmation')
-            _verify_backup(directory, manifest, check)
-            _flush_snapshot(directory, check)
-            receipt['status'] = 'started'
-            _write_json(receipt_path, receipt)
-            guard.rollback()
-        notify('Yedek doğrulandı; veritabanı güncelleniyor')
+
+    attempt = _begin_snapshot(inputs, binding, state, initializing=action == 'initialize')
+    with _record_failures(inputs, attempt, maintenance=maintenance):
+        _prepare_migration(inputs, attempt, inspect_backend, before_migrate,
+                           rehearse_pending if action == 'repair' else None)
+        if action != 'initialize':
+            notify('Yedek doğrulandı; veritabanı güncelleniyor')
         migrate()
-        check()
-        result = inspect_backend()
-        if (result['schema'] != 'ready' or not result.get('auto_migrate_safe')
-                or _identity(database) != receipt['database_identity']):
-            raise LauncherError('Migration result verification failed')
-        postcheck()
-        receipt['status'] = 'verified'
-        _write_json(receipt_path, receipt)
-        for old_path, old_receipt in resume:
-            old_receipt['status'] = 'verified'
-            old_receipt['completed_by'] = directory.name
-            _write_json(old_path, old_receipt)
-        retain_recent()
-        return receipt
-    except BaseException as error:
-        if confirmation_pending or receipt['status'] == 'verified':
-            raise
-        receipt['status'] = 'failed' if receipt['status'] == 'started' else 'snapshot_failed'
-        _write_json(receipt_path, receipt)
-        if isinstance(error, (KeyboardInterrupt, SystemExit, OperationCancelled)):
-            raise
-        if maintenance_check and receipt['status'] == 'snapshot_failed' and receipt.get('manifest_sha256'):
-            retain_recent()
-        if isinstance(error, MigrationCommandError):
-            raise LauncherError(f'{error} Yedek klasörü: {directory}') from None
-        if maintenance_check:
-            raise LauncherError(f'Kurtarma tamamlanamadı. Son işlem çıktısını kontrol edin. Yedek: {directory}') from None
-        raise LauncherError('Migration stopped; snapshot retained for operator inspection. '
-                            'Manager’da “Veritabanını denetle ve onar” düğmesini kullanın.') from None
+        return _complete_migration(inputs, attempt, inspect_backend, postcheck, resume)

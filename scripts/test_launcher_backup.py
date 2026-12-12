@@ -13,6 +13,37 @@ from scripts.launcher.installation_permissions import secure_path
 from scripts.launcher.installation_probe import inspect_sqlite
 
 
+class MigrationDecisionTests(unittest.TestCase):
+    def test_migration_action_table(self):
+        from scripts.launcher.installation_backup import _migration_action
+
+        # Only a validated interrupted upgrade can authorize a maintenance write.
+        cases = (
+            # schema, safe, maintenance, resume, fresh, action
+            ('ready', True, False, False, False, 'verify'),
+            ('ready', True, True, False, False, 'verify'),
+            ('ready', False, False, False, False, None),
+            ('pending', True, False, False, False, 'upgrade'),
+            ('pending', True, True, False, False, 'report'),
+            ('pending', True, True, True, False, 'repair'),
+            ('pending', False, True, True, False, None),
+            ('pending', False, False, False, False, None),
+            ('missing', False, False, False, True, 'initialize'),
+            ('missing', True, False, False, False, None),
+            ('missing', True, True, False, True, None),
+            ('error', True, False, False, False, None),
+        )
+        for schema, safe, maintenance, resume, fresh, expected in cases:
+            with self.subTest(schema=schema, safe=safe, maintenance=maintenance, resume=resume, fresh=fresh):
+                state = {'schema': schema, 'auto_migrate_safe': safe}
+                options = dict(maintenance=maintenance, resume=resume, fresh=fresh)
+                if expected is None:
+                    with self.assertRaises(LauncherError):
+                        _migration_action(state, **options)
+                else:
+                    self.assertEqual(_migration_action(state, **options), expected)
+
+
 class BackupTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -51,6 +82,146 @@ class BackupTests(unittest.TestCase):
         return run_backed_up_migrations(self.project, self.profile,
             lambda: inspect_sqlite(self.db, self.required), migrate or apply,
             lambda: None, **kwargs)
+
+    def test_interrupted_pending_recovery_decision_table(self):
+        from unittest.mock import Mock
+        from scripts.launcher.installation_backup import run_backed_up_migrations
+
+        with self.assertRaises(LauncherError):
+            self.run_migration(Mock(side_effect=RuntimeError('interrupted')))
+        original, = (self.home / 'backups/dev').glob('*/receipt.json')
+        before = self.db.read_bytes(), original.read_bytes()
+        for maintenance, rehearsal, atomic, history_intact in (
+            (False, True, True, True),
+            (True, False, True, True),
+            (True, True, False, True),
+            (True, True, True, False),
+        ):
+            with self.subTest(maintenance=maintenance, rehearsal=rehearsal, atomic=atomic, intact=history_intact):
+                state = dict(inspect_sqlite(self.db, self.required), atomic_resume_safe=atomic)
+                if not history_intact:
+                    state['migration_plan']['applied'] = []
+                migrate, rehearse, approve = Mock(), Mock(), Mock()
+                with self.assertRaises(LauncherError):
+                    run_backed_up_migrations(
+                        self.project, self.profile, lambda: state, migrate, Mock(),
+                        maintenance_check=Mock() if maintenance else None,
+                        rehearse_pending=rehearse if rehearsal else None, before_migrate=approve,
+                    )
+                for callback in (migrate, rehearse, approve):
+                    callback.assert_not_called()
+                self.assertEqual((self.db.read_bytes(), original.read_bytes()), before)
+
+    def test_repair_reserves_until_recheck_and_closes_receipts_after_postcheck(self):
+        from unittest.mock import Mock
+        from scripts.launcher.installation_backup import run_backed_up_migrations
+
+        with self.assertRaises(LauncherError):
+            self.run_migration(Mock(side_effect=RuntimeError('interrupted')))
+        original, = (self.home / 'backups/dev').glob('*/receipt.json')
+        events = []
+
+        def observe(stage):
+            with closing(sqlite3.connect(self.db, timeout=0)) as writer:
+                try:
+                    writer.execute('BEGIN IMMEDIATE')
+                except sqlite3.OperationalError as error:
+                    self.assertEqual(error.sqlite_errorcode, sqlite3.SQLITE_BUSY)
+                    locked = True
+                else:
+                    writer.rollback()
+                    locked = False
+            statuses = sorted(json.loads(p.read_text())['status'] for p in original.parent.parent.glob('*/receipt.json'))
+            events.append((stage, locked, statuses))
+
+        def inspect():
+            observe('inspect')
+            return dict(inspect_sqlite(self.db, self.required), atomic_resume_safe=True)
+
+        def migrate():
+            observe('migrate')
+            with closing(sqlite3.connect(self.db)) as connection, connection:
+                connection.execute("INSERT INTO django_migrations VALUES ('sample', '0002_next')")
+
+        result = run_backed_up_migrations(
+            self.project, self.profile, inspect, migrate, lambda: observe('postcheck'),
+            maintenance_check=lambda: observe('maintenance'), rehearse_pending=lambda *_: observe('rehearse'),
+            before_migrate=lambda: observe('approve'),
+        )
+        self.assertEqual(events, [
+            ('maintenance', False, ['failed']),
+            ('inspect', False, ['failed']),
+            ('rehearse', True, ['failed', 'snapshot_verified']),
+            ('approve', True, ['failed', 'snapshot_verified']),
+            ('inspect', True, ['failed', 'snapshot_verified']),
+            ('migrate', False, ['failed', 'started']),
+            ('inspect', False, ['failed', 'started']),
+            ('postcheck', False, ['failed', 'started']),
+        ])
+        closed = json.loads(original.read_text())
+        self.assertEqual(closed['completed_by'], Path(result['backup_directory']).name)
+        self.assertEqual((closed['status'], result['status']), ('verified', 'verified'))
+
+    def test_confirmation_changes_prevent_migration(self):
+        from unittest.mock import Mock
+
+        source = self.source / 'backend/sample/migrations/0001_initial.py'
+        for path in (source, self.env, self.media / 'artifact'):
+            with self.subTest(path=path.name):
+                before = path.read_bytes()
+                migrate = Mock()
+                try:
+                    with self.assertRaises(LauncherError):
+                        self.run_migration(migrate, before_migrate=lambda: path.write_bytes(before + b'changed'))
+                finally:
+                    path.write_bytes(before)
+                migrate.assert_not_called()
+        receipts = list((self.home / 'backups/dev').glob('*/receipt.json'))
+        self.assertEqual([json.loads(p.read_text())['status'] for p in receipts], ['snapshot_failed'] * 3)
+
+    def test_confirmation_tampering_blocks_both_snapshot_and_initialization(self):
+        from unittest.mock import Mock
+
+        def corrupt_backup():
+            backup, = (self.home / 'backups/dev').glob('*/database.sqlite3')
+            backup.write_bytes(b'changed')
+
+        migrate = Mock()
+        with self.assertRaises(LauncherError):
+            self.run_migration(migrate, before_migrate=corrupt_backup)
+        self.db.write_bytes(b'')
+        with self.assertRaises(LauncherError):
+            self.run_migration(migrate, before_migrate=lambda: self.db.write_bytes(b'changed'))
+        migrate.assert_not_called()
+
+    def test_confirmation_plan_change_aborts_before_start(self):
+        from unittest.mock import Mock
+
+        migrate = Mock()
+        with self.assertRaises(LauncherError):
+            self.run_migration(migrate, before_migrate=lambda: self.required.add(('sample', '0003_more')))
+        migrate.assert_not_called()
+        receipt, = (self.home / 'backups/dev').glob('*/receipt.json')
+        self.assertEqual(json.loads(receipt.read_text())['status'], 'snapshot_failed')
+
+    def test_cancellation_after_start_keeps_failed_receipt_until_postcheck(self):
+        from unittest.mock import Mock
+        from scripts.launcher.installation_backup import run_backed_up_migrations
+        from scripts.launcher.process import OperationCancelled
+
+        def migrate():
+            with closing(sqlite3.connect(self.db)) as connection, connection:
+                connection.execute("INSERT INTO django_migrations VALUES ('sample', '0002_next')")
+
+        with self.assertRaises(OperationCancelled):
+            run_backed_up_migrations(
+                self.project, self.profile, lambda: inspect_sqlite(self.db, self.required),
+                migrate, Mock(side_effect=OperationCancelled()),
+            )
+        path, = (self.home / 'backups/dev').glob('*/receipt.json')
+        self.assertEqual(json.loads(path.read_text())['status'], 'failed')
+        self.run_migration(lambda: self.fail('migration repeated'))
+        self.assertEqual(json.loads(path.read_text())['status'], 'verified')
 
     def test_verified_backup_precedes_migration(self):
         receipt = self.run_migration()
