@@ -49,6 +49,7 @@ const cases: Array<[string, LocationQueryRaw, string[]]> = [
   ['missing CAT', {}, [multiPanel.id, unassigned.id]],
   ['empty CAT', { dashboard_cat: '' }, [unassigned.id]],
   ['panel by name', { dashboard_cat: 'A', dashboard_panel: 'Systems' }, [multiPanel.id]],
+  ['unmatched panel name within CAT', { dashboard_cat: 'A', dashboard_panel: 'Hydraulics' }, []],
   [
     'name and ATA on the selected panel',
     {

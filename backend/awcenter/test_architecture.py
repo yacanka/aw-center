@@ -30,6 +30,7 @@ FEATURE_PACKAGES = frozenset(
         "pdf",
         "pptxgallery",
         "projects",
+        "releases",
         "users",
         "word",
     }
@@ -254,6 +255,7 @@ class JobBoundaryRuleTests(SimpleTestCase):
             "from ..integrations.jira import client",
             "from .. import jobs, automations as executors",
             "from users.models import User",
+            "from releases.models import ReleaseNote",
         ):
             with self.subTest(source=source), self.assertRaises(AssertionError):
                 self.check_boundary("jobs", source)

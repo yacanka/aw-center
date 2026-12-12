@@ -42,6 +42,19 @@ class DashboardTests(TestCase):
         ])
         return document
 
+    def test_invalid_dashboard_page_returns_the_table_recovery_error(self):
+        ProjectRoleAssignment.objects.create(
+            project=self.project, user=self.user, domain="compliance", role="viewer",
+        )
+        self.client.force_authenticate(self.user)
+        self.document(cat="A")
+        response = self.client.get(
+            "/api/projects/hys/compliance-documents/", {"dashboard_cat": "A", "page": 2, "page_size": 8},
+        )
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.data["code"], "NOT_FOUND")
+        self.assertEqual(response.data["detail"], "Invalid page.")
+
     def test_document_list_matches_dashboard_slices_and_scopes(self):
         ProjectRoleAssignment.objects.create(
             project=self.project, user=self.user, domain="compliance", role="viewer",
@@ -478,6 +491,7 @@ class DashboardMembershipSliceTests(TestCase):
             ({}, {str(multi_panel.pk), str(unassigned.pk)}),
             ({"dashboard_cat": ""}, {str(unassigned.pk)}),
             ({"dashboard_cat": "A", "dashboard_panel": "Systems"}, {str(multi_panel.pk)}),
+            ({"dashboard_cat": "A", "dashboard_panel": "Hydraulics"}, set()),
             ({**controls_cat_a, "dashboard_panel": "Controls", "dashboard_ata": "34-00"}, {str(multi_panel.pk)}),
             ({**controls_cat_a, "dashboard_panel": "Systems"}, set()),
             ({**controls_cat_a, "dashboard_panel": "Controls", "dashboard_ata": "27-00"}, set()),

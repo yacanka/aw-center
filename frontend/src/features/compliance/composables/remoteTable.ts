@@ -23,23 +23,22 @@ const filterIconPopover: PopoverProps = {
 /** Coordinate remote pagination, filters, sorting, and server-owned columns. */
 export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
   const store = dependencies.store
-  const page = ref(1)
   const pageSize = ref(readPageSize())
   const ordering = ref<string | null>(null)
   const filters = ref<Record<string, unknown>>({})
   const columns = ref<DataTableColumns<ICompDoc>>([])
   const pagination = computed<Partial<PaginationInfo>>(() => ({
-    page: page.value,
+    page: store.lastQuery.page ?? 1,
     pageSize: pageSize.value,
     itemCount: store.pagination.count,
     showSizePicker: true,
     pageSizes: [8, 25, 50, 100]
   }))
-  const fetchRows = () => {
+  const fetchRows = (page = 1) => {
     if (!dependencies.canView.value) return Promise.resolve()
     const query = buildCompdocTableQuery(
       filters.value,
-      { page: page.value, pageSize: pageSize.value },
+      { page, pageSize: pageSize.value },
       ordering.value
     )
     return store
@@ -72,14 +71,12 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
 
   function updateCustomFilter(key: string, value: unknown) {
     filters.value[key] = value
-    page.value = 1
     void fetchRows()
   }
 
   function replaceQuickFilters(values: Record<string, unknown>) {
     delete filters.value.archived
     Object.assign(filters.value, values)
-    page.value = 1
     void fetchRows()
   }
 
@@ -99,7 +96,6 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
   }
 
   function resetQueryState() {
-    page.value = 1
     ordering.value = null
     filters.value = { ...(dependencies.initialFilters?.value || {}) }
   }
@@ -122,7 +118,6 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
       if (value !== null && value !== undefined) filters.value[key] = value
     })
     settings.refresh()
-    page.value = 1
     void fetchRows()
   }
 
@@ -131,19 +126,16 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
     ordering.value = selected?.order
       ? `${selected.order === 'descend' ? '-' : ''}${String(selected.columnKey)}`
       : null
-    page.value = 1
     settings.refresh()
     void fetchRows()
   }
 
   function handlePage(newPage: number) {
-    page.value = newPage
-    void fetchRows()
+    void fetchRows(newPage)
   }
 
   function handlePageSize(newSize: number) {
     pageSize.value = Math.min(200, Math.max(1, newSize))
-    page.value = 1
     localStorage.setItem('compdocs>page_size', String(pageSize.value))
     void fetchRows()
   }
@@ -158,7 +150,6 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
       if (project !== previousProject || canView !== previousAccess) {
         void initialize(project, canView)
       } else {
-        page.value = 1
         void fetchRows()
       }
     },
@@ -175,7 +166,6 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
     applyView: (view: { filters: Record<string, unknown>; ordering: string | null }) => {
       filters.value = { ...view.filters }
       ordering.value = view.ordering
-      page.value = 1
       settings.refresh()
       void fetchRows()
     },

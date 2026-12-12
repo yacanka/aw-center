@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +18,16 @@ from scripts.launcher_test_support import create_project
 
 
 class InstallationParserTests(unittest.TestCase):
+    def test_fresh_parser_import_does_not_require_dispatch(self):
+        program = """
+import sys
+sys.modules['scripts.launcher.installation_cli'] = None
+from scripts.launcher.parser import build_parser
+build_parser().parse_args(['wizard'])
+"""
+        subprocess.run([sys.executable, '-B', '-c', program], cwd=Path(__file__).resolve().parents[1],
+                       check=True, timeout=15)
+
     def test_parser_builds_without_loading_installation_dispatch(self):
         with mock.patch.dict('sys.modules', {'scripts.launcher.installation_cli': None}):
             args = build_parser().parse_args(['provision', '--profile', 'prod', '--backend-port', '8443'])

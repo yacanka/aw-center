@@ -10,7 +10,10 @@ import { useCompdocIssueColumns } from '@/features/compliance/composables/issueC
 import type { CompdocController } from '@/features/compliance/composables/compdocController'
 
 /** Return renderer-only overrides layered onto the server field schema. */
-export function useCompdocColumnOverrides(store: CompdocController) {
+export function useCompdocColumnOverrides(
+  store: CompdocController,
+  routeFilters: () => Record<string, string>
+) {
   const themeVars = useThemeVars()
   const issueColumns = useCompdocIssueColumns()
   const columns = ref<DataTableColumns<ICompDoc>>([
@@ -25,7 +28,7 @@ export function useCompdocColumnOverrides(store: CompdocController) {
                 to: {
                   name: 'compdocs',
                   params: { project: store.getProjectName },
-                  query: { document: row.id }
+                  query: { ...routeFilters(), document: row.id }
                 }
               },
               () => row.document_name

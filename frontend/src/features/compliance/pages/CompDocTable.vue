@@ -114,7 +114,10 @@ const download = ref()
 const workspace = useCompdocWorkspace(store)
 const { activeDocument, closeWorkspace, confirmDocumentDeletion, rowProps, workspaceVisible } =
   workspace
-const overrides = useCompdocColumnOverrides(store)
+const overrides = useCompdocColumnOverrides(store, () => ({
+  ...initialFilters.value,
+  ...dashboardFilters.value
+}))
 const table = useCompdocRemoteTable({
   project,
   canView,
@@ -160,17 +163,18 @@ watch(
       workspace.openWorkspace(match)
       return
     }
+    const selection = workspace.selectionVersion
+    const isCurrent = () =>
+      requestId === linkedDocumentRequest &&
+      selection === workspace.selectionVersion &&
+      route.query.document === document &&
+      project.value === selectedProject &&
+      canView.value
     try {
       const fetched = await store.fetchCompdoc(document)
-      if (
-        requestId === linkedDocumentRequest &&
-        route.query.document === document &&
-        project.value === selectedProject
-      ) {
-        workspace.openWorkspace(fetched)
-      }
+      if (isCurrent()) workspace.openWorkspace(fetched)
     } catch (error) {
-      if (requestId === linkedDocumentRequest) window.$message.error(formatApiError(error))
+      if (isCurrent()) window.$message.error(formatApiError(error))
     }
   },
   { immediate: true }

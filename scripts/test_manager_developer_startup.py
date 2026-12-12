@@ -1,6 +1,9 @@
 """Developer Manager observations never authorize an unchecked startup."""
+import subprocess
+import sys
 import threading
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from scripts.launcher import installation, installation_dependencies as packages
@@ -8,6 +11,24 @@ from scripts.launcher import installation_profiles as profiles
 from scripts.launcher.model import LauncherError
 from scripts.manager import ensure, inspection, operations
 from scripts import test_manager_inspection_reuse as fixtures
+
+
+class ManagerImportTests(unittest.TestCase):
+    def test_fresh_imports_do_not_depend_on_action_dispatch(self):
+        program = """
+import importlib, sys
+for blocked in sys.argv[2:]:
+    sys.modules['scripts.manager.' + blocked] = None
+importlib.import_module('scripts.manager.' + sys.argv[1])
+"""
+        for module, blocked in (
+            ('project_setup', ['operations', 'inspection', 'ensure']),
+            ('inspection', ['operations', 'ensure']),
+            ('ensure', ['operations']),
+        ):
+            with self.subTest(module=module):
+                subprocess.run([sys.executable, '-B', '-c', program, module, *blocked],
+                               cwd=Path(__file__).resolve().parents[1], check=True, timeout=15)
 
 
 class DeveloperStartupTests(unittest.TestCase):

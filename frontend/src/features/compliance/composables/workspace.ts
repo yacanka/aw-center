@@ -107,6 +107,9 @@ export function useCompdocWorkspace(store: CompdocController) {
   }
 
   return {
+    get selectionVersion() {
+      return selectionId
+    },
     activeDocument,
     closeWorkspace,
     confirmDocumentDeletion,

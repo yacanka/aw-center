@@ -3,8 +3,12 @@ import { expect, it, vi } from 'vitest'
 
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('@/shared/services/notify', () => ({ notifySuccess: vi.fn(), notifyError: vi.fn() }))
-vi.mock('@/shared/api/http', () => ({ apiClient: { get, post } }))
+vi.mock('@/shared/api/http', () => ({
+  apiClient: { get, post },
+  isAuthenticationFailure: () => false
+}))
 
+import { notifyError } from '@/shared/services/notify'
 import { createCompdocController } from './compdocController'
 import { useCompdocWorkspace } from './workspace'
 import { normalizeCompdoc } from '../api/compdocContract'
@@ -304,4 +308,79 @@ it('applies the archive revision to the newest detail when the filtered row is s
     is_archived: true,
     document_name: 'revision2'
   })
+})
+
+const invalidPage = {
+  response: { status: 404, data: { code: 'NOT_FOUND', detail: 'Invalid page.' } }
+}
+const secondPage = { page: 2, page_size: 8, search: 'revision', ordering: '-id', dashboard_cat: '' }
+
+it('retries an archived last page only once and reports a failed retry', async () => {
+  const store = createCompdocController()
+  store.setProjectName('hys')
+  get
+    .mockReset()
+    .mockResolvedValueOnce(list(doc(1)))
+    .mockRejectedValue(invalidPage)
+  vi.mocked(notifyError).mockClear()
+  await store.fetchCompdocs(secondPage)
+  post.mockResolvedValueOnce({ status: 200, data: { id: 'audit', version: 2 } })
+  await store.archiveCompdoc('audit', 1, '')
+  await flushPromises()
+  expect(get.mock.calls.map(([, config]) => config.params)).toEqual([
+    secondPage,
+    secondPage,
+    { ...secondPage, page: 1 }
+  ])
+  expect(notifyError).toHaveBeenCalledExactlyOnceWith('Invalid page.')
+  expect(store.isLoading).toBe(false)
+})
+
+it.each(['new query', 'new scope', 'new query during retry'])(
+  'ignores stale page recovery after a %s',
+  async (scenario) => {
+    const store = createCompdocController()
+    store.setProjectName('hys')
+    get.mockReset().mockResolvedValueOnce(list(doc(1)))
+    vi.mocked(notifyError).mockClear()
+    await store.fetchCompdocs(secondPage)
+    const retry = scenario === 'new query during retry'
+    if (retry) get.mockRejectedValueOnce(invalidPage)
+    const stale = delayGet()
+    store.acceptUpdatedCompdoc(doc(2))
+    await flushPromises()
+    if (scenario === 'new scope') {
+      store.setProjectName('ozgur')
+      store.setProjectName('hys')
+    }
+    const current = delayGet()
+    const pending = store.fetchCompdocs({ page: 3, search: 'new' })
+    stale(retry ? list(doc(1)) : Promise.reject(invalidPage))
+    await flushPromises()
+    expect(store.lastQuery).toEqual({ page: 3, search: 'new' })
+    expect(store.isLoading).toBe(true)
+    expect(get).toHaveBeenCalledTimes(retry ? 4 : 3)
+    expect(notifyError).not.toHaveBeenCalled()
+    current(list({ ...doc(3), id: 'new' }))
+    await pending
+    expect(store.getCompdocs.map((row) => row.id)).toEqual(['new'])
+  }
+)
+
+it.each([404, 500])('does not retry an unrelated %i on refresh', async (status) => {
+  const store = createCompdocController()
+  store.setProjectName('hys')
+  get
+    .mockReset()
+    .mockResolvedValueOnce(list(doc(1)))
+    .mockRejectedValue({
+      response: { status, data: { code: 'NOT_FOUND', detail: 'Missing project.' } }
+    })
+  vi.mocked(notifyError).mockClear()
+  await store.fetchCompdocs(secondPage)
+  store.acceptUpdatedCompdoc(doc(2))
+  await flushPromises()
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(notifyError).toHaveBeenCalledExactlyOnceWith('Missing project.')
+  expect(store.lastQuery).toEqual(secondPage)
 })

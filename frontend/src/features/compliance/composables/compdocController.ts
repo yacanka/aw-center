@@ -1,4 +1,4 @@
-import type { AxiosResponse } from 'axios'
+import type { AxiosError, AxiosResponse } from 'axios'
 import { inject, provide, reactive, type InjectionKey } from 'vue'
 import { apiClient } from '@/shared/api/http'
 import type {
@@ -186,7 +186,21 @@ async function fetchCompDocFields(state: CompdocState): Promise<unknown> {
   }
 }
 
-async function fetchCompdocs(state: CompdocState, query?: PaginationQuery): Promise<void> {
+// DRF uses NOT_FOUND for both invalid pages and missing resources.
+function isInvalidPage(error: AxiosError<{ code?: string; detail?: string }>) {
+  const response = error?.response
+  return (
+    response?.status === 404 &&
+    response.data?.code === 'NOT_FOUND' &&
+    response.data.detail === 'Invalid page.'
+  )
+}
+
+async function fetchCompdocs(
+  state: CompdocState,
+  query?: PaginationQuery,
+  afterWrite = false
+): Promise<void> {
   const requestedProject = state.projectName
   if (query) state.lastQuery = { ...query }
   const requestedQuery = query || state.lastQuery
@@ -197,11 +211,22 @@ async function fetchCompdocs(state: CompdocState, query?: PaginationQuery): Prom
   const isCurrent = () =>
     state.projectName === requestedProject && state.listRequestId === requestId
   state.listPending = true
-  const response = await handleRequest<unknown[]>(
-    apiClient.get(compdocCollectionPath(state.projectName), {
+  const getPage = (params: PaginationQuery) =>
+    apiClient.get<unknown[]>(compdocCollectionPath(requestedProject), {
       params,
       paramsSerializer: { indexes: null }
-    }),
+    })
+  let request = getPage(params)
+  if (afterWrite && (params.page ?? 1) > 1) {
+    // A write can remove the only row on the last page. Keep one request owner across the retry.
+    request = request.catch((error) => {
+      if (!isCurrent() || !isInvalidPage(error)) throw error
+      state.lastQuery = { ...requestedQuery, page: 1 }
+      return getPage({ ...params, page: 1 })
+    })
+  }
+  const response = await handleRequest<unknown[]>(
+    request,
     (data) => {
       if (!isCurrent()) return
       const previous = new Map(state.compdocs.map((row) => [row.id, row]))
@@ -261,7 +286,8 @@ function refreshAfterWrite(state: CompdocState) {
   const requestId = ++state.listRequestId
   state.listPending = true
   queueMicrotask(() => {
-    if (state.listRequestId === requestId) void fetchCompdocs(state).catch(() => undefined)
+    if (state.listRequestId === requestId)
+      void fetchCompdocs(state, state.lastQuery, true).catch(() => undefined)
   })
 }
 
