@@ -443,3 +443,49 @@ class DashboardTests(TestCase):
         self.assertEqual(
             self.client.get(self.url.replace("hys", "aesa")).status_code, 403,
         )
+
+
+class DashboardMembershipSliceTests(TestCase):
+    def test_document_list_filters_one_panel_membership(self):
+        # The IDs and filter cases mirror ViewerDocuments.ui.test.ts.
+        project = Project.objects.get(slug="hys")
+        systems = Panel.objects.create(pk=21, project=project, name="Systems", ata="27-00")
+        controls = Panel.objects.create(pk=23, project=project, name="Controls", ata="34-00")
+        cover = CoverPage.objects.create(project=project, number="CP-MEMBERSHIP")
+        multi_panel = ComplianceDocument.objects.create(
+            pk="00000000-0000-4000-8000-000000000021",
+            project=project, cover_page=cover, document_name="Multi-panel CAT A", cat="A",
+        )
+        unassigned = ComplianceDocument.objects.create(
+            pk="00000000-0000-4000-8000-000000000023",
+            project=project, cover_page=cover, document_name="Unassigned CAT", cat=None,
+        )
+        for panel in (systems, controls):
+            DocumentPanel.objects.create(document=multi_panel, panel=panel)
+            chapter = panel.ata_chapters.get()
+            DocumentAtaChapter.objects.create(document=multi_panel, ata=chapter.ata, panel_chapter=chapter)
+        DocumentAtaChapter.objects.create(document=multi_panel, ata="99-00")
+
+        user = get_user_model().objects.create_user("membership-viewer")
+        ProjectRoleAssignment.objects.create(project=project, user=user, domain="compliance", role="viewer")
+        client = APIClient()
+        client.force_authenticate(user)
+        controls_cat_a = {"dashboard_cat": "A", "dashboard_panel_id": controls.pk}
+        cases = (
+            ({}, {str(multi_panel.pk), str(unassigned.pk)}),
+            ({"dashboard_cat": ""}, {str(unassigned.pk)}),
+            ({"dashboard_cat": "A", "dashboard_panel": "Systems"}, {str(multi_panel.pk)}),
+            ({**controls_cat_a, "dashboard_panel": "Controls", "dashboard_ata": "34-00"}, {str(multi_panel.pk)}),
+            ({**controls_cat_a, "dashboard_panel": "Systems"}, set()),
+            ({**controls_cat_a, "dashboard_panel": "Controls", "dashboard_ata": "27-00"}, set()),
+            ({"dashboard_cat": "", "dashboard_panel": "Unassigned"}, {str(unassigned.pk)}),
+            ({"dashboard_cat": "", "dashboard_panel_id": "unassigned", "dashboard_panel": "Controls"},
+             {str(unassigned.pk)}),
+            ({"dashboard_cat": "A", "dashboard_panel_id": "unassigned"}, set()),
+        )
+        for query, expected in cases:
+            with self.subTest(query=query):
+                response = client.get("/api/projects/hys/compliance-documents/", query)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual({row["id"] for row in response.data["results"]}, expected)
+                self.assertEqual(response.data["count"], len(expected))

@@ -7,6 +7,7 @@ import { humanizeCompdocStatus } from '@/features/compliance/api/compdocWorkspac
 import { formatApiError } from '@/shared/api/apiError'
 import { formatTurkishDate } from '@/shared/utils/time'
 import type { ViewerDocument } from './api'
+import { matchesViewerDashboardSlice } from './dashboardSlice'
 
 const props = defineProps<{
   project: string
@@ -52,32 +53,10 @@ watch(
 
 const filters = computed(() => compdocDashboardFilters(route.query))
 const scoped = computed(() => {
-  const {
-    dashboard_delivery,
-    dashboard_cat,
-    dashboard_panel,
-    dashboard_panel_id,
-    dashboard_ata,
-    dashboard_risk,
-    dashboard_quality
-  } = filters.value
   const term = search.value.trim().toLocaleLowerCase('tr')
   return documents.value.filter(
     (row) =>
-      (dashboard_delivery === undefined || row.delivery_bucket === dashboard_delivery) &&
-      (!dashboard_risk || row.risk_level === dashboard_risk) &&
-      (!dashboard_quality || row.quality_issues?.includes(dashboard_quality)) &&
-      (dashboard_cat === undefined || row.trimmed_cat === dashboard_cat) &&
-      (dashboard_panel === undefined ||
-        row.panel_memberships.some((member) => member.panel === dashboard_panel) ||
-        (!row.panel_memberships.length && dashboard_panel === 'Unassigned')) &&
-      (dashboard_panel_id === undefined ||
-        (dashboard_panel_id === 'unassigned' && !row.panel_memberships.length) ||
-        row.panel_memberships.some(
-          (member) =>
-            member.id === dashboard_panel_id &&
-            (dashboard_ata === undefined || member.atas.includes(dashboard_ata))
-        )) &&
+      matchesViewerDashboardSlice(row, filters.value) &&
       (!term ||
         [row.document_name, row.document_no].some((value) =>
           value?.toLocaleLowerCase('tr').includes(term)

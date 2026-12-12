@@ -14,38 +14,55 @@ export const DASHBOARD_FILTER_KEYS = [
 
 /** Read the dashboard selection and its optional scope from a document table URL. */
 export function compdocDashboardFilters(query: Record<string, unknown>): Record<string, string> {
-  const filters: Record<string, string> = {}
-  const [delivery, cat, panel, panelId, risk, quality, ata] = DASHBOARD_FILTER_KEYS.map(
-    (key) => query[key]
-  )
+  const slice = readDashboardSlice(query)
+  if (!Object.keys(slice).length) return slice
+  return { ...slice, ...readDashboardPanelScope(query) }
+}
+
+function readDashboardSlice({
+  dashboard_delivery: delivery,
+  dashboard_cat: cat,
+  dashboard_risk: risk,
+  dashboard_quality: quality
+}: Record<string, unknown>): Record<string, string> {
+  const slice: Record<string, string> = {}
   if (
     typeof delivery === 'string' &&
     (/^(delayed|expected|missing_target)$/.test(delivery) ||
       /^issued:[\s\S]{1,128}$/u.test(delivery))
   )
-    filters.dashboard_delivery = delivery
-  if (typeof cat === 'string' && Array.from(cat).length <= 12) filters.dashboard_cat = cat
+    slice.dashboard_delivery = delivery
+  if (isBoundedText(cat, 12, true)) slice.dashboard_cat = cat
   if (typeof risk === 'string' && ['very_high', 'high', 'medium', 'low'].includes(risk))
-    filters.dashboard_risk = risk
+    slice.dashboard_risk = risk
   if (
     typeof quality === 'string' &&
     ['missing_panel', 'blank_cover_page', 'unknown_status', 'out_of_order_dates'].includes(quality)
   )
-    filters.dashboard_quality = quality
-  if (!Object.keys(filters).length) return filters
-  if (typeof panel === 'string' && panel.length && Array.from(panel).length <= 255)
-    filters.dashboard_panel = panel
-  if (typeof panelId === 'string' && /^(unassigned|[1-9][0-9]{0,18})$/.test(panelId))
-    filters.dashboard_panel_id = panelId
-  if (
-    filters.dashboard_panel_id &&
-    panelId !== 'unassigned' &&
-    typeof ata === 'string' &&
-    ata.length > 0 &&
-    Array.from(ata).length <= 128
+    slice.dashboard_quality = quality
+  return slice
+}
+
+function readDashboardPanelScope({
+  dashboard_panel: name,
+  dashboard_panel_id: panelId,
+  dashboard_ata: ata
+}: Record<string, unknown>): Record<string, string> {
+  const scope: Record<string, string> = {}
+  if (isBoundedText(name, 255)) scope.dashboard_panel = name
+  if (typeof panelId !== 'string' || !/^(unassigned|[1-9][0-9]{0,18})$/.test(panelId)) return scope
+
+  scope.dashboard_panel_id = panelId
+  if (panelId !== 'unassigned' && isBoundedText(ata, 128)) scope.dashboard_ata = ata
+  return scope
+}
+
+function isBoundedText(value: unknown, maxLength: number, allowEmpty = false): value is string {
+  return (
+    typeof value === 'string' &&
+    (allowEmpty || value.length > 0) &&
+    Array.from(value).length <= maxLength
   )
-    filters.dashboard_ata = ata
-  return filters
 }
 
 /** Convert bounded route query values into initial CompDoc table filters. */
