@@ -1,7 +1,10 @@
 import { computed, h, ref, toRef } from 'vue'
 import { NInput } from 'naive-ui'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
-import type { CompdocController } from '@/features/compliance/composables/compdocController'
+import {
+  currentCompdoc,
+  type CompdocController
+} from '@/features/compliance/composables/compdocController'
 import { withCompdocDisplayStatus } from '@/features/compliance/api/compdocStatus'
 
 /** Coordinate the selected row and its document workspace. */
@@ -9,17 +12,14 @@ export function useCompdocWorkspace(store: CompdocController) {
   const selectedDocument = toRef(store, 'selectedDocument')
   const workspaceVisible = ref(false)
   const activeDocument = computed(() => {
-    const id = selectedDocument.value?.id
-    const row = store.getCompdocs.find((item) => item.id === id)
-    const document =
-      row && (row.version ?? 0) >= (selectedDocument.value?.version ?? 0)
-        ? row
-        : selectedDocument.value
+    const document = selectedDocument.value && currentCompdoc(store, selectedDocument.value)
     return document ? withCompdocDisplayStatus(document) : null
   })
 
   function openWorkspace(document: ICompDoc) {
-    selectedDocument.value = document
+    const latest = currentCompdoc(store, document)
+    if (!latest) return
+    selectedDocument.value = latest
     workspaceVisible.value = true
   }
 
@@ -70,7 +70,7 @@ export function useCompdocWorkspace(store: CompdocController) {
       } else {
         await store.archiveCompdoc(document.id, document.version, reason)
       }
-      closeWorkspace()
+      if (selectedDocument.value?.id === document.id) closeWorkspace()
     } catch {
       // The shared request handler presents the recoverable API error.
     }

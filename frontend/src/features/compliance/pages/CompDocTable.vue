@@ -185,6 +185,7 @@ async function refreshWorkspaceDocument() {
   await store.fetchCompdocs()
   if (
     !documentId ||
+    activeDocument.value?.id !== documentId ||
     !workspaceVisible.value ||
     requestId !== workspaceRefreshRequest ||
     project.value !== selectedProject
@@ -194,6 +195,7 @@ async function refreshWorkspaceDocument() {
     const refreshed = await store.fetchCompdoc(documentId)
     if (
       requestId === workspaceRefreshRequest &&
+      activeDocument.value?.id === documentId &&
       workspaceVisible.value &&
       project.value === selectedProject
     ) {

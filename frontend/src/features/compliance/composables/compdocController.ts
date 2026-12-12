@@ -33,7 +33,9 @@ interface CompdocState {
   projectName: string
   compdocs: ICompDoc[]
   selectedDocument: ICompDoc | null
-  loading: boolean
+  readonly loading: boolean
+  listPending: boolean
+  scope: { pending: number; revisions: Map<string, ICompDoc> }
   listRequestId: number
   fields: ICompDocFieldMetadata[]
   fieldsSchemaVersion: number
@@ -77,7 +79,11 @@ export function createCompdocController(): CompdocController {
     projectName: '',
     compdocs: [],
     selectedDocument: null,
-    loading: true,
+    get loading() {
+      return this.listPending || this.scope.pending > 0
+    },
+    listPending: false,
+    scope: { pending: 0, revisions: new Map() },
     listRequestId: 0,
     fields: [],
     fieldsSchemaVersion: 0,
@@ -103,7 +109,7 @@ export function createCompdocController(): CompdocController {
   controller.setProjectName = (name) => {
     if (state.projectName === name) return
     state.projectName = name
-    state.selectedDocument = null
+    controller.clearList()
     state.panels = []
     state.atas = []
     state.lastQuery = {}
@@ -111,7 +117,10 @@ export function createCompdocController(): CompdocController {
   controller.clearList = () => {
     state.listRequestId += 1
     state.compdocs = []
-    state.loading = false
+    state.listPending = false
+    state.scope = { pending: 0, revisions: new Map() }
+    state.selectedDocument = null
+    state.pagination = { count: 0, next: null, previous: null }
   }
   controller.fetchCompDocFields = () => fetchCompDocFields(state)
   controller.fetchReferencePanels = () => fetchReferencePanels(state)
@@ -178,20 +187,29 @@ async function fetchCompdocs(state: CompdocState, query?: PaginationQuery): Prom
   const requestId = ++state.listRequestId
   const isCurrent = () =>
     state.projectName === requestedProject && state.listRequestId === requestId
-  state.loading = true
+  state.listPending = true
   const response = await handleRequest<unknown[]>(
     apiClient.get(compdocCollectionPath(state.projectName), {
       params,
       paramsSerializer: { indexes: null }
     }),
     (data) => {
-      if (isCurrent()) state.compdocs = data.map(normalizeCompdoc)
+      if (!isCurrent()) return
+      const previous = new Map(state.compdocs.map((row) => [row.id, row]))
+      state.compdocs = data.map(normalizeCompdoc).flatMap((row) => {
+        const latest = currentCompdoc(state, row, previous.get(row.id) ?? null)
+        if (!latest) return []
+        if (latest.id && state.scope.revisions.has(latest.id))
+          state.scope.revisions.set(latest.id, latest)
+        if (state.selectedDocument?.id === latest.id) state.selectedDocument = latest
+        return [latest]
+      })
     },
     (message) => {
       if (isCurrent()) notifyError(message)
     },
     () => {
-      if (isCurrent()) state.loading = false
+      if (isCurrent()) state.listPending = false
     }
   )
   if (isCurrent()) state.pagination = getPaginationMeta<ICompDoc>(response) || state.pagination
@@ -215,65 +233,86 @@ async function fetchReferencePanels(state: CompdocState): Promise<void> {
   }
 }
 
-function hasDashboardSlice(state: CompdocState) {
+// Membership and ordering of filtered pages belong to the server.
+function hasRemoteQuery(state: CompdocState) {
   return (
-    state.lastQuery.dashboard_delivery !== undefined ||
-    state.lastQuery.dashboard_cat !== undefined ||
-    state.lastQuery.dashboard_quality !== undefined ||
-    state.lastQuery.dashboard_risk !== undefined
+    Object.keys(compactPaginationQuery(state.lastQuery)).some(
+      (key) => key !== 'page' && key !== 'page_size'
+    ) ||
+    state.lastQuery.dashboard_cat === '' ||
+    (state.lastQuery.page ?? 1) > 1
   )
 }
 
-function refreshDashboardSlice(state: CompdocState) {
-  if (!hasDashboardSlice(state)) return false
-  const requestId = state.listRequestId
-  const project = state.projectName
-  // Refresh after the mutation's loading handler, unless a newer list request already started.
+function refreshAfterWrite(state: CompdocState) {
+  if (!state.listPending && !hasRemoteQuery(state)) return
+  // Fence the old response immediately, coalesce bulk writes, and yield to any new query.
+  const requestId = ++state.listRequestId
+  state.listPending = true
   queueMicrotask(() => {
-    if (state.projectName === project && state.listRequestId === requestId) {
-      void fetchCompdocs(state).catch(() => undefined)
-    }
+    if (state.listRequestId === requestId) void fetchCompdocs(state).catch(() => undefined)
   })
-  return true
 }
 
-function acceptChangedCompdoc(state: CompdocState, payload: unknown, created: boolean) {
-  const document = normalizeCompdoc(payload)
-  if (document.project && document.project !== state.projectName) return document
-  // A direct link can select a document outside the current filtered page.
-  if (
-    document.id &&
-    state.selectedDocument?.id === document.id &&
-    (document.version ?? 0) >= (state.selectedDocument.version ?? 0)
-  ) {
-    state.selectedDocument = document
+/** Compare only revisions of the same document within the current project. */
+export function currentCompdoc(
+  state: CompdocState,
+  document: ICompDoc,
+  row: ICompDoc | null | undefined = state.compdocs.find((item) => item.id === document.id)
+): ICompDoc | null {
+  if (!document.id || (document.project && document.project !== state.projectName)) return null
+  let latest = document
+  for (const known of [row, state.selectedDocument, state.scope.revisions.get(document.id)]) {
+    if (known?.id === document.id && (known.version ?? 0) > (latest.version ?? 0)) latest = known
   }
+  return latest
+}
+
+function applyDocument(state: CompdocState, document: ICompDoc, created = false) {
+  const latest = currentCompdoc(state, document)
+  if (!latest?.id) return null
+  // A linked document or a write during initial loading may have no visible row yet.
+  state.scope.revisions.set(latest.id, latest)
+  if (state.selectedDocument?.id === latest.id) state.selectedDocument = latest
+  if (!hasRemoteQuery(state)) {
+    const index = state.compdocs.findIndex((row) => row.id === latest.id)
+    if (index >= 0) state.compdocs[index] = latest
+    else if (created) state.compdocs.unshift(latest)
+  }
+  return latest
+}
+
+function acceptChangedCompdoc(
+  state: CompdocState,
+  payload: unknown,
+  created: boolean,
+  id?: string
+) {
+  const document = normalizeCompdoc(payload)
+  if (id && document.id !== id) throw new Error('Unexpected document response.')
+  const latest = applyDocument(state, document, created)
+  if (!latest) return document
   if (
-    document.panel_assignments?.some(
-      (item) => !state.panels.some((panel) => panel.id === item.panel)
-    )
+    latest.panel_assignments?.some((item) => !state.panels.some((panel) => panel.id === item.panel))
   ) {
     void fetchReferencePanels(state)
   }
-  if (refreshDashboardSlice(state)) return document
-  if (created) state.compdocs.unshift(document)
-  else {
-    const index = state.compdocs.findIndex((item) => item.id === document.id)
-    if (index >= 0) state.compdocs[index] = document
-  }
-  return document
+  refreshAfterWrite(state)
+  return latest
 }
 
 async function createCompdoc(state: CompdocState, data: ICompDoc): Promise<void> {
-  state.loading = true
+  const scope = state.scope
+  scope.pending += 1
   await handleRequest<unknown>(
     apiClient.post(compdocCollectionPath(state.projectName), buildCompdocCreatePayload(data)),
     (payload) => {
+      if (scope !== state.scope) return
       acceptChangedCompdoc(state, payload, true)
       notifySuccess('New document added successfully.')
     },
     notifyError,
-    () => (state.loading = false)
+    () => scope.pending--
   )
 }
 
@@ -282,25 +321,28 @@ async function updateCompdoc(
   id: string,
   data: CompDocUpdatePayload
 ): Promise<void> {
-  state.loading = true
+  const scope = state.scope
+  scope.pending += 1
   await handleRequest<unknown>(
     apiClient.put(`${compdocDocumentPath(state.projectName, id)}/`, data),
     (payload) => {
-      acceptChangedCompdoc(state, payload, false)
+      if (scope !== state.scope) return
+      acceptChangedCompdoc(state, payload, false, id)
       notifySuccess('Updated successfully.')
     },
     notifyError,
-    () => (state.loading = false)
+    () => scope.pending--
   )
 }
 
 async function fetchCompdoc(state: CompdocState, id: string): Promise<ICompDoc> {
+  const scope = state.scope
   const response = await apiClient.get<unknown>(`${compdocDocumentPath(state.projectName, id)}/`)
   const document = normalizeCompdoc(response.data)
-  if (hasDashboardSlice(state)) return document
-  const index = state.compdocs.findIndex((item) => item.id === id)
-  if (index >= 0) state.compdocs[index] = document
-  return document
+  if (scope !== state.scope || document.id !== id) throw new Error('Unexpected document response.')
+  const latest = applyDocument(state, document)
+  if (!latest) throw new Error('Unexpected document project.')
+  return latest
 }
 
 async function setArchiveState(
@@ -310,30 +352,37 @@ async function setArchiveState(
   reason: string,
   archived: boolean
 ): Promise<void> {
-  state.loading = true
+  const scope = state.scope
+  scope.pending += 1
   await handleRequest<{ id: string; version: number }>(
     apiClient.post(
       `${compdocDocumentPath(state.projectName, id)}/${archived ? 'archive' : 'restore'}/`,
       { version, reason }
     ),
-    () => {
-      state.compdocs = state.compdocs.filter((document) => document.id !== id)
-      refreshDashboardSlice(state)
+    (result) => {
+      if (scope !== state.scope || result.id !== id) return
+      const row = state.compdocs.find((document) => document.id === id) ?? scope.revisions.get(id)
+      if (row) applyDocument(state, { ...row, version: result.version, is_archived: archived })
+      state.compdocs = state.compdocs.filter(
+        (document) => document.id !== id || (document.version ?? 0) > result.version
+      )
+      refreshAfterWrite(state)
       notifySuccess(archived ? 'Document archived successfully.' : 'Document restored.')
     },
     notifyError,
-    () => (state.loading = false)
+    () => scope.pending--
   )
 }
 
 async function fetchHistory(state: CompdocState, id: string): Promise<IHistory[]> {
-  state.loading = true
+  const scope = state.scope
+  scope.pending += 1
   let history: IHistory[] = []
   await handleRequest<IHistory[]>(
     apiClient.get(`${compdocDocumentPath(state.projectName, id)}/history/`),
     (data) => (history = data),
     notifyError,
-    () => (state.loading = false)
+    () => scope.pending--
   )
   return history
 }

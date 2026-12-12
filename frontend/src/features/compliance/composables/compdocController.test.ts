@@ -1,8 +1,9 @@
 import { flushPromises } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 
-const get = vi.hoisted(() => vi.fn())
-vi.mock('@/shared/api/http', () => ({ apiClient: { get } }))
+const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
+vi.mock('@/shared/services/notify', () => ({ notifySuccess: vi.fn(), notifyError: vi.fn() }))
+vi.mock('@/shared/api/http', () => ({ apiClient: { get, post } }))
 
 import { createCompdocController } from './compdocController'
 import { useCompdocWorkspace } from './workspace'
@@ -48,4 +49,134 @@ it('rechecks dashboard membership after a document is created or its CAT changes
   await flushPromises()
   expect(store.getCompdocs).toEqual([])
   expect(get.mock.lastCall?.[1].params).toEqual({ dashboard_cat: 'A', page: 1 })
+})
+
+function doc(version: number) {
+  return { id: 'audit', project_slug: 'hys', version, document_name: 'revision' + version }
+}
+
+function list(...results: unknown[]) {
+  return { status: 200, data: { results, count: results.length, next: null, previous: null } }
+}
+
+function delayGet() {
+  let finish!: (value: unknown) => void
+  get.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+  return (value: unknown) => finish(value)
+}
+
+it.each(['detail', 'mutation', 'list'])(
+  'a delayed %s cannot overwrite newer data',
+  async (mode) => {
+    get.mockReset().mockResolvedValue(list(doc(2)))
+    const store = createCompdocController()
+    const workspace = useCompdocWorkspace(store)
+    store.setProjectName('hys')
+    store.acceptCreatedCompdoc(doc(1))
+    workspace.openWorkspace(store.getCompdocs[0])
+    const finish = mode === 'mutation' ? null : delayGet()
+    const late =
+      mode === 'detail'
+        ? store.fetchCompdoc('audit')
+        : mode === 'list'
+          ? store.fetchCompdocs()
+          : null
+    store.acceptUpdatedCompdoc(doc(3))
+    if (late && finish) {
+      finish(mode === 'detail' ? { status: 200, data: doc(2) } : list(doc(2)))
+      const result = await late
+      if (mode === 'detail') expect(result).toMatchObject({ version: 3 })
+    } else store.acceptUpdatedCompdoc(doc(2))
+    await flushPromises()
+    const versions = [store.getCompdocs[0].version, workspace.activeDocument.value?.version]
+    workspace.closeWorkspace()
+    workspace.openWorkspace(store.getCompdocs[0])
+    versions.push(workspace.activeDocument.value?.version)
+    expect(versions).toEqual([3, 3, 3])
+  }
+)
+
+it.each([{ page: 1 }, { search: 'revision', page: 2, dashboard_cat: '' }])(
+  'reissues the first pending query %o and ignores its stale rows, count and completion',
+  async (query) => {
+    get.mockReset()
+    const first = delayGet()
+    const refresh = delayGet()
+    const store = createCompdocController()
+    store.setProjectName('hys')
+    const pending = store.fetchCompdocs(query)
+    store.acceptUpdatedCompdoc(doc(3))
+    first(list(doc(1)))
+    await pending
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(get.mock.lastCall?.[1].params).toEqual(query)
+    expect(store.isLoading).toBe(true)
+    expect(store.getCompdocs).toEqual([])
+    expect(store.pagination.count).toBe(0)
+    refresh(list(doc(3)))
+    await flushPromises()
+    expect(store.isLoading).toBe(false)
+    expect(store.getCompdocs[0].version).toBe(3)
+    expect(store.pagination.count).toBe(1)
+  }
+)
+
+it('keeps newer list data when opening a stale row and isolates project changes', async () => {
+  get.mockReset().mockResolvedValueOnce(list(doc(3)))
+  const store = createCompdocController()
+  const workspace = useCompdocWorkspace(store)
+  store.setProjectName('hys')
+  await store.fetchCompdocs()
+  workspace.openWorkspace(normalizeCompdoc(doc(1)))
+  expect(store.selectedDocument?.version).toBe(3)
+  const finish = delayGet()
+  const pending = store.fetchCompdoc('audit')
+  store.setProjectName('ozgur')
+  expect(store.getCompdocs).toEqual([])
+  store.acceptCreatedCompdoc({ ...doc(1), project_slug: 'ozgur' })
+  finish({ status: 200, data: doc(4) })
+  await expect(pending).rejects.toThrow()
+  workspace.openWorkspace(normalizeCompdoc(doc(4)))
+  expect(workspace.activeDocument.value).toBeNull()
+  expect(store.getCompdocs[0].version).toBe(1)
+})
+
+it('keeps loading owned by the newest query after an archive and discards older completions', async () => {
+  get.mockReset()
+  const first = delayGet()
+  const refresh = delayGet()
+  const newest = delayGet()
+  const store = createCompdocController()
+  store.setProjectName('hys')
+  store.acceptCreatedCompdoc(doc(1))
+  const pending = store.fetchCompdocs()
+  post.mockResolvedValueOnce({ status: 200, data: { id: 'audit', version: 2, is_archived: true } })
+  await store.archiveCompdoc('audit', 1, '')
+  expect(store.isLoading).toBe(true)
+  const current = store.fetchCompdocs({ search: 'another' })
+  first(list(doc(1)))
+  refresh(list(doc(1)))
+  await pending
+  await flushPromises()
+  expect(store.getCompdocs).toEqual([])
+  expect(store.isLoading).toBe(true)
+  newest(list({ ...doc(1), id: 'another' }))
+  await current
+  expect(store.isLoading).toBe(false)
+  expect(store.getCompdocs.map((row) => row.id)).toEqual(['another'])
+})
+
+it('coalesces filtered writes without losing a newer query or leaking rows into its results', async () => {
+  get.mockReset().mockResolvedValue(list())
+  const store = createCompdocController()
+  store.setProjectName('hys')
+  await store.fetchCompdocs({ search: 'absent' })
+  store.acceptCreatedCompdoc(doc(1))
+  store.acceptUpdatedCompdoc(doc(3))
+  expect(store.getCompdocs).toEqual([])
+  await store.fetchCompdocs({ search: 'another' })
+  await flushPromises()
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(get.mock.lastCall?.[1].params).toEqual({ search: 'another' })
+  expect(store.getCompdocs).toEqual([])
 })
