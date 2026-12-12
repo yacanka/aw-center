@@ -1,4 +1,5 @@
 import { computed, h, ref, toRef } from 'vue'
+import { formatApiError } from '@/shared/api/apiError'
 import { NInput } from 'naive-ui'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
 import {
@@ -12,6 +13,7 @@ export function useCompdocWorkspace(store: CompdocController) {
   const selectedDocument = toRef(store, 'selectedDocument')
   const workspaceVisible = ref(false)
   let selectionId = 0
+  let workspaceRefreshRequest = 0
   const activeDocument = computed(() => {
     const document = selectedDocument.value && currentCompdoc(store, selectedDocument.value)
     return document ? withCompdocDisplayStatus(document) : null
@@ -29,6 +31,27 @@ export function useCompdocWorkspace(store: CompdocController) {
     selectionId += 1
     workspaceVisible.value = false
     selectedDocument.value = null
+  }
+
+  async function refreshWorkspaceDocument() {
+    const requestId = ++workspaceRefreshRequest
+    const documentId = activeDocument.value?.id
+    const scope = store.scope
+    const selection = selectionId
+    const isCurrent = () =>
+      requestId === workspaceRefreshRequest &&
+      scope === store.scope &&
+      selection === selectionId &&
+      workspaceVisible.value &&
+      activeDocument.value?.id === documentId
+    await store.fetchCompdocs()
+    if (!documentId || !isCurrent()) return
+    try {
+      // The controller updates the selection in place. Reopening would invalidate its dialog.
+      await store.fetchCompdoc(documentId)
+    } catch (error) {
+      if (isCurrent()) window.$message.error(formatApiError(error))
+    }
   }
 
   function rowProps(document: ICompDoc) {
@@ -88,6 +111,7 @@ export function useCompdocWorkspace(store: CompdocController) {
     closeWorkspace,
     confirmDocumentDeletion,
     openWorkspace,
+    refreshWorkspaceDocument,
     rowProps,
     selectedDocument,
     workspaceVisible

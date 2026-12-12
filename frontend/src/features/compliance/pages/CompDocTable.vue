@@ -117,7 +117,6 @@ const issueChecks = useCompdocIssueChecks(
   overrides.issueValues
 )
 let linkedDocumentRequest = 0
-let workspaceRefreshRequest = 0
 watch(project, closeWorkspace)
 watch(
   () => [route.query.document, project.value, canView.value, store.getProjectName] as const,
@@ -176,34 +175,6 @@ function clearDashboardFilter() {
   const query = { ...route.query }
   DASHBOARD_FILTER_KEYS.forEach((key) => delete query[key])
   void router.replace({ query })
-}
-
-async function refreshWorkspaceDocument() {
-  const requestId = ++workspaceRefreshRequest
-  const documentId = activeDocument.value?.id
-  const selectedProject = project.value
-  await store.fetchCompdocs()
-  if (
-    !documentId ||
-    activeDocument.value?.id !== documentId ||
-    !workspaceVisible.value ||
-    requestId !== workspaceRefreshRequest ||
-    project.value !== selectedProject
-  )
-    return
-  try {
-    const refreshed = await store.fetchCompdoc(documentId)
-    if (
-      requestId === workspaceRefreshRequest &&
-      activeDocument.value?.id === documentId &&
-      workspaceVisible.value &&
-      project.value === selectedProject
-    ) {
-      workspace.openWorkspace(refreshed)
-    }
-  } catch (error) {
-    if (requestId === workspaceRefreshRequest) window.$message.error(formatApiError(error))
-  }
 }
 
 void projectCatalog.load().catch(() => undefined)
@@ -302,7 +273,7 @@ void projectCatalog.load().catch(() => undefined)
       @edit="popup?.openModal($event, 'update')"
       @export="download?.openModal('Compliance Document Register')"
       @delete="confirmDocumentDeletion"
-      @changed="refreshWorkspaceDocument"
+      @changed="workspace.refreshWorkspaceDocument"
     />
     <UploadPopup v-if="canImport" ref="upload" :upload-url="store.getUploadUrl" />
     <DoorsImportPopup v-if="canImport" ref="doorsImport" :collection-path="store.getUploadUrl" />

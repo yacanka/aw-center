@@ -181,42 +181,66 @@ it('coalesces filtered writes without losing a newer query or leaking rows into 
   expect(store.getCompdocs).toEqual([])
 })
 
-it.each(['same', 'different', 'unchanged'])(
-  'archive completion respects the %s workspace selection',
-  async (scenario) => {
-    let confirm!: () => Promise<void>
-    let finish!: (value: unknown) => void
-    vi.stubGlobal('window', {
-      $dialog: {
-        error: (options: { onPositiveClick: typeof confirm }) => {
-          confirm = options.onPositiveClick
-        }
+it.each([
+  'same',
+  'different',
+  'unchanged',
+  'refresh before confirmation',
+  'refresh during archive'
+])('archive completion respects the %s workspace selection', async (scenario) => {
+  let confirm!: () => Promise<void>
+  let finish!: (value: unknown) => void
+  vi.stubGlobal('window', {
+    $dialog: {
+      error: (options: { onPositiveClick: typeof confirm }) => {
+        confirm = options.onPositiveClick
       }
-    })
-    try {
-      post.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
-      const store = createCompdocController()
-      const workspace = useCompdocWorkspace(store)
-      store.setProjectName('hys')
-      const original = store.acceptCreatedCompdoc(doc(1))
-      workspace.openWorkspace(original)
-      workspace.confirmDocumentDeletion(original)
-      const pending = confirm()
-      if (scenario !== 'unchanged') {
-        workspace.closeWorkspace()
-        if (scenario === 'different') store.setProjectName('ozgur')
-        workspace.openWorkspace(normalizeCompdoc({ ...doc(1), project_slug: store.projectName }))
-      }
-      finish({ status: 200, data: { id: 'audit', version: 2, is_archived: true } })
-      await pending
-      expect(workspace.workspaceVisible.value).toBe(scenario !== 'unchanged')
-      if (scenario !== 'unchanged')
-        expect(workspace.activeDocument.value?.project).toBe(store.projectName)
-    } finally {
-      vi.unstubAllGlobals()
     }
+  })
+  try {
+    post.mockReset().mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+    const store = createCompdocController()
+    const workspace = useCompdocWorkspace(store)
+    store.setProjectName('hys')
+    const original = store.acceptCreatedCompdoc(doc(1))
+    workspace.openWorkspace(original)
+    const refreshing = scenario.startsWith('refresh')
+    get.mockReset().mockResolvedValueOnce(list(doc(2)))
+    const finishDetail = delayGet()
+    const refresh = refreshing ? workspace.refreshWorkspaceDocument() : null
+    await flushPromises()
+    const displayed = workspace.activeDocument.value
+    if (!displayed?.version) throw new Error('Expected an active versioned document')
+    expect(displayed.version).toBe(refreshing ? 2 : 1)
+    workspace.confirmDocumentDeletion(displayed)
+    async function resolveDetail() {
+      finishDetail({ status: 200, data: doc(2) })
+      await refresh
+    }
+    if (scenario === 'refresh before confirmation') await resolveDetail()
+    const pending = confirm()
+    if (scenario === 'refresh during archive') await resolveDetail()
+    expect(post).toHaveBeenCalledWith(expect.stringContaining('audit/archive/'), {
+      version: displayed.version,
+      reason: ''
+    })
+    const reopened = scenario === 'same' || scenario === 'different'
+    if (reopened) {
+      workspace.closeWorkspace()
+      if (scenario === 'different') store.setProjectName('ozgur')
+      workspace.openWorkspace(normalizeCompdoc({ ...doc(1), project_slug: store.projectName }))
+    }
+    finish({
+      status: 200,
+      data: { id: 'audit', version: displayed.version + 1, is_archived: true }
+    })
+    await pending
+    expect(workspace.workspaceVisible.value).toBe(reopened)
+    if (reopened) expect(workspace.activeDocument.value?.project).toBe(store.projectName)
+  } finally {
+    vi.unstubAllGlobals()
   }
-)
+})
 
 it('applies the archive revision to the newest detail when the filtered row is stale', async () => {
   get
