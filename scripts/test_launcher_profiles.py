@@ -37,8 +37,8 @@ class ProfileTests(unittest.TestCase):
         values = profiles.read_environment(Path(profile['env_file']))
         self.assertEqual(profile['host'], '127.0.0.1')
         self.assertEqual(profile['backend_port'], 8000)
-        self.assertEqual(values['DEBUG'], 'True')
-        self.assertEqual(values['ALLOW_ALL_DEBUG_HOSTS'], 'False')
+        self.assertEqual(values['AWCENTER_DEPLOYMENT_MODE'], 'development')
+        self.assertFalse({'DEBUG', 'ALLOW_ALL_DEBUG_HOSTS', 'DATABASE_CONN_MAX_AGE'} & values.keys())
         self.assertEqual(values['DATABASE_URL'], 'sqlite:///' + (self.project.backend / 'db.sqlite3').as_posix())
         self.assertGreaterEqual(len(values['SECRET_KEY']), 80)
         self.assertEqual(len(base64.urlsafe_b64decode(values['INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'])), 32)
@@ -193,9 +193,10 @@ class ProfileTests(unittest.TestCase):
         updated = profiles.update_asset_set(self.project, profile, 'approved-v2')
         after = profiles.read_environment(path)
         self.assertEqual(updated['asset_set'], 'approved-v2')
-        changed = {'MODEL_RUNTIME_DIR', 'CUSTOM_TEMPLATE_DIR',
-                   'WORD_TRANSLATION_TR_EN_MODEL', 'WORD_TRANSLATION_EN_TR_MODEL',
-                   'WORD_ANALYZER_BI_MODEL', 'WORD_ANALYZER_CROSS_MODEL', 'COVER_PAGE_TEMPLATE_PATH'}
+        changed = {'MODEL_RUNTIME_DIR', 'CUSTOM_TEMPLATE_DIR'}
+        for key in ('WORD_TRANSLATION_TR_EN_MODEL', 'WORD_TRANSLATION_EN_TR_MODEL',
+                    'WORD_ANALYZER_BI_MODEL', 'WORD_ANALYZER_CROSS_MODEL', 'COVER_PAGE_TEMPLATE_PATH'):
+            self.assertNotIn(key, after)
         self.assertEqual({key:value for key,value in before.items() if key not in changed},
                          {key:value for key,value in after.items() if key not in changed})
         for key in changed:
@@ -297,7 +298,7 @@ class ProfileTests(unittest.TestCase):
     def test_modified_wildcard_development_hosts_are_refused(self):
         profile = self.provision()
         env = Path(profile['env_file'])
-        env.write_text(env.read_text().replace('ALLOWED_HOSTS="127.0.0.1,localhost"', 'ALLOWED_HOSTS="*"'))
+        env.write_text(env.read_text() + 'ALLOWED_HOSTS="*"\n')
         with self.assertRaises(LauncherError):
             profiles.load_profile(self.project, 'dev', self.home)
 
@@ -462,7 +463,7 @@ class ReadOnlyProbeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             environment = os.environ.copy()
-            environment.update(AWCENTER_ENV_FILE=os.devnull, SECRET_KEY='isolated-probe-fixture', DEBUG='True', DATABASE_URL='sqlite:///' + (root / 'absent/db.sqlite3').as_posix(), PRIVATE_MEDIA_ROOT=str(root / 'absent/private_media'), CACHE_DIRECTORY=str(root / 'absent/cache'), PYTHONDONTWRITEBYTECODE='1')
+            environment.update(AWCENTER_ENV_FILE=os.devnull, SECRET_KEY='isolated-probe-fixture', AWCENTER_DEPLOYMENT_MODE='development', DATABASE_URL='sqlite:///' + (root / 'absent/db.sqlite3').as_posix(), PRIVATE_MEDIA_ROOT=str(root / 'absent/private_media'), CACHE_DIRECTORY=str(root / 'absent/cache'), PYTHONDONTWRITEBYTECODE='1')
             completed = subprocess.run([sys.executable, '-m', 'scripts.launcher.installation_probe', 'inspect'], cwd=Path(__file__).resolve().parents[1], env=environment, capture_output=True, text=True, check=False)
             self.assertEqual(completed.returncode, 0, completed.stderr)
             self.assertEqual(json.loads(completed.stdout)['schema'], 'missing')
@@ -474,7 +475,7 @@ class ReadOnlyProbeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             environment = {**os.environ, 'AWCENTER_ENV_FILE': os.devnull,
-                           'SECRET_KEY': 'isolated-probe-fixture', 'DEBUG': 'True',
+                           'SECRET_KEY': 'isolated-probe-fixture', 'AWCENTER_DEPLOYMENT_MODE': 'development',
                            'DATABASE_URL': 'sqlite:///' + (root / 'absent/db.sqlite3').as_posix(),
                            'AWCENTER_MANAGER_STARTUP_INSPECTION': '1', 'PYTHONDONTWRITEBYTECODE': '1'}
             completed = subprocess.run([sys.executable, '-m', 'scripts.launcher.installation_probe', 'inspect'],

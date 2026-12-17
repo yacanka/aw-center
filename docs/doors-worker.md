@@ -59,17 +59,15 @@ Repository dışındaki production env dosyasında:
 DOORS_OLE_PROG_ID=DOORS.Application
 DOORS_EXECUTABLE=
 DOORS_DATABASE=36677@doors-server
-# Base64-encoded UTF-8; empty values inherit AWCENTER_USERNAME/PASSWORD.
+# Base64-encoded UTF-8; use the dedicated DOORS account.
 DOORS_USERNAME=
 DOORS_PASSWORD=
 DOORS_PREFER_ACTIVE_INSTANCE=True
 DOORS_AUTO_START_CLIENT=True
 DOORS_STARTUP_TIMEOUT_SECONDS=90
 DOORS_RUN_TIMEOUT_SECONDS=120
-DOORS_MAX_RESULT_BYTES=10485760
 MAX_DOORS_COLUMNS=50
 DOORS_RESULT_MODE=application_result
-DOORS_WORKER_LOCK_FILE=C:/Users/<user>/AppData/Local/AWCenter/state/doors-worker.lock
 ```
 
 `MAX_DOORS_COLUMNS`, `settings.py` üzerinden modül export'u, Compliance Documents

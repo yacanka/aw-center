@@ -16,14 +16,14 @@ class MailTimeoutSettingsTests(SimpleTestCase):
             environment_file.touch()
             environment = os.environ.copy()
             environment.update(
-                DEBUG="True",
+                SECRET_KEY="isolated-mail-test",
                 AWCENTER_DEPLOYMENT_MODE="development",
                 AWCENTER_ENV_FILE=str(environment_file),
                 EMAIL_TIMEOUT=timeout,
                 COMPDOC_NOTIFICATION_LOCK_SECONDS=lease,
             )
             return subprocess.run(
-                [sys.executable, "-c", "import awcenter.settings"],
+                [sys.executable, "-c", "from awcenter import settings as s; print(s.EMAIL_TIMEOUT, s.COMPDOC_NOTIFICATION_LOCK_SECONDS)"],
                 cwd=Path(__file__).resolve().parents[1],
                 env=environment,
                 capture_output=True,
@@ -31,19 +31,9 @@ class MailTimeoutSettingsTests(SimpleTestCase):
                 timeout=10,
             )
 
-    def test_rejects_unbounded_and_non_positive_smtp_timeouts(self):
-        for value in ("0", "-1", "30.1", "nan", "inf"):
+    def test_smtp_timeout_is_fixed_and_shorter_than_notification_lease(self):
+        for value in ("0", "-1", "30.1", "nan", "inf", "0.5", "10", "30"):
             with self.subTest(timeout=value):
-                result = self.load_settings(value)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("EMAIL_TIMEOUT", result.stderr)
-
-    def test_accepts_bounded_smtp_timeouts(self):
-        for value in ("0.5", "10", "30"):
-            with self.subTest(timeout=value):
-                self.assertEqual(self.load_settings(value).returncode, 0)
-
-    def test_timeout_cannot_reach_effective_notification_lease(self):
-        result = self.load_settings("30", lease="30")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("shorter than the notification lease", result.stderr)
+                result = self.load_settings(value, lease="30")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), "10.0 900")

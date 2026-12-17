@@ -15,7 +15,7 @@ _CHECK_SETTINGS = {
     20: 'DOCPROOF_VERIFY_SSL', 21: 'TEAMCENTER_VERIFY_SSL',
     24: 'SMTP için EMAIL_USE_TLS veya EMAIL_USE_SSL açılmalı', 25: 'FRONTEND_RESET_URL HTTPS /app/login olmalı',
     26: 'FRONTEND_INVITATION_URL HTTPS /app/invite olmalı', 27: 'NUMARATOR_BASE_URL HTTPS olmalı',
-    28: 'NUMARATOR_PROJECT_FORMATS gerekli',
+    28: 'PROJECT_CONFIGURATION_FILE içinde numarator_formats gerekli',
     41: 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY geçerli Fernet anahtarı olmalı',
     29: 'Numaratör TLS doğrulaması veya CA dosyası gerekli',
     30: 'AWCENTER_DEPLOYMENT_MODE windows-native veya container olmalı',

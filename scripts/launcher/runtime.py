@@ -80,7 +80,7 @@ def dev(
     exclude_doors: bool = False,
     ready: Callable[[list[subprocess.Popen]], None] | None = None,
     worker_heartbeat_dir: Path | None = None,
-    protect_credentials: bool = False,
+    protect_credentials: bool = True,
     health=None,
 ) -> None:
     """Run Django and Vite as launcher-owned foreground children."""
@@ -256,10 +256,9 @@ def start_frontend(
 
 def runtime_env(host: str, backend_port: int, frontend_port: int | None) -> dict[str, str]:
     """Return ephemeral runtime overrides without reading or writing env files."""
-    values = {"IPV4_ADDRESS": host, "PORT": str(backend_port)}
+    values = {"IPV4_ADDRESS": host, "PORT": str(backend_port), "AWCENTER_DEPLOYMENT_MODE": "development"}
     if frontend_port is not None:
         values["DEV_FRONTEND_PORT"] = str(frontend_port)
-        values["DEV_BACKEND_PORT"] = str(backend_port)
     return values
 
 

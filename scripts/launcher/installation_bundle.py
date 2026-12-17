@@ -56,21 +56,21 @@ EXTRACTED_SUFFIXES = {
 }
 # The live production template may contain institution-specific values. Bundles
 # deliberately regenerate a template and never copy that file from a checkout.
-PRODUCTION_SAMPLE = '''# Generated installation sample; provision supplies private values externally.
-AWCENTER_DEPLOYMENT_MODE=windows-native
-SECRET_KEY=
-DEBUG=False
-ALLOWED_HOSTS=
-CSRF_TRUSTED_ORIGINS=
-DATABASE_URL=
-DATABASE_CONN_MAX_AGE=0
-PRIVATE_MEDIA_ROOT=
-DOORS_EXECUTABLE=
-DOORS_DATABASE=
-JIRA_URL=
-TEAMCENTER_BASE_URL=
-DOCPROOF_URL=
-NUMARATOR_BASE_URL=
+PRODUCTION_SAMPLE = '''# Managed Prod only. Copy outside the source tree before editing.
+# Provisioning supplies the network settings, data paths and keys for new profiles.
+
+# Preserve original keys when adopting existing data.
+# SECRET_KEY=
+# INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=
+
+# Uncomment only the integrations in use.
+# DOORS_EXECUTABLE=
+# DOORS_DATABASE=
+# JIRA_URL=
+# TEAMCENTER_BASE_URL=
+# DOCPROOF_URL=
+# NUMARATOR_BASE_URL=
+# PROJECT_CONFIGURATION_FILE=
 '''
 
 

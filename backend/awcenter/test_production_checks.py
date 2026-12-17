@@ -16,6 +16,14 @@ class ProductionConfigurationCheckTests(SimpleTestCase):
     def error_ids(self):
         return {error.id for error in production_runtime_checks(None)}
 
+    @override_settings(DEBUG=False)
+    def test_retired_stricter_quota_is_reported_without_disclosing_its_value(self):
+        with patch.dict("os.environ", {"AWCENTER_MAX_MEDIA_UPLOAD_BYTES": "12345678"}, clear=True):
+            warnings = [w for w in production_runtime_checks(None) if w.id == "awcenter.W001"]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("AWCENTER_MAX_MEDIA_UPLOAD_BYTES", warnings[0].msg)
+        self.assertNotIn("12345678", warnings[0].msg)
+
     def test_debug_cannot_bypass_explicit_production_deploy_gate(self):
         for mode in ("windows-native", "container"):
             with self.subTest(mode=mode), override_settings(

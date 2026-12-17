@@ -31,7 +31,7 @@ state'i oluşturur. `doctor` bunları oluşturmaz veya düzeltmez.
   ile job, notification ve cleanup worker'larını aynı terminal lifecycle'ında supervise eder.
 - `prod` environment, TLS certificate ve private key girdilerini repository dışından
   ister. Sertifika seçilen IPv4 adresini SAN olarak içermeli ve private key ile eşleşmelidir.
-- Açık production profilinde `DEBUG=True` engelleyici hatadır. Başlangıçta bir
+- Üretim profili `DEBUG=False` uygular. Dosyadaki değer bunu değiştirmez. Başlangıçta bir
   child açılamazsa veya başlangıç kesilirse daha önce açılmış child'lar kapatılır.
 - Offline dependency bundle OS, architecture, Python, lock digest ve artifact SHA-256 manifest'ine bağlıdır; başka target veya değiştirilmiş bundle fail-closed reddedilir.
 - Packaging yalnız izinli Git kaynaklarını alır; secret env, key/certificate, database, media, virtualenv, dependency tree ve generated build state'ini dışarıda bırakır. Symlink ve path escape reddedilir.

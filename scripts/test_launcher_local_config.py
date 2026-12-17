@@ -221,14 +221,14 @@ class LocalConfigurationTests(unittest.TestCase):
                 self.assertNotIn('backend/' + name, profile['local_configuration']['state_paths']['files'])
 
     def test_manager_overrides_then_clearing_falls_through_to_fresh_source(self):
-        self.write(DEV_BACKEND_PORT='18300', DEV_FRONTEND_PORT='15300', EMAIL_HOST='first.example.invalid')
+        self.write(PORT='18300', DEV_FRONTEND_PORT='15300', EMAIL_HOST='first.example.invalid')
         original = self.selected.read_bytes()
         profile = self.apply(self.args(backend_port=18301))
         self.assertEqual(profile['backend_port'], 18301)
         self.assertEqual(profile['frontend_port'], 15300)
         self.assertEqual(profile['local_configuration']['overrides'], {'backend_port': 18301})
         self.assertEqual(self.selected.read_bytes(), original)
-        self.write(DEV_BACKEND_PORT='18302', DEV_FRONTEND_PORT='15302', EMAIL_HOST='second.example.invalid')
+        self.write(PORT='18302', DEV_FRONTEND_PORT='15302', EMAIL_HOST='second.example.invalid')
         updated = self.apply(self.args(), profile)
         self.assertEqual(updated['backend_port'], 18302)
         self.assertEqual(profiles.read_profile_environment(updated)['EMAIL_HOST'], 'second.example.invalid')
@@ -264,9 +264,10 @@ class LocalConfigurationTests(unittest.TestCase):
         values = profiles.read_profile_environment(profile)
         self.assertEqual(values['DATABASE_URL'], 'sqlite:///' + (self.project.backend / 'custom.sqlite3').as_posix())
         for key, relative in {'PRIVATE_MEDIA_ROOT': 'custom-private', 'CACHE_DIRECTORY': 'custom-cache',
-                              'MODEL_RUNTIME_DIR': 'models', 'CUSTOM_TEMPLATE_DIR': 'templates',
-                              'WORD_ANALYZER_BI_MODEL': 'special-model', 'COVER_PAGE_TEMPLATE_PATH': 'special.docx'}.items():
+                              'MODEL_RUNTIME_DIR': 'models', 'CUSTOM_TEMPLATE_DIR': 'templates'}.items():
             self.assertEqual(values[key], (self.project.backend / relative).as_posix())
+        self.assertNotIn('WORD_ANALYZER_BI_MODEL', values)
+        self.assertNotIn('COVER_PAGE_TEMPLATE_PATH', values)
         self.assertEqual(self.selected.read_bytes(), content)
         self.assertEqual(profiles.load_profile(self.project, 'dev', self.home), profile)
 
@@ -299,16 +300,15 @@ class LocalConfigurationTests(unittest.TestCase):
         self.assertEqual(values['MODEL_RUNTIME_DIR'], (self.project.root / '.runtime/ai-models').as_posix())
         self.assertEqual(values['CUSTOM_TEMPLATE_DIR'], (self.project.root / '.runtime/document-templates').as_posix())
 
-    def test_source_origins_and_custom_urls_survive_manager_port_override(self):
+    def test_source_origins_and_custom_urls_cannot_override_derived_settings(self):
         self.write(CSRF_TRUSTED_ORIGINS='https://additional.example.invalid',
                    DEV_SERVER_ORIGINS='https://ui.example.invalid',
                    FRONTEND_RESET_URL='https://account.example.invalid/reset')
         profile = self.apply(self.args(frontend_port=15307))
         values = profiles.read_profile_environment(profile)
-        self.assertIn('http://localhost:15307', values['CSRF_TRUSTED_ORIGINS'])
-        self.assertIn('https://additional.example.invalid', values['CSRF_TRUSTED_ORIGINS'])
-        self.assertIn('https://ui.example.invalid', values['DEV_SERVER_ORIGINS'])
-        self.assertEqual(values['FRONTEND_RESET_URL'], 'https://account.example.invalid/reset')
+        self.assertEqual(values['DEV_FRONTEND_PORT'], '15307')
+        for derived in ('CSRF_TRUSTED_ORIGINS', 'DEV_SERVER_ORIGINS', 'FRONTEND_RESET_URL'):
+            self.assertNotIn(derived, values)
 
     def test_source_keys_are_authoritative_and_database_switches_do_not_reuse_them(self):
         self.write(DATABASE_URL='sqlite:///first.sqlite3')
@@ -366,7 +366,7 @@ class LocalConfigurationTests(unittest.TestCase):
         with socket.socket() as listener:
             listener.bind(('127.0.0.1', 0))
             port = listener.getsockname()[1]
-            self.write(DEV_BACKEND_PORT=str(port))
+            self.write(PORT=str(port))
             with self.assertRaises(LauncherError):
                 self.apply()
             profile = self.apply(self.args(automatic_ports=('backend_port',)))
@@ -376,7 +376,7 @@ class LocalConfigurationTests(unittest.TestCase):
     def test_invalid_sources_do_not_create_local_profile(self):
         for key, value in (('DATABASE_URL', 'postgres://invalid/invalid'),
                            ('PYTHONPATH', '/invalid-code'), ('IPV4_ADDRESS', 'bad-host'),
-                           ('DEV_BACKEND_PORT', 'invalid-port')):
+                           ('PORT', 'invalid-port')):
             self.write(**{key: value})
             with self.subTest(key=key), self.assertRaises(LauncherError):
                 self.apply()
@@ -430,16 +430,19 @@ class LocalConfigurationTests(unittest.TestCase):
         before = profiles.read_profile_environment(profile)
         updated = profiles.update_asset_set(self.project, profile, 'next-set')
         after = profiles.read_profile_environment(updated)
-        for key in ('MODEL_RUNTIME_DIR', 'CUSTOM_TEMPLATE_DIR', 'WORD_ANALYZER_BI_MODEL'):
+        for key in ('MODEL_RUNTIME_DIR', 'CUSTOM_TEMPLATE_DIR'):
             self.assertEqual(after[key], before[key])
+        self.assertNotIn('WORD_ANALYZER_BI_MODEL', after)
+        self.assertIn('backend/special-model', profile['local_configuration']['state_paths']['directories'])
 
     def test_asset_rebind_keeps_implicit_children_below_selected_model_root(self):
         self.write(MODEL_RUNTIME_DIR='models', CUSTOM_TEMPLATE_DIR='templates')
         profile = self.apply()
         updated = profiles.update_asset_set(self.project, profile, 'next-set')
         after = profiles.read_profile_environment(updated)
-        self.assertEqual(after['WORD_ANALYZER_BI_MODEL'], (self.project.backend / 'models/paraphrase-multilingual').as_posix())
-        self.assertEqual(after['COVER_PAGE_TEMPLATE_PATH'], (self.project.backend / 'templates/cover_page_template.docx').as_posix())
+        self.assertEqual(after['MODEL_RUNTIME_DIR'], (self.project.backend / 'models').as_posix())
+        self.assertEqual(after['CUSTOM_TEMPLATE_DIR'], (self.project.backend / 'templates').as_posix())
+        self.assertFalse({'WORD_ANALYZER_BI_MODEL', 'COVER_PAGE_TEMPLATE_PATH'} & after.keys())
 
     def test_unchanged_automatic_port_hint_remains_stable_when_default_is_busy(self):
         from scripts.launcher.installation_local_config import configuration_changed
@@ -487,12 +490,12 @@ class LocalConfigurationTests(unittest.TestCase):
     def test_model_directory_is_accepted_and_file_in_its_place_is_rejected(self):
         directory = self.project.backend / 'model'
         directory.mkdir()
-        self.write(WORD_ANALYZER_BI_MODEL='model')
+        self.write(MODEL_RUNTIME_DIR='model')
         profile = self.apply()
-        self.assertEqual(profiles.read_profile_environment(profile)['WORD_ANALYZER_BI_MODEL'], directory.as_posix())
+        self.assertEqual(profiles.read_profile_environment(profile)['MODEL_RUNTIME_DIR'], directory.as_posix())
         file = self.project.backend / 'not-model'
         file.touch()
-        self.write(WORD_ANALYZER_BI_MODEL='not-model')
+        self.write(MODEL_RUNTIME_DIR='not-model')
         with self.assertRaises(LauncherError):
             self.apply(profile=profile)
 

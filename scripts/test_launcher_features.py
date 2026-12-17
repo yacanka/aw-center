@@ -58,19 +58,19 @@ class FeatureTests(unittest.TestCase):
         self.assertNotIn('private-smtp-host', json.dumps(report))
 
     def test_model_inventory_does_not_hash_large_model_files(self):
-        model = self.root / 'model'
+        model = self.root / 'opus-mt-tr-en'
         model.mkdir()
         (model / 'weights.safetensors').write_bytes(b'synthetic model weight')
-        values = {'WORD_TRANSLATION_TR_EN_MODEL':str(model)}
+        values = {'MODEL_RUNTIME_DIR': str(self.root), 'WORD_TRANSLATION_TR_EN_MODEL': str(self.root / 'ignored')}
         with patch.object(self.features, 'read_profile_environment', return_value=values), \
              patch.object(self.features, 'install_inventory', side_effect=AssertionError('unexpected full model hashing')):
             rows = {row['name']:row for row in self.features.inspect_features(self.project, self.profile)}
         self.assertEqual(rows['opus-mt-tr-en']['status'], 'configured')
 
     def test_empty_model_directory_is_missing(self):
-        model = self.root / 'empty-model'
+        model = self.root / 'opus-mt-tr-en'
         model.mkdir()
-        values = {'WORD_TRANSLATION_TR_EN_MODEL':str(model)}
+        values = {'MODEL_RUNTIME_DIR': str(self.root), 'WORD_TRANSLATION_TR_EN_MODEL': str(self.root / 'ignored')}
         with patch.object(self.features, 'read_profile_environment', return_value=values):
             rows = {row['name']:row for row in self.features.inspect_features(self.project, self.profile)}
         self.assertEqual(rows['opus-mt-tr-en']['status'], 'missing')

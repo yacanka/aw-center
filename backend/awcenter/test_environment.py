@@ -1,5 +1,6 @@
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -217,14 +218,26 @@ print(json.dumps({
         self.assertNotEqual(json.loads(overridden.stdout)["secret_digest"], resolved["secret_digest"])
 
 
+def template_settings(name, **overrides):
+    """Resolve the real template without importing local credentials or cached settings."""
+    environment = {
+        "AWCENTER_ENV_FILE": str(REPOSITORY_ROOT / "backend" / name),
+        "SECRET_KEY": "synthetic-template-test-key",
+        "AWCENTER_DEPLOYMENT_MODE": "windows-native" if name == ".env.production" else "development",
+        **overrides,
+    }
+    with patch.dict(os.environ, environment, clear=True):
+        return runpy.run_path(str(Path(__file__).with_name("settings.py")))
+
+
 class DevelopmentEnvironmentTemplateTests(SimpleTestCase):
     """Keep the committed local profile safe and explicit."""
 
     def test_example_is_self_contained_for_local_and_offline_setup(self):
         example = read_env_values(REPOSITORY_ROOT / "backend/.env.example")
 
-        self.assertEqual(example["DEBUG"], "True")
-        self.assertEqual(example["AWCENTER_DEPLOYMENT_MODE"], "development")
+        self.assertNotIn("DEBUG", example)
+        self.assertNotIn("AWCENTER_DEPLOYMENT_MODE", example)
         self.assertTrue(example["DATABASE_URL"].startswith("sqlite:///"))
         self.assertNotIn("AWCENTER_ENV_FILE", example)
         self.assertNotIn("SECRET_KEY", example)
@@ -237,15 +250,38 @@ class DevelopmentEnvironmentTemplateTests(SimpleTestCase):
         for template in templates:
             with self.subTest(template=template.name):
                 self.assert_local_template_is_safe(read_env_values(template))
+                resolved = template_settings(template.name)
+                self.assertEqual(resolved["DATABASES"]["default"]["CONN_MAX_AGE"], 0)
+                self.assertEqual(resolved["CACHE_DIRECTORY_VALUE"], "")
+                self.assertFalse(resolved["TRUST_PROXY_HEADERS"])
+                self.assertFalse(resolved["SESSION_COOKIE_SECURE"])
+                self.assertFalse(resolved["CSRF_COOKIE_SECURE"])
+                self.assertTrue(resolved["DOCPROOF_VERIFY_SSL"])
+                self.assertTrue(resolved["NUMARATOR_VERIFY_SSL"])
+                self.assertCountEqual(resolved["ALLOWED_HOSTS"], ["localhost", "127.0.0.1"])
+                self.assertEqual(resolved["AWCENTER_MAIL_TRANSPORT"], "disabled")
+                self.assertIsNone(resolved["AI_API_URL"])
+
+    def test_local_ports_drive_browser_origins_and_links(self):
+        resolved = template_settings(".env.example", DEV_FRONTEND_PORT="5180", PORT="8001")
+        origins = [
+            f"http://{host}:{port}"
+            for host in ("localhost", "127.0.0.1")
+            for port in (5180, 8001)
+        ]
+        self.assertCountEqual(resolved["CSRF_TRUSTED_ORIGINS"], origins)
+        self.assertCountEqual(resolved["CORS_ALLOWED_ORIGINS"], origins)
+        self.assertEqual(resolved["FRONTEND_RESET_URL"], "http://localhost:5180/app/login")
+        self.assertEqual(resolved["FRONTEND_INVITATION_URL"], "http://localhost:5180/app/invite")
+
+    def test_postgres_keeps_its_own_connection_lifetime(self):
+        resolved = template_settings(".env.example", DATABASE_URL="postgres://localhost/awcenter")
+        self.assertEqual(resolved["DATABASES"]["default"]["CONN_MAX_AGE"], 60)
 
     def assert_local_template_is_safe(self, values):
-        self.assertEqual(values["DEBUG"], "True")
-        self.assertEqual(values["AWCENTER_DEPLOYMENT_MODE"], "development")
+        self.assertNotIn("DEBUG", values)
+        self.assertNotIn("AWCENTER_DEPLOYMENT_MODE", values)
         self.assertTrue(values["DATABASE_URL"].startswith("sqlite:///"))
-        self.assertEqual(values["CACHE_DIRECTORY"], "")
-        self.assertEqual(values["TRUST_PROXY_HEADERS"], "False")
-        self.assertEqual(values["SESSION_COOKIE_SECURE"], "False")
-        self.assertEqual(values["CSRF_COOKIE_SECURE"], "False")
         for feature in (
             "DOCPROOF_URL",
             "DOORS_EXECUTABLE",
@@ -276,16 +312,89 @@ class WindowsProductionEnvironmentTemplateTests(SimpleTestCase):
     def test_template_uses_isolated_sqlite_shared_file_cache_and_doors_worker(self):
         values = read_env_values(REPOSITORY_ROOT / "backend/.env.production")
 
-        self.assertEqual(values["AWCENTER_DEPLOYMENT_MODE"], "windows-native")
-        self.assertEqual(values["DEBUG"], "False")
+        for key in ("DEBUG", "AWCENTER_DEPLOYMENT_MODE", "CACHE_DIRECTORY", "MEDIA_ROOT", "STATIC_ROOT"):
+            self.assertNotIn(key, values)
         self.assertTrue(values["DATABASE_URL"].startswith("sqlite:///C:/Users/"))
-        self.assertEqual(values["DATABASE_CONN_MAX_AGE"], "0")
-        self.assertEqual(values["CACHE_URL"], "")
-        self.assertTrue(values["CACHE_DIRECTORY"].startswith("C:/Users/"))
-        self.assertEqual(values["TRUST_PROXY_HEADERS"], "False")
-        self.assertEqual(values["JOB_JSON_MAX_INPUT_BYTES"], "1048576")
         self.assertIn("/assets/sets/", values["MODEL_RUNTIME_DIR"])
         self.assertIn("/assets/sets/", values["CUSTOM_TEMPLATE_DIR"])
+        resolved = template_settings(".env.production")
+        database = resolved["DATABASES"]["default"]
+        self.assertEqual(database["CONN_MAX_AGE"], 0)
+        self.assertEqual(database["OPTIONS"]["timeout"], 30)
+        self.assertEqual(resolved["CACHE_URL"], "")
+        self.assertEqual(
+            resolved["DEFAULT_CACHE"]["BACKEND"], "django.core.cache.backends.filebased.FileBasedCache"
+        )
+        self.assertFalse(resolved["TRUST_PROXY_HEADERS"])
+        self.assertEqual(resolved["TRUSTED_PROXY_COUNT"], 0)
+        self.assertTrue(resolved["SESSION_COOKIE_SECURE"])
+        self.assertTrue(resolved["CSRF_COOKIE_SECURE"])
+        self.assertTrue(resolved["SECURE_SSL_REDIRECT"])
+        self.assertEqual(resolved["JOB_JSON_MAX_INPUT_BYTES"], 1048576)
+        self.assertEqual(resolved["DOORS_RESULT_MODE"], "application_result")
+        state = Path(database["NAME"]).parent
+        self.assertEqual(Path(resolved["CACHE_DIRECTORY_VALUE"]), state / "cache")
+        self.assertEqual(resolved["STATIC_ROOT"], state / "staticfiles")
+        self.assertEqual(resolved["MEDIA_ROOT"], state / "media")
+
+    def test_native_links_and_hosts_follow_the_launcher_address(self):
+        for port, suffix in (("443", ""), ("8443", ":8443")):
+            with self.subTest(port=port):
+                resolved = template_settings(".env.production", IPV4_ADDRESS="192.0.2.21", PORT=port)
+                origin = "https://192.0.2.21" + suffix
+                self.assertEqual(resolved["ALLOWED_HOSTS"], ["192.0.2.21"])
+                self.assertEqual(resolved["CSRF_TRUSTED_ORIGINS"], [origin])
+                self.assertEqual(resolved["FRONTEND_RESET_URL"], origin + "/app/login")
+                self.assertEqual(resolved["FRONTEND_INVITATION_URL"], origin + "/app/invite")
+
+    def test_profile_and_constants_ignore_legacy_overrides(self):
+        resolved = template_settings(
+            ".env.production", ALLOWED_HOSTS="*", DEBUG="True", JIRA_VERIFY_SSL="False",
+            CSRF_TRUSTED_ORIGINS="https://office.example.test", SESSION_COOKIE_SECURE="False",
+            FRONTEND_RESET_URL="https://office.example.test/app/login",
+            DATABASE_CONN_MAX_AGE="15", JOB_JSON_MAX_INPUT_BYTES="4096",
+            JOB_LEASE_SECONDS="1", JOB_ARTIFACT_RETENTION_DAYS="12", DOORS_RESULT_MODE="file",
+        )
+        self.assertFalse(resolved["DEBUG"])
+        self.assertTrue(resolved["JIRA_VERIFY_SSL"])
+        self.assertTrue(resolved["SESSION_COOKIE_SECURE"])
+        self.assertEqual(resolved["ALLOWED_HOSTS"], ["192.0.2.10"])
+        self.assertEqual(resolved["CSRF_TRUSTED_ORIGINS"], ["https://192.0.2.10"])
+        self.assertEqual(resolved["FRONTEND_RESET_URL"], "https://192.0.2.10/app/login")
+        self.assertEqual(resolved["DATABASES"]["default"]["CONN_MAX_AGE"], 0)
+        self.assertEqual(resolved["JOB_JSON_MAX_INPUT_BYTES"], 1048576)
+        self.assertEqual(resolved["JOB_LEASE_SECONDS"], 60)
+        self.assertEqual(resolved["JOB_ARTIFACT_RETENTION_DAYS"], 12)
+        self.assertEqual(resolved["DOORS_RESULT_MODE"], "file")
+
+    def test_container_uses_external_origin_and_proxy(self):
+        resolved = template_settings(".env.example", AWCENTER_DEPLOYMENT_MODE="container",
+                                     AWCENTER_HOST="office.example.test", CACHE_URL="redis://redis/1")
+        self.assertFalse(resolved["DEBUG"])
+        self.assertEqual(resolved["FRONTEND_RESET_URL"], "https://office.example.test/app/login")
+        self.assertEqual(resolved["TRUSTED_PROXY_COUNT"], 1)
+        self.assertTrue(resolved["TRUST_PROXY_HEADERS"])
+        self.assertEqual(resolved["DEFAULT_CACHE"]["LOCATION"], "redis://redis/1")
+
+    def test_conflicting_legacy_static_path_stops_before_cleanup(self):
+        from django.core.exceptions import ImproperlyConfigured
+
+        with self.assertRaisesRegex(ImproperlyConfigured, "STATIC_ROOT"):
+            template_settings(".env.production", STATIC_ROOT="unrelated")
+
+    def test_asset_paths_follow_the_selected_directories(self):
+        resolved = template_settings(
+            ".env.production", MODEL_RUNTIME_DIR="models", CUSTOM_TEMPLATE_DIR="templates"
+        )
+        models = resolved["MODEL_RUNTIME_DIR"]
+        self.assertEqual(resolved["WORD_TRANSLATION_TR_EN_MODEL"], models / "opus-mt-tr-en")
+        self.assertEqual(resolved["WORD_TRANSLATION_EN_TR_MODEL"], models / "opus-mt-en-tr")
+        self.assertEqual(resolved["WORD_ANALYZER_BI_MODEL"], models / "paraphrase-multilingual")
+        self.assertEqual(resolved["WORD_ANALYZER_CROSS_MODEL"], models / "ms-marco-cross-encoder")
+        self.assertEqual(
+            resolved["COVER_PAGE_TEMPLATE_PATH"], resolved["CUSTOM_TEMPLATE_DIR"] / "cover_page_template.docx"
+        )
+        self.assertEqual(resolved["FRONTEND_DIST_DIR"], REPOSITORY_ROOT / "frontend/dist")
 
     def test_file_cache_state_is_visible_to_separate_cache_instances(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -298,6 +407,38 @@ class WindowsProductionEnvironmentTemplateTests(SimpleTestCase):
 
 
 class ProfileBoundaryTests(SimpleTestCase):
+    def test_file_cannot_select_development_or_supply_process_only_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory) / "external.env"
+            profile.write_text(
+                "DEBUG=True\nAWCENTER_DEPLOYMENT_MODE=development\n"
+                "AWCENTER_NOTIFICATION_READY_FILE=unexpected\nCACHE_URL=redis://unexpected\n"
+                "DB_OLD_URL=sqlite:///legacy.sqlite3\n", encoding="utf-8"
+            )
+            with patch.dict(os.environ, {"SECRET_KEY": "test", "AWCENTER_ENV_FILE": str(profile)}, clear=True):
+                result = runpy.run_path(str(Path(__file__).with_name("settings.py")))
+                self.assertFalse(result["DEBUG"])
+                self.assertEqual(result["AWCENTER_DEPLOYMENT_MODE"], "windows-native")
+                self.assertFalse(result["_PROCESS_ONLY"].intersection(os.environ))
+                self.assertNotIn("db_old", result["DATABASES"])
+
+    def test_old_database_is_only_available_to_the_import_command(self):
+        source = {"DB_OLD_URL": "sqlite:///legacy.sqlite3"}
+        self.assertNotIn("db_old", template_settings(".env.example", **source)["DATABASES"])
+        with patch.object(sys, "argv", ["manage.py", "copy_users"]):
+            result = template_settings(".env.example", **source)
+        self.assertEqual(result["DATABASES"]["db_old"]["NAME"], "legacy.sqlite3")
+
+    def test_local_origins_use_actual_host_and_only_the_selected_ports(self):
+        result = template_settings(".env.example", IPV4_ADDRESS="192.0.2.22", PORT="8021",
+                                   DEV_BACKEND_PORT="9000", DEV_FRONTEND_PORT="5199",
+                                   ALLOW_ALL_DEBUG_HOSTS="True", CORS_ALLOWED_ORIGIN_REGEXES=".*")
+        self.assertEqual(result["CORS_ALLOWED_ORIGIN_REGEXES"], [])
+        self.assertNotIn("*", result["ALLOWED_HOSTS"])
+        self.assertIn("http://192.0.2.22:8021", result["CORS_ALLOWED_ORIGINS"])
+        self.assertNotIn("http://192.0.2.22:9000", result["CSRF_TRUSTED_ORIGINS"])
+        self.assertEqual(result["FRONTEND_INVITATION_URL"], "http://192.0.2.22:5199/app/invite")
+
     def test_private_project_fields_are_validated_and_not_exposed(self):
         from projects.configuration import dashboard_shares, load_project_configuration, numarator_project_formats
 

@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.launcher_test_support import directory_link
+from scripts.launcher.installation_profiles import parse_environment
 from scripts.launcher.model import LauncherError, Project
 from scripts.launcher.installation_sources import SourceSettings
 
@@ -103,6 +104,8 @@ class BundleSafetyTests(unittest.TestCase):
         template = (output / 'backend/.env.production.sample').read_text()
         self.assertIn('SECRET_KEY=', template)
         self.assertNotIn('private-value', template)
+        # Importing the untouched sample must not replace managed paths, keys or targets.
+        self.assertEqual(parse_environment(template), {})
 
     def test_source_copy_excludes_package_manager_credentials(self):
         (self.project.root / '.npmrc').write_text('//registry.example/:_authToken=secret-value')

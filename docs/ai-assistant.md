@@ -30,10 +30,9 @@ sayısını, medyanı, en yüksek süreyi ve hata kodlarını gösterir. DDF kay
 | `AI_API_MODEL_ID` | Sağlayıcı model kimliği; zorunlu |
 | `INTEGRATION_CREDENTIAL_ENCRYPTION_KEY` | Her sağlayıcının ayrı şifreleme anahtarının türetildiği ortam sırrı |
 | `AI_API_ALLOWED_HOSTS` | Virgülle ayrılmış tam hostname allowlist'i; zorunlu |
-| `AI_API_CONNECT_TIMEOUT_SECONDS` | 5 saniye; pozitif, en fazla 60 |
 | `AI_API_READ_TIMEOUT_SECONDS` | 60 saniye; pozitif, en fazla 300 |
-| `AI_API_MAX_RESPONSE_BYTES` | 1.048.576 byte; 1.024–10.485.760 aralığında |
 
+Bağlantı süresi 5 saniye, yanıt sınırı 1 MiB olarak kodda sabittir.
 Asistan ve ECD/ECR assessment yalnız bu tek yapılandırmayı kullanır. Herhangi bir
 `AI_API_*` ayarı verilirse URL, model ve allowlist tam olmalıdır. Açık boş veya
 kısmi yapılandırma geçersizdir; başka sağlayıcıdan alan tamamlanmaz. Tüm anahtarlar

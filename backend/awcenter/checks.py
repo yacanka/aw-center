@@ -1,5 +1,6 @@
 """Fail-closed system checks for supported production topologies."""
 
+import os
 import sys
 from pathlib import Path
 from urllib.parse import urlparse, urlsplit
@@ -7,7 +8,7 @@ from urllib.parse import urlparse, urlsplit
 from integrations.credential_keys import decode_master_key
 from django.conf import settings
 from projects import configuration as project_configuration
-from django.core.checks import Error, Tags, register
+from django.core.checks import Error, Tags, Warning, register
 from django.http.request import validate_host
 
 from awcenter.cache_policy import production_cache_is_valid
@@ -80,7 +81,31 @@ def production_runtime_checks(app_configs, **kwargs):
         )
     errors.extend(_frontend_capability_url_checks())
     errors.extend(_integration_checks())
+    errors.extend(_retired_limit_warnings())
     return errors
+
+
+def _retired_limit_warnings():
+    """Report a previously stricter quota without applying or logging its value."""
+    for key in (
+        "AWCENTER_ABSOLUTE_MAX_UPLOAD_BYTES", "AWCENTER_MAX_DOCUMENT_UPLOAD_BYTES",
+        "AWCENTER_MAX_IMAGE_UPLOAD_BYTES", "AWCENTER_MAX_MEDIA_UPLOAD_BYTES",
+        "AWCENTER_MAX_ATTACHMENT_UPLOAD_BYTES", "AWCENTER_MAX_ARCHIVE_EXPANDED_BYTES",
+        "AWCENTER_MAX_ARCHIVE_ENTRIES", "AWCENTER_MAX_COMPDOC_IMPORT_ROWS",
+        "AWCENTER_MAX_COMPDOC_EXPORT_ROWS", "AWCENTER_MAX_PANEL_IMPORT_ROWS",
+        "OUTLOOK_MAX_ATTACHMENTS", "JOB_JSON_MAX_INPUT_BYTES", "JOB_MAX_OUTPUT_BYTES",
+    ):
+        if key not in os.environ:
+            continue
+        try:
+            if int(os.environ[key]) >= getattr(settings, key):
+                continue
+        except ValueError:
+            pass
+        yield Warning(
+            f"{key} is now fixed in code. Review the previous limit before removing the setting.",
+            id="awcenter.W001",
+        )
 
 
 def _windows_native_runtime_checks(database_engine):

@@ -23,12 +23,7 @@ from .installation_sources import (Artifact, _validate_artifact, fetch_artifact,
 from .model import LauncherError
 from .offline_manifest import file_sha256
 
-MODEL_KEYS = {
-    'opus-mt-tr-en': 'WORD_TRANSLATION_TR_EN_MODEL',
-    'opus-mt-en-tr': 'WORD_TRANSLATION_EN_TR_MODEL',
-    'paraphrase-multilingual': 'WORD_ANALYZER_BI_MODEL',
-    'ms-marco-cross-encoder': 'WORD_ANALYZER_CROSS_MODEL',
-}
+MODEL_DIRECTORIES = ('opus-mt-tr-en', 'opus-mt-en-tr', 'paraphrase-multilingual', 'ms-marco-cross-encoder')
 PRIVATE_KEYS = ('PROJECT_CONFIGURATION_FILE', 'DDF_ASSESSMENT_POLICY_FILE', 'GOKBEY_DCC_POLICY_FILE')
 TOOL_KEYS = {'ffmpeg': ('FFMPEG_EXECUTABLE', 'ffmpeg'), 'ffprobe': ('', 'ffprobe'),
              'soffice': ('SOFFICE_BIN', 'soffice'), 'pdftoppm': ('PDFTOPPM_BIN', 'pdftoppm')}
@@ -188,8 +183,8 @@ def _model_rows(project, profile, values: dict) -> list[dict]:
     assets = _asset_directory(project, profile, values)
     model_root = _configured_path(values['MODEL_RUNTIME_DIR'], project) if values.get('MODEL_RUNTIME_DIR') else assets / 'ai-models'
     rows = []
-    for name, key in MODEL_KEYS.items():
-        path = _configured_path(values[key], project) if values.get(key) else model_root / name
+    for name in MODEL_DIRECTORIES:
+        path = model_root / name
         present = _model_present(path)
         rows.append(_row(name, 'configured' if present else 'missing',
                          'Local model files present; inference and current integrity not verified.' if present else

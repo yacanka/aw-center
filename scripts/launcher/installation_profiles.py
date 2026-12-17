@@ -116,12 +116,9 @@ RELEVANT_KEYS = {
     'DJANGO_SETTINGS_MODULE', 'DB_OLD_URL',
 }
 PROFILE_BOUND_KEYS = {
-    'DEBUG', 'AWCENTER_DEPLOYMENT_MODE', 'IPV4_ADDRESS', 'PORT',
-    'DEV_BACKEND_PORT', 'DEV_FRONTEND_PORT', 'DATABASE_URL', 'PRIVATE_MEDIA_ROOT',
-    'CACHE_DIRECTORY', 'STATIC_ROOT', 'MEDIA_ROOT', 'MODEL_RUNTIME_DIR',
-    'CUSTOM_TEMPLATE_DIR', 'ALLOW_ALL_DEBUG_HOSTS', 'ALLOWED_HOSTS',
-    'DATABASE_CONN_MAX_AGE', 'SECURE_SSL_REDIRECT', 'SESSION_COOKIE_SECURE',
-    'CSRF_COOKIE_SECURE', 'TRUST_PROXY_HEADERS', 'TRUSTED_PROXY_COUNT',
+    'AWCENTER_DEPLOYMENT_MODE', 'IPV4_ADDRESS', 'PORT', 'DEV_FRONTEND_PORT',
+    'DATABASE_URL', 'PRIVATE_MEDIA_ROOT', 'CACHE_DIRECTORY', 'STATIC_ROOT',
+    'MEDIA_ROOT', 'MODEL_RUNTIME_DIR', 'CUSTOM_TEMPLATE_DIR',
 }
 
 
@@ -221,45 +218,23 @@ def _configuration(profile):
     production = profile['name'] == 'prod'
     state = home / 'state' / 'production' if production else source / 'backend'
     host, backend, frontend = profile['host'], profile['backend_port'], profile['frontend_port']
-    origin = f'http://{host}:{frontend}'
-    if production:
-        origin = f'https://{host}' + (f':{backend}' if backend != 443 else '')
     values = {
-        'DEBUG': str(not production),
         'AWCENTER_DEPLOYMENT_MODE': 'windows-native' if production else 'development',
         'IPV4_ADDRESS': host,
         'PORT': str(backend),
-        'DEV_BACKEND_PORT': str(backend),
         'DEV_FRONTEND_PORT': str(frontend),
-        'ALLOWED_HOSTS': host if production else '127.0.0.1,localhost',
-        'ALLOW_ALL_DEBUG_HOSTS': 'False',
         'DATABASE_URL': 'sqlite:///' + (state / 'db.sqlite3').as_posix(),
-        'DATABASE_CONN_MAX_AGE': '0',
-        'SQLITE_BUSY_TIMEOUT_SECONDS': '30',
         'PRIVATE_MEDIA_ROOT': (state / 'private_media').as_posix(),
-        'CACHE_URL': '', 'CACHE_DIRECTORY': (state / 'cache').as_posix() if production else '',
-        'CSRF_TRUSTED_ORIGINS': origin if production else ','.join(
-            f'http://{address}:{port}'
-            for port in (frontend, backend)
-            for address in ('127.0.0.1', 'localhost')
-        ),
-        'SECURE_SSL_REDIRECT': str(production),
-        'SECURE_HSTS_SECONDS': '31536000' if production else '0',
-        'TRUST_PROXY_HEADERS': 'False', 'TRUSTED_PROXY_COUNT': '0',
-        'SESSION_COOKIE_SECURE': str(production), 'CSRF_COOKIE_SECURE': str(production),
         'AWCENTER_MAIL_TRANSPORT': 'disabled',
         'JIRA_URL': '', 'DOCPROOF_URL': '', 'TEAMCENTER_BASE_URL': '', 'NUMARATOR_BASE_URL': '',
         'DOORS_EXECUTABLE': '', 'DOORS_DATABASE': '',
-        'JIRA_VERIFY_SSL': 'True', 'DOCPROOF_VERIFY_SSL': 'True', 'NUMARATOR_VERIFY_SSL': 'True',
         'MODEL_RUNTIME_DIR': (home / 'assets' / 'sets' / profile['asset_set'] / 'ai-models').as_posix(),
         'CUSTOM_TEMPLATE_DIR': (home / 'assets' / 'sets' / profile['asset_set'] / 'document-templates').as_posix(),
-        'FRONTEND_RESET_URL': origin + '/app/login',
-        'FRONTEND_INVITATION_URL': origin + '/app/invite',
     }
     if production:
-        values.update(STATIC_ROOT=(state / 'staticfiles').as_posix(), MEDIA_ROOT=(state / 'media').as_posix())
-    else:
-        values['DEV_SERVER_ORIGINS'] = values['CSRF_TRUSTED_ORIGINS']
+        # Internal paths are also required by the storage overlap checks.
+        values.update(STATIC_ROOT=(state / 'staticfiles').as_posix(), MEDIA_ROOT=(state / 'media').as_posix(),
+                      CACHE_DIRECTORY=(state / 'cache').as_posix())
     return values
 
 
@@ -318,6 +293,8 @@ def _validate_options(profile):
 
 
 def _validate_environment(profile, values):
+    if '*' in values.get('ALLOWED_HOSTS', ''):
+        raise EnvironmentImportError('env_managed_setting_conflict', keys=['ALLOWED_HOSTS'])
     if 'local_configuration' in profile:
         from .installation_local_config import validate_local_environment
         validate_local_environment(profile, values)
@@ -502,13 +479,12 @@ def _asset_values(profile, values):
         models = Path(values['MODEL_RUNTIME_DIR'])
     if 'CUSTOM_TEMPLATE_DIR' in explicit:
         templates = Path(values['CUSTOM_TEMPLATE_DIR'])
-    replacements = dict(MODEL_RUNTIME_DIR=models.as_posix(), CUSTOM_TEMPLATE_DIR=templates.as_posix(),
-                  WORD_TRANSLATION_TR_EN_MODEL=(models / 'opus-mt-tr-en').as_posix(),
-                  WORD_TRANSLATION_EN_TR_MODEL=(models / 'opus-mt-en-tr').as_posix(),
-                  WORD_ANALYZER_BI_MODEL=(models / 'paraphrase-multilingual').as_posix(),
-                  WORD_ANALYZER_CROSS_MODEL=(models / 'ms-marco-cross-encoder').as_posix(),
-                  COVER_PAGE_TEMPLATE_PATH=(templates / 'cover_page_template.docx').as_posix())
-    result.update({key: value for key, value in replacements.items() if key not in explicit})
+    # Old snapshots may contain individual model paths. Django and the
+    # installation inventory now resolve the same filenames under the roots.
+    for key in ('WORD_TRANSLATION_TR_EN_MODEL', 'WORD_TRANSLATION_EN_TR_MODEL',
+                'WORD_ANALYZER_BI_MODEL', 'WORD_ANALYZER_CROSS_MODEL', 'COVER_PAGE_TEMPLATE_PATH'):
+        result.pop(key, None)
+    result.update(MODEL_RUNTIME_DIR=models.as_posix(), CUSTOM_TEMPLATE_DIR=templates.as_posix())
     return result
 
 

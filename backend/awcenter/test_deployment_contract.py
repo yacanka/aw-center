@@ -14,8 +14,7 @@ COMPOSE_COMMAND = (
     [shutil.which("docker-compose")] if shutil.which("docker-compose") else None
 )
 AI_SETTING_NAMES = (
-    "URL", "MODEL_ID", "ALLOWED_HOSTS", "CONNECT_TIMEOUT_SECONDS",
-    "READ_TIMEOUT_SECONDS", "MAX_RESPONSE_BYTES",
+    "URL", "MODEL_ID", "ALLOWED_HOSTS", "READ_TIMEOUT_SECONDS",
 )
 
 
@@ -66,6 +65,8 @@ class DeploymentContractTests(SimpleTestCase):
         services = yaml.safe_load(self.read("docker-compose.yml"))["services"]
         backend_environment = services["backend"]["environment"]
         self.assertFalse(any(key.startswith("ASSESSMENT_API_") for key in backend_environment))
+        for fixed in ("AI_API_CONNECT_TIMEOUT_SECONDS", "AI_API_MAX_RESPONSE_BYTES", "DATABASE_CONN_MAX_AGE"):
+            self.assertNotIn(fixed, backend_environment)
         for suffix in AI_SETTING_NAMES:
             self.assertIn(f"AI_API_{suffix}", backend_environment)
         for name in ("worker", "notification-worker", "cleanup-worker"):

@@ -421,7 +421,8 @@ class RuntimeTests(unittest.TestCase):
         django_mock.assert_called_once_with(
             project,
             ["migrate", "--noinput"],
-            runtime_env("127.0.0.1", 8000, 5173),
+            {**runtime_env("127.0.0.1", 8000, 5173), "AWCENTER_MAIL_TRANSPORT": "disabled",
+             "EMAIL_HOST_USER": "", "EMAIL_HOST_PASSWORD": ""},
         )
 
     @mock.patch("scripts.launcher.runtime.supervise")

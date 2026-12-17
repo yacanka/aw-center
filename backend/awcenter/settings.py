@@ -14,6 +14,7 @@ from pathlib import Path
 import base64
 import binascii
 import os
+import sys
 from corsheaders.defaults import default_headers, default_methods
 from django.core.exceptions import ImproperlyConfigured
 import environ
@@ -23,6 +24,7 @@ from integrations.credential_keys import decode_master_key
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 env = environ.Env()
+MIB = 1024 * 1024
 
 
 def resolve_environment_file_path(selected_file, base_dir=BASE_DIR):
@@ -54,11 +56,22 @@ def load_environment_files(environment, base_dir=BASE_DIR):
     return selected_file
 
 
+# File values must not select the deployment, change the worker marker or
+# become process overrides in a reloader or spawned executor.
+_PROCESS_ONLY = {
+    "AWCENTER_DEPLOYMENT_MODE", "AWCENTER_HOST", "CACHE_URL", "DB_OLD_URL",
+    "AWCENTER_TLS_CERT_FILE", "AWCENTER_TLS_KEY_FILE", "AWCENTER_VITE_DEV_SERVER",
+    "AWCENTER_NOTIFICATION_READY_FILE",
+}
+_process_keys = _PROCESS_ONLY.intersection(os.environ)
 ENV_FILE = load_environment_files(env)
+for _key in _PROCESS_ONLY - _process_keys:
+    os.environ.pop(_key, None)
+
 # The Windows launcher supplies these for check --deploy before clearing STATIC_ROOT.
 DEPLOYMENT_TLS_FILES = (
-    env.str("AWCENTER_TLS_CERT_FILE", default=""),
-    env.str("AWCENTER_TLS_KEY_FILE", default=""),
+    os.environ.get("AWCENTER_TLS_CERT_FILE", ""),
+    os.environ.get("AWCENTER_TLS_KEY_FILE", ""),
 )
 
 DASHBOARD_EXECUTABLE_TEMPLATE = BASE_DIR.parent / "packaging" / "dist" / "CertificationDashboard.exe"
@@ -74,33 +87,25 @@ if not SECRET_KEY.strip():
         "or an external AWCENTER_ENV_FILE."
     )
 
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = env.bool("DEBUG", default=False)
-
-AWCENTER_DEPLOYMENT_MODE = env.str(
-    "AWCENTER_DEPLOYMENT_MODE",
-    default="development" if DEBUG else "windows-native",
-).strip().casefold()
+AWCENTER_DEPLOYMENT_MODE = os.environ.get("AWCENTER_DEPLOYMENT_MODE", "windows-native")
 if AWCENTER_DEPLOYMENT_MODE not in {"development", "windows-native", "container"}:
-    raise ImproperlyConfigured(
-        "AWCENTER_DEPLOYMENT_MODE must be development, windows-native, or container."
-    )
+    raise ImproperlyConfigured("Unknown AWCENTER_DEPLOYMENT_MODE.")
+DEBUG = AWCENTER_DEPLOYMENT_MODE == "development"
+_native_tls = AWCENTER_DEPLOYMENT_MODE == "windows-native"
+_container = AWCENTER_DEPLOYMENT_MODE == "container"
+AWCENTER_VITE_DEV_SERVER = DEBUG and env.bool("AWCENTER_VITE_DEV_SERVER", default=False)
 
-# Manager sets this for the local web process and probes Vite separately.
-AWCENTER_VITE_DEV_SERVER = env.bool("AWCENTER_VITE_DEV_SERVER", default=False)
-
-IPV4_ADDRESS = env.str("IPV4_ADDRESS", default="127.0.0.1")
+IPV4_ADDRESS = env.str("IPV4_ADDRESS", default="127.0.0.1").strip()
+if not IPV4_ADDRESS or "*" in IPV4_ADDRESS:
+    raise ImproperlyConfigured("IPV4_ADDRESS must identify a specific host.")
 PORT = env.int("PORT", default=8000)
 
-def credential_from_env(name, default=""):
-    """Decode a UTF-8 Base64 env credential; empty overrides inherit default.
 
-    Base64 is an encoding, not encryption. Never include the value in errors.
-    The default is already decoded and must not be decoded a second time.
-    """
+def credential_from_env(name):
+    """Decode one independent UTF-8 Base64 credential without logging its value."""
     encoded = env.str(name, default="")
     if not encoded:
-        return default
+        return ""
     try:
         return base64.b64decode(encoded, validate=True).decode("utf-8")
     except (ValueError, binascii.Error, UnicodeError):
@@ -109,74 +114,56 @@ def credential_from_env(name, default=""):
         ) from None
 
 
-# Avoid Windows' built-in USERNAME environment variable.
-USERNAME = credential_from_env("AWCENTER_USERNAME")
-PASSWORD = credential_from_env("AWCENTER_PASSWORD")
-
 DOCPROOF_URL = env.str("DOCPROOF_URL", default="").strip()
-DOCPROOF_VERIFY_SSL = env.bool("DOCPROOF_VERIFY_SSL", default=True)
+DOCPROOF_VERIFY_SSL = True
 INTEGRATION_CREDENTIAL_ENCRYPTION_KEY = env.str("INTEGRATION_CREDENTIAL_ENCRYPTION_KEY", default="").strip()
-DOCPROOF_MAX_RESPONSE_BYTES = env.int(
-    "DOCPROOF_MAX_RESPONSE_BYTES",
-    default=10 * 1024 * 1024,
-)
+DOCPROOF_MAX_RESPONSE_BYTES = 10 * MIB
 _docproof_certificate_file = env.str("DOCPROOF_CERTIFICATE_FILE", default="").strip()
 DOCPROOF_CERTIFICATE_FILE = (
     Path(_docproof_certificate_file).expanduser() if _docproof_certificate_file else None
 )
 GOKBEY_DCC_POLICY_FILE = env.str("GOKBEY_DCC_POLICY_FILE", default="").strip()
 NUMARATOR_BASE_URL = env.str("NUMARATOR_BASE_URL", default="").strip()
-NUMARATOR_VERIFY_SSL = env.bool("NUMARATOR_VERIFY_SSL", default=True)
+NUMARATOR_VERIFY_SSL = True
 NUMARATOR_CERTIFICATE_FILE = Path(
     env.path("NUMARATOR_CERTIFICATE_FILE", default=BASE_DIR / "certificates" / "numarator.crt")
 )
-NUMARATOR_CONNECT_TIMEOUT_SECONDS = env.float(
-    "NUMARATOR_CONNECT_TIMEOUT_SECONDS", default=3.0
-)
-NUMARATOR_READ_TIMEOUT_SECONDS = env.float(
-    "NUMARATOR_READ_TIMEOUT_SECONDS", default=10.0
-)
-NUMARATOR_MAX_RESPONSE_BYTES = env.int(
-    "NUMARATOR_MAX_RESPONSE_BYTES", default=1024 * 1024
-)
+NUMARATOR_CONNECT_TIMEOUT_SECONDS = 3.0
+NUMARATOR_READ_TIMEOUT_SECONDS = 10.0
+NUMARATOR_MAX_RESPONSE_BYTES = MIB
 DOORS_EXECUTABLE = env.str("DOORS_EXECUTABLE", default="").strip()
 DOORS_DATABASE = env.str("DOORS_DATABASE", default="").strip()
 DOORS_OLE_PROG_ID = env.str("DOORS_OLE_PROG_ID", default="DOORS.Application")
-DOORS_USERNAME = credential_from_env("DOORS_USERNAME", default=USERNAME)
-DOORS_PASSWORD = credential_from_env("DOORS_PASSWORD", default=PASSWORD)
+DOORS_USERNAME = credential_from_env("DOORS_USERNAME")
+DOORS_PASSWORD = credential_from_env("DOORS_PASSWORD")
 DOORS_PREFER_ACTIVE_INSTANCE = env.bool("DOORS_PREFER_ACTIVE_INSTANCE", default=True)
 DOORS_AUTO_START_CLIENT = env.bool("DOORS_AUTO_START_CLIENT", default=True)
 DOORS_STARTUP_TIMEOUT_SECONDS = env.float("DOORS_STARTUP_TIMEOUT_SECONDS", default=90.0)
 DOORS_RUN_TIMEOUT_SECONDS = env.float("DOORS_RUN_TIMEOUT_SECONDS", default=120.0)
-DOORS_MAX_RESULT_BYTES = env.int("DOORS_MAX_RESULT_BYTES", default=10 * 1024 * 1024)
+DOORS_MAX_RESULT_BYTES = 10 * MIB
 # Shared by module export, compliance import validation, and quality reports.
 MAX_DOORS_COLUMNS = env.int("MAX_DOORS_COLUMNS", default=50)
 if MAX_DOORS_COLUMNS < 1:
     raise ImproperlyConfigured("MAX_DOORS_COLUMNS must be greater than zero.")
 DOORS_RESULT_MODE = env.str("DOORS_RESULT_MODE", default="application_result")
 _LOCAL_APP_DATA = Path(os.environ.get("LOCALAPPDATA", BASE_DIR / ".runtime"))
-DOORS_WORKER_LOCK_FILE = Path(
-    env.path(
-        "DOORS_WORKER_LOCK_FILE",
-        default=_LOCAL_APP_DATA / "AWCenter" / "state" / "doors-worker.lock",
-    )
-)
+DOORS_WORKER_LOCK_FILE = _LOCAL_APP_DATA / "AWCenter" / "state" / "doors-worker.lock"
 TEAMCENTER_BASE_URL = env.str("TEAMCENTER_BASE_URL", default="").strip()
 TEAMCENTER_SERVICE_ROOT = env.str("TEAMCENTER_SERVICE_ROOT", default="RestServices")
 TEAMCENTER_AUTH_MODE = env.str("TEAMCENTER_AUTH_MODE", default="password")
-TEAMCENTER_USERNAME = credential_from_env("TEAMCENTER_USERNAME", default=USERNAME)
-TEAMCENTER_PASSWORD = credential_from_env("TEAMCENTER_PASSWORD", default=PASSWORD)
+TEAMCENTER_USERNAME = credential_from_env("TEAMCENTER_USERNAME")
+TEAMCENTER_PASSWORD = credential_from_env("TEAMCENTER_PASSWORD")
 TEAMCENTER_GROUP = env.str("TEAMCENTER_GROUP", default="")
 TEAMCENTER_ROLE = env.str("TEAMCENTER_ROLE", default="")
-TEAMCENTER_VERIFY_SSL = env.bool("TEAMCENTER_VERIFY_SSL", default=True)
+TEAMCENTER_VERIFY_SSL = True
 TEAMCENTER_JSESSIONID = env.str("TEAMCENTER_JSESSIONID", default="")
 TEAMCENTER_XSRF_TOKEN = env.str("TEAMCENTER_XSRF_TOKEN", default="")
-TEAMCENTER_CONNECT_TIMEOUT_SECONDS = env.float("TEAMCENTER_CONNECT_TIMEOUT_SECONDS", default=10.0)
-TEAMCENTER_READ_TIMEOUT_SECONDS = env.float("TEAMCENTER_READ_TIMEOUT_SECONDS", default=60.0)
-TEAMCENTER_MAX_READ_RETRIES = env.int("TEAMCENTER_MAX_READ_RETRIES", default=2)
-TEAMCENTER_MAX_RESPONSE_BYTES = env.int("TEAMCENTER_MAX_RESPONSE_BYTES", default=10 * 1024 * 1024)
+TEAMCENTER_CONNECT_TIMEOUT_SECONDS = 10.0
+TEAMCENTER_READ_TIMEOUT_SECONDS = 60.0
+TEAMCENTER_MAX_READ_RETRIES = 2
+TEAMCENTER_MAX_RESPONSE_BYTES = 10 * MIB
 
-JIRA_VERIFY_SSL = env.bool("JIRA_VERIFY_SSL", default=True)
+JIRA_VERIFY_SSL = True
 JIRA_CERTIFICATE_FILE = Path(
     env.path("JIRA_CERTIFICATE_FILE", default=BASE_DIR / "certificates" / "JIRA_Chain.crt")
 )
@@ -186,8 +173,7 @@ TEAMCENTER_CERTIFICATE_FILE = Path(
 
 JIRA_URL = env.str("JIRA_URL", default="").strip()
 JIRA_DEFAULT_PROJECT_KEY = env.str("JIRA_DEFAULT_PROJECT_KEY", default="CHN")
-JIRA_DRAFT_PUBLISH_STALE_SECONDS = env.int("JIRA_DRAFT_PUBLISH_STALE_SECONDS", default=300)
-JIRA_SESSION_TTL_SECONDS = env.int("JIRA_SESSION_TTL_SECONDS", default=3600)
+JIRA_SESSION_TTL_SECONDS = 3600
 if JIRA_URL:
     try:
         decode_master_key(INTEGRATION_CREDENTIAL_ENCRYPTION_KEY)
@@ -200,23 +186,16 @@ if JIRA_URL:
 AI_API_URL = os.environ.get("AI_API_URL")
 AI_API_MODEL_ID = os.environ.get("AI_API_MODEL_ID")
 AI_API_ALLOWED_HOSTS = os.environ.get("AI_API_ALLOWED_HOSTS")
-AI_API_CONNECT_TIMEOUT_SECONDS = os.environ.get("AI_API_CONNECT_TIMEOUT_SECONDS")
 AI_API_READ_TIMEOUT_SECONDS = os.environ.get("AI_API_READ_TIMEOUT_SECONDS")
-AI_API_MAX_RESPONSE_BYTES = os.environ.get("AI_API_MAX_RESPONSE_BYTES")
 
 FFMPEG_EXECUTABLE = env.str("FFMPEG_EXECUTABLE", default="ffmpeg")
 
 
 def origin_url(scheme, host, port):
     """Build a browser origin URL from scheme, host, and port."""
+    if (scheme, port) in {("https", 443), ("http", 80)}:
+        return f"{scheme}://{host}"
     return f"{scheme}://{host}:{port}"
-
-
-def local_development_origins(frontend_port=5173, backend_port=8000):
-    """Return explicit local origins used by Vite and Django development."""
-    hosts = ("localhost", "127.0.0.1")
-    ports = (frontend_port, backend_port)
-    return [origin_url("http", host, port) for host in hosts for port in ports]
 
 
 def unique_items(items):
@@ -237,44 +216,39 @@ CUSTOM_TEMPLATE_DIR = Path(
         default=BASE_DIR.parent / ".runtime" / "document-templates",
     )
 )
-WORD_TRANSLATION_TR_EN_MODEL = Path(
-    env.path("WORD_TRANSLATION_TR_EN_MODEL", default=MODEL_RUNTIME_DIR / "opus-mt-tr-en")
-)
-WORD_TRANSLATION_EN_TR_MODEL = Path(
-    env.path("WORD_TRANSLATION_EN_TR_MODEL", default=MODEL_RUNTIME_DIR / "opus-mt-en-tr")
-)
-WORD_ANALYZER_BI_MODEL = Path(
-    env.path("WORD_ANALYZER_BI_MODEL", default=MODEL_RUNTIME_DIR / "paraphrase-multilingual")
-)
-WORD_ANALYZER_CROSS_MODEL = Path(
-    env.path("WORD_ANALYZER_CROSS_MODEL", default=MODEL_RUNTIME_DIR / "ms-marco-cross-encoder")
-)
-WORD_ANALYZER_MAX_UNITS = env.int("WORD_ANALYZER_MAX_UNITS", default=10000)
-COVER_PAGE_TEMPLATE_PATH = Path(
-    env.path("COVER_PAGE_TEMPLATE_PATH", default=CUSTOM_TEMPLATE_DIR / "cover_page_template.docx")
-)
-COVER_PAGE_MAX_ROWS = env.int("COVER_PAGE_MAX_ROWS", default=1000)
+WORD_TRANSLATION_TR_EN_MODEL = MODEL_RUNTIME_DIR / "opus-mt-tr-en"
+WORD_TRANSLATION_EN_TR_MODEL = MODEL_RUNTIME_DIR / "opus-mt-en-tr"
+WORD_ANALYZER_BI_MODEL = MODEL_RUNTIME_DIR / "paraphrase-multilingual"
+WORD_ANALYZER_CROSS_MODEL = MODEL_RUNTIME_DIR / "ms-marco-cross-encoder"
+WORD_ANALYZER_MAX_UNITS = 10000
+COVER_PAGE_TEMPLATE_PATH = CUSTOM_TEMPLATE_DIR / "cover_page_template.docx"
+COVER_PAGE_MAX_ROWS = 1000
 PROJECT_CONFIGURATION_FILE = env.str("PROJECT_CONFIGURATION_FILE", default="").strip()
 DDF_ASSESSMENT_POLICY_FILE = env.str("DDF_ASSESSMENT_POLICY_FILE", default="").strip()
 REPOSITORY_DIR = BASE_DIR.parent
-FRONTEND_DIST_DIR = Path(env.path("FRONTEND_DIST_DIR", default=REPOSITORY_DIR / "frontend" / "dist"))
+FRONTEND_DIST_DIR = BASE_DIR / "frontend-dist" if _container else REPOSITORY_DIR / "frontend" / "dist"
 FRONTEND_ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
 PRIVATE_MEDIA_ROOT = Path(env.path("PRIVATE_MEDIA_ROOT", default=BASE_DIR / "private_media"))
 
-FRONTEND_RESET_URL = env.str(
-    "FRONTEND_RESET_URL",
-    default=f"http{'s' if not DEBUG else ''}://{IPV4_ADDRESS if not DEBUG else 'localhost'}:{PORT if not DEBUG else 5173}/app/login"
-)
-FRONTEND_INVITATION_URL = env.str(
-    "FRONTEND_INVITATION_URL",
-    default=f"http{'s' if not DEBUG else ''}://{IPV4_ADDRESS if not DEBUG else 'localhost'}:{PORT if not DEBUG else 5173}/app/invite",
-)
-
-ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=[
-    IPV4_ADDRESS, "127.0.0.1", "localhost"
-])
-if DEBUG and env.bool("ALLOW_ALL_DEBUG_HOSTS", default=True):
-    ALLOWED_HOSTS = ["*"]
+DEV_FRONTEND_PORT = env.int("DEV_FRONTEND_PORT", default=5173)
+DEV_BACKEND_PORT = PORT
+if DEBUG:
+    _local_host = IPV4_ADDRESS if IPV4_ADDRESS != "0.0.0.0" else "127.0.0.1"
+    ALLOWED_HOSTS = unique_items(["localhost", "127.0.0.1", _local_host])
+    _frontend_origin = origin_url(
+        "http", "localhost" if _local_host == "127.0.0.1" else _local_host, DEV_FRONTEND_PORT
+    )
+elif _container:
+    _host = os.environ.get("AWCENTER_HOST", "localhost").strip()
+    if not _host or "*" in _host:
+        raise ImproperlyConfigured("AWCENTER_HOST must identify a specific host.")
+    ALLOWED_HOSTS = [_host, "backend", "worker", "notification-worker", "cleanup-worker"]
+    _frontend_origin = origin_url("https", _host, 443)
+else:
+    ALLOWED_HOSTS = [IPV4_ADDRESS]
+    _frontend_origin = origin_url("https", IPV4_ADDRESS, PORT)
+FRONTEND_RESET_URL = f"{_frontend_origin}/app/login"
+FRONTEND_INVITATION_URL = f"{_frontend_origin}/app/invite"
 
 # Application definition
 
@@ -326,34 +300,19 @@ MIDDLEWARE = [
 if not DEBUG:
     MIDDLEWARE += ['awcenter.middleware.RequestUserLogMiddleware']
 
-DEV_FRONTEND_PORT = env.int("DEV_FRONTEND_PORT", default=5173)
-DEV_BACKEND_PORT = env.int("DEV_BACKEND_PORT", default=PORT)
-DEV_SERVER_ORIGINS = env.list(
-    "DEV_SERVER_ORIGINS",
-    default=local_development_origins(DEV_FRONTEND_PORT, DEV_BACKEND_PORT),
-)
-
-if DEBUG:
-    CORS_ALLOW_ALL_ORIGINS = False
-    CORS_ALLOWED_ORIGINS = unique_items(DEV_SERVER_ORIGINS)
-    CORS_ALLOWED_ORIGIN_REGEXES = env.list(
-        "CORS_ALLOWED_ORIGIN_REGEXES",
-        default=[r"^https?://localhost:\d+$", r"^https?://127\.0\.0\.1:\d+$"],
-    )
-else:
-    CORS_ALLOW_ALL_ORIGINS = False
-    CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=[])
-    CORS_ALLOWED_ORIGIN_REGEXES = env.list("CORS_ALLOWED_ORIGIN_REGEXES", default=[])
+DEV_SERVER_ORIGINS = unique_items(
+    origin_url("http", host, port)
+    for host in ALLOWED_HOSTS for port in (DEV_FRONTEND_PORT, PORT)
+) if DEBUG else []
+CORS_ALLOW_ALL_ORIGINS = False
+CORS_ALLOWED_ORIGINS = DEV_SERVER_ORIGINS
+CORS_ALLOWED_ORIGIN_REGEXES = []
+CSRF_TRUSTED_ORIGINS = DEV_SERVER_ORIGINS if DEBUG else [_frontend_origin]
 
 CORS_ALLOW_HEADERS = [*default_headers, "idempotency-key", "x-request-id"]
 CORS_ALLOW_METHODS = list(default_methods)
 CORS_ALLOW_CREDENTIALS = True
 CORS_EXPOSE_HEADERS = ["X-Request-ID"]
-CSRF_TRUSTED_ORIGINS = env.list(
-    "CSRF_TRUSTED_ORIGINS",
-    default=unique_items(DEV_SERVER_ORIGINS) if DEBUG else [],
-)
-
 ROOT_URLCONF = 'awcenter.urls'
 TEST_RUNNER = 'awcenter.test_runner.ProcessSafeDiscoverRunner'
 
@@ -399,15 +358,13 @@ def configure_sqlite_concurrency(database, busy_timeout_seconds):
 DATABASES = {
     "default": env.db("DATABASE_URL", default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}"),
 }
-if env.str("DB_OLD_URL", default=""):
-    DATABASES["db_old"] = env.db("DB_OLD_URL")
+if sys.argv[1:2] == ["copy_users"] and os.environ.get("DB_OLD_URL"):
+    DATABASES["db_old"] = env.db_url_config(os.environ["DB_OLD_URL"])
 
-DATABASES["default"]["CONN_MAX_AGE"] = env.int("DATABASE_CONN_MAX_AGE", default=60)
-configure_sqlite_concurrency(
-    DATABASES["default"],
-    env.float("SQLITE_BUSY_TIMEOUT_SECONDS", default=30.0),
-)
-
+_db = DATABASES["default"]
+_db["CONN_MAX_AGE"] = 0 if _db["ENGINE"] == "django.db.backends.sqlite3" else 60
+configure_sqlite_concurrency(_db, 30.0)
+_state = Path(_db["NAME"]).parent if _native_tls else BASE_DIR
 
 # Password validation
 # https://docs.djangoproject.com/en/5.2/ref/settings/#auth-password-validators
@@ -448,14 +405,14 @@ FORMAT_MODULE_PATH = 'awcenter.formats'
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = '/core/'
-STATIC_ROOT = Path(env.path('STATIC_ROOT', default=BASE_DIR / 'static'))
+STATIC_ROOT = _state / ("staticfiles" if _native_tls else "static")
 STATICFILES_DIRS = []
 if FRONTEND_ASSETS_DIR.exists():
     STATICFILES_DIRS.append(('assets', FRONTEND_ASSETS_DIR))
 STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
 
 MEDIA_URL = '/media/'
-MEDIA_ROOT = Path(env.path('MEDIA_ROOT', default=BASE_DIR / 'media'))
+MEDIA_ROOT = _state / "media"
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
@@ -463,73 +420,35 @@ MEDIA_ROOT = Path(env.path('MEDIA_ROOT', default=BASE_DIR / 'media'))
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 10000
-AWCENTER_MAX_DOCUMENT_UPLOAD_BYTES = env.int(
-    "AWCENTER_MAX_DOCUMENT_UPLOAD_BYTES", default=50 * 1024 * 1024
-)
-AWCENTER_MAX_IMAGE_UPLOAD_BYTES = env.int(
-    "AWCENTER_MAX_IMAGE_UPLOAD_BYTES", default=10 * 1024 * 1024
-)
-AWCENTER_MAX_MEDIA_UPLOAD_BYTES = env.int(
-    "AWCENTER_MAX_MEDIA_UPLOAD_BYTES", default=500 * 1024 * 1024
-)
-AWCENTER_ABSOLUTE_MAX_UPLOAD_BYTES = env.int(
-    "AWCENTER_ABSOLUTE_MAX_UPLOAD_BYTES", default=600 * 1024 * 1024
-)
-AWCENTER_MAX_ATTACHMENT_UPLOAD_BYTES = env.int(
-    "AWCENTER_MAX_ATTACHMENT_UPLOAD_BYTES", default=100 * 1024 * 1024
-)
-OUTLOOK_MAX_ATTACHMENTS = env.int("OUTLOOK_MAX_ATTACHMENTS", default=100)
-OUTLOOK_PARSE_RATE = env.str("OUTLOOK_PARSE_RATE", default="60/hour")
-AWCENTER_MAX_ARCHIVE_EXPANDED_BYTES = env.int(
-    "AWCENTER_MAX_ARCHIVE_EXPANDED_BYTES", default=250 * 1024 * 1024
-)
-AWCENTER_MAX_ARCHIVE_ENTRIES = env.int("AWCENTER_MAX_ARCHIVE_ENTRIES", default=5000)
-AWCENTER_MAX_COMPDOC_IMPORT_ROWS = env.int("AWCENTER_MAX_COMPDOC_IMPORT_ROWS", default=10000)
-AWCENTER_MAX_COMPDOC_EXPORT_ROWS = env.int("AWCENTER_MAX_COMPDOC_EXPORT_ROWS", default=10000)
-AWCENTER_MAX_PANEL_IMPORT_ROWS = env.int("AWCENTER_MAX_PANEL_IMPORT_ROWS", default=10000)
-PANEL_IMPORT_PREVIEW_TTL_SECONDS = env.int(
-    "PANEL_IMPORT_PREVIEW_TTL_SECONDS", default=15 * 60
-)
-COMPDOC_IMPORT_PREVIEW_TTL_SECONDS = env.int(
-    "COMPDOC_IMPORT_PREVIEW_TTL_SECONDS", default=15 * 60
-)
-COMPDOC_NOTIFICATION_POLL_SECONDS = env.int(
-    "COMPDOC_NOTIFICATION_POLL_SECONDS", default=5 * 60
-)
-COMPDOC_NOTIFICATION_BATCH_SIZE = env.int(
-    "COMPDOC_NOTIFICATION_BATCH_SIZE", default=25
-)
-COMPDOC_NOTIFICATION_LOCK_SECONDS = env.int(
-    "COMPDOC_NOTIFICATION_LOCK_SECONDS", default=15 * 60
-)
-COMPDOC_NOTIFICATION_RETRY_SECONDS = env.int(
-    "COMPDOC_NOTIFICATION_RETRY_SECONDS", default=60 * 60
-)
-COMPDOC_DOCPROOF_REFRESH_SECONDS = env.int(
-    "COMPDOC_DOCPROOF_REFRESH_SECONDS", default=30 * 60
-)
+AWCENTER_MAX_DOCUMENT_UPLOAD_BYTES = 50 * MIB
+AWCENTER_MAX_IMAGE_UPLOAD_BYTES = 10 * MIB
+AWCENTER_MAX_MEDIA_UPLOAD_BYTES = 500 * MIB
+AWCENTER_ABSOLUTE_MAX_UPLOAD_BYTES = 600 * MIB
+AWCENTER_MAX_ATTACHMENT_UPLOAD_BYTES = 100 * MIB
+OUTLOOK_MAX_ATTACHMENTS = 100
+OUTLOOK_PARSE_RATE = "60/hour"
+AWCENTER_MAX_ARCHIVE_EXPANDED_BYTES = 250 * MIB
+AWCENTER_MAX_ARCHIVE_ENTRIES = 5000
+AWCENTER_MAX_COMPDOC_IMPORT_ROWS = 10000
+AWCENTER_MAX_COMPDOC_EXPORT_ROWS = 10000
+AWCENTER_MAX_PANEL_IMPORT_ROWS = 10000
+PANEL_IMPORT_PREVIEW_TTL_SECONDS = 15 * 60
+COMPDOC_IMPORT_PREVIEW_TTL_SECONDS = 15 * 60
+COMPDOC_NOTIFICATION_POLL_SECONDS = 5 * 60
+COMPDOC_NOTIFICATION_BATCH_SIZE = 25
+COMPDOC_NOTIFICATION_LOCK_SECONDS = 15 * 60
+COMPDOC_NOTIFICATION_RETRY_SECONDS = 60 * 60
 AWCENTER_MAIL_TRANSPORT = env.str("AWCENTER_MAIL_TRANSPORT", default="disabled").lower()
 if AWCENTER_MAIL_TRANSPORT not in {"django", "disabled"}:
     raise ImproperlyConfigured(
         "AWCENTER_MAIL_TRANSPORT must be django or disabled."
     )
-EMAIL_BACKEND = env.str(
-    "EMAIL_BACKEND",
-    default="django.core.mail.backends.smtp.EmailBackend",
-)
+EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 EMAIL_HOST = env.str("EMAIL_HOST", default="localhost")
 EMAIL_PORT = env.int("EMAIL_PORT", default=25)
-EMAIL_TIMEOUT = env.float("EMAIL_TIMEOUT", default=10.0)
-if not 0 < EMAIL_TIMEOUT <= 30:
-    raise ImproperlyConfigured("EMAIL_TIMEOUT must be greater than 0 and at most 30 seconds.")
-if EMAIL_TIMEOUT >= max(COMPDOC_NOTIFICATION_LOCK_SECONDS, 30):
-    raise ImproperlyConfigured("EMAIL_TIMEOUT must be shorter than the notification lease.")
-EMAIL_HOST_USER = credential_from_env(
-    "EMAIL_HOST_USER", default=USERNAME if AWCENTER_MAIL_TRANSPORT == "django" else ""
-)
-EMAIL_HOST_PASSWORD = credential_from_env(
-    "EMAIL_HOST_PASSWORD", default=PASSWORD if AWCENTER_MAIL_TRANSPORT == "django" else ""
-)
+EMAIL_TIMEOUT = 10.0
+EMAIL_HOST_USER = credential_from_env("EMAIL_HOST_USER")
+EMAIL_HOST_PASSWORD = credential_from_env("EMAIL_HOST_PASSWORD")
 EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS", default=False)
 EMAIL_USE_SSL = env.bool("EMAIL_USE_SSL", default=False)
 DEFAULT_FROM_EMAIL = env.str("DEFAULT_FROM_EMAIL", default="awcenter@localhost")
@@ -537,42 +456,30 @@ if EMAIL_USE_TLS and EMAIL_USE_SSL:
     raise ImproperlyConfigured("EMAIL_USE_TLS and EMAIL_USE_SSL cannot both be enabled.")
 SOFFICE_BIN = env.str("SOFFICE_BIN", default="soffice")
 PDFTOPPM_BIN = env.str("PDFTOPPM_BIN", default="pdftoppm")
-PPTX_CONVERSION_TIMEOUT_SECONDS = env.int("PPTX_CONVERSION_TIMEOUT_SECONDS", default=180)
-INTEGRATION_PROBE_CONNECT_TIMEOUT_SECONDS = env.float(
-    "INTEGRATION_PROBE_CONNECT_TIMEOUT_SECONDS", default=2.0
-)
-INTEGRATION_PROBE_READ_TIMEOUT_SECONDS = env.float(
-    "INTEGRATION_PROBE_READ_TIMEOUT_SECONDS", default=3.0
-)
-INTEGRATION_PROBE_CACHE_SECONDS = env.int("INTEGRATION_PROBE_CACHE_SECONDS", default=30)
-INTEGRATION_PROBE_REFRESH_COOLDOWN_SECONDS = env.int(
-    "INTEGRATION_PROBE_REFRESH_COOLDOWN_SECONDS", default=5
-)
-INTEGRATION_PROBE_MAX_WORKERS = env.int("INTEGRATION_PROBE_MAX_WORKERS", default=6)
-INTEGRATION_PROBE_FAILURE_THRESHOLD = env.int(
-    "INTEGRATION_PROBE_FAILURE_THRESHOLD", default=3
-)
-INTEGRATION_PROBE_FAILURE_WINDOW_SECONDS = env.int(
-    "INTEGRATION_PROBE_FAILURE_WINDOW_SECONDS", default=300
-)
-INTEGRATION_PROBE_CIRCUIT_COOLDOWN_SECONDS = env.int(
-    "INTEGRATION_PROBE_CIRCUIT_COOLDOWN_SECONDS", default=120
-)
-JOB_LEASE_SECONDS = env.int("JOB_LEASE_SECONDS", default=60)
-JOB_HEARTBEAT_SECONDS = env.int("JOB_HEARTBEAT_SECONDS", default=2)
-JOB_WORKER_STALE_SECONDS = env.int("JOB_WORKER_STALE_SECONDS", default=10)
-JOB_EXECUTION_TIMEOUT_SECONDS = env.int("JOB_EXECUTION_TIMEOUT_SECONDS", default=900)
-JOB_JSON_MAX_INPUT_BYTES = env.int("JOB_JSON_MAX_INPUT_BYTES", default=1024 * 1024)
-JOB_MAX_OUTPUT_BYTES = env.int("JOB_MAX_OUTPUT_BYTES", default=1024 * 1024 * 1024)
+PPTX_CONVERSION_TIMEOUT_SECONDS = 180
+INTEGRATION_PROBE_CONNECT_TIMEOUT_SECONDS = 2.0
+INTEGRATION_PROBE_READ_TIMEOUT_SECONDS = 3.0
+INTEGRATION_PROBE_CACHE_SECONDS = 30
+INTEGRATION_PROBE_REFRESH_COOLDOWN_SECONDS = 5
+INTEGRATION_PROBE_MAX_WORKERS = 6
+INTEGRATION_PROBE_FAILURE_THRESHOLD = 3
+INTEGRATION_PROBE_FAILURE_WINDOW_SECONDS = 300
+INTEGRATION_PROBE_CIRCUIT_COOLDOWN_SECONDS = 120
+JOB_LEASE_SECONDS = 60
+JOB_HEARTBEAT_SECONDS = 2
+JOB_WORKER_STALE_SECONDS = 10
+JOB_EXECUTION_TIMEOUT_SECONDS = 900
+JOB_JSON_MAX_INPUT_BYTES = MIB
+JOB_MAX_OUTPUT_BYTES = 1024 * MIB
 JOB_ARTIFACT_RETENTION_DAYS = env.int("JOB_ARTIFACT_RETENTION_DAYS", default=30)
-DCC_PREVIEW_TTL_SECONDS = env.int("DCC_PREVIEW_TTL_SECONDS", default=900)
+DCC_PREVIEW_TTL_SECONDS = 900
 FILE_UPLOAD_HANDLERS = [
     "awcenter.upload_handlers.AbsoluteUploadLimitHandler",
     "django.core.files.uploadhandler.MemoryFileUploadHandler",
     "django.core.files.uploadhandler.TemporaryFileUploadHandler",
 ]
 
-TRUSTED_PROXY_COUNT = env.int("TRUSTED_PROXY_COUNT", default=0)
+TRUSTED_PROXY_COUNT = int(_container)
 
 REST_FRAMEWORK = {
      'DEFAULT_AUTHENTICATION_CLASSES': [
@@ -587,10 +494,14 @@ REST_FRAMEWORK = {
      'NUM_PROXIES': TRUSTED_PROXY_COUNT,
 }
 
-CACHE_URL = env.str("CACHE_URL", default="")
-CACHE_DIRECTORY_VALUE = env.str("CACHE_DIRECTORY", default="").strip()
-if CACHE_URL and CACHE_DIRECTORY_VALUE:
-    raise ImproperlyConfigured("Configure CACHE_URL or CACHE_DIRECTORY, not both.")
+CACHE_URL = os.environ.get("CACHE_URL", "") if not _native_tls else ""
+CACHE_DIRECTORY_VALUE = str(_state / "cache") if _native_tls else ""
+if _native_tls:
+    # A previous custom directory must never be silently replaced or cleared.
+    for _name, _derived in (("MEDIA_ROOT", MEDIA_ROOT), ("STATIC_ROOT", STATIC_ROOT),
+                            ("CACHE_DIRECTORY", Path(CACHE_DIRECTORY_VALUE))):
+        if os.environ.get(_name) and Path(os.environ[_name]).resolve() != _derived.resolve():
+            raise ImproperlyConfigured(f"{_name} conflicts with the directory derived from DATABASE_URL.")
 if CACHE_URL:
     DEFAULT_CACHE = {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
@@ -617,19 +528,19 @@ else:
 CACHES = {"default": DEFAULT_CACHE}
 
 SESSION_COOKIE_HTTPONLY = True
-SESSION_COOKIE_SAMESITE = env.str("SESSION_COOKIE_SAMESITE", default="Lax")
-SESSION_COOKIE_SECURE = env.bool("SESSION_COOKIE_SECURE", default=not DEBUG)
+SESSION_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_SECURE = not DEBUG
 SESSION_COOKIE_AGE = env.int("SESSION_COOKIE_AGE", default=60 * 60 * 12)
 CSRF_COOKIE_HTTPONLY = False
-CSRF_COOKIE_SAMESITE = env.str("CSRF_COOKIE_SAMESITE", default="Lax")
-CSRF_COOKIE_SECURE = env.bool("CSRF_COOKIE_SECURE", default=not DEBUG)
-SECURE_SSL_REDIRECT = env.bool("SECURE_SSL_REDIRECT", default=not DEBUG)
-SECURE_HSTS_SECONDS = env.int("SECURE_HSTS_SECONDS", default=31536000 if not DEBUG else 0)
-SECURE_HSTS_INCLUDE_SUBDOMAINS = env.bool("SECURE_HSTS_INCLUDE_SUBDOMAINS", default=not DEBUG)
-SECURE_HSTS_PRELOAD = env.bool("SECURE_HSTS_PRELOAD", default=not DEBUG)
+CSRF_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SECURE = not DEBUG
+SECURE_SSL_REDIRECT = not DEBUG
+SECURE_HSTS_SECONDS = 0 if DEBUG else 31536000
+SECURE_HSTS_INCLUDE_SUBDOMAINS = _container
+SECURE_HSTS_PRELOAD = _container
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "same-origin"
-TRUST_PROXY_HEADERS = env.bool("TRUST_PROXY_HEADERS", default=False)
+TRUST_PROXY_HEADERS = _container
 SECURE_PROXY_SSL_HEADER = (
     ("HTTP_X_FORWARDED_PROTO", "https") if TRUST_PROXY_HEADERS else None
 )

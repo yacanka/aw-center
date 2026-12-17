@@ -140,7 +140,14 @@ class LauncherJobWorkerTests(unittest.TestCase):
         self.assertTrue(any("run_compdoc_notification_worker" in command for command in commands))
         self.assertTrue(any("run_job_cleanup_worker" in command for command in commands))
         self.assertNotIn("NUMARATOR_API_KEY", backend_start.call_args.kwargs["extra_env"])
+        self.assertEqual(backend_start.call_args.kwargs["extra_env"]["EMAIL_HOST_PASSWORD"], "")
         for call in worker_start.call_args_list:
+            env = call.kwargs["extra_env"]
+            if "run_compdoc_notification_worker" in call.args[0]:
+                self.assertNotIn("EMAIL_HOST_PASSWORD", env)
+                self.assertEqual(env["TEAMCENTER_PASSWORD"], "")
+            else:
+                self.assertEqual(env["EMAIL_HOST_PASSWORD"], "")
             if "run_job_worker" in call.args[0]:
                 self.assertNotIn("NUMARATOR_API_KEY", call.kwargs["extra_env"])
             else:

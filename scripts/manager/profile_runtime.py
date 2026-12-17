@@ -35,7 +35,7 @@ def _selected(values):
 def _fields(profile, source):
     keys = {
         'host': ('IPV4_ADDRESS',),
-        'backend_port': ('PORT', 'DEV_BACKEND_PORT') if profile == 'prod' else ('DEV_BACKEND_PORT', 'PORT'),
+        'backend_port': ('PORT',),
         'frontend_port': ('DEV_FRONTEND_PORT',),
         'tls_cert_file': ('TLS_CERT_FILE',),
         'tls_key_file': ('TLS_KEY_FILE',),
@@ -103,24 +103,19 @@ def _settings(project, values, connection, selected):
                                     'CUSTOM_TEMPLATE_DIR') if key in stored}
     settings = {**base, **fallback, **selected}
     host, port = connection['host'], connection['backend_port']
-    for derived in ('ALLOWED_HOSTS', 'CSRF_TRUSTED_ORIGINS', 'DEV_SERVER_ORIGINS',
-                    'FRONTEND_RESET_URL', 'FRONTEND_INVITATION_URL'):
-        if derived in base and derived not in selected:
-            settings[derived] = base[derived]
-    settings.update(IPV4_ADDRESS=host, PORT=str(port), DEV_BACKEND_PORT=str(port),
-                    DEV_FRONTEND_PORT=str(connection['frontend_port']))
-    if name == 'dev' and not selected.get('DEV_SERVER_ORIGINS'):
-        origins = list(dict.fromkeys(f'http://{address}:{number}'
-                      for address in ('localhost', '127.0.0.1', host)
-                      for number in (connection['frontend_port'], port)))
-        settings['DEV_SERVER_ORIGINS'] = ','.join(origins)
-        if 'CSRF_TRUSTED_ORIGINS' not in selected:
-            settings['CSRF_TRUSTED_ORIGINS'] = settings['DEV_SERVER_ORIGINS']
-        if 'ALLOWED_HOSTS' not in selected:
-            settings['ALLOWED_HOSTS'] = ','.join(dict.fromkeys(('localhost', '127.0.0.1', host)))
+    # File values cannot turn a production launch into a development process.
+    settings.update(AWCENTER_DEPLOYMENT_MODE=base['AWCENTER_DEPLOYMENT_MODE'],
+                    IPV4_ADDRESS=host, PORT=str(port), DEV_FRONTEND_PORT=str(connection['frontend_port']))
+    for key in ('DEBUG', 'DEV_BACKEND_PORT', 'AWCENTER_USERNAME', 'AWCENTER_PASSWORD',
+                'CACHE_URL', 'AWCENTER_HOST', 'DB_OLD_URL', 'AWCENTER_NOTIFICATION_READY_FILE',
+                'AWCENTER_TLS_CERT_FILE', 'AWCENTER_TLS_KEY_FILE', 'AWCENTER_VITE_DEV_SERVER'):
+        settings.pop(key, None)
     database = _sqlite_path(project.backend, settings['DATABASE_URL'])
-    # Settings are passed directly to each child. An empty selection must
-    # never cause Django to read another implicit dotenv inside the checkout.
+    if name == 'prod':
+        for key, directory in (('CACHE_DIRECTORY', 'cache'), ('STATIC_ROOT', 'staticfiles'), ('MEDIA_ROOT', 'media')):
+            if key not in selected and (not stored.get(key) or stored.get(key) == base[key]):
+                settings[key] = (database.parent / directory).as_posix()
+    # Pass the resolved settings directly and never re-read the checkout dotenv.
     settings.update(DATABASE_URL=_sqlite_url(database),
                     AWCENTER_ENV_FILE=os.devnull, DJANGO_SETTINGS_MODULE='awcenter.settings',
                     AWCENTER_MANAGED_PYTHON=str(project.python))
@@ -168,12 +163,6 @@ def _django(project, settings, args, *, timeout=180):
     if args == ['check', '--deploy']:
         # The transport and TLS flags are validatable without the SMTP login.
         role.pop('AWCENTER_MAIL_TRANSPORT')
-        for name in ('USERNAME', 'PASSWORD'):
-            shared = 'AWCENTER_' + name
-            role[shared] = ''
-            for provider in ('DOORS', 'TEAMCENTER'):
-                key = provider + '_' + name
-                role[key] = settings.get(key) or settings.get(shared, '')
     env = {**settings, **role}
     command = [project.python, project.manage_py]
     def failure(outcome):
@@ -216,6 +205,9 @@ def _first_database(project, database, settings, ask, notify, profile=None):
         stage.touch(mode=0o600)
         secure_path(stage)
         env = {**settings, 'DATABASE_URL': _sqlite_url(stage)}
+        # The temporary database has its own state root until publication.
+        for key in ('CACHE_DIRECTORY', 'MEDIA_ROOT', 'STATIC_ROOT'):
+            env.pop(key, None)
         notify('phase', 'Yeni SQLite veritabanı hazırlanıyor.')
         _django(project, env, ['migrate', '--noinput'], timeout=1800)
         from scripts.launcher.installation_probe import ADMIN_INPUT_ERRORS

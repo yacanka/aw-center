@@ -288,9 +288,9 @@ def _connection(profile, args, selected, previous):
     profile['host'] = _host(overrides.get('host') or selected.get('IPV4_ADDRESS', '127.0.0.1'))
     modes = {}
     before = (previous or {}).get('local_configuration', {}).get('overrides', {})
-    for field, key, default in (('backend_port', 'DEV_BACKEND_PORT', 8000),
+    for field, key, default in (('backend_port', 'PORT', 8000),
                                 ('frontend_port', 'DEV_FRONTEND_PORT', 5173)):
-        source = selected.get(key, selected.get('PORT') if field == 'backend_port' else None)
+        source = selected.get(key)
         override = overrides.get(field)
         automatic = override == 'auto' or override is None and source is None
         value = default if automatic else override if override is not None else source
@@ -304,22 +304,12 @@ def _connection(profile, args, selected, previous):
     return overrides
 
 
-def _bind_values(profile, values, selected):
+def _bind_values(profile, values):
     values.update(IPV4_ADDRESS=profile['host'], PORT=str(profile['backend_port']),
-                  DEV_BACKEND_PORT=str(profile['backend_port']), DEV_FRONTEND_PORT=str(profile['frontend_port']))
-    hosts = ['127.0.0.1', 'localhost']
-    if profile['host'] != '0.0.0.0' and profile['host'] not in hosts:
-        hosts.append(profile['host'])
-    origins = [f'http://{host}:{profile[field]}' for field in ('frontend_port', 'backend_port') for host in hosts]
-    for key in ('CSRF_TRUSTED_ORIGINS', 'DEV_SERVER_ORIGINS'):
-        extras = [item.strip() for item in selected.get(key, '').split(',') if item.strip()]
-        values[key] = ','.join(dict.fromkeys([*extras, *origins]))
-    allowed = [item.strip() for item in selected.get('ALLOWED_HOSTS', '').split(',') if item.strip()]
-    values['ALLOWED_HOSTS'] = ','.join(dict.fromkeys([*allowed, *hosts]))
-    browser_host = '127.0.0.1' if profile['host'] == '0.0.0.0' else profile['host']
-    origin = f"http://{browser_host}:{profile['frontend_port']}"
-    for key, suffix in (('FRONTEND_RESET_URL', '/app/login'), ('FRONTEND_INVITATION_URL', '/app/invite')):
-        values[key] = selected.get(key, origin + suffix)
+                  AWCENTER_DEPLOYMENT_MODE='development', DEV_FRONTEND_PORT=str(profile['frontend_port']))
+    for key in ('DEBUG', 'DEV_BACKEND_PORT', 'CSRF_TRUSTED_ORIGINS', 'DEV_SERVER_ORIGINS', 'ALLOWED_HOSTS',
+                'FRONTEND_RESET_URL', 'FRONTEND_INVITATION_URL', 'CACHE_URL', 'AWCENTER_USERNAME', 'AWCENTER_PASSWORD'):
+        values.pop(key, None)
 
 
 def validate_local_environment(profile, values):
@@ -334,7 +324,7 @@ def validate_local_environment(profile, values):
     if values.get('AWCENTER_DEPLOYMENT_MODE') != 'development':
         raise _invalid('AWCENTER_DEPLOYMENT_MODE')
     expected = {'IPV4_ADDRESS': profile['host'], 'PORT': str(profile['backend_port']),
-                'DEV_BACKEND_PORT': str(profile['backend_port']), 'DEV_FRONTEND_PORT': str(profile['frontend_port'])}
+                'DEV_FRONTEND_PORT': str(profile['frontend_port'])}
     conflicts = [key for key, value in expected.items() if values.get(key) != value]
     if conflicts:
         raise _invalid(*conflicts)
@@ -390,10 +380,13 @@ def _resolve_configuration(project, args, profile, selected):
     values['DATABASE_URL'] = 'sqlite:///' + database.as_posix()
     identity = _keys(project, profile, values, database, home)
     candidate['local_configuration'] = {'version': 1, 'database_identity': identity,
-        'asset_path_keys': sorted(ASSET_PATH_KEYS.intersection(selected)), 'overrides': overrides}
-    values = profiles._asset_values(candidate, values)
-    _bind_values(candidate, values, selected)
+        'asset_path_keys': sorted({'MODEL_RUNTIME_DIR', 'CUSTOM_TEMPLATE_DIR'}.intersection(selected)),
+        'overrides': overrides}
+    # Protect historical source paths during package replacement, even when a
+    # legacy file supplied individual model paths that Django no longer reads.
     candidate['local_configuration']['state_paths'] = _state_paths(project, args, profile, values)
+    values = profiles._asset_values(candidate, values)
+    _bind_values(candidate, values)
     profiles._validate_options(candidate)
     profiles._validate_environment(candidate, values)
     profiles._require_separate(home, 'dev', values, candidate['source_root'])
@@ -473,7 +466,7 @@ def apply_local_configuration(project, args, profile=None):
                             host=candidate['host'])
     if any(candidate[field] != selected[field] for field in PORT_FIELDS):
         candidate.update(selected)
-        _bind_values(candidate, values, source)
+        _bind_values(candidate, values)
     if current is None and getattr(args, 'manager_ensure', False) and getattr(args, 'validation_policy', None) == 'developer':
         # Once a profile exists, absent runtime pointers mean managed tools.
         # Record first-use choices with the profile so retries keep its system tools.

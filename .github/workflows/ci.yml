@@ -45,7 +45,7 @@ jobs:
           --health-retries 10
     env:
       SECRET_KEY: ci-secret-key-not-for-production
-      DEBUG: "True"
+      AWCENTER_DEPLOYMENT_MODE: development
       IPV4_ADDRESS: 127.0.0.1
       PORT: 8000
       DATABASE_URL: postgres://awcenter:ci-database-password@127.0.0.1:5432/awcenter
@@ -54,7 +54,6 @@ jobs:
       DOCPROOF_URL: ""
       DOORS_EXECUTABLE: ""
       DOORS_DATABASE: ""
-      ALLOWED_HOSTS: 127.0.0.1,localhost
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -239,14 +238,13 @@ jobs:
     timeout-minutes: 35
     env:
       SECRET_KEY: development-only-ci-key
-      DEBUG: "True"
+      AWCENTER_DEPLOYMENT_MODE: development
       JIRA_URL: ""
       DOCPROOF_URL: ""
       DOORS_EXECUTABLE: ""
       DOORS_DATABASE: ""
       NUMARATOR_BASE_URL: ""
       TEAMCENTER_BASE_URL: ""
-      ALLOWED_HOSTS: 127.0.0.1,localhost
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -321,7 +319,7 @@ jobs:
           from pathlib import Path
           from cryptography.fernet import Fernet
           content = (
-              "DEBUG=True\nJIRA_URL=https://jira.example.invalid\n"
+              "JIRA_URL=https://jira.example.invalid\n"
               "SECRET_KEY=" + secrets.token_urlsafe(64) + "\n"
               "INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=" + Fernet.generate_key().decode("ascii") + "\n"
           )
@@ -403,7 +401,7 @@ jobs:
             $stateRoot,
             (Join-Path $stateRoot "private-media"),
             (Join-Path $stateRoot "media"),
-            (Join-Path $stateRoot "static"),
+            (Join-Path $stateRoot "staticfiles"),
             (Join-Path $stateRoot "cache"),
             (Join-Path $assetRoot "ai-models"),
             (Join-Path $assetRoot "document-templates")
@@ -413,26 +411,13 @@ jobs:
           $databasePath = (Join-Path $stateRoot "db.sqlite3").Replace("\", "/")
           $env:AWCENTER_DEPLOYMENT_MODE = "windows-native"
           $env:SECRET_KEY = "8f85b66b87c34bc391b19f783dd12945d634ec83b60b4f609992c2e20e2aa2c7"
-          $env:DEBUG = "False"
           $env:IPV4_ADDRESS = "192.0.2.10"
           $env:PORT = "443"
-          $env:ALLOWED_HOSTS = "192.0.2.10"
-          $env:CSRF_TRUSTED_ORIGINS = "https://192.0.2.10"
           $env:DATABASE_URL = "sqlite:///$databasePath"
-          $env:DATABASE_CONN_MAX_AGE = "0"
           $env:CACHE_URL = ""
-          $env:CACHE_DIRECTORY = Join-Path $stateRoot "cache"
           $env:PRIVATE_MEDIA_ROOT = Join-Path $stateRoot "private-media"
-          $env:MEDIA_ROOT = Join-Path $stateRoot "media"
-          $env:STATIC_ROOT = Join-Path $stateRoot "static"
           $env:MODEL_RUNTIME_DIR = Join-Path $assetRoot "ai-models"
           $env:CUSTOM_TEMPLATE_DIR = Join-Path $assetRoot "document-templates"
-          $env:FRONTEND_RESET_URL = "https://192.0.2.10/app/login"
-          $env:FRONTEND_INVITATION_URL = "https://192.0.2.10/app/invite"
-          $env:SESSION_COOKIE_SECURE = "True"
-          $env:CSRF_COOKIE_SECURE = "True"
-          $env:TRUST_PROXY_HEADERS = "False"
-          $env:TRUSTED_PROXY_COUNT = "0"
           $env:JIRA_URL = ""
           $env:DOCPROOF_URL = ""
           $env:DOORS_EXECUTABLE = ""
@@ -581,22 +566,11 @@ jobs:
           docker exec awcenter-ci-auth-redis redis-cli ping | grep -q '^NOAUTH'
           runtime_env=(
             -e SECRET_KEY=ci-container-secret-that-is-not-a-production-placeholder
-            -e DEBUG=False
-            -e ALLOWED_HOSTS=127.0.0.1,localhost,backend
+            -e AWCENTER_HOST=127.0.0.1
             -e DATABASE_URL=postgres://awcenter:ci-database-password@127.0.0.1:5432/awcenter
             -e CACHE_URL=redis://:${redis_password}@127.0.0.1:6380/1
             -e MODEL_RUNTIME_DIR=/app/ai-models
             -e CUSTOM_TEMPLATE_DIR=/app/document-templates
-            -e COVER_PAGE_TEMPLATE_PATH=/app/document-templates/cover_page_template.docx
-            -e WORD_TRANSLATION_TR_EN_MODEL=/app/ai-models/opus-mt-tr-en
-            -e WORD_TRANSLATION_EN_TR_MODEL=/app/ai-models/opus-mt-en-tr
-            -e WORD_ANALYZER_BI_MODEL=/app/ai-models/paraphrase-multilingual
-            -e WORD_ANALYZER_CROSS_MODEL=/app/ai-models/ms-marco-cross-encoder
-            -e SESSION_COOKIE_SECURE=True
-            -e CSRF_COOKIE_SECURE=True
-            -e SECURE_SSL_REDIRECT=True
-            -e TRUST_PROXY_HEADERS=True
-            -e TRUSTED_PROXY_COUNT=1
             -e JIRA_URL=
             -e DOCPROOF_URL=
             -e DOORS_EXECUTABLE=

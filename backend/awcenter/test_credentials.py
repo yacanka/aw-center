@@ -28,12 +28,12 @@ class CredentialSettingsTests(SimpleTestCase):
         with patch.dict(os.environ, environment, clear=True):
             return runpy.run_path(str(Path(__file__).with_name("settings.py")))
 
-    def test_all_integrations_inherit_decoded_defaults(self):
+    def test_legacy_shared_account_is_not_inherited(self):
         values = self.load_settings({"AWCENTER_MAIL_TRANSPORT": "django"})
-        for name in ("USERNAME", "DOORS_USERNAME", "TEAMCENTER_USERNAME", "EMAIL_HOST_USER"):
-            self.assertEqual(values[name], "örnek-user")
-        for name in ("PASSWORD", "DOORS_PASSWORD", "TEAMCENTER_PASSWORD", "EMAIL_HOST_PASSWORD"):
-            self.assertEqual(values[name], "example-password")
+        for name in ("DOORS_USERNAME", "TEAMCENTER_USERNAME", "EMAIL_HOST_USER"):
+            self.assertEqual(values[name], "")
+        for name in ("DOORS_PASSWORD", "TEAMCENTER_PASSWORD", "EMAIL_HOST_PASSWORD"):
+            self.assertEqual(values[name], "")
 
     def test_explicit_overrides_and_empty_fallbacks(self):
         for prefix in ("DOORS", "TEAMCENTER"):
@@ -43,7 +43,7 @@ class CredentialSettingsTests(SimpleTestCase):
                     f"{prefix}_PASSWORD": "",
                 })
                 self.assertEqual(values[f"{prefix}_USERNAME"], "override")
-                self.assertEqual(values[f"{prefix}_PASSWORD"], "example-password")
+                self.assertEqual(values[f"{prefix}_PASSWORD"], "")
 
     def test_mail_overrides_are_decoded(self):
         values = self.load_settings({
@@ -61,8 +61,8 @@ class CredentialSettingsTests(SimpleTestCase):
 
     def test_missing_shared_credentials_ignore_windows_username(self):
         values = self.load_settings({"AWCENTER_USERNAME": "", "AWCENTER_PASSWORD": "", "USERNAME": "windows-user"})
-        self.assertEqual(values["USERNAME"], "")
-        self.assertEqual(values["PASSWORD"], "")
+        self.assertNotIn("USERNAME", values)
+        self.assertNotIn("PASSWORD", values)
         self.assertEqual(values["DOORS_USERNAME"], "")
 
     def test_invalid_values_fail_without_exposing_value_or_cause(self):
@@ -96,11 +96,11 @@ class CredentialSettingsTests(SimpleTestCase):
                 }
                 if use_overrides:
                     environment.update(AWCENTER_USERNAME="", AWCENTER_PASSWORD="")
-                    for prefix in ("DOORS", "TEAMCENTER"):
-                        environment[f"{prefix}_USERNAME"] = encode(username)
-                        environment[f"{prefix}_PASSWORD"] = encode(password)
-                    environment["EMAIL_HOST_USER"] = encode(username)
-                    environment["EMAIL_HOST_PASSWORD"] = encode(password)
+                for prefix in ("DOORS", "TEAMCENTER"):
+                    environment[f"{prefix}_USERNAME"] = encode(username)
+                    environment[f"{prefix}_PASSWORD"] = encode(password)
+                environment["EMAIL_HOST_USER"] = encode(username)
+                environment["EMAIL_HOST_PASSWORD"] = encode(password)
                 values = self.load_settings(environment)
                 integration_settings = {
                     key: value for key, value in values.items()

@@ -93,8 +93,8 @@ class ProfileRuntimeTests(unittest.TestCase):
         self.assertEqual(connection['backend_port'], 8101)
         self.assertEqual(Path(connection['tls_key_file']), self.project.backend / 'keys/elsewhere.key')
         settings, *_ = runner._settings(self.project, values, connection, runner._selected(values))
-        self.assertEqual(settings['AWCENTER_DEPLOYMENT_MODE'], 'development')
-        self.assertEqual(settings['DEBUG'], 'True')
+        self.assertEqual(settings['AWCENTER_DEPLOYMENT_MODE'], 'windows-native')
+        self.assertNotIn('DEBUG', settings)
         self.assertEqual(path.read_text(), content)
 
     def test_existing_database_with_no_users_never_opens_admin_or_applies_migrations(self):
@@ -339,13 +339,13 @@ class ProfileRuntimeTests(unittest.TestCase):
             'NUMARATOR_BASE_URL': 'https://numarator.example.test', 'DOORS_EXECUTABLE': 'doors.exe',
             'DOORS_DATABASE': '36677@doors.example.test',
         }
-        config = {**targets, 'AWCENTER_MAIL_TRANSPORT': 'django', 'AWCENTER_PASSWORD': 'shared-fixture',
+        config = {**targets, 'AWCENTER_MAIL_TRANSPORT': 'django', 'AWCENTER_PASSWORD': 'shared-fixture', 'EMAIL_HOST_PASSWORD': 'smtp-fixture',
                   'TEAMCENTER_PASSWORD': 'vendor-fixture', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY': 'jira-fixture'}
         with patch('scripts.launcher.job_worker.start') as start:
             runner.start_job_workers(self.project, config, protect_credentials=True, isolate_integrations=True)
         job, notification, cleanup = [call.kwargs['extra_env'] for call in start.call_args_list]
         self.assertEqual(job['EMAIL_HOST_PASSWORD'], '')
-        self.assertEqual(notification['EMAIL_HOST_PASSWORD'], 'shared-fixture')
+        self.assertEqual(notification['EMAIL_HOST_PASSWORD'], 'smtp-fixture')
         self.assertEqual(cleanup['EMAIL_HOST_PASSWORD'], '')
         for env in (notification, cleanup):
             self.assertEqual(env['AWCENTER_PASSWORD'], '')

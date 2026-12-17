@@ -12,6 +12,49 @@ Yayın öncesi geçişte mevcut `SECRET_KEY` değerini koruyun. Özel ortam dosy
 profil için yeni bir Fernet anahtarı oluşturun. Eski `JIRA_SESSION_ENCRYPTION_KEY`
 ayarını kaldırın ve mevcut entegrasyonları **Connect** ile yeniden bağlayın.
 
+## Hangi ayarları doldurmalıyım?
+
+Tüm değişkenlerin işlevlerini, birimlerini ve varsayılan değerlerini
+[ortam değişkenleri tablosunda](environment-variables.md) bulabilirsiniz.
+
+| Kullanım | Yapılandırma |
+| --- | --- |
+| Manager Local / Prod | Bağlantı ve dosya yollarını Manager yönetir. Seçtiğiniz özel dosyaya yalnız değiştireceğiniz ayarları yazın. Mevcut veritabanının anahtarlarını koruyun. |
+| Yerel geliştirme | `backend/.env.example` ile aşağıdaki anahtar oluşturma adımlarını kullanın. `backend/.env.development` aynı Local varsayılanlarını kullanır. |
+| Bağımsız Windows üretimi | [Kurulum rehberine](deployment.md) göre `backend/.env.production` kopyasında anahtarları, statik IP'yi, portu ve yerel dizinleri ayarlayın. |
+| Gelecekteki container kurulumu | Kök `.env.example` yalnız Compose girdilerini gösterir. |
+
+Yerel portları değiştiriyorsanız `PORT` ve `DEV_FRONTEND_PORT` yeterlidir.
+Tarayıcı adresleri, davet ve parola sıfırlama bağlantıları bu portları izler.
+Yerel izin listesi localhost, 127.0.0.1 ve seçilen IP adresinden türetilir. Kurumsal sertifikalar için
+`DOCPROOF_CERTIFICATE_FILE` ve `NUMARATOR_CERTIFICATE_FILE` ile CA dosyalarını
+seçebilirsiniz. Yeni şablonlarda TLS doğrulaması açıktır.
+
+SQLite için bağlantı ömrü sıfır, kilit bekleme süresi 30 saniyedir. Dosya boyutu
+sınırları, önizleme süreleri, worker zamanlaması ve entegrasyon zaman aşımları
+`backend/awcenter/settings.py` içinde tanımlıdır. Standart değerleri özel dosyaya
+kopyalamayın. Yalnız tabloda düzenlenebilir olarak gösterilen değerler değiştirilebilir. Kullanılmayan
+`JIRA_DRAFT_PUBLISH_STALE_SECONDS` ve `COMPDOC_DOCPROOF_REFRESH_SECONDS`
+artık okunmaz.
+
+E-posta gönderimi varsayılan olarak kapalıdır. SMTP kullanıyorsanız
+`AWCENTER_MAIL_TRANSPORT=django`, `EMAIL_HOST`, `EMAIL_PORT`, `DEFAULT_FROM_EMAIL`
+ve yalnız bir güvenli bağlantı türü (`EMAIL_USE_TLS=True` veya `EMAIL_USE_SSL=True`)
+belirtin. `EMAIL_HOST_USER` ve `EMAIL_HOST_PASSWORD` değerlerini yalnız bildirim
+worker'ına verin. Teamcenter ve DOORS hesapları için
+`TEAMCENTER_USERNAME` / `TEAMCENTER_PASSWORD` veya `DOORS_USERNAME` /
+`DOORS_PASSWORD` kullanın. Kullanıcı adı ve parola alanları UTF-8 metnin Base64
+karşılığını bekler. Base64 gizlilik sağlamaz.
+
+## Mevcut dosyayı güncelleme
+
+- Local ve Prod seçimini Manager veya başlatıcı yapar. `DEBUG`, `DEV_BACKEND_PORT` ve güvenlik ayarlarını dosyadan çıkarın. Backend için `PORT` kullanın.
+- `launcher.py dev` ile `manage.py runserver` ve `manage.py test` geliştirme profilini seçer. Doğrudan çalıştırılan diğer Django komutlarında geliştirme gerekiyorsa süreçte `AWCENTER_DEPLOYMENT_MODE=development` belirtin. Profil verilmezse Windows üretim ayarları uygulanır.
+- `AWCENTER_USERNAME` ve `AWCENTER_PASSWORD` değerleri artık devralınmaz. Gereken her hizmetin kendi kullanıcı adını ve parolasını tanımlayın.
+- Numarator eşlemelerini ve güvenilen ağ yollarını [özel proje dosyasına](private-workflow-configuration.md), Gökbey yazılım imzacısını [özel DCC politikasına](dcc-private-policy.md) taşıyın.
+- DOORS dosya kanalı kullanıyorsanız `DOORS_RESULT_MODE=file` değerini koruyun. Yeni kurulumlar `application_result` kullanır.
+- Eski özel dosya sınırlarını ve Windows üretim yollarını [geçiş tablosuyla](environment-variables.md) karşılaştırın. `check --deploy` daha düşük eski yükleme ve aktarım sınırlarını `awcenter.W001` ile bildirir. `STATIC_ROOT` temizlenebildiğinden yeni hedefin yalnızca üretilmiş dosyaları içerdiğini doğrulayın.
+
 ## Yeni kurulum
 
 Önce repository kökünde `python launcher.py setup` çalıştırın. Gerçek yapılandırma

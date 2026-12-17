@@ -31,7 +31,7 @@ def start_job_workers(
     include_doors_if_enabled: bool = False,
     heartbeat_dir: Path | None = None,
     protect_credentials: bool = False,
-    isolate_integrations: bool = False,
+    isolate_integrations: bool = True,
 ) -> list[subprocess.Popen]:
     """Start the repository's durable worker when its command is available."""
 
@@ -40,9 +40,6 @@ def start_job_workers(
         if isolate_integrations:
             # Notification and cleanup do not authenticate to vendor services.
             # Explicit empties suppress both inherited and dotenv fallbacks.
-            if extra_env.get("AWCENTER_MAIL_TRANSPORT") == "django":
-                auxiliary_env["EMAIL_HOST_USER"] = extra_env.get("EMAIL_HOST_USER") or extra_env.get("AWCENTER_USERNAME", "")
-                auxiliary_env["EMAIL_HOST_PASSWORD"] = extra_env.get("EMAIL_HOST_PASSWORD") or extra_env.get("AWCENTER_PASSWORD", "")
             for key in ("AWCENTER_USERNAME", "AWCENTER_PASSWORD",
                         "DOORS_USERNAME", "DOORS_PASSWORD",
                         "TEAMCENTER_USERNAME", "TEAMCENTER_PASSWORD", "TEAMCENTER_JSESSIONID",

@@ -47,7 +47,7 @@ Production state'i repository'nin ve OneDrive'ın dışında tutulur:
 │  │  ├─ db.sqlite3
 │  │  ├─ private-media\
 │  │  ├─ media\
-│  │  ├─ static\
+│  │  ├─ staticfiles\
 │  │  └─ cache\
 │  └─ doors-worker.lock
 ├─ assets\sets\<asset-set-id>\
@@ -62,7 +62,7 @@ Production state'i repository'nin ve OneDrive'ın dışında tutulur:
 
 Development kendi checkout'u, `backend/db.sqlite3` ve `backend/private_media`
 yollarını kullanır. İki ortam yalnız açıkça seçilen read-only asset setini
-paylaşabilir; database, private-media, port, secret veya worker kilidi paylaşmaz.
+paylaşabilir; database, private-media, port ve secret paylaşmaz. DOORS kilidi aynı Windows oturumunda ortaktır.
 Production file cache'i web ve worker process'leri arasında kısa ömürlü, şifrelenmiş
 JIRA session state'ini paylaşır; erişimi yalnız aynı Windows kullanıcısıyla sınırlandırın.
 Launcher logları foreground PowerShell oturumunun stdout/stderr akışındadır. Kalıcı
@@ -98,11 +98,18 @@ asset değildir; ilgili Django app'inin tracked `templates/` dizininde kalır.
 4. `%LOCALAPPDATA%\AWCenter` dizin ağacını oluşturun.
 5. `backend/.env.production` dosyasını
    `%LOCALAPPDATA%\AWCenter\config\production.env` konumuna kopyalayın.
-6. `REPLACE_ME`, statik IP, release ve asset-set placeholder'larını değiştirin.
-   En az 50 karakterlik rastgele `SECRET_KEY` kullanın. Dosyayı repository'ye
-   kopyalamayın veya commit etmeyin.
+6. `REPLACE_ME`, `REPLACE_ASSET_SET` ve örnek IP adresini değiştirin.
+   En az 50 karakterlik rastgele `SECRET_KEY` kullanın. Kişisel entegrasyonlar
+   için [ayrı bir Fernet anahtarı](private-environment.md) tanımlayın.
+   Dosyayı repository'ye kopyalamayın veya commit etmeyin.
 7. SQLite URL'sini local NTFS üzerindeki production dosyasına yöneltin.
    Network share, junction, symlink ve OneDrive desteklenmez.
+   SQLite dosyasının bulunduğu dizinde `cache/`, `media/` ve `staticfiles/` otomatik seçilir.
+   Eski `CACHE_DIRECTORY`, `MEDIA_ROOT` veya `STATIC_ROOT` farklıysa başlangıç durur.
+   Yedek aldıktan sonra mevcut medya verisini doğrulayın ve gerekirse yeni dizine taşıyın.
+   `staticfiles/` yalnız derlenmiş çıktı içermelidir. Başlatıcı bu dizini temizler.
+   Eski yol satırlarını ancak hedefleri doğruladıktan sonra kaldırın.
+   [Diğer geçiş adımlarını](private-environment.md#mevcut-dosyayı-güncelleme) uygulayın.
 8. Self-signed veya kurum CA tarafından imzalı sertifikanın IP Address SAN alanına
    production statik IPv4 adresini ekleyin. Sertifika ve private key eşleşmelidir.
    Self-signed sertifikayı yalnız yetkili LAN istemcilerinin Trusted Root store'una
@@ -126,6 +133,16 @@ asset değildir; ilgili Django app'inin tracked `templates/` dizininde kalır.
       --tls-key-file "$env:LOCALAPPDATA\AWCenter\tls\application\tls.key" `
       --migrate
     ```
+
+Launcher'ın `--host` ve `--port` değerlerini dosyadaki `IPV4_ADDRESS` ve `PORT`
+ile eşleştirin. Çalışma sırasında komut satırı değerleri önceliklidir. İzin
+verilen host, CSRF kaynağı, parola sıfırlama ve davet bağlantıları bu adresten
+türetilir. Standart HTTPS portu 443 bağlantıda gösterilmez. Eski dosyada bu
+ayarlar ayrıca yazılıysa satırları kaldırın. Bu değerler otomatik hesaplanır.
+
+Frontend çıktısı çalışan release'in `frontend/dist` dizininden okunur.
+Model alt dizinleri `MODEL_RUNTIME_DIR`, kapak şablonu `CUSTOM_TEMPLATE_DIR`
+altında aranır. Standart dizin yapısında tek tek dosya yolu vermek gerekmez.
 
 Launcher sırasıyla Windows/statik-IP/path/TLS kontrollerini, Django deploy
 check'ini, migration durumunu, `collectstatic` ve frontend artifact doğrulamasını
