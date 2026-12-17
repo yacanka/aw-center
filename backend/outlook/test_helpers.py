@@ -1,24 +1,21 @@
 """Scheduling helpers for real file-cache capability concurrency tests."""
 
 from contextlib import contextmanager
-from threading import local
 from unittest.mock import patch
 
 
 @contextmanager
-def synchronized_file_cache_reads(key, read_barrier, add_barrier):
+def synchronized_file_cache_consumers(key, lock_barrier, add_barrier):
     from django.core.cache.backends.filebased import FileBasedCache
 
-    original_get = FileBasedCache.get
-    original_has_key = FileBasedCache.has_key
-    reads = local()
+    from awcenter.cache_locks import cache_entry_lock
 
-    def synchronized_get(backend, requested_key, *args, **kwargs):
-        package = original_get(backend, requested_key, *args, **kwargs)
-        if requested_key == key and not getattr(reads, "synchronized", False):
-            reads.synchronized = True
-            read_barrier.wait(timeout=10)
-        return package
+    original_has_key = FileBasedCache.has_key
+
+    def synchronized_lock(requested_key):
+        if requested_key == key:
+            lock_barrier.wait(timeout=10)
+        return cache_entry_lock(requested_key)
 
     def synchronized_has_key(backend, requested_key, *args, **kwargs):
         present = original_has_key(backend, requested_key, *args, **kwargs)
@@ -26,16 +23,16 @@ def synchronized_file_cache_reads(key, read_barrier, add_barrier):
             add_barrier.wait(timeout=10)
         return present
 
-    # Run real I/O; pause initial reads only, outside the consumption lock, and the
-    # former non-atomic add fence. Keeping imports local makes spawn safe.
+    # Both consumers must reach the lock before either begins file I/O.
+    # Keep the barrier for regressions to the former non-atomic add fence.
     with (
-        patch.object(FileBasedCache, "get", synchronized_get),
+        patch("outlook.views.cache_entry_lock", synchronized_lock),
         patch.object(FileBasedCache, "has_key", synchronized_has_key),
     ):
         yield
 
 
-def consume_file_cache_in_process(directory, capability, owner_id, read_barrier, add_barrier, results):
+def consume_file_cache_in_process(directory, capability, owner_id, lock_barrier, add_barrier, results):
     import django
 
     django.setup()
@@ -49,6 +46,6 @@ def consume_file_cache_in_process(directory, capability, owner_id, read_barrier,
                 "LOCATION": directory,
             },
         }),
-        synchronized_file_cache_reads(cache_key(capability), read_barrier, add_barrier),
+        synchronized_file_cache_consumers(cache_key(capability), lock_barrier, add_barrier),
     ):
         results.put(consume_attachment_capability(capability, owner_id) is not None)

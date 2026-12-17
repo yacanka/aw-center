@@ -15,7 +15,7 @@ from jobs.contracts import JobExecutionFailure
 from jobs.tests.base import JobTestCase
 from jobs.tests.test_outlook_jobs import FakeAttachment, FakeMessage
 from jobs.tests.test_outlook_workflows import outlook_upload
-from outlook.test_helpers import consume_file_cache_in_process, synchronized_file_cache_reads
+from outlook.test_helpers import consume_file_cache_in_process, synchronized_file_cache_consumers
 from outlook.views import (
     CACHE_SECONDS,
     cache_attachments,
@@ -176,11 +176,11 @@ class OutlookFileCacheCapabilityTests(SimpleTestCase):
         )[0]
 
     def test_concurrent_file_cache_readers_have_only_one_successful_consumption(self):
-        read_barrier = Barrier(2)
+        lock_barrier = Barrier(2)
         add_barrier = Barrier(2)
         key = cache_key(self.capability)
         with (
-            synchronized_file_cache_reads(key, read_barrier, add_barrier),
+            synchronized_file_cache_consumers(key, lock_barrier, add_barrier),
             ThreadPoolExecutor(max_workers=2) as executor,
         ):
             results = list(executor.map(
@@ -197,13 +197,22 @@ class OutlookFileCacheCapabilityTests(SimpleTestCase):
 
         self.assertIsNone(result)
 
+    def test_first_read_waits_for_the_file_lock(self):
+        key = cache_key(self.capability)
+        with (
+            patch("awcenter.cache_locks._open_locked_file", return_value=None),
+            patch.object(FileBasedCache, "get", side_effect=AssertionError("Unlocked cache read")),
+        ):
+            self.assertIsNone(consume_attachment_capability(self.capability, self.owner_id))
+        self.assertIsNotNone(cache.get(key))
+
     def test_separate_processes_have_only_one_successful_consumption(self):
         context = get_context("spawn")
         results = context.Queue()
-        read_barrier, add_barrier = context.Barrier(2), context.Barrier(2)
+        lock_barrier, add_barrier = context.Barrier(2), context.Barrier(2)
         processes = [
             context.Process(target=consume_file_cache_in_process, args=(
-                self.directory, self.capability, self.owner_id, read_barrier, add_barrier, results,
+                self.directory, self.capability, self.owner_id, lock_barrier, add_barrier, results,
             ))
             for _index in range(2)
         ]
@@ -235,18 +244,16 @@ class OutlookFileCacheCapabilityTests(SimpleTestCase):
         self.assertIsNone(consume_attachment_capability(self.capability, self.owner_id))
 
     def test_capability_expiring_while_waiting_for_lock_cannot_be_consumed(self):
-        read_finished = Event()
-        original_get = FileBasedCache.get
+        lock_requested = Event()
         key = cache_key(self.capability)
 
-        def signal_payload_read(backend, requested_key, *args, **kwargs):
-            package = original_get(backend, requested_key, *args, **kwargs)
+        def signal_lock_request(requested_key):
             if requested_key == key:
-                read_finished.set()
-            return package
+                lock_requested.set()
+            return cache_entry_lock(requested_key)
 
         with (
-            patch.object(FileBasedCache, "get", signal_payload_read),
+            patch("outlook.views.cache_entry_lock", signal_lock_request),
             ThreadPoolExecutor(max_workers=1) as executor,
         ):
             with cache_entry_lock(key) as acquired:
@@ -254,7 +261,7 @@ class OutlookFileCacheCapabilityTests(SimpleTestCase):
                 result = executor.submit(
                     consume_attachment_capability, self.capability, self.owner_id,
                 )
-                self.assertTrue(read_finished.wait(timeout=5))
+                self.assertTrue(lock_requested.wait(timeout=5))
                 cache.touch(key, timeout=-1)
             self.assertIsNone(result.result(timeout=5))
 

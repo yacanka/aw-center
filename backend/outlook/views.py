@@ -156,11 +156,8 @@ def consume_attachment_capability(capability, owner_id):
     if not valid_capability(capability):
         return None
     key = cache_key(capability)
-    package = cache.get(key)
-    if not package or package.get("owner_id") != owner_id:
-        return None
-    # A file cache needs a process-shared lock; Redis/LocMem delete atomically.
-    # Readers may share a snapshot, but only the successful remover can return it.
+    # On Windows even an initial, unlocked read can block another consumer's
+    # delete. Keep all file I/O under the same lock. Redis/LocMem delete atomically.
     with cache_entry_lock(key) as acquired:
         if not acquired:
             return None
