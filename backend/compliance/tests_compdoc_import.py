@@ -83,6 +83,8 @@ class ComplianceDocumentImportMappingTests(TestCase):
             ("uyum dokümanı", "document_name"),
             ("ad", "document_name"),
             ("doküman adı", "document_name"),
+            ("statü", "status"),
+            ("statü2", "status"),
             ("uyum kapagı no", "cover_page_no"),
             ("uyum kapağı no", "cover_page_no"),
             ("coverpage no", "cover_page_no"),
@@ -90,6 +92,19 @@ class ComplianceDocumentImportMappingTests(TestCase):
         ):
             with self.subTest(header=header):
                 self.assertEqual(lookup.get(normalize_header(header)), field)
+
+    def test_prefers_statu2_then_statu_over_other_status_headers(self):
+        for columns, expected in (
+            (["Durum", "Statü", "Statü2"], "Statü2"),
+            (["Statü2", "Statü", "Durum"], "Statü2"),
+            (["Durum", " STATÜ2 "], " STATÜ2 "),
+            (["Durum", "Statü"], "Statü"),
+            (["Status", "Statü"], "Statü"),
+            (["Durum"], "Durum"),
+            (["State", "Durum"], "State"),
+        ):
+            with self.subTest(columns=columns):
+                self.assertEqual(map_headers(columns, MODEL_FIELDS), {expected: "status"})
 
     def test_maps_static_multilingual_aliases_to_model_fields(self):
         mapping = map_headers(

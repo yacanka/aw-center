@@ -9,14 +9,15 @@ REQUIRED_IMPORT_FIELDS = ("document_name",)
 LIST_IMPORT_FIELDS = ("signature_panel", "requirements")
 HEADER_SCAN_ROWS = 5
 FUZZY_MATCH_THRESHOLD = 0.84
+PREFERRED_STATUS_HEADERS = ("statü2", "statü")
 
 TRACKING_HEADERS = {
-    "ad": "document_name", "no": "document_no", "issue": "document_issue", "statü": "status",
+    "ad": "document_name", "no": "document_no", "issue": "document_issue",
     "hedef tarih": "revised_target_date", "eski hedef": "target_date", "teslim tarihi": "release_date",
     "panel": "panel", "moc": "moc", "cat": "cat", "remarks aw": "notes",
 }
 TRACKING_SIGNATURE = {"ad", "no", "statü", "hedef tarih", "eski hedef", "teslim tarihi"}
-TRACKING_HELPERS = {"", "arama filtreleme", "manual filtreleme", "teslim", "durum", "gecikme", "statü2"}
+TRACKING_HELPERS = {"", "arama filtreleme", "manual filtreleme", "teslim", "durum", "gecikme"}
 STRUCTURED_PANELS_HEADER = "panel ata assignments"
 
 FIELD_ALIASES = {
@@ -52,7 +53,7 @@ FIELD_ALIASES = {
         "ata numarası",
     ),
     "responsible": ("responsible", "owner", "document owner", "assignee", "person in charge", "sorumlu", "belge sorumlusu"),
-    "status": ("status", "state", "document status", "durum", "belge durumu"),
+    "status": (*PREFERRED_STATUS_HEADERS, "status", "state", "document status", "durum", "belge durumu"),
     "cat": ("cat", "category", "loi", "classification", "kategori", "sınıflandırma"),
     "moc": ("moc", "means of compliance", "compliance method", "uyum yöntemi", "uyum gösterim yöntemi"),
     "mom_no": ("mom no", "mom number", "meeting minutes no", "minutes no", "toplantı tutanağı no", "tutanak numarası"),
@@ -163,6 +164,8 @@ def map_headers(columns, model_fields: set[str]) -> dict[str, str]:
     used_fields = set()
     alias_lookup = build_alias_lookup(model_fields)
     candidates = [(column, normalize_header(column)) for column in columns]
+    headers = {normalized for _, normalized in candidates}
+    preferred_status = next((name for name in PREFERRED_STATUS_HEADERS if name in headers), None)
     fuzzy_candidates = []
     for column, normalized in candidates:
         if not normalized or normalized in REMOVED_FIELD_HEADERS:
@@ -175,6 +178,8 @@ def map_headers(columns, model_fields: set[str]) -> dict[str, str]:
             fuzzy_candidates.append((column, normalized))
             continue
         field = alias_lookup[normalized]
+        if field == "status" and preferred_status and normalized != preferred_status:
+            continue
         if field not in used_fields:
             mapping[column] = field
             used_fields.add(field)

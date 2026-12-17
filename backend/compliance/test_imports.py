@@ -362,8 +362,8 @@ class ComplianceImportTests(TestCase):
                 [None, "Görüntülenen", 2],
                 ["#", "Arama Filtreleme", "Panel", "Ad", "No", "Issue", "Statü", " HEDEF TARİH ",
                  "ESKİ HEDEF", "Teslim Tarihi", "Teslim", "Durum", "Gecikme", "Statü2", "MoC", "CAT", "Remarks AW"],
-                [1, True, "Systems", "First document", "00041", "A", "To be Updated", date(2026, 8, 1),
-                 date(2026, 7, 1), date(2026, 8, 3), "Evet", "Gecikti", "5 gün", "Wrong status", "M", "CAT 2", "NA"],
+                [1, True, "Systems", "First document", "00041", "A", "Wrong status", date(2026, 8, 1),
+                 date(2026, 7, 1), date(2026, 8, 3), "Evet", "Gecikti", "5 gün", "To be Updated", "M", "CAT 2", "NA"],
                 [1, True, "Systems", "Second document", "00042", None, "To be Issued", date(2026, 8, 2)],
                 [None] * 8 + ["."],
                 [1, True, "Systems", "Document missing a number"],
@@ -376,7 +376,8 @@ class ComplianceImportTests(TestCase):
         self.assertEqual(preview.data["created_count"], 3)
         self.assertEqual(preview.data["rejected_count"], 0)
         self.assertIn("Durum", preview.data["unmapped_columns"])
-        self.assertIn("Statü2", preview.data["unmapped_columns"])
+        self.assertIn("Statü", preview.data["unmapped_columns"])
+        self.assertIn({"source": "Statü2", "target": "status"}, preview.data["mapped_columns"])
         self.assertFalse(CoverPage.objects.exists())
 
         manual_links = {item["source"]: item["target"] for item in preview.data["mapped_columns"]}
@@ -402,6 +403,7 @@ class ComplianceImportTests(TestCase):
         self.assertEqual(first.moc, "M")
         self.assertEqual(first.cat, "2")
         self.assertEqual(first.notes, "NA")
+        self.assertEqual(second.status, "unknown")
         self.assertEqual(second.target_date, date(2026, 8, 2))
         self.assertIsNone(second.revised_target_date)
         self.assertEqual(self.preview(content).data["unchanged_count"], 3)
