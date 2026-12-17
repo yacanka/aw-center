@@ -25,7 +25,7 @@ import QuickAccess from '@/app/components/home/QuickAccess.vue'
 import { MAIN_MENU_OPTIONS_KEY, type ProjectMenuOption } from '@/app/services/mainMenu'
 import { useSessionStore } from '@/features/session/stores/session'
 
-const appTitle = import.meta.env.VITE_APP_TITLE
+const appTitle = 'AW Center'
 const userStore = useSessionStore()
 const menuOptions = inject(
   MAIN_MENU_OPTIONS_KEY,

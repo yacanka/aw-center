@@ -102,7 +102,7 @@ const menuOptions = computed(() =>
 provide(MAIN_MENU_OPTIONS_KEY, menuOptions)
 
 const currentPage = computed(() => route.path)
-const appVersion = import.meta.env.VITE_VERSION
+const appVersion = import.meta.env.APP_VERSION
 const isNarrow = useMediaQuery('(max-width: 900px)')
 const desktopCollapsed = ref(false)
 const collapsed = computed(() => isNarrow.value || desktopCollapsed.value)

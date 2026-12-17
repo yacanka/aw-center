@@ -86,8 +86,9 @@ def _inputs(project, profile, tools):
     require_unlinked(manifest)
     # The Manager validates this release's entire source manifest on selection.
     # Keep site-specific build settings and tool paths out of the receipt.
+    # Production uses a same-origin API and versioned source metadata.
     build_env = {k: v for k, v in {**os.environ, **tools}.items()
-                 if k.startswith('VITE_') or k in ('NODE_ENV', 'BROWSERSLIST', 'BROWSERSLIST_ENV')}
+                 if k in ('NODE_ENV', 'BROWSERSLIST', 'BROWSERSLIST_ENV')}
     return _digest([file_sha256(manifest), str(node), file_sha256(node), str(npm), file_sha256(npm),
                     file_sha256(npm.parent.parent / 'package.json'), catalog['node'].sha256,
                     catalog['npm'].sha256, build_env])

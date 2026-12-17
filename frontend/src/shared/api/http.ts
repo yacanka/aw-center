@@ -8,10 +8,7 @@ import type {
 import { normalizeApiBaseUrl, normalizeApiRequestPath } from '@/shared/api/apiUrl'
 
 export const API_BASE_URL = normalizeApiBaseUrl(import.meta.env.VITE_API_URL)
-const DEFAULT_TIMEOUT_MILLISECONDS = 10000
-const API_TIMEOUT_MILLISECONDS = Number(
-  import.meta.env.VITE_API_TIMEOUT_MS || DEFAULT_TIMEOUT_MILLISECONDS
-)
+const API_TIMEOUT_MILLISECONDS = 10000
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,

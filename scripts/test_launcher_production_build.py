@@ -72,14 +72,21 @@ class ProductionBuildTests(unittest.TestCase):
         self.assertEqual(self.build.call_count, 2)
         self.assertTrue(self.lazy.is_file())
 
-    def test_source_tool_or_vite_input_changes_invalidate_the_verified_build(self):
+    def test_source_tool_or_browser_target_changes_invalidate_the_verified_build(self):
         self.prepare()
         for path in (self.project.root / "manager-source-manifest.json", self.node, self.npm_package):
             path.write_bytes(b"changed")
             self.prepare()
-        with patch.dict(os.environ, {"VITE_APP_TITLE": "other title"}):
+        with patch.dict(os.environ, {"BROWSERSLIST": "last 2 versions"}):
             self.prepare()
         self.assertEqual(self.build.call_count, 5)
+
+    def test_production_build_ignores_retired_vite_inputs(self):
+        self.prepare()
+        with patch.dict(os.environ, {"VITE_APP_TITLE": "other title", "VITE_VERSION": "0.0",
+                                     "VITE_API_TIMEOUT_MS": "5", "VITE_API_URL": "https://invalid.example"}):
+            self.prepare()
+        self.build.assert_called_once()
 
     def test_failed_deployment_cannot_publish_a_success_receipt(self):
         self.deploy.side_effect = LauncherError("failed verification")
@@ -105,7 +112,7 @@ class ProductionBuildTests(unittest.TestCase):
         self.prepare()
         receipt = production_build._receipt(self.project)
         previous = receipt.read_bytes()
-        with patch.dict(os.environ, {"VITE_APP_TITLE": "updated"}), \
+        with patch.dict(os.environ, {"BROWSERSLIST": "last 1 version"}), \
              patch.object(production_build.os, "fsync", side_effect=OSError("write failed")):
             with self.assertRaises(OSError):
                 self.prepare()
@@ -122,7 +129,7 @@ class ProductionBuildTests(unittest.TestCase):
             self.prepare()
             self.assertTrue(production_build.build_is_current(self.project, self.profile))
             self.assertFalse(production_build.build_is_current(self.project, self.profile, {
-                **self.tools, 'VITE_APP_TITLE': 'overridden in build environment'}))
+                **self.tools, 'BROWSERSLIST': 'last 2 versions'}))
             self.npm_package.write_text('{"version":"2"}')
             self.assertFalse(production_build.build_is_current(self.project, self.profile))
 

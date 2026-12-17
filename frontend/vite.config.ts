@@ -1,13 +1,12 @@
 import { fileURLToPath, URL } from 'node:url'
 
-import { defineConfig, loadEnv } from 'vite'
+import { defineConfig } from 'vite'
+import { version } from './package.json'
 import vue from '@vitejs/plugin-vue'
 import { certificatePdfAssets } from './scripts/certificate-pdf-assets'
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
-  loadEnv(mode, process.cwd(), '')
-
   return {
     // Let jsdom supply per-window storage even when Node exposes its own storage globals.
     test: { execArgv: ['--no-experimental-webstorage'] },
@@ -28,12 +27,12 @@ export default defineConfig(({ mode }) => {
         }
       }
     ],
-    define:
-      mode === 'test'
-        ? {
-            'import.meta.env.VITE_API_URL': JSON.stringify('/')
-          }
-        : undefined,
+    define: {
+      'import.meta.env.APP_VERSION': JSON.stringify(version),
+      'import.meta.env.VITE_API_URL': JSON.stringify(
+        mode === 'development' ? process.env.VITE_API_URL || '/' : '/'
+      )
+    },
     base: mode == 'development' ? './' : '/core/',
     server: process.env.AWCENTER_VITE_RELOAD === '0' ? { hmr: false, watch: null } : {},
     resolve: {

@@ -192,10 +192,6 @@ jobs:
 
       - name: Build Vite assets
         run: npm run build
-        env:
-          VITE_API_URL: /
-          VITE_VERSION: ci
-          VITE_APP_TITLE: AW Center
 
       - name: Fingerprint the release build before browser acceptance
         run: find dist -type f -print0 | sort -z | xargs -0 sha256sum > frontend.sha256
@@ -505,9 +501,6 @@ jobs:
           --metadata-file image-build-metadata.json
           --file backend/Dockerfile
           --tag awcenter:ci
-          --build-arg VITE_API_URL=/
-          --build-arg VITE_VERSION=ci
-          --build-arg VITE_APP_TITLE="AW Center"
           .
 
       - name: Generate release checksums and dependency SBOM

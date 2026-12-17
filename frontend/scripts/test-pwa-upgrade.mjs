@@ -1,7 +1,7 @@
 // Build two immutable distributions and exercise their real service workers on the same origin.
 import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { appendFile, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,9 +16,10 @@ try {
     const out = join(directory, version)
     execFileSync(process.execPath, ['node_modules/vite/bin/vite.js', 'build', '--outDir', out], {
       cwd: frontend,
-      env: { ...process.env, VITE_VERSION: version, VITE_API_URL: '/' },
       stdio: 'pipe'
     })
+    // Give each disposable shell distinct content before computing the release manifest.
+    await appendFile(join(out, 'index.html'), '<!-- ' + version + ' -->')
     execFileSync(process.execPath, ['scripts/postbuild.js', out], { cwd: frontend })
   }
   let active = 'previous'

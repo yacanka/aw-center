@@ -10,13 +10,6 @@ RUN npm ci
 
 COPY frontend ./
 
-ARG VITE_API_URL=/
-ARG VITE_VERSION=container
-ARG VITE_APP_TITLE="AW Center"
-ENV VITE_API_URL=${VITE_API_URL} \
-    VITE_VERSION=${VITE_VERSION} \
-    VITE_APP_TITLE=${VITE_APP_TITLE}
-
 RUN npm run build
 
 FROM python:3.11-slim@sha256:9c900dea9e8fb7e16277c179b555cc72d29a352dbc33cff48ad5a0412fd5bfc7 AS python-deps
