@@ -28,7 +28,6 @@ from .models import ComplianceDocument, CoverPage, CoverPageNumberAllocation, Re
 NUMARATOR_SETTINGS = {
     "NUMARATOR_BASE_URL": "https://numarator.example.test",
     "INTEGRATION_CREDENTIAL_ENCRYPTION_KEY": Fernet.generate_key().decode("ascii"),
-    "NUMARATOR_PROJECT_FORMATS": {"hys": "COVER_PAGE"},
 }
 TOKEN = "dnk_test_secret"
 
@@ -36,6 +35,8 @@ TOKEN = "dnk_test_secret"
 @override_settings(**NUMARATOR_SETTINGS)
 class CoverPageNumberingTests(TestCase):
     def setUp(self):
+        self.formats = self.enterContext(patch("projects.configuration.numarator_project_formats",
+                                               return_value={"hys": ["COVER_PAGE"]}))
         self.media_directory = Path(tempfile.mkdtemp())
         self.private_media_override = override_settings(
             PRIVATE_MEDIA_ROOT=self.media_directory / "private"
@@ -576,8 +577,8 @@ class CoverPageNumberingTests(TestCase):
         self.assertNotIn("dnk_", response.content.decode("utf-8"))
         self.assertNotIn("numarator.example.test", response.content.decode("utf-8"))
 
-    @override_settings(NUMARATOR_PROJECT_FORMATS={"hys": ["COVER_PAGE", "CP_ALT"]})
     def test_format_selection_is_required_allowlisted_and_idempotent(self):
+        self.formats.return_value = {"hys": ["COVER_PAGE", "CP_ALT"]}
         options = self.client.get(self.url.replace("number-allocations", "numbering-options"))
         self.assertEqual(options.data["formats"], ["COVER_PAGE", "CP_ALT"])
         payload = self.payload()

@@ -7,7 +7,7 @@ from django.http import StreamingHttpResponse
 from awcenter.api_errors import error_response
 from awcenter.private_configuration import private_path_allowed
 from orgs.models import ProjectRoleAssignment
-from projects.configuration import load_tc_certificate_configuration
+from projects.configuration import dashboard_shares, load_tc_certificate_configuration
 from projects.tc_certificates import read_tc_certificate
 
 from .dashboard_access import dashboard_projects
@@ -74,7 +74,7 @@ def download_executable(request):
         path = validate_database_path(value)
     except ValueError as exc:
         return error_response(str(exc), "INVALID_DATABASE_PATH")
-    trusted = path.startswith("\\\\") and permitted_share(path, settings.AWCENTER_DASHBOARD_SHARES)
+    trusted = path.startswith("\\\\") and permitted_share(path, dashboard_shares())
     try:
         template = settings.DASHBOARD_EXECUTABLE_TEMPLATE.open("rb")
         try:

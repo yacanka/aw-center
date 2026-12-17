@@ -27,10 +27,11 @@ BASE = "/api/integrations/"
     AI_API_ALLOWED_HOSTS="ai.example.test",
     DOCPROOF_URL="https://docproof.example.test",
     NUMARATOR_BASE_URL="https://numbering.example.test",
-    NUMARATOR_PROJECT_FORMATS={"test": "COVER_PAGE"},
 )
 class PersonalConnectionTests(TestCase):
     def setUp(self):
+        self.enterContext(patch("projects.configuration.numarator_project_formats",
+                                return_value={"test": ["COVER_PAGE"]}))
         user = get_user_model()
         self.owner = user.objects.create_user("owner", password="test")
         self.other = user.objects.create_user("other", password="test")

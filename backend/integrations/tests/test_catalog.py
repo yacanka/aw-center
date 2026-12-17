@@ -35,10 +35,11 @@ class IntegrationHubTests(TestCase):
         DOCPROOF_PASSWORD="service-password",
         NUMARATOR_BASE_URL="https://numarator.internal.example",
         NUMARATOR_CREDENTIAL_ID="numbering-service",
-        NUMARATOR_PROJECT_FORMATS={"ozgur": "COVER_PAGE"},
     )
     def test_catalog_reports_capabilities_without_secrets(self):
         """Response contains readiness but never credentials or internal URLs."""
+        self.enterContext(patch("projects.configuration.numarator_project_formats",
+                                return_value={"ozgur": ["COVER_PAGE"]}))
 
         self.client.force_authenticate(self.user)
         response = self.client.get("/api/integrations/")

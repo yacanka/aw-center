@@ -11,7 +11,7 @@ class DccPolicyConfigurationError(ImproperlyConfigured):
     """An affected document must not render with missing mandatory signatories."""
 
 
-def load_panel_responsibles():
+def _load_policy():
     """Read the bounded operator-owned policy afresh for each DCC render.
 
     The path must be absolute and outside the checkout, including symlink targets.
@@ -21,7 +21,7 @@ def load_panel_responsibles():
 
     try:
         policy = read_private_json("GOKBEY_DCC_POLICY_FILE")
-        if not isinstance(policy, dict) or set(policy) != {"schema_version", "panel_responsibles"}:
+        if not isinstance(policy, dict) or set(policy) - {"software_as_name"} != {"schema_version", "panel_responsibles"}:
             raise ValueError
         if type(policy["schema_version"]) is not int or policy["schema_version"] != 1:
             raise ValueError
@@ -30,12 +30,22 @@ def load_panel_responsibles():
             raise ValueError
         if any(not valid_person_name(name) for name in people.values()):
             raise ValueError
-        return {panel: name.strip() for panel, name in people.items()}
+        if "software_as_name" in policy and not valid_person_name(policy["software_as_name"]):
+            raise ValueError
+        return policy
     # pathlib on Python 3.11 uses RuntimeError for unresolved symlink loops.
     except (OSError, ValueError, TypeError, UnicodeError, RuntimeError):
         raise DccPolicyConfigurationError(
             "The private Gokbey DCC signatory policy is unavailable or invalid."
         ) from None
+
+
+def load_panel_responsibles():
+    return {panel: name.strip() for panel, name in _load_policy()["panel_responsibles"].items()}
+
+
+def load_software_assignee():
+    return _load_policy().get("software_as_name", "").strip()
 
 
 def valid_person_name(value):

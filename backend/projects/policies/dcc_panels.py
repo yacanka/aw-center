@@ -2,7 +2,7 @@
 
 from django.conf import settings
 
-from .gokbey import extract_panel_name
+from .gokbey import extract_panel_name, load_software_assignee
 
 
 def control_flight_manuals(context):
@@ -20,10 +20,10 @@ def control_flight_manuals(context):
 def control_gokbey_variant(context):
     """Move dedicated assessments out of the general Gökbey variant panel table."""
 
+    software_assignee = load_software_assignee() if settings.GOKBEY_DCC_POLICY_FILE else ""
     regular_panels = []
     for panel in context.get("Panels", []):
         name = extract_panel_name(panel.get("Panel_Name")).casefold()
-        software_assignee = settings.GOKBEY_SOFTWARE_AS_NAME.strip()
         if "software" in name and software_assignee:
             panel["as_name"] = software_assignee
             panel["Panel_AS_Name"] = software_assignee

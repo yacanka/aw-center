@@ -24,10 +24,11 @@ mevcut local job worker'ından Numarator özel API'sine gider.
 
 ```dotenv
 NUMARATOR_BASE_URL=http://127.0.0.1:8100
-NUMARATOR_VERIFY_SSL=True
-NUMARATOR_PROJECT_FORMATS={"hys":["COVER_PAGE","COVER_PAGE_YEAR"]}
+PROJECT_CONFIGURATION_FILE=/absolute/private/config/project-configuration.json
 INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=<ayrı-Fernet-anahtarı>
 ```
+
+Özel proje JSON dosyasındaki `projects.hys.numarator_formats` alanına örneğin `["COVER_PAGE","COVER_PAGE_YEAR"]` yazın.
 
 Her kullanıcı Integration Hub'da **Numarator → Connect** ile kendi API
 anahtarını girer. Yerel worker izinli bir formatı okuyarak bağlantıyı doğrular
@@ -111,7 +112,7 @@ Job mesajındaki güvenli hata nedenine göre kontrol et:
 - **HTTP 403:** Anahtarın gerekli scope'larını ve format erişimini kontrol et.
 - **HTTP 404:** Base URL'nin Numarator uygulamasına ait olduğunu, private v1
   API'nin mevcut olduğunu ve izinli aktif formatın **kodunu** kullandığını
-  kontrol et. `NUMARATOR_PROJECT_FORMATS` UUID veya format adı değil kod içerir.
+  kontrol et. `projects.hys.numarator_formats` UUID veya format adı değil kod içerir.
 
 Environment veya credential değişikliklerinden sonra launcher ve worker'ları
 yeniden başlat. API anahtarını ya da upstream hata gövdesini loglara ekleme.

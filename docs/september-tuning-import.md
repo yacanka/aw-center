@@ -26,7 +26,7 @@ Aşağıdaki yollar kaynak pakete göredir. Hedef yollar repository köküne gö
 | 13 | `backend/dcc/views.py` | Null DCC adı, dinamik alan aktarımı ve SSE renderer düzeltmeleri. Güncel iş akışındaki güvenli dosya adı, metadata kodlaması ve durable-job izleme bu eski kod yollarının karşılığı. Eski filesystem erişimi ve SSE route'ları geri eklenmedi. Effectivity önerisi canonical ECR preflight endpoint'ine bağlandı. |
 | 14 | `backend/doors/client/checklist.py` | Yerel main ile içerik farkı yok. `backend/integrations/doors/checklist.py` üzerindeki daha yeni adapter/worker davranışı korundu; eski dosya ile üzerine yazılmadı. |
 | 15 | `backend/excel/views.py` | Pandas `applymap` yerine `map` kullanımı. Mevcut `read_excel_first_sheet` zaten `map` kullanıyor; yeniden değişiklik gerekmiyor. |
-| 16 | `backend/projects/gokbey/dcc_subtasks.py` | RFM, Protection, OSD alanlarını ayrı bölümlere taşımak; Protection aday imzacısını eklemek; software imzacısını değiştirmek. `backend/projects/policies/dcc_panels.py` iki yeni Gökbey varyantı için uygular. Birden fazla panelin değerlendirmeleri birleştirilerek korunur. Kişi adı kaynak koda alınmadı: `GOKBEY_SOFTWARE_AS_NAME` ile dışarıdan yapılandırılır; boşsa mevcut imzacı korunur. JIRA nesnesine mutation ve `print(fields)` eklenmedi. Eski `gokbey` policy'si mevcut kayıtlar için korundu. |
+| 16 | `backend/projects/gokbey/dcc_subtasks.py` | RFM, Protection, OSD alanlarını ayrı bölümlere taşımak; Protection aday imzacısını eklemek; software imzacısını değiştirmek. `backend/projects/policies/dcc_panels.py` iki yeni Gökbey varyantı için uygular. Birden fazla panelin değerlendirmeleri birleştirilerek korunur. Kişi adı kaynak koda alınmadı: `software_as_name` ile dışarıdan yapılandırılır; boşsa mevcut imzacı korunur. JIRA nesnesine mutation ve `print(fields)` eklenmedi. Eski `gokbey` policy'si mevcut kayıtlar için korundu. |
 | 17 | `backend/projects/hys/dcc_subtasks.py` | Flight ve ICA isim/tarih alanları. Ortak küçük `control_flight_manuals` policy'sine aktarıldı; genel panel listesi korunuyor. |
 | 18 | `backend/projects/ozgur/dcc_subtasks.py` | HYS ile aynı flight/ICA alanları. Aynı policy kullanılıyor; ICA eşlemesi büyük/küçük harften bağımsız. |
 | 19 | `backend/projects/registry.py` | Özgür/Piku component yazımları, Gökbey Jandarma/Sivil ve Hürkuş projeleri. Teknik metadata registry'de; iş kayıtları `orgs/0004_seed_dcc_project_variants.py` forward-only migration'ında. Eski `gokbey` silinmedi, üyelikler başka projeye taşınmadı. `OZGUR` eski component adı da kabul ediliyor. Hürkuş yalnız `dcc` capability'sine sahip. Frontend kataloğu dinamik olduğundan sabit proje listesi eklenmedi; API capability/rol sözleşmesi test edildi. |
@@ -56,7 +56,7 @@ Bu geçici davranış Hürkuş'a özgü gerçek iş kuralları içerdiği anlam�
   `t625_dcc_template.docx`, `hk_dcc_template.docx` bulunmalı. Kaynak paket DOCX
   içermiyor; bu ortamın `.runtime/document-templates` dizininde de şablon yok.
 - Gökbey software paneli için zorunlu imzacı kullanılacaksa
-  `GOKBEY_SOFTWARE_AS_NAME` ortama konmalı. Kişisel değer repoya yazılmadı.
+  `software_as_name` özel Gökbey politika dosyasına konmalı. Kişisel değer repoya yazılmadı.
 - `copy_users`, `DB_OLD_URL` ile tanımlanan `db_old` bağlantısını yalnız okur;
   hedef `default` bağlantısına yazar. Varsayılan olarak mevcut hesap alanlarını
   korur, mevcut tercihleri kaynakta bulunan kolonlarla günceller.

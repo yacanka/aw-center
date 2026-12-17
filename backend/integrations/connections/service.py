@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from cryptography.fernet import InvalidToken
 from django.conf import settings
+from projects import configuration as project_configuration
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import F
@@ -46,7 +47,7 @@ def provider_configured(provider):
         return configuration_status() == "configured"
     return bool(
         provider_origin(provider)
-        and (provider != "numarator" or settings.NUMARATOR_PROJECT_FORMATS)
+        and (provider != "numarator" or project_configuration.numarator_project_formats())
     )
 
 

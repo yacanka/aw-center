@@ -7,6 +7,7 @@ from pathlib import Path
 
 import requests
 from django.conf import settings
+from projects import configuration as project_configuration
 from requests.exceptions import RequestException, SSLError
 
 from integrations.tls import configure_session_tls
@@ -57,20 +58,8 @@ def project_format_code(project_slug: str) -> str:
 
 
 def project_format_codes(project_slug: str) -> list[str]:
-    """Read the server-owned allowlist, accepting legacy single-code mappings."""
-
-    mappings = settings.NUMARATOR_PROJECT_FORMATS
-    if not isinstance(mappings, dict):
-        return []
-    values = mappings.get(project_slug, [])
-    if isinstance(values, str):
-        values = [values]
-    if not isinstance(values, list):
-        return []
-    return list(dict.fromkeys(
-        value.strip() for value in values
-        if isinstance(value, str) and FORMAT_CODE_PATTERN.fullmatch(value.strip())
-    ))
+    """Read the server-owned allowlist for this project."""
+    return project_configuration.numarator_project_formats().get(project_slug, [])
 
 
 def is_configured(project_slug: str) -> bool:

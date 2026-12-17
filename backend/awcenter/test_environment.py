@@ -295,3 +295,34 @@ class WindowsProductionEnvironmentTemplateTests(SimpleTestCase):
             web_cache.set("ephemeral-session", "encrypted-value", timeout=60)
 
             self.assertEqual(worker_cache.get("ephemeral-session"), "encrypted-value")
+
+
+class ProfileBoundaryTests(SimpleTestCase):
+    def test_private_project_fields_are_validated_and_not_exposed(self):
+        from projects.configuration import dashboard_shares, load_project_configuration, numarator_project_formats
+
+        data = {
+            "schema_version": 1,
+            "cover_pages": {"match_text": "A", "match_label": "B", "default_label": "C"},
+            "projects": {
+                "hys": {"jira_component": "Sample", "numarator_formats": ["CP", "CP", "CP_2"]},
+                "ozgur": {"numarator_formats": "COVER_PAGE"},
+                "bad": {"numarator_formats": ["OK", "invalid code"]},
+            },
+            "dashboard_shares": [r"\\server\approved"],
+        }
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "private.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            path.chmod(0o600)
+            with self.settings(PROJECT_CONFIGURATION_FILE=str(path)):
+                self.assertEqual(numarator_project_formats(), {"hys": ["CP", "CP_2"], "ozgur": ["COVER_PAGE"]})
+                self.assertEqual(dashboard_shares(), (r"\\server\approved",))
+                catalog = load_project_configuration({"hys", "ozgur"})
+                self.assertNotIn("dashboard_shares", catalog)
+                self.assertEqual(catalog["projects"], {"hys": {"jira_component": "Sample"}})
+                data["dashboard_shares"] = ["invalid"]
+                path.write_text(json.dumps(data), encoding="utf-8")
+                self.assertEqual(dashboard_shares(), ())
+                path.write_text("{}", encoding="utf-8")
+                self.assertEqual(numarator_project_formats(), {})

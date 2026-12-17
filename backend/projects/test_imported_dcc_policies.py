@@ -23,7 +23,11 @@ class ImportedDccPolicyTests(SimpleTestCase):
         self.assertEqual(context["flight_manuals_as_name"], "Primary PERSON")
         self.assertEqual(panel, original)
 
-    @override_settings(GOKBEY_SOFTWARE_AS_NAME="Configured Signatory")
+    @override_settings(GOKBEY_DCC_POLICY_FILE="synthetic-policy")
+    @patch("projects.policies.gokbey.read_private_json", new=lambda _: {
+        "schema_version": 1, "software_as_name": "Configured Signatory",
+        "panel_responsibles": {key: "Test" for key in ("flight", "human factor", "electrical systems/e3")},
+    })
     def test_variant_dedicated_panels_merge_without_mutating_the_snapshot(self):
         panels = [
             {"Panel_Name": "Protection Panel", "as_name": "Primary", "candidate_as_name": "Candidate", "Affected_Requirements": "REQ-1"},

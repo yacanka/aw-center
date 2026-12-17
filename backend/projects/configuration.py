@@ -35,7 +35,40 @@ def load_project_configuration(expected_slugs):
         slug: fields for slug, record in value["projects"].items()
         if slug in expected_slugs and (fields := _project_fields(record))
     }
-    return {**value, "projects": projects, "cover_pages": dict(value["cover_pages"])}
+    return {"schema_version": value["schema_version"], "projects": projects, "cover_pages": dict(value["cover_pages"])}
+
+
+def numarator_project_formats():
+    """Read project-specific number format codes without exposing them via the registry."""
+    try:
+        records = _read_configuration()["projects"]
+    except ProjectConfigurationError:
+        return {}
+    result = {}
+    for slug, record in records.items():
+        if not isinstance(record, dict) or "numarator_formats" not in record:
+            continue
+        codes = record["numarator_formats"]
+        if isinstance(codes, str):
+            codes = [codes]
+        if isinstance(codes, list) and codes and all(
+            isinstance(code, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,100}", code) for code in codes
+        ):
+            result[slug] = list(dict.fromkeys(codes))
+    return result
+
+
+def dashboard_shares():
+    """An absent or malformed list must never bypass the reader confirmation."""
+    try:
+        shares = _read_configuration().get("dashboard_shares", [])
+    except ProjectConfigurationError:
+        return ()
+    if not isinstance(shares, list) or not all(
+        _valid_text(root) and root.startswith("\\\\") for root in shares
+    ):
+        return ()
+    return tuple(shares)
 
 
 def load_tc_certificate_configuration():
@@ -52,7 +85,7 @@ def _read_snapshot(*, refresh=False):
 def _read_configuration(*, refresh=False):
     try:
         value = _read_snapshot(refresh=refresh)
-        if set(value) != {"schema_version", "projects", "cover_pages"}:
+        if set(value) - {"dashboard_shares"} != {"schema_version", "projects", "cover_pages"}:
             raise ValueError
         if not isinstance(value["projects"], dict):
             raise ValueError

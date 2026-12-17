@@ -204,8 +204,8 @@ sözleşmesine çevrilir; upstream mesajları doğrudan yansıtılmaz.
   doğrulanan deployment ayarıdır. İş verisi/rol registry'ye taşınmaz. Formatın
   gerçek kodu, format UUID'si ve gerekli alanları kurulum sırasında okunur;
   örnek bir format adı production'da var kabul edilmez.
-  `NUMARATOR_PROJECT_FORMATS` değerleri tek kod veya kod listesi olabilir:
-  `{"hys":["COVER_PAGE","COVER_PAGE_YEAR"]}`. Seçenekler bu sunucu allowlist'inden
+  `projects.hys.numarator_formats` değerleri tek kod veya kod listesi olabilir:
+  `["COVER_PAGE","COVER_PAGE_YEAR"]`. Seçenekler bu sunucu allowlist'inden
   arayüze verilir. Birden fazla format varsa kullanıcı seçim yapmalıdır;
   tek kodlu eski yapılandırma varsayılanını korur. İstemcinin `format_code` alanı
   aynı allowlist'e karşı doğrulanır ve idempotency snapshot'ına kaydedilir.

@@ -48,6 +48,13 @@ approved private channel; do not reconstruct real mappings from synthetic exampl
 
 ## Project configuration schema
 
+Each project may supply `numarator_formats` as one code or a list of codes.
+Each code accepts 1–100 ASCII letters, digits, dots, underscores or hyphens.
+Missing or invalid mappings disable numbering for that project.
+The optional top-level `dashboard_shares` array lists approved UNC roots,
+for example `["\\\\server\\share"]` in JSON. Omit it to require confirmation
+for every network location. Neither field is returned in the project catalog.
+
 The following synthetic example configures a project with JIRA and Compliance
 capabilities. Other installed projects may be omitted. Existing
 compliance-only project capabilities remain static and cannot be added here.
@@ -58,6 +65,7 @@ compliance-only project capabilities remain static and cannot be added here.
   "projects": {
     "hys": {
       "jira_component": "Example Component",
+      "numarator_formats": ["COVER_PAGE", "COVER_PAGE_YEAR"],
       "aliases": ["EXAMPLE-ALIAS"],
       "dcc_label": "Example Document Label",
       "dcc_template_name": "example_dcc.docx",
@@ -65,6 +73,7 @@ compliance-only project capabilities remain static and cannot be added here.
       "tc_certificate": "C:/AWCenter/config/certificates/hys-tc.pdf"
     }
   },
+  "dashboard_shares": [],
   "cover_pages": {
     "match_text": "EXAMPLE",
     "match_label": "Example Work Package",

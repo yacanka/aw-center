@@ -61,11 +61,6 @@ DEPLOYMENT_TLS_FILES = (
     env.str("AWCENTER_TLS_KEY_FILE", default=""),
 )
 
-# Network shares outside this list require confirmation before the reader opens them.
-AWCENTER_DASHBOARD_SHARES = tuple(
-    line.strip() for line in env.str("AWCENTER_DASHBOARD_SHARES", default="").splitlines()
-    if line.strip()
-)
 DASHBOARD_EXECUTABLE_TEMPLATE = BASE_DIR.parent / "packaging" / "dist" / "CertificationDashboard.exe"
 
 # Quick-start development settings - unsuitable for production
@@ -135,7 +130,6 @@ NUMARATOR_VERIFY_SSL = env.bool("NUMARATOR_VERIFY_SSL", default=True)
 NUMARATOR_CERTIFICATE_FILE = Path(
     env.path("NUMARATOR_CERTIFICATE_FILE", default=BASE_DIR / "certificates" / "numarator.crt")
 )
-NUMARATOR_PROJECT_FORMATS = env.json("NUMARATOR_PROJECT_FORMATS", default={})
 NUMARATOR_CONNECT_TIMEOUT_SECONDS = env.float(
     "NUMARATOR_CONNECT_TIMEOUT_SECONDS", default=3.0
 )
@@ -189,7 +183,6 @@ JIRA_CERTIFICATE_FILE = Path(
 TEAMCENTER_CERTIFICATE_FILE = Path(
     env.path("TEAMCENTER_CERTIFICATE_FILE", default=BASE_DIR / "certificates" / "teamcenter.crt")
 )
-GOKBEY_SOFTWARE_AS_NAME = env.str("GOKBEY_SOFTWARE_AS_NAME", default="")
 
 JIRA_URL = env.str("JIRA_URL", default="").strip()
 JIRA_DEFAULT_PROJECT_KEY = env.str("JIRA_DEFAULT_PROJECT_KEY", default="CHN")

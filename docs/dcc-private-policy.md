@@ -5,7 +5,9 @@ Names are business configuration and must not be committed, embedded in tests,
 printed in logs or included in deployment evidence. This does not add organization
 records or change JIRA assignments, stored snapshots, HTTP payloads or DOCX fields.
 The `gokbey_jandarma` and `gokbey_sivil` controllers retain their existing separate
-rules, including the optional `GOKBEY_SOFTWARE_AS_NAME` setting.
+rules. Add an optional top-level `software_as_name` string to the same JSON file
+to override the software panel assignee. The same name validation applies.
+Omit the field to preserve the original assignee.
 
 ## File and environment
 
@@ -36,8 +38,7 @@ and no control characters. Unknown or duplicate keys and files above 64 KiB are
 rejected. There is no built-in person-name fallback. Only the `gokbey` controller
 requires this file. Missing/invalid configuration stops its preview or document
 job with `DCC_POLICY_UNAVAILABLE`, without publishing an incomplete document or
-exposing the file path/content in the API error. Other project controllers and
-mail delivery do not read it.
+exposing the file path/content in the API error. The two variants read the policy when configured. Mail delivery does not read it.
 
 The file is read afresh for every render; replace it atomically after validation.
 Preview and worker must see the same approved version: pause affected submissions,

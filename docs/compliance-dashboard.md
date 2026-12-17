@@ -177,8 +177,8 @@ Istanbul date. The local dashboard shows all enabled Certification projects
 accessible in the selected file. Windows file and share permissions control
 access to the full database, including content outside the viewer.
 
-An administrator may set `AWCENTER_DASHBOARD_SHARES` to newline-separated
-`\\server\share` roots in the AW Center process environment. These published
+An administrator may list approved UNC roots in the `dashboard_shares` array
+of the [private project configuration](private-workflow-configuration.md). These published
 locations open automatically. On first use of another network location the
 recipient confirms the displayed destination before Windows connects to it.
 
@@ -195,7 +195,7 @@ The Hürjet branch now appears as **HRJ** with project slug `hrj`. Current Windo
 viewers also show the branch as HRJ when reading a SQLite backup created before
 the rename. If a private project configuration has a TC certificate entry for
 this branch, move its key from `projects.hjt` to `projects.hrj`. If a NumaraTör
-format is configured for the branch, use `hrj` as the key in `NUMARATOR_PROJECT_FORMATS`.
+format is configured for the branch, set `projects.hrj.numarator_formats` in the private project configuration.
 
 ### Building the download template
 

@@ -73,7 +73,7 @@ class ProductionConfigurationCheckTests(SimpleTestCase):
     @override_settings(
         DEBUG=False,
         NUMARATOR_BASE_URL="http://numarator.example.test",
-        NUMARATOR_PROJECT_FORMATS={},
+        PROJECT_CONFIGURATION_FILE="",
         NUMARATOR_VERIFY_SSL=False,
     )
     def test_numarator_requires_secure_complete_non_secret_configuration(self):

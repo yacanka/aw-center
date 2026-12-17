@@ -6,6 +6,7 @@ from urllib.parse import urlparse, urlsplit
 
 from integrations.credential_keys import decode_master_key
 from django.conf import settings
+from projects import configuration as project_configuration
 from django.core.checks import Error, Tags, register
 from django.http.request import validate_host
 
@@ -307,7 +308,7 @@ def _integration_checks():
             )
         )
     if settings.NUMARATOR_BASE_URL:
-        if not settings.NUMARATOR_PROJECT_FORMATS:
+        if not project_configuration.numarator_project_formats():
             checks.append(
                 Error(
                     "Numarator requires a project format mapping.",

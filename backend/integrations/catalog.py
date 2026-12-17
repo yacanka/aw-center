@@ -5,6 +5,7 @@ import shutil
 from pathlib import Path
 
 from django.conf import settings
+from projects import configuration as project_configuration
 
 from integrations.teamcenter.services import integration_status as teamcenter_status
 from integrations.ai.config import configuration_status
@@ -94,12 +95,7 @@ def _docproof_integration():
 
 
 def _numarator_integration():
-    from integrations.numarator.client import is_configured
-
-    configured = bool(
-        settings.NUMARATOR_BASE_URL
-        and settings.NUMARATOR_PROJECT_FORMATS
-    )
+    configured = bool(settings.NUMARATOR_BASE_URL and project_configuration.numarator_project_formats())
     return _item(
         "numarator",
         "Numarator",
@@ -111,10 +107,7 @@ def _numarator_integration():
             "When a compliance cover page needs a document number, AW Center requests one from "
             "Numarator using the format configured for that project."
         ),
-        configured=configured and any(
-            is_configured(str(project_slug))
-            for project_slug in settings.NUMARATOR_PROJECT_FORMATS
-        ),
+        configured=configured,
     )
 
 

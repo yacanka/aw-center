@@ -102,7 +102,7 @@ class DashboardExecutableApiTests(TestCase):
         self.addCleanup(self.directory.cleanup)
         self.template = Path(self.directory.name) / "template.exe"
         write_test_template(self.template)
-        setting = self.settings(DASHBOARD_EXECUTABLE_TEMPLATE=self.template, AWCENTER_DASHBOARD_SHARES=())
+        setting = self.settings(DASHBOARD_EXECUTABLE_TEMPLATE=self.template, PROJECT_CONFIGURATION_FILE="")
         setting.enable()
         self.addCleanup(setting.disable)
 
@@ -136,7 +136,7 @@ class DashboardExecutableApiTests(TestCase):
             (r"\\files\approved2\db.sqlite3", False),
             (r"\\other\approved\db.sqlite3", False),
         )
-        with self.settings(AWCENTER_DASHBOARD_SHARES=(r"\\FILES\Approved",)):
+        with patch("compliance.executable_download.dashboard_shares", return_value=(r"\\FILES\Approved",)):
             responses = [self.post(path) for path, _ in cases]
         for response, (path, expected_trust) in zip(responses, cases):
             self.assertEqual(response.status_code, 200)
