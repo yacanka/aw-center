@@ -15,10 +15,16 @@ from integrations.teamcenter.exceptions import (
     TeamcenterServiceError,
 )
 from integrations.teamcenter.models import ModelReference
+from .operations import compare_objects, related_objects
 from .serializers import (
+    CompareObjectsSerializer,
     ExecuteSavedQuerySerializer,
     GetPropertiesSerializer,
+    ItemSerializer,
     LoadObjectsSerializer,
+    RelatedObjectsSerializer,
+    SearchSerializer,
+    WhereUsedSerializer,
 )
 from .services import execute_with_client, integration_status
 
@@ -76,7 +82,11 @@ def status_view(request):
 @permission_classes([IsAuthenticated])
 def probe(request):
     """Authenticate and report whether Teamcenter is reachable."""
-    return execute(lambda client: {"connected": True, "service_root": client.config.service_root})
+    return execute(lambda client: {
+        "connected": True,
+        "service_root": client.config.service_root,
+        "server_version": client.server_version(),
+    })
 
 
 @api_view(["GET"])
@@ -84,6 +94,57 @@ def probe(request):
 def saved_queries(request):
     """Return saved queries visible to the configured account."""
     return execute(lambda client: client.find_saved_queries())
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def search(request):
+    values, failure = validate(SearchSerializer, request.data)
+    if failure:
+        return failure
+    return execute(lambda client: client.search(**values))
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def get_item(request):
+    values, failure = validate(ItemSerializer, request.data)
+    if failure:
+        return failure
+    return execute(lambda client: client.get_item(**values))
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def where_used(request):
+    values, failure = validate(WhereUsedSerializer, request.data)
+    if failure:
+        return failure
+    objects = [ModelReference(**item) for item in values["objects"]]
+    rule = ModelReference(values["rule_uid"], "RevisionRule") if "rule_uid" in values else None
+    return execute(lambda client: client.where_used(objects, values["levels"], values["precise"], rule))
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def related(request):
+    values, failure = validate(RelatedObjectsSerializer, request.data)
+    if failure:
+        return failure
+    source = ModelReference(**values["object"])
+    return execute(lambda client: related_objects(
+        client, source, values["relation"], values["start"], values["limit"],
+    ))
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def compare(request):
+    values, failure = validate(CompareObjectsSerializer, request.data)
+    if failure:
+        return failure
+    objects = [ModelReference(**item) for item in values["objects"]]
+    return execute(lambda client: compare_objects(client, objects, values["properties"]))
 
 
 @api_view(["POST"])

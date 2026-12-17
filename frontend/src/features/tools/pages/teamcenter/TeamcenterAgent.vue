@@ -20,16 +20,71 @@
         >
           Verify connection
         </n-button>
+        <n-text v-if="version" strong>Teamcenter server version {{ version }}</n-text>
       </n-space>
     </n-card>
 
     <n-card title="Read Operations">
       <n-tabs type="line">
+        <n-tab-pane name="search" tab="Search" display-directive="show">
+          <TeamcenterExplorer :disabled="!status?.configured" />
+        </n-tab-pane>
+        <n-tab-pane name="item" tab="Item revision">
+          <n-form @submit.prevent="resolveItem">
+            <n-form-item label="Item ID">
+              <n-input v-model:value="itemId" :maxlength="128" placeholder="Item or part number" />
+            </n-form-item>
+            <n-form-item label="Revision">
+              <n-input
+                v-model:value="revisionId"
+                :maxlength="128"
+                placeholder="Leave blank for the latest revision"
+              />
+            </n-form-item>
+            <n-button
+              attr-type="submit"
+              :disabled="!status?.configured || !itemId.trim()"
+              :loading="itemLoading"
+            >
+              Find revision
+            </n-button>
+          </n-form>
+          <n-code v-if="item" :code="formatJson(item)" language="json" word-wrap />
+        </n-tab-pane>
         <n-tab-pane name="queries" tab="Saved Queries">
           <n-space vertical>
-            <n-button :loading="isLoadingQueries" @click="loadSavedQueries">
+            <n-button
+              :disabled="!status?.configured"
+              :loading="isLoadingQueries"
+              @click="loadSavedQueries"
+            >
               Load saved queries
             </n-button>
+            <n-form @submit.prevent="runQuery">
+              <n-form-item label="Saved query UID">
+                <n-input
+                  v-model:value="queryUid"
+                  :maxlength="128"
+                  placeholder="UID from the saved query list"
+                />
+              </n-form-item>
+              <n-form-item label="Criteria (one field=value per line)">
+                <n-input v-model:value="criteria" type="textarea" placeholder="Name=*" />
+              </n-form-item>
+              <n-button
+                attr-type="submit"
+                :loading="queryLoading"
+                :disabled="!status?.configured || !queryUid.trim() || !criteria.trim()"
+              >
+                Run saved query
+              </n-button>
+            </n-form>
+            <n-code
+              v-if="queryResults"
+              :code="formatJson(queryResults)"
+              language="json"
+              word-wrap
+            />
             <n-code
               v-if="savedQueries"
               :code="formatJson(savedQueries)"
@@ -51,7 +106,7 @@
             <n-button
               type="primary"
               :loading="isLoadingObjects"
-              :disabled="parsedUids.length === 0"
+              :disabled="!status?.configured || parsedUids.length === 0 || parsedUids.length > 250"
               @click="loadObjects"
             >
               Load objects
@@ -120,7 +175,10 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { formatApiError } from '@/shared/api/apiError'
+import TeamcenterExplorer from '@/features/integrations/components/TeamcenterExplorer.vue'
 import {
+  executeTeamcenterQuery,
+  resolveTeamcenterItem,
   enqueueTeamcenterPropertyUpdate,
   fetchTeamcenterProposal,
   reviewTeamcenterUpdates,
@@ -148,6 +206,15 @@ const savedQueries = ref<Record<string, unknown> | null>(null)
 const objects = ref<Record<string, unknown> | null>(null)
 const objectUids = ref('')
 const isProbing = ref(false)
+const version = ref('')
+const itemId = ref('')
+const revisionId = ref('')
+const item = ref<Record<string, unknown>>()
+const itemLoading = ref(false)
+const queryUid = ref('')
+const criteria = ref('')
+const queryLoading = ref(false)
+const queryResults = ref<Record<string, unknown>>()
 const isLoadingQueries = ref(false)
 const isLoadingObjects = ref(false)
 const isQueueingUpdate = ref(false)
@@ -178,7 +245,6 @@ const parsedUids = computed(() =>
     .split(/[\n,]/)
     .map((value) => value.trim())
     .filter(Boolean)
-    .slice(0, 250)
 )
 const canAdminister = computed(() =>
   Boolean(session.getUser.is_staff || session.getUser.is_superuser)
@@ -243,13 +309,51 @@ async function loadStatus() {
 
 async function verifyConnection() {
   isProbing.value = true
+  version.value = ''
   try {
-    await probeTeamcenter()
+    version.value = (await probeTeamcenter()).server_version
     window.$message.success('Teamcenter connection verified.')
   } catch (error) {
     window.$message.error(formatApiError(error))
   } finally {
     isProbing.value = false
+  }
+}
+
+async function resolveItem() {
+  if (itemLoading.value || !itemId.value.trim() || !status.value?.configured) return
+  itemLoading.value = true
+  item.value = undefined
+  try {
+    item.value = await resolveTeamcenterItem(itemId.value.trim(), revisionId.value.trim())
+  } catch (error) {
+    window.$message.error(formatApiError(error))
+  } finally {
+    itemLoading.value = false
+  }
+}
+
+async function runQuery() {
+  if (queryLoading.value || !queryUid.value.trim() || !status.value?.configured) return
+  const lines = criteria.value.split(/\r?\n/).filter((line) => line.trim())
+  const entries = lines.map((line) => line.split('=', 1)[0].trim())
+  if (
+    !lines.length ||
+    lines.length > 25 ||
+    lines.some((line, i) => !line.includes('=') || !entries[i])
+  ) {
+    window.$message.error('Provide 1 to 25 field=value lines.')
+    return
+  }
+  queryLoading.value = true
+  queryResults.value = undefined
+  try {
+    const values = lines.map((line) => line.slice(line.indexOf('=') + 1).trim())
+    queryResults.value = await executeTeamcenterQuery(queryUid.value.trim(), entries, values)
+  } catch (error) {
+    window.$message.error(formatApiError(error))
+  } finally {
+    queryLoading.value = false
   }
 }
 

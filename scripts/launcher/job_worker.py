@@ -43,7 +43,7 @@ def start_job_workers(
             for key in ("AWCENTER_USERNAME", "AWCENTER_PASSWORD",
                         "DOORS_USERNAME", "DOORS_PASSWORD",
                         "TEAMCENTER_USERNAME", "TEAMCENTER_PASSWORD", "TEAMCENTER_JSESSIONID",
-                        "TEAMCENTER_XSRF_TOKEN",
+                        "TEAMCENTER_XSRF_TOKEN", "TEAMCENTER_CSRF_TOKEN",
                         "DOORS_EXECUTABLE", "DOORS_DATABASE", "DOCPROOF_URL",
                         "TEAMCENTER_BASE_URL", "NUMARATOR_BASE_URL"):
                 auxiliary_env[key] = ""

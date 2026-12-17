@@ -89,11 +89,11 @@ class TeamcenterTransportTests(SimpleTestCase):
         """Service paths stay below the configured REST root."""
         transport = TeamcenterTransport(self.config(), self.session())
 
-        url = transport.service_url("Core-2006-03-DataManagement/loadObjects")
+        url = transport.service_url("Core-2007-09-DataManagement/loadObjects")
 
         self.assertEqual(
             url,
-            "https://teamcenter.example/tc/RestServices/Core-2006-03-DataManagement/loadObjects",
+            "https://teamcenter.example/tc/RestServices/Core-2007-09-DataManagement/loadObjects",
         )
 
     def test_transport_disables_redirects(self):
@@ -291,6 +291,16 @@ class TeamcenterJobTests(JobTestCase):
         job = Job.objects.get()
         self.assertEqual(job.status, JobStatus.RECONCILIATION_REQUIRED)
         self.assertFalse(job.retryable)
+
+    @patch("integrations.teamcenter.job_executor.execute_with_client", side_effect=TeamcenterServiceError([]))
+    def test_partial_write_requires_reconciliation(self, execute_client):
+        self.client.post(reverse("teamcenter_property_update_job"), self.update_payload(),
+                         format="json", HTTP_IDEMPOTENCY_KEY="teamcenter-partial")
+        execute_claimed_job(claim_next_job("teamcenter-worker"), resolve_job_executor)
+        job = Job.objects.get()
+        self.assertEqual(job.status, JobStatus.RECONCILIATION_REQUIRED)
+        self.assertFalse(job.retryable)
+        execute_client.assert_called_once()
 
     @staticmethod
     def update_payload():

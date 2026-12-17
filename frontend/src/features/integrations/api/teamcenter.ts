@@ -19,27 +19,103 @@ export interface TeamcenterPropertyUpdate {
   properties: Record<string, string[]>
 }
 
+export interface TeamcenterHit extends TeamcenterObjectReference {
+  name: string
+  description: string
+  revision: string
+  statuses: string[]
+  cells: Record<string, string>
+}
+
+export interface TeamcenterPage {
+  results: TeamcenterHit[]
+  start: number
+  total: number | null
+  next_start: number | null
+}
+
+export interface TeamcenterComparison {
+  property: string
+  left: string[] | null
+  right: string[] | null
+  changed: boolean | null
+}
+
+interface TeamcenterProbe {
+  connected: boolean
+  server_version: string
+  service_root: string
+}
+
+async function read<T>(path: string, body: object): Promise<T> {
+  return (await apiClient.post<T>(`${API_PATHS.teamcenter}/${path}/`, body, { timeout: 90000 }))
+    .data
+}
+
+export function searchTeamcenter(text: string, start = 0, limit = 25) {
+  return read<TeamcenterPage>('search', { text, start, limit })
+}
+
+export function relatedTeamcenterObjects(
+  object: TeamcenterObjectReference,
+  relation: string,
+  start = 0
+) {
+  return read<TeamcenterPage>('objects/related', { object, relation, start })
+}
+
+export function compareTeamcenterObjects(
+  objects: TeamcenterObjectReference[],
+  properties: string[]
+) {
+  return read<{ rows: TeamcenterComparison[] }>('objects/compare', { objects, properties })
+}
+
+export function getTeamcenterProperties(
+  objects: TeamcenterObjectReference[],
+  properties: string[]
+) {
+  return read<Record<string, unknown>>('objects/properties', { objects, properties })
+}
+
+export function whereUsedTeamcenter(objects: TeamcenterObjectReference[], levels = 1) {
+  return read<Record<string, unknown>>('objects/where-used', { objects, levels })
+}
+
+export function resolveTeamcenterItem(itemId: string, revision: string) {
+  return read<Record<string, unknown>>('items/resolve', { item_id: itemId, revision })
+}
+
+export function executeTeamcenterQuery(queryUid: string, entries: string[], values: string[]) {
+  return read<Record<string, unknown>>('saved-queries/execute', {
+    query_uid: queryUid,
+    entries,
+    values
+  })
+}
+
 /** Returns non-secret Teamcenter integration readiness. */
 export async function fetchTeamcenterStatus(): Promise<TeamcenterStatus> {
   return (await apiClient.get<TeamcenterStatus>(`${API_PATHS.teamcenter}/status/`)).data
 }
 
 /** Verifies the configured Teamcenter account and web-tier connection. */
-export async function probeTeamcenter(): Promise<{ connected: boolean }> {
-  return (await apiClient.post<{ connected: boolean }>(`${API_PATHS.teamcenter}/probe/`)).data
+export function probeTeamcenter(): Promise<TeamcenterProbe> {
+  return read<TeamcenterProbe>('probe', {})
 }
 
 /** Returns saved queries visible to the configured Teamcenter account. */
 export async function fetchTeamcenterSavedQueries(): Promise<Record<string, unknown>> {
-  return (await apiClient.get<Record<string, unknown>>(`${API_PATHS.teamcenter}/saved-queries/`))
-    .data
+  return (
+    await apiClient.get<Record<string, unknown>>(`${API_PATHS.teamcenter}/saved-queries/`, {
+      timeout: 90000
+    })
+  ).data
 }
 
 /** Loads a bounded set of Teamcenter object UIDs. */
 export async function loadTeamcenterObjects(uids: string[]): Promise<Record<string, unknown>> {
-  return (
-    await apiClient.post<Record<string, unknown>>(`${API_PATHS.teamcenter}/objects/load/`, { uids })
-  ).data
+  return read<Record<string, unknown>>('objects/load', { uids })
 }
 
 /** Queue an administrator-approved external write with request idempotency. */
@@ -86,9 +162,9 @@ export async function reviewTeamcenterUpdates(
     const fields = properties.slice(offset, offset + 100)
     type Model = { props?: Record<string, { dbValues?: unknown }> }
     type Data = { modelObjects?: Record<string, Model> }
-    const { data } = await apiClient.post<Data & { ServiceData?: Data; serviceData?: Data }>(
-      `${API_PATHS.teamcenter}/objects/properties/`,
-      { objects, properties: fields }
+    const data: Data & { ServiceData?: Data; serviceData?: Data } = await getTeamcenterProperties(
+      objects,
+      fields
     )
     const models = (data.ServiceData ?? data.serviceData ?? data).modelObjects
     for (const row of rows) {

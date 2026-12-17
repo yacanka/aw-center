@@ -91,6 +91,7 @@ Teamcenter, DOORS ve SMTP kullanıcı adlarını ve parolalarını UTF-8 metnini
 | `TEAMCENTER_PASSWORD` | Teamcenter hesabının parolası. | Base64 UTF-8 | Boş |
 | `TEAMCENTER_JSESSIONID` | `cookie` modundaki Teamcenter oturumu. Gizli tutulur. | Oturum kimliği | Boş |
 | `TEAMCENTER_XSRF_TOKEN` | `cookie` modunda oturumla birlikte gönderilen XSRF değeri. | Gizli metin | Boş |
+| `TEAMCENTER_CSRF_TOKEN` | [Teamcenter bağlantısı](teamcenter-integration.md) için aynı oturumun isteğe bağlı `_csrf` çerezi. | Gizli metin | Boş |
 | `DOORS_USERNAME` | DOORS istemcisine giriş için kullanıcı adı. | Base64 UTF-8 | Boş |
 | `DOORS_PASSWORD` | DOORS istemcisine giriş için parola. | Base64 UTF-8 | Boş |
 | `EMAIL_HOST_USER` | SMTP kullanıcı adı. Kimlik bilgisini yalnız bildirim worker’ına verin. | Base64 UTF-8 | Boş |

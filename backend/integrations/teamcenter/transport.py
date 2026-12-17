@@ -2,7 +2,7 @@
 
 import time
 from typing import Any
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import unquote, urlsplit
 
 import requests
 
@@ -44,8 +44,9 @@ class TeamcenterTransport:
 
     def service_url(self, service: str) -> str:
         """Build an absolute URL for an allowlisted SOA service path."""
-        root = f"{self.config.base_url}/{self.config.service_root}/"
-        return urljoin(root, service.lstrip("/"))
+        if not self.config.endpoints.contains(service):
+            raise TeamcenterProtocolError("Unsupported Teamcenter service.")
+        return f"{self.config.base_url}/{self.config.service_root}/{service}"
 
     def cookie_value(self, name: str) -> str | None:
         """Return the most specific matching cookie value."""
@@ -128,9 +129,12 @@ class TeamcenterTransport:
 
     def call(self, service: str, body: dict[str, Any], *, idempotent: bool) -> dict[str, Any]:
         """Call a Teamcenter SOA service."""
+        url = self.service_url(service)
         if not self.csrf_token:
             self.bootstrap_csrf()
-        return self.post_json(self.service_url(service), make_envelope(body), idempotent)
+        if service == self.config.endpoints.set_properties:
+            idempotent = False
+        return self.post_json(url, make_envelope(body), idempotent)
 
     def post_json(self, url: str, payload: dict[str, Any], idempotent: bool) -> dict[str, Any]:
         """POST JSON with bounded retries for read-only calls."""

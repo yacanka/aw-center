@@ -62,6 +62,8 @@ class CookieAuthenticator(Authenticator):
         """Install configured cookies and synchronize the CSRF header."""
         domain = urlsplit(self.config.base_url).hostname
         self.transport.session.cookies.set("JSESSIONID", self.config.jsessionid, domain=domain, path="/")
+        if self.config.csrf_cookie:
+            self.transport.session.cookies.set("_csrf", self.config.csrf_cookie, domain=domain, path="/")
         if self.config.csrf_token:
             self.transport.session.cookies.set(
                 self.config.csrf_cookie_name, self.config.csrf_token, domain=domain, path="/"

@@ -50,11 +50,11 @@ def _teamcenter_integration():
         "Teamcenter",
         status["configured"],
         "PLM queries and object properties.",
-        ["plm", "saved-queries", "objects", "properties"],
+        ["plm", "saved-queries", "objects", "properties", "search", "revisions", "where-used", "relations"],
         "/teamcenter/agent",
         details=(
-            "Run a saved Teamcenter query to find records using familiar search fields. "
-            "Open a result to inspect its properties before making a supported update."
+            "Search Teamcenter or run a saved query. Compare revisions, inspect linked documents "
+            "and check which assemblies use a part."
         ),
     )
 

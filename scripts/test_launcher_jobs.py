@@ -42,6 +42,21 @@ def add_auxiliary_worker_commands(project: Project) -> None:
 class LauncherJobWorkerTests(unittest.TestCase):
     """Ensure every launcher runtime mode consumes durable queues."""
 
+    def test_teamcenter_cookies_only_reach_the_job_worker_in_isolated_mode(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project = create_project(Path(temporary))
+            add_worker_command(project)
+            add_auxiliary_worker_commands(project)
+            cookies = dict.fromkeys(("TEAMCENTER_JSESSIONID", "TEAMCENTER_XSRF_TOKEN",
+                                     "TEAMCENTER_CSRF_TOKEN"), "fixture")
+            with mock.patch("scripts.launcher.job_worker.start") as start:
+                start_job_workers(project, cookies, isolate_integrations=True)
+            job, notification, cleanup = start.call_args_list
+            for key in cookies:
+                self.assertEqual(job.kwargs["extra_env"][key], "fixture")
+                self.assertEqual(notification.kwargs["extra_env"][key], "")
+                self.assertEqual(cleanup.kwargs["extra_env"][key], "")
+
     def test_supervised_notification_gets_a_startup_marker_and_keeps_the_legacy_heartbeat(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

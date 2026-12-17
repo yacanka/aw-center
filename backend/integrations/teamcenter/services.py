@@ -64,6 +64,7 @@ def client_config_values(auth_mode: AuthMode, verify_ssl: bool | str) -> dict[st
         "verify_ssl": verify_ssl,
         "jsessionid": settings.TEAMCENTER_JSESSIONID,
         "csrf_token": settings.TEAMCENTER_XSRF_TOKEN,
+        "csrf_cookie": settings.TEAMCENTER_CSRF_TOKEN,
         "connect_timeout_seconds": settings.TEAMCENTER_CONNECT_TIMEOUT_SECONDS,
         "read_timeout_seconds": settings.TEAMCENTER_READ_TIMEOUT_SECONDS,
         "max_read_retries": settings.TEAMCENTER_MAX_READ_RETRIES,

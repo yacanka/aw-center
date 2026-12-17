@@ -1,0 +1,229 @@
+"""Contract checks for the Active Workspace profile and Teamcenter SOA."""
+
+import json
+from io import StringIO
+from unittest.mock import Mock, patch
+
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from requests import Response, Session
+from requests.exceptions import ChunkedEncodingError
+from rest_framework.test import APIClient
+
+from integrations.teamcenter.client import TeamcenterClient
+from integrations.teamcenter.exceptions import TeamcenterProtocolError
+from integrations.teamcenter.models import ModelReference, PropertyUpdate
+from integrations.teamcenter.services import build_client_config
+
+
+def reply(data, status=200):
+    response = Response()
+    response.status_code = status
+    response._content = json.dumps(data).encode()
+    response._content_consumed = True
+    return response
+
+
+@override_settings(
+    TEAMCENTER_BASE_URL="https://tc.example.test/tc",
+    TEAMCENTER_AUTH_MODE="cookie",
+    TEAMCENTER_SERVICE_ROOT="RestServices",
+    TEAMCENTER_JSESSIONID="test-session",
+    TEAMCENTER_XSRF_TOKEN="test%2Btoken",
+    TEAMCENTER_CSRF_TOKEN="test-cookie",
+)
+class ConnectorTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.client.force_authenticate(get_user_model().objects.create_user(username="reader"))
+        self.post = self.enterContext(patch.object(Session, "post", autospec=True))
+        self.post.return_value = reply({"serverVersion": "V2506.0.1", "private": "internal"})
+
+    def request(self, name, **data):
+        return self.client.post(reverse("teamcenter_" + name), data, format="json")
+
+    def test_probe_validates_cookie_session_and_only_returns_version_and_status(self):
+        cookies = {}
+
+        def inspect(session, url, **kwargs):
+            cookies.update(session.cookies.get_dict())
+            self.assertEqual(session.headers["X-XSRF-TOKEN"], "test+token")
+            self.assertFalse(kwargs["allow_redirects"])
+            self.assertTrue(kwargs["verify"])
+            self.assertEqual(url, "https://tc.example.test/tc/RestServices/Core-2007-01-Session/getTCSessionInfo")
+            return self.post.return_value
+
+        self.post.side_effect = inspect
+        response = self.request("probe")
+        self.post.assert_called_once()
+        self.assertEqual(cookies, {
+            "JSESSIONID": "test-session", "XSRF-TOKEN": "test%2Btoken", "_csrf": "test-cookie",
+        })
+        self.assertEqual(response.data, {
+            "connected": True, "service_root": "RestServices", "server_version": "V2506.0.1",
+        })
+
+    def test_probe_never_reports_success_for_expired_or_invalid_sessions(self):
+        for payload, status in [({}, 302), ({"message": "internal"}, 200), ({}, 403),
+                                ({"className": "com.teamcenter.soa.exceptions.InvalidUserException"}, 200)]:
+            self.post.return_value = reply(payload, status)
+            with self.subTest(status=status):
+                response = self.request("probe")
+                self.assertEqual(response.status_code, 502)
+                self.assertNotIn("internal", str(response.data))
+
+    def test_only_catalog_services_can_use_the_session(self):
+        with TeamcenterClient(build_client_config()) as client:
+            for path in ("https://other.example/test", "../other", "unknown/service"):
+                with self.assertRaises(TeamcenterProtocolError):
+                    client.call(path, {}, idempotent=True)
+        self.post.assert_not_called()
+
+    def test_read_only_diagnostic_discloses_version_and_count_only(self):
+        output = StringIO()
+        self.post.side_effect = [
+            reply({"serverVersion": "V2506.1", "sessionId": "private"}),
+            reply({"ServiceData": {"plain": ["private"], "modelObjects": {"private": {}}}}),
+        ]
+        with patch("builtins.input", return_value="private"):
+            call_command("check_teamcenter", "--search", stdout=output)
+        self.assertIn("V2506.1", output.getvalue())
+        self.assertIn("1 hits", output.getvalue())
+        self.assertNotIn("private", output.getvalue())
+        self.assertEqual(self.post.call_count, 2)
+
+    def test_automation_iterator_bounds_and_duplicate_page_detection(self):
+        def page(*uids):
+            return reply({"totalFound": 10, "plain": list(uids), "modelObjects": {uid: {} for uid in uids}})
+
+        self.post.side_effect = [page("A", "B"), page("C"), page("A"), page("A")]
+        with TeamcenterClient(build_client_config()) as client:
+            hits = list(client.iter_search("part", maximum=3, page_size=2))
+            self.assertEqual([hit["uid"] for hit in hits], ["A", "B", "C"])
+            self.assertEqual(self.post.call_args.kwargs["json"]["body"]["searchInput"]["maxToReturn"], 1)
+            with self.assertRaises(TeamcenterProtocolError):
+                list(client.iter_search("part", maximum=5, page_size=1))
+
+    def test_stream_failure_is_sanitized_and_closed(self):
+        self.post.return_value = Mock(status_code=200, headers={})
+        self.post.return_value.iter_content.side_effect = ChunkedEncodingError("internal")
+        response = self.request("probe")
+        self.assertEqual(response.status_code, 502)
+        self.assertNotIn("internal", str(response.data))
+        self.post.return_value.close.assert_called_once()
+
+    def test_search_preserves_hit_order_handles_escaped_cells_and_excludes_related_models(self):
+        self.post.return_value = reply({"totalFound": 8, "ServiceData": {
+            "plain": ["B", "A"],
+            "modelObjects": {
+                "A": {"type": "Item", "props": {"object_name": {"dbValues": ["Part"]}}},
+                "B": {"type": "ItemRevision", "props": {
+                    "awp0CellProperties": {"dbValues": [r"Revision\:C", r"Name\:A\:B", "invalid"]},
+                    "release_status_list": {"dbValues": ["X"], "uiValues": ["Released"]},
+                }},
+                "X": {"type": "ReleaseStatus", "private": "unrelated"},
+            },
+        }})
+        response = self.request("search", text="  Part  ", start=2, limit=2)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["next_start"], 4)
+        first, second = response.data["results"]
+        self.assertEqual((first["uid"], first["name"], first["revision"]), ("B", r"A\:B", "C"))
+        self.assertEqual(first["statuses"], ["Released"])
+        self.assertEqual(second["name"], "Part")
+        self.assertNotIn("unrelated", str(response.data))
+        self.assertTrue(self.post.call_args.args[1].endswith(
+            "/RestServices/Internal-AWS2-2025-06-Finder/performSearchViewModel6"
+        ))
+        body = self.post.call_args.kwargs["json"]["body"]
+        search = body["searchInput"]
+        self.assertEqual(search["providerName"], "Awp0FullTextSearchProvider")
+        self.assertEqual(search["searchCriteria"]["searchString"], "Part")
+        self.assertEqual((search["maxToLoad"], search["maxToReturn"], search["startIndex"]), (2, 2, 2))
+        self.assertIn("awp0CellProperties", search["attributesToInflate"])
+
+    def test_empty_search_and_malformed_data_are_distinct(self):
+        self.post.return_value = reply({"totalFound": 0, "serviceData": {}})
+        self.assertEqual(self.request("search", text="missing").data, {
+            "total": 0, "results": [], "start": 0, "next_start": None,
+        })
+        for data in ({"plain": ["missing"]}, {"plain": "invalid"}, {"partialErrors": ["private"]}):
+            self.post.return_value = reply({"serviceData": data})
+            response = self.request("search", text="missing")
+            self.assertEqual(response.status_code, 502)
+            self.assertNotIn("private", str(response.data))
+
+    def test_related_pages_use_one_batch_and_request_only_related_ids(self):
+        self.post.side_effect = [
+            reply({"modelObjects": {"A": {"props": {"revision_list": {"dbValues": ["B", "C", "B"]}}}}}),
+            reply({"modelObjects": {"C": {"type": "ItemRevision"}}}),
+        ]
+        response = self.request("related", object={"uid": "A"}, relation="revision_list", start=1, limit=1)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["total"], 2)
+        self.assertEqual(response.data["results"][0]["uid"], "C")
+        self.assertIsNone(response.data["next_start"])
+        first, second = self.post.call_args_list
+        self.assertEqual(first.kwargs["json"]["body"]["attributes"], ["revision_list"])
+        self.assertEqual(second.kwargs["json"]["body"], {"uids": ["C"]})
+        self.assertIs(first.args[0], second.args[0])
+
+    def test_compare_distinguishes_changed_empty_and_unavailable(self):
+        self.post.return_value = reply({"modelObjects": {
+            "A": {"props": {"name": {"dbValues": ["a"]}, "status": {"dbValues": []}}},
+            "B": {"props": {"name": {"dbValues": ["b"]}, "status": {"dbValues": []}}},
+        }})
+        response = self.request("compare", objects=[{"uid": "A"}, {"uid": "B"}],
+                                properties=["name", "status", "unknown"])
+        self.assertEqual([row["changed"] for row in response.data["rows"]], [True, False, None])
+        self.post.assert_called_once()
+
+    def test_item_query_and_where_used_contracts(self):
+        self.post.return_value = reply({"output": []})
+        self.assertEqual(self.request("get_item", item_id="P", revision="A").status_code, 200)
+        self.assertEqual(self.post.call_args.kwargs["json"]["body"],
+                         {"infos": [{"itemId": "P", "revIds": ["A"]}], "nRev": 1})
+        self.assertTrue(self.post.call_args.args[1].endswith("Core-2007-01-DataManagement/getItemFromId"))
+        self.assertEqual(self.request("where_used", objects=[{"uid": "B"}], levels=3,
+                                      precise=True, rule_uid="R").status_code, 200)
+        self.assertEqual(self.post.call_args.kwargs["json"]["body"], {
+            "objects": [{"uid": "B", "type": "WorkspaceObject"}], "whereUsedPrecise": True,
+            "rule": {"uid": "R", "type": "RevisionRule"}, "numLevels": 3,
+        })
+        self.assertEqual(self.client.get(reverse("teamcenter_saved_queries")).status_code, 200)
+        self.assertTrue(self.post.call_args.args[1].endswith("Query-2006-03-SavedQuery/getSavedQueries"))
+        self.assertEqual(self.request("execute_query", query_uid="Q", entries=["Name"],
+                                      values=["P*"], maximum=10).status_code, 200)
+        self.assertTrue(self.post.call_args.args[1].endswith("Query-2008-06-SavedQuery/executeSavedQueries"))
+        self.assertEqual(self.post.call_args.kwargs["json"]["body"]["queryInput"][0]["maxNumToReturn"], 10)
+
+    def test_invalid_inputs_and_anonymous_requests_do_not_contact_teamcenter(self):
+        for name, body in (
+            ("search", {"text": " "}), ("search", {"text": "x", "start": -1}),
+            ("search", {"text": "x", "limit": 101}),
+            ("related", {"object": {"uid": "x"}, "relation": "arbitrary"}),
+            ("where_used", {"objects": [{"uid": "x"}], "levels": 6}),
+            ("compare", {"objects": [{"uid": "x"}] * 2, "properties": ["name"]}),
+            ("get_item", {"item_id": "P", "revision": "B", "count": 2}),
+        ):
+            with self.subTest(name=name, body=body):
+                self.assertEqual(self.request(name, **body).status_code, 400)
+        self.client.force_authenticate(None)
+        for name in ("search", "related", "compare", "get_item", "where_used", "probe"):
+            self.assertEqual(self.request(name).status_code, 403)
+        self.post.assert_not_called()
+
+    def test_write_requires_receipt_for_each_uid_and_is_not_retried(self):
+        updates = {ModelReference(uid): [PropertyUpdate.many("object_name", ["Part"])] for uid in ("A", "B")}
+        with TeamcenterClient(build_client_config()) as client:
+            for response in (reply({}, 503), reply({"updated": ["B"]}), reply({})):
+                self.post.return_value = response
+                with self.assertRaises(TeamcenterProtocolError):
+                    client.set_properties(updates)
+            self.post.return_value = reply({"ServiceData": {"updated": ["A", "B"]}})
+            client.set_properties(updates)
+        self.assertEqual(self.post.call_count, 4)
+        self.assertTrue(self.post.call_args.args[1].endswith("Core-2010-09-DataManagement/setProperties"))
+        self.assertEqual(len(self.post.call_args.kwargs["json"]["body"]["info"]), 2)

@@ -41,7 +41,10 @@ def parse_partial_errors(data: dict[str, Any]) -> list[PartialErrorDetail]:
     """Parse all recognized partial errors from a Teamcenter response."""
     details = []
     for container in candidate_partial_errors(data):
-        details.extend(parse_error_item(item) for item in normalize_error_items(container))
+        items = normalize_error_items(container)
+        if not items and container != {"errors": []}:
+            details.append(PartialErrorDetail(None, (), {}))
+        details.extend(parse_error_item(item) for item in items)
     return details
 
 

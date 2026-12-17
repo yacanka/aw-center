@@ -300,6 +300,7 @@ class DevelopmentEnvironmentTemplateTests(SimpleTestCase):
             "TEAMCENTER_PASSWORD",
             "TEAMCENTER_JSESSIONID",
             "TEAMCENTER_XSRF_TOKEN",
+            "TEAMCENTER_CSRF_TOKEN",
         ):
             self.assertEqual(values.get(credential, ""), "")
         self.assertNotIn("SECRET_KEY", values)

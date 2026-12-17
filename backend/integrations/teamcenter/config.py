@@ -1,6 +1,7 @@
 """Validated Teamcenter adapter configuration."""
 
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass, field, fields
 from enum import StrEnum
 from pathlib import Path
 
@@ -22,11 +23,18 @@ class EndpointCatalog:
 
     login: str = "Core-2011-06-Session/login"
     logout: str = "Core-2006-03-Session/logout"
-    find_saved_queries: str = "Core-2006-03-Query/findSavedQueries"
-    execute_saved_queries: str = "Core-2007-06-Query/executeSavedQueries"
-    load_objects: str = "Core-2006-03-DataManagement/loadObjects"
+    session_info: str = "Core-2007-01-Session/getTCSessionInfo"
+    search: str = "Internal-AWS2-2025-06-Finder/performSearchViewModel6"
+    find_saved_queries: str = "Query-2006-03-SavedQuery/getSavedQueries"
+    execute_saved_queries: str = "Query-2008-06-SavedQuery/executeSavedQueries"
+    load_objects: str = "Core-2007-09-DataManagement/loadObjects"
+    get_item: str = "Core-2007-01-DataManagement/getItemFromId"
+    where_used: str = "Core-2007-01-DataManagement/whereUsed"
     get_properties: str = "Core-2006-03-DataManagement/getProperties"
-    set_properties: str = "Core-2007-01-DataManagement/setProperties"
+    set_properties: str = "Core-2010-09-DataManagement/setProperties"
+
+    def contains(self, service: str) -> bool:
+        return any(getattr(self, entry.name) == service for entry in fields(self))
 
 
 @dataclass(slots=True)
@@ -35,14 +43,14 @@ class TeamcenterClientConfig:
 
     base_url: str
     auth_mode: AuthMode = AuthMode.PASSWORD
-    username: str = ""
-    password: str = ""
+    username: str = field(default="", repr=False)
+    password: str = field(default="", repr=False)
     group: str = ""
     role: str = ""
     service_root: str = "RestServices"
     verify_ssl: bool | str = True
-    jsessionid: str = ""
-    csrf_token: str = ""
+    jsessionid: str = field(default="", repr=False)
+    csrf_token: str = field(default="", repr=False)
     connect_timeout_seconds: float = 10.0
     read_timeout_seconds: float = 60.0
     max_read_retries: int = 2
@@ -51,6 +59,7 @@ class TeamcenterClientConfig:
     csrf_cookie_name: str = "XSRF-TOKEN"
     csrf_header_name: str = "X-XSRF-TOKEN"
     endpoints: EndpointCatalog = field(default_factory=EndpointCatalog)
+    csrf_cookie: str = field(default="", repr=False)
 
     def __post_init__(self) -> None:
         try:
@@ -69,8 +78,8 @@ class TeamcenterClientConfig:
 
     def validate(self) -> None:
         """Validate required configuration without exposing secrets."""
-        if not self.service_root:
-            raise TeamcenterConfigurationError("TEAMCENTER_SERVICE_ROOT cannot be empty.")
+        if not all(re.fullmatch(r"[\w-][\w.-]*", part) for part in self.service_root.split("/")):
+            raise TeamcenterConfigurationError("Invalid TEAMCENTER_SERVICE_ROOT.")
         if self.auth_mode is AuthMode.PASSWORD and (not self.username or not self.password):
             raise TeamcenterConfigurationError("Teamcenter username and password are required.")
         if self.auth_mode is AuthMode.COOKIE and not self.jsessionid:

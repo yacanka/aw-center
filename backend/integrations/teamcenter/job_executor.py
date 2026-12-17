@@ -52,17 +52,13 @@ def execute_set_properties(job):
             )
         try:
             execute_with_client(lambda client: client.set_properties(updates))
-        except (TeamcenterConnectionError, TeamcenterProtocolError) as error:
+        except (TeamcenterConnectionError, TeamcenterProtocolError, TeamcenterServiceError) as error:
+            # SOA partial errors do not guarantee rollback of the other changes.
             raise JobExecutionUncertain() from error
         except (TeamcenterConfigurationError, TeamcenterAuthenticationError) as error:
             raise JobExecutionFailure(
                 "Teamcenter authentication or configuration failed.",
                 "TEAMCENTER_NOT_CONFIGURED",
-            ) from error
-        except TeamcenterServiceError as error:
-            raise JobExecutionFailure(
-                "Teamcenter rejected the property update.",
-                "TEAMCENTER_WRITE_REJECTED",
             ) from error
         receipt = {
             "status": "completed",
