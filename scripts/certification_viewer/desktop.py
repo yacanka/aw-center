@@ -127,6 +127,7 @@ class ViewerWindow:
             source.select(Path(path))
             server = ViewerServer(
                 source, self.assets,
+                settings_directory=Path(os.environ['LOCALAPPDATA']) / 'AWCenter' / 'CertificationDashboard' / 'settings',
                 project_configuration_file=os.environ.get('PROJECT_CONFIGURATION_FILE', '').strip(),
                 embedded_certificates=self.certificates,
             )

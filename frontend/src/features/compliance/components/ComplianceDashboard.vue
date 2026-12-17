@@ -60,6 +60,7 @@
       <div class="dashboard-grid">
         <div class="dashboard-column">
           <CompDocStatusDashboard
+            :show-slice-labels="showSliceLabels"
             :theme-name="themeName"
             :statuses="summary.statuses"
             :counts="focusedAnalytics.chart_status_counts"
@@ -68,6 +69,7 @@
             subtitle="Delivery status · percentages of all documents"
           />
           <CompDocStatusDashboard
+            :show-slice-labels="showSliceLabels"
             :theme-name="themeName"
             title="Document CAT"
             subtitle="Category distribution"
@@ -152,6 +154,7 @@ const props = defineProps<{
   loadDashboard: DashboardLoader
   loadRisks: DashboardRiskLoader
   themeName: ThemeName
+  showSliceLabels?: boolean
 }>()
 const {
   activeProject,

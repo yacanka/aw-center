@@ -154,6 +154,50 @@ class ViewerTests(unittest.TestCase):
         with self.assertRaises(SourceError):
             self.source.select(self.file)
 
+    def test_dashboard_preferences_survive_port_change_without_touching_source(self):
+        original = self.file.read_bytes()
+        self.source.select(self.file)
+        directory = self.root / 'settings'
+
+        def start():
+            server = ViewerServer(self.source, self.root, settings_directory=directory)
+            self.addCleanup(server.server_close)
+            Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.shutdown)
+            return server
+
+        def settings(server, body=None, slug='test', **headers):
+            auth = {'X-Dashboard-Session': server.session, 'Content-Type': 'application/json',
+                    'Origin': server.origin, **headers}
+            with closing(HTTPConnection(*server.server_address, timeout=3)) as conn:
+                conn.request('GET' if body is None else 'POST', f'/viewer/projects/{slug}/settings', body, auth)
+                response = conn.getresponse()
+                payload = response.read()
+                return response.status, json.loads(payload) if payload else None
+
+        server = start()
+        enabled = {'show_slice_labels': True}
+        disabled = {'show_slice_labels': False}
+        self.assertEqual(settings(server), (200, disabled))
+        self.assertFalse(directory.exists())
+        for body in (None, json.dumps(enabled)):
+            self.assertEqual(settings(server, body, **{'X-Dashboard-Session': ''})[0], 403)
+            self.assertEqual(settings(server, body, Origin='https://other.example')[0], 403)
+            self.assertEqual(settings(server, body, Host='other.example')[0], 403)
+            self.assertEqual(settings(server, body, 'another')[0], 404)
+        for body in ('{}', '[]', '{', '{"show_slice_labels":1}', '{"show_slice_labels":true,"extra":2}', 'x' * 1025):
+            self.assertEqual(settings(server, body)[0], 400)
+        self.assertEqual(settings(server, json.dumps(enabled)), (200, enabled))
+        other = start()
+        self.assertNotEqual(other.origin, server.origin)
+        self.assertEqual(settings(other), (200, enabled))
+        self.assertEqual(settings(other, json.dumps(disabled)), (200, disabled))
+        self.assertEqual(settings(server), (200, disabled))
+        path, = directory.glob('*.json')
+        path.write_bytes(b'invalid')
+        self.assertEqual(settings(server), (200, disabled))
+        self.assertEqual(self.file.read_bytes(), original)
+
     def test_browser_handoff_is_single_use_and_private(self):
         self.source.select(self.file)
         (self.root / 'index.html').write_text('<meta name="dashboard-session" content="__DASHBOARD_SESSION__">')

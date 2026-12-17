@@ -19,7 +19,7 @@ for (const [width, theme] of [
   test(`standalone dashboard and document drill-down at ${width}px in ${theme}`, async ({
     page: pickerPage,
     context
-  }) => {
+  }, testInfo) => {
     let page = pickerPage
     await page.setViewportSize({ width, height: 900 })
     await page.emulateMedia({ colorScheme: theme })
@@ -69,6 +69,13 @@ for (const [width, theme] of [
     )
     const certificatePdf = await page.pdf()
     const summary = dashboardSummary()
+    summary.total = 100
+    summary.publication.not_issued = {
+      total: 100,
+      status_counts: { delayed: 94, expected: 5, missing_target: 1 }
+    }
+    summary.cat_counts = { A: 60, B: 28, C: 5, D: 3, E: 2, F: 1, G: 1 }
+    const showLabels = new Map<string, boolean>([['bkm', true]])
     summary.timeline.revised_scheduled = [{ x: '10.07.2026', y: 0 }]
     summary.timeline.today = [{ x: '22.07.2026', y: 1 }]
     summary.timeline.actual = [{ x: '15.07.2026', y: 1 }, ...summary.timeline.today]
@@ -161,6 +168,11 @@ for (const [width, theme] of [
         ) {
           queries.push(`${req.method()} ${pathname}`)
           if (pathname === '/viewer/projects') return route.fulfill({ json: source })
+          if (/^\/viewer\/projects\/(blok30|bkm)\/settings$/.test(pathname)) {
+            const slug = pathname.split('/')[3]
+            if (req.method() === 'POST') showLabels.set(slug, req.postDataJSON().show_slice_labels)
+            return route.fulfill({ json: { show_slice_labels: showLabels.get(slug) ?? false } })
+          }
           if (pathname === '/viewer/refresh' && req.method() === 'POST')
             return failRefresh
               ? route.fulfill({ status: 409, json: { detail: 'Ağ yedeğine erişilemiyor.' } })
@@ -237,6 +249,7 @@ for (const [width, theme] of [
     await expect(
       standalone.getByRole('heading', { name: 'BKM · Certification Dashboard' })
     ).toBeVisible()
+    await expect(standalone.locator('.slice-label text')).toHaveCount(10)
     await standalone.close()
     await family.press('Enter')
     const picker = page.getByRole('dialog', { name: 'Özgür' })
@@ -339,12 +352,48 @@ for (const [width, theme] of [
     await expect(page.getByText('12 days late', { exact: true })).toBeVisible()
     await expect(page.getByText('Revised plan · 10.07.2026', { exact: true })).toBeVisible()
     await expect(page.locator('.dashboard-grid + .panel-breakdown')).toBeVisible()
+    const distributions = page.locator('.dashboard-column .dashboard-card')
+    const labels = distributions.locator('.slice-label text')
+    await expect(labels).toHaveCount(0)
+    const canvasSizes = () =>
+      distributions
+        .locator('canvas')
+        .evaluateAll((nodes) => nodes.map((node) => [node.clientWidth, node.clientHeight]))
+    const before = await canvasSizes()
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    const toggle = page.getByRole('switch', { name: 'Pasta grafiklerde değerleri göster' })
+    await toggle.press('Space')
+    await expect.poll(() => showLabels.get('blok30')).toBe(true)
+    await page.keyboard.press('Escape')
+    await expect(toggle).toBeHidden()
+    await expect(labels).toHaveCount(10)
+    expect(await canvasSizes()).toEqual(before)
+    for (const chart of await distributions.locator('.chart-stage').all()) {
+      const bounds = (await chart.boundingBox())!
+      const boxes = await chart
+        .locator('.slice-label text')
+        .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON()))
+      for (const [i, box] of boxes.entries()) {
+        expect(box.left).toBeGreaterThanOrEqual(bounds.x)
+        expect(box.top).toBeGreaterThanOrEqual(bounds.y)
+        expect(box.right).toBeLessThanOrEqual(bounds.x + bounds.width)
+        expect(box.bottom).toBeLessThanOrEqual(bounds.y + bounds.height)
+        for (const other of boxes.slice(i + 1)) {
+          expect(
+            box.right <= other.left ||
+              other.right <= box.left ||
+              box.bottom <= other.top ||
+              other.bottom <= box.top
+          ).toBe(true)
+        }
+      }
+    }
+    await distributions.last().screenshot({ path: testInfo.outputPath('cat-labels.png') })
     const graphBox = (await page.locator('.dashboard-grid').boundingBox())!
     const burndownBox = (await page
       .locator('.dashboard-grid .chart-card')
       .filter({ hasText: 'Schedule and delivery burndown' })
       .boundingBox())!
-    const distributions = page.locator('.dashboard-column .dashboard-card')
     const statusBox = (await distributions.first().boundingBox())!
     const catBox = (await distributions.last().boundingBox())!
     const flowBox = (await page.locator('.dashboard-grid .metric-card').boundingBox())!
@@ -404,6 +453,7 @@ for (const [width, theme] of [
       .toEqual(['POST /viewer/refresh', 'GET /viewer/projects/blok30/documents'])
     await expect(page.getByText('Son okuma', { exact: false })).toContainText('12:20:00')
     await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
+    await expect(labels).toHaveCount(10)
     await page.getByRole('link', { name: 'A', exact: true }).click()
     await expect(firstDocument).toBeVisible()
     await expect(page.getByRole('button', { name: 'Other ATA' })).toHaveCount(0)

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { useRoute, useRouter } from 'vue-router'
 import type { ThemeName } from '@/app/services/theme'
 import CertificationProjectHeading from '@/features/compliance/components/CertificationProjectHeading.vue'
+import { useDashboardSettings } from '@/features/compliance/composables/dashboardSettings'
 import ComplianceDashboard from '@/features/compliance/components/ComplianceDashboard.vue'
 import CertificationProjectPicker from '@/features/compliance/components/CertificationProjectPicker.vue'
 import { certificationCards } from '@/features/compliance/models/certificationProjects'
@@ -14,6 +15,7 @@ import {
   readDocuments,
   readSource,
   readTcCertificate,
+  viewerDashboardSettings,
   type ViewerSource
 } from './api'
 import ViewerDocuments from './ViewerDocuments.vue'
@@ -31,6 +33,10 @@ const project = computed(() =>
 const cards = computed(() => certificationCards(source.value?.projects ?? []))
 const selectingProject = computed(() => route.name === 'projects')
 const viewingDocuments = computed(() => route.name === 'compdocs')
+const settings = useDashboardSettings(
+  () => (route.name === 'dashboard' ? project.value?.slug : undefined),
+  viewerDashboardSettings
+)
 
 async function selectSource(next: ViewerSource) {
   source.value = next
@@ -89,6 +95,7 @@ onBeforeUnmount(() => sourceRequest?.abort())
 <template>
   <main class="viewer">
     <CertificationProjectHeading
+      :settings="settings"
       v-if="!selectingProject"
       :project-name="project?.name"
       :documents="viewingDocuments"
@@ -123,6 +130,7 @@ onBeforeUnmount(() => sourceRequest?.abort())
         :load-dashboard="loadDashboard"
         :load-risks="readDashboardRisks"
         :theme-name="themeName"
+        :show-slice-labels="settings.state.showSliceLabels"
       />
     </template>
     <n-alert v-else-if="sourceError" type="error">

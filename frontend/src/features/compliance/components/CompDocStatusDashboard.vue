@@ -12,14 +12,54 @@
       </n-flex>
     </template>
     <div class="status-layout">
-      <div class="chart-surface">
-        <Doughnut
-          v-if="total"
-          :data="chartData"
-          :options="chartOptions"
-          :plugins="[centerTextPlugin]"
-        />
-        <n-empty v-else :description="emptyDescription" size="small" />
+      <div
+        class="chart-stage"
+        :style="layout && { paddingTop: layout.above + 'px', paddingBottom: layout.below + 'px' }"
+      >
+        <div class="chart-surface">
+          <Doughnut
+            v-if="total"
+            :data="chartData"
+            :options="chartOptions"
+            :plugins="[centerTextPlugin, labelPlugin]"
+          />
+          <n-empty v-else :description="emptyDescription" size="small" />
+        </div>
+        <svg v-if="layout" class="slice-labels" aria-hidden="true" :style="{ font: labelFont }">
+          <g :transform="`translate(0 ${layout.above})`">
+            <g
+              v-for="(item, index) in layout.labels"
+              :key="index"
+              class="slice-label"
+              :visibility="underTooltip(item) ? 'hidden' : 'visible'"
+            >
+              <polyline
+                v-if="item.line"
+                :points="item.line"
+                fill="none"
+                :stroke="themeVars.textColor2"
+              />
+              <rect
+                v-else
+                :x="item.x - item.width / 2"
+                :y="item.y - labelHeight / 2"
+                :width="item.width"
+                :height="labelHeight"
+                rx="4"
+                :fill="themeVars.cardColor"
+              />
+              <text
+                :x="item.x"
+                :y="item.y"
+                dominant-baseline="central"
+                text-anchor="middle"
+                :fill="themeVars.textColor1"
+              >
+                {{ item.text }}
+              </text>
+            </g>
+          </g>
+        </svg>
       </div>
       <div class="status-list">
         <section
@@ -64,9 +104,10 @@
 import { ChevronRight20Regular } from '@vicons/fluent'
 import { useThemeVars } from 'naive-ui'
 import type { CompdocOption } from '@/features/compliance/api/compdocCatalog'
-import { computed } from 'vue'
+import { computed, shallowRef } from 'vue'
 import { useRouter, type RouteLocationRaw } from 'vue-router'
-import type { ChartOptions } from 'chart.js'
+import type { ArcElement, ChartOptions, Plugin } from 'chart.js'
+import { labelHeight, layoutSliceLabels, type SliceLabel } from '../models/sliceLabels'
 import { Doughnut } from 'vue-chartjs'
 import type { ThemeName } from '@/app/services/theme'
 import {
@@ -83,6 +124,7 @@ import {
 const props = withDefaults(
   defineProps<{
     themeName: ThemeName
+    showSliceLabels?: boolean
     counts: Record<string, number>
     statuses?: CompdocOption[]
     selectedPanel?: string
@@ -138,8 +180,53 @@ const statusRows = computed(() =>
 )
 const total = computed(() => statusRows.value.reduce((sum, row) => sum + row.count, 0))
 const chartData = computed(() => createStatusChartData(statusRows.value))
+const labelFont = computed(() => `600 12px ${themeVars.value.fontFamily}`)
+const geometry = shallowRef<ReturnType<typeof layoutSliceLabels>>()
+const layout = computed(() => (props.showSliceLabels && total.value ? geometry.value : undefined))
+const tooltip = shallowRef<{ x: number; y: number; width: number; height: number }>()
+
+function underTooltip(item: SliceLabel) {
+  const box = tooltip.value
+  return (
+    box &&
+    item.x + item.width / 2 > box.x &&
+    item.x - item.width / 2 < box.x + box.width &&
+    item.y + labelHeight / 2 > box.y &&
+    item.y - labelHeight / 2 < box.y + box.height
+  )
+}
+
+const labelPlugin: Plugin<'doughnut'> = {
+  id: 'dashboardSliceLabels',
+  afterRender(chart) {
+    if (!props.showSliceLabels) return
+    const { ctx, width, height } = chart
+    ctx.save()
+    ctx.font = labelFont.value
+    geometry.value = layoutSliceLabels(
+      chart.getDatasetMeta(0).data as ArcElement[],
+      chart.data.datasets[0].data,
+      width,
+      height,
+      (text) => ctx.measureText(text).width
+    )
+    ctx.restore()
+  },
+  afterDraw(chart) {
+    if (!props.showSliceLabels) return
+    const box = chart.tooltip
+    tooltip.value = box?.opacity
+      ? { x: box.x, y: box.y, width: box.width, height: box.height }
+      : undefined
+  },
+  afterDestroy() {
+    geometry.value = undefined
+    tooltip.value = undefined
+  }
+}
 const chartOptions = computed<ChartOptions<'doughnut'>>(() => {
   const options = createStatusChartOptions(props.themeName)
+  if (props.showSliceLabels) options.animation = false
   if (!props.sliceRoute) return options
   return {
     ...options,
@@ -176,6 +263,19 @@ const chartOptions = computed<ChartOptions<'doughnut'>>(() => {
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
   gap: 24px;
   align-items: center;
+}
+
+.chart-stage {
+  position: relative;
+  min-width: 0;
+}
+
+.slice-labels {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 
 .chart-surface {

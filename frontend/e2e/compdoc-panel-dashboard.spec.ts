@@ -219,6 +219,29 @@ for (const theme of ['light', 'dark'] as const) {
       expect(lineCount).toBe(2)
       const distributions = page.locator('.dashboard-column .dashboard-card')
       await expect(distributions).toHaveCount(2)
+      const labels = distributions.locator('.slice-label text')
+      await expect(labels).toHaveCount(0)
+      const chart = await distributions.first().locator('canvas').evaluateHandle(registeredChart)
+      const radius = () =>
+        chart.evaluate(
+          (instance) =>
+            (instance.getDatasetMeta(0).data[0] as import('chart.js').ArcElement).getProps(
+              ['outerRadius'],
+              true
+            ).outerRadius
+        )
+      const originalRadius = await radius()
+      expect(originalRadius).toBeGreaterThan(0)
+      await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+      const toggle = page.getByRole('switch', { name: 'Pasta grafiklerde değerleri göster' })
+      await expect(toggle).not.toBeChecked()
+      await toggle.click()
+      await page.keyboard.press('Escape')
+      await expect(labels).toHaveText(['7 (%100)', '7 (%100)'])
+      expect(await radius()).toBe(originalRadius)
+      await chart.dispose()
+      await page.reload()
+      await expect(labels).toHaveText(['7 (%100)', '7 (%100)'])
       const distributionLink = distributions.first().getByRole('link').first()
       await distributionLink.hover()
       await expect(distributionLink).toHaveCSS('text-decoration-line', 'none')
@@ -324,28 +347,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(rows).toHaveCount(2)
       const timeline = page.locator('.timeline-surface canvas')
       await timeline.scrollIntoViewIfNeeded()
-      // Use the loaded Chart.js module's public registry in the production artifact.
-      const chartHandle = await timeline.evaluateHandle(async (canvas) => {
-        const moduleUrls = performance
-          .getEntriesByType('resource')
-          .map((resource) => new URL(resource.name))
-          .filter(
-            (url) =>
-              url.origin === location.origin && /^\/core\/assets\/[^/]+\.js$/.test(url.pathname)
-          )
-        for (const url of moduleUrls) {
-          const chartModule: Record<string, unknown> = await import(url.href)
-          const ChartJS = Object.values(chartModule).find(
-            (value): value is typeof import('chart.js').Chart =>
-              typeof value === 'function' &&
-              'getChart' in value &&
-              typeof value.getChart === 'function'
-          )
-          const chart = ChartJS?.getChart(canvas as HTMLCanvasElement)
-          if (chart) return chart
-        }
-        throw new Error('The timeline chart was not registered in any loaded module')
-      })
+      const chartHandle = await timeline.evaluateHandle(registeredChart)
       const hoverPoint = await chartHandle.evaluate((chart) => {
         const x = chart.scales.x.getPixelForValue(new Date(2026, 6, 5).getTime())
         return { x, y: (chart.chartArea.top + chart.chartArea.bottom) / 2 }
@@ -375,6 +377,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByText('12 days late', { exact: true })).toHaveCount(0)
       await expect(page.locator('.metrics .n-statistic').first()).toContainText('3')
       await expect(catCard.locator('.status-row')).toContainText('A3100%')
+      await expect(labels).toHaveText(['3 (%100)', '3 (%100)'])
       await expect(catCard.locator('.moc-distribution')).toContainText('Unspecified3100%')
       await rows.first().dblclick()
       await expect(page.locator('.metrics .n-statistic').first()).toContainText('7')
@@ -444,4 +447,24 @@ for (const theme of ['light', 'dark'] as const) {
       expect(listQueries.at(-1)?.has('dashboard_panel_id')).toBe(false)
     })
   }
+}
+
+// Use the loaded Chart.js module's public registry in the production artifact.
+async function registeredChart(canvas: HTMLElement | SVGElement) {
+  const moduleUrls = performance
+    .getEntriesByType('resource')
+    .map((resource) => new URL(resource.name))
+    .filter(
+      (url) => url.origin === location.origin && /^\/core\/assets\/[^/]+\.js$/.test(url.pathname)
+    )
+  for (const url of moduleUrls) {
+    const chartModule: Record<string, unknown> = await import(url.href)
+    const ChartJS = Object.values(chartModule).find(
+      (value): value is typeof import('chart.js').Chart =>
+        typeof value === 'function' && 'getChart' in value && typeof value.getChart === 'function'
+    )
+    const chart = ChartJS?.getChart(canvas as HTMLCanvasElement)
+    if (chart) return chart
+  }
+  throw new Error('The chart was not registered in any loaded module')
 }

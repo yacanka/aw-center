@@ -4,6 +4,7 @@ import {
 } from '@/features/compliance/models/parseCompdocDashboard'
 import type { DashboardRiskLoader } from '@/features/compliance/models/compdocDashboard'
 import type { CertificationProject } from '@/features/compliance/models/certificationProjects'
+import type { DashboardSettingsStore } from '@/features/compliance/composables/dashboardSettings'
 
 export interface ViewerSource {
   projects: CertificationProject[]
@@ -40,15 +41,21 @@ export interface ViewerDocument {
 async function request(
   path: string,
   method: 'GET' | 'POST',
-  signal: AbortSignal,
-  accept = 'application/json'
+  signal?: AbortSignal,
+  accept = 'application/json',
+  body?: string
 ) {
   const session = document.querySelector<HTMLMetaElement>('meta[name="dashboard-session"]')?.content
   if (!session || session === '__DASHBOARD_SESSION__')
     throw new Error('Görüntüleyiciyi masaüstü uygulamasından açın.')
   const response = await fetch(path, {
     method,
-    headers: { 'X-Dashboard-Session': session, Accept: accept },
+    headers: {
+      'X-Dashboard-Session': session,
+      Accept: accept,
+      ...(body ? { 'Content-Type': 'application/json' } : {})
+    },
+    body,
     redirect: 'error',
     credentials: 'same-origin',
     cache: 'no-store',
@@ -72,6 +79,25 @@ async function request(
 
 async function read(path: string, method: 'GET' | 'POST', signal: AbortSignal) {
   return (await request(path, method, signal)).json()
+}
+
+const settingsPath = (project: string) => `/viewer/projects/${encodeURIComponent(project)}/settings`
+
+export const viewerDashboardSettings: DashboardSettingsStore = {
+  async read(project, signal) {
+    const result = await read(settingsPath(project), 'GET', signal)
+    if (typeof result?.show_slice_labels !== 'boolean') throw new Error('Geçersiz dashboard ayarı.')
+    return result
+  },
+  async save(project, settings) {
+    await request(
+      settingsPath(project),
+      'POST',
+      undefined,
+      'application/json',
+      JSON.stringify(settings)
+    )
+  }
 }
 
 export async function readTcCertificate(project: string, signal: AbortSignal): Promise<Blob> {

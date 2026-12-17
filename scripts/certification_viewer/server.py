@@ -17,14 +17,17 @@ from awcenter.private_json import PrivateConfigurationError, PrivateJsonSnapshot
 from compliance.dashboard_analytics import parse_risk_page_query
 from projects.tc_certificates import configured_tc_certificates, has_tc_certificate, read_tc_certificate
 
+from . import preferences
 from .source import SourceError
 
 
 class ViewerServer(ThreadingHTTPServer):
-    def __init__(self, source, assets, *, project_configuration_file='', embedded_certificates=None):
+    def __init__(self, source, assets, *, project_configuration_file='', embedded_certificates=None,
+                 settings_directory=None):
         super().__init__(('127.0.0.1', 0), ViewerHandler)
         self.source = source
         self.assets = assets
+        self.settings_directory = settings_directory
         self.project_configuration_file = project_configuration_file
         self.project_configuration = PrivateJsonSnapshot()
         self.embedded_certificates = dict(embedded_certificates or {})
@@ -116,6 +119,27 @@ class ViewerHandler(BaseHTTPRequestHandler):
         return (self.allowed_host() and origin in (None, self.server.origin)
                 and _matches(self.headers.get('X-Dashboard-Session', ''), self.server.session))
 
+    def dashboard_settings(self, slug):
+        directory = self.server.settings_directory
+        projects = self.server.source.status().get('projects', [])
+        if directory is None or not any(project['slug'] == slug for project in projects):
+            return self.reply(404)
+        path = preferences.settings_path(directory, slug)
+        try:
+            if self.command == 'GET':
+                value = preferences.read_settings(path)
+            else:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= preferences.MAX_BYTES or self.headers.get_content_type() != 'application/json':
+                    return self.reply(400)
+                value = preferences.parse_settings(self.rfile.read(length))
+                preferences.write_settings(path, value)
+        except ValueError:
+            return self.reply(400)
+        except OSError:
+            return self.data({'detail': 'Dashboard ayarlarına erişilemedi.'}, 500)
+        self.data(value)
+
     def do_POST(self):
         if not self.allowed_host():
             return self.reply(403)
@@ -133,6 +157,9 @@ class ViewerHandler(BaseHTTPRequestHandler):
             return self.reply(303, headers=[('Set-Cookie', cookie), ('Location', self.server.ui_path)])
         if not self.authorized():
             return self.reply(403)
+        match = re.fullmatch(r'/viewer/projects/([-\w]+)/settings', self.path)
+        if match:
+            return self.dashboard_settings(match[1])
         if self.path != '/viewer/refresh':
             return self.reply(404)
         try:
@@ -170,9 +197,11 @@ class ViewerHandler(BaseHTTPRequestHandler):
             return self.reply(403)
         if path == '/viewer/projects':
             return self.data(self.server.source_payload(self.server.source.status()))
-        match = re.fullmatch(r'/viewer/projects/([-\w]+)/(dashboard|documents|risks|tc-certificate)', path)
+        match = re.fullmatch(r'/viewer/projects/([-\w]+)/(dashboard|documents|risks|tc-certificate|settings)', path)
         if not match:
             return self.reply(404)
+        if match[2] == 'settings':
+            return self.dashboard_settings(match[1])
         if match[2] == 'tc-certificate':
             contents = self.server.tc_certificate(match[1])
             if contents is None:

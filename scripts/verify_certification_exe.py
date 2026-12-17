@@ -157,6 +157,16 @@ def run(directory, count, share=None, *, legacy=False):
             'selection': {'order': 13, 'label': 'HYS', 'group': {'key': 'ozgur', 'label': 'Özgür'}},
         }
         assert initial['projects'] == [{**project, 'has_tc_certificate': True}]
+        settings_path = 'projects/hys/settings'
+        assert query(settings_path) == {'show_slice_labels': False}
+        enabled = {'show_slice_labels': True}
+        save_settings = Request(
+            origin + '/viewer/' + settings_path, data=json.dumps(enabled).encode(),
+            headers={'X-Dashboard-Session': page.session, 'Origin': origin, 'Content-Type': 'application/json'},
+        )
+        with opener.open(save_settings, timeout=10) as response:
+            assert json.load(response) == enabled
+        assert query(settings_path) == enabled
         download = Request(origin + '/viewer/projects/hys/tc-certificate', headers={
             'X-Dashboard-Session': page.session,
         })

@@ -47,6 +47,19 @@ both the chart arcs and the accompanying lists. Empty publication groups retain
 their heading and empty message; an all-zero distribution shows the existing empty
 state. The API counts and project status catalog are unchanged.
 
+On a project dashboard, open **Ayarlar** next to **Proje dokümanları** and turn
+on **Pasta grafiklerde değerleri göster** to show counts and percentages on
+Document status and Document CAT. The switch is off by default. Labels that
+cannot fit a slice use leader lines above or below the ring. The card can grow
+vertically while the chart keeps its diameter. Hover and document links still work.
+
+The browser saves this preference per project in local storage. The Windows
+viewer independently saves it per Windows user and project under
+`%LOCALAPPDATA%\AWCenter\CertificationDashboard\settings`. The viewer's
+authenticated loopback session reads and writes only this local preference,
+so restarting on a new port preserves it. Neither application writes the
+setting to the document database.
+
 The **Accumulated pending days** card is temporarily hidden by
 `SHOW_PENDING_DAYS` in `CompDocTimelineDashboard.vue` (issue #126). Preserve its
 chart code, helpers, tests and backend `pending_days` aggregation/API for future
