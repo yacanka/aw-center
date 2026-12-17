@@ -6,7 +6,6 @@ import {
   BrainCircuit24Regular,
   Chat24Regular,
   Checkmark16Regular,
-  Circle16Regular,
   Database24Regular,
   Diamond24Regular,
   DocumentText24Regular,
@@ -16,12 +15,11 @@ import {
   PlugConnected24Regular,
   ShieldCheckmark16Regular,
   Tag24Regular,
-  VideoClip24Regular,
-  Warning16Regular
+  VideoClip24Regular
 } from '@vicons/fluent'
 import type { Component } from 'vue'
 import { useThemeVars } from 'naive-ui'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   fetchIntegrationCatalog,
@@ -33,14 +31,17 @@ import { formatApiError } from '@/shared/api/apiError'
 import IntegrationConnectionPanel from '@/features/integrations/components/IntegrationConnectionPanel.vue'
 import JiraIntegrationConnection from '@/features/integrations/jira/components/JiraIntegrationConnection.vue'
 import PersonalIntegrationConnection from '@/features/integrations/components/PersonalIntegrationConnection.vue'
-import { isPersonalProvider } from '@/features/integrations/api/personalConnection'
-import IntegrationFaultPath from '@/features/integrations/components/IntegrationFaultPath.vue'
 import {
-  integrationDiagnostic,
-  isDoorsWorkerOffline
+  isPersonalProvider,
+  type ConnectionState
+} from '@/features/integrations/api/personalConnection'
+import {
+  integrationCardState,
+  healthTags
 } from '@/features/integrations/models/integrationDiagnostics'
 
 const integrations = ref<IntegrationItem[]>([])
+const connections = reactive<Partial<Record<string, ConnectionState>>>({})
 const loading = ref(false)
 const verifyingTeamcenter = ref(false)
 const verificationError = ref('')
@@ -68,15 +69,26 @@ const shortNames: Record<string, string> = {
   media: 'Media'
 }
 const cards = computed(() =>
-  integrations.value.map((item) => ({
-    item,
-    icon: icons[item.id] ?? PlugConnected24Regular,
-    target: shortNames[item.id] ?? item.name,
-    diagnostic:
-      item.id === 'teamcenter' && verificationError.value && item.configured
-        ? { stage: 'Verification', detail: verificationError.value }
-        : integrationDiagnostic(item)
-  }))
+  integrations.value.map((item) => {
+    const icon = icons[item.id] ?? PlugConnected24Regular
+    const target = shortNames[item.id] ?? item.name
+    const { status, openRoute, health, diagnostic } = integrationCardState(
+      item,
+      item.id === 'teamcenter' && verifyingTeamcenter.value ? 'checking' : connections[item.id],
+      item.id === 'teamcenter' ? verificationError.value : ''
+    )
+    return {
+      item,
+      icon,
+      status,
+      openRoute,
+      hub: {
+        configured: item.configured,
+        health,
+        diagnostic: diagnostic && { ...diagnostic, target, icon }
+      }
+    }
+  })
 )
 
 const configuredCount = computed(() => integrations.value.filter((item) => item.configured).length)
@@ -101,15 +113,6 @@ const actionNames: Record<string, string> = {
   office: 'Open Office Toolkit'
 }
 
-const healthLabels: Record<IntegrationHealth['status'], string> = {
-  available: 'Available',
-  degraded: 'Degraded',
-  unavailable: 'Unavailable',
-  not_configured: 'Not configured',
-  unsupported: 'No live check',
-  checking: 'Checking'
-}
-
 const healthSources: Record<IntegrationHealth['source'], string> = {
   live: 'Live check',
   cache: 'Cached result',
@@ -127,13 +130,6 @@ async function loadIntegrations(probe = false, refresh = false) {
   } finally {
     loading.value = false
   }
-}
-
-function healthType(status: IntegrationHealth['status']) {
-  if (status === 'available') return 'success'
-  if (status === 'degraded') return 'warning'
-  if (status === 'unavailable') return 'error'
-  return 'default'
 }
 
 function openDetails(item: IntegrationItem) {
@@ -160,10 +156,6 @@ async function verifyTeamcenter() {
   } finally {
     verifyingTeamcenter.value = false
   }
-}
-
-function openIntegration(item: IntegrationItem) {
-  if (item.route) router.push(item.route)
 }
 
 onMounted(() => loadIntegrations())
@@ -198,8 +190,8 @@ onMounted(() => loadIntegrations())
 
     <n-spin :show="loading">
       <n-grid cols="1 600:2 900:3" :x-gap="14" :y-gap="14">
-        <n-grid-item v-for="{ item, icon, diagnostic, target } in cards" :key="item.id">
-          <n-card size="small" class="integration-card" :class="{ 'needs-attention': diagnostic }">
+        <n-grid-item v-for="{ item, icon, status, hub, openRoute } in cards" :key="item.id">
+          <n-card size="small" class="integration-card" :data-status="status">
             <template #header
               ><h2 class="card-title"><n-icon :component="icon" />{{ item.name }}</h2></template
             >
@@ -215,105 +207,55 @@ onMounted(() => loadIntegrations())
                 Details
               </n-button>
             </template>
-            <n-space vertical size="small">
-              <n-text depth="2">{{ item.description }}</n-text>
-              <n-flex
-                v-if="item.health || isDoorsWorkerOffline(item) || item.id === 'ai-chat'"
-                align="center"
-              >
-                <n-tag v-if="isDoorsWorkerOffline(item)" type="warning" size="small">
-                  <template #icon><n-icon :component="Warning16Regular" /></template>
-                  Worker offline
-                </n-tag>
-                <n-tag
-                  v-else-if="
-                    item.health && (item.configured || item.health.status !== 'not_configured')
-                  "
-                  :type="healthType(item.health.status)"
-                  :bordered="false"
-                  size="small"
-                >
-                  <template #icon
-                    ><n-icon
-                      :component="
-                        item.health.status === 'available'
-                          ? Checkmark16Regular
-                          : diagnostic
-                            ? Warning16Regular
-                            : Circle16Regular
-                      "
-                  /></template>
-                  {{ healthLabels[item.health.status] }}
-                </n-tag>
-                <n-tag v-else-if="item.id === 'ai-chat'" size="small"
-                  ><template #icon><n-icon :component="Circle16Regular" /></template>No live
-                  check</n-tag
-                >
-              </n-flex>
-              <template v-if="diagnostic">
-                <IntegrationFaultPath :target="target" :stage="diagnostic.stage" :icon="icon" />
-                <n-text class="app-long-content">{{ diagnostic.detail }}</n-text>
+            <n-text depth="2" class="integration-description">{{ item.description }}</n-text>
+            <JiraIntegrationConnection
+              v-if="item.id === 'jira' && item.configured"
+              :hub="hub"
+              :open-route="openRoute"
+              @connection-state="connections[item.id] = $event"
+            />
+            <IntegrationConnectionPanel
+              v-else-if="item.id === 'jira'"
+              :name="item.name"
+              :hub="hub"
+              state="disconnected"
+              detail="Ask an administrator to finish setup."
+            />
+            <PersonalIntegrationConnection
+              v-else-if="isPersonalProvider(item.id) && item.connection?.mode === 'personal'"
+              :provider="item.id"
+              :name="item.name"
+              :configured="item.configured"
+              :connection="item.connection"
+              :hub="hub"
+              @change="connections[item.id] = $event.state"
+            />
+            <IntegrationConnectionPanel v-else :name="item.name" :hub="hub">
+              <template v-if="openRoute || (item.id === 'teamcenter' && item.configured)" #actions>
+                <n-flex :size="10" class="tool-actions">
+                  <n-button
+                    v-if="openRoute"
+                    size="small"
+                    type="primary"
+                    secondary
+                    @click="router.push(openRoute)"
+                  >
+                    <template #icon><n-icon :component="Open16Regular" /></template>
+                    {{ actionNames[item.id] ?? `Open ${item.name}` }}
+                  </n-button>
+                  <n-button
+                    v-if="item.id === 'teamcenter' && item.configured"
+                    size="small"
+                    secondary
+                    :loading="verifyingTeamcenter"
+                    @click="verifyTeamcenter"
+                  >
+                    <template #icon><n-icon :component="ShieldCheckmark16Regular" /></template>
+                    Verify connection
+                  </n-button>
+                </n-flex>
               </template>
-            </n-space>
-            <template #footer>
-              <JiraIntegrationConnection
-                v-if="item.id === 'jira' && item.configured"
-                :show-connection-path="!diagnostic"
-                :open-route="item.status === 'ready' ? item.route : null"
-              />
-              <IntegrationConnectionPanel
-                v-else-if="item.id === 'jira'"
-                :name="item.name"
-                :configured="false"
-                state="disconnected"
-                detail="Ask an administrator to finish setup."
-              />
-              <PersonalIntegrationConnection
-                v-else-if="isPersonalProvider(item.id) && item.connection?.mode === 'personal'"
-                :provider="item.id"
-                :name="item.name"
-                :configured="item.configured"
-                :connection="item.connection"
-                show-configuration
-                :show-connection-path="!diagnostic"
-              />
-              <IntegrationConnectionPanel
-                v-else
-                :name="item.name"
-                :configured="item.configured"
-                :actions-only="
-                  !!item.route &&
-                  item.configured &&
-                  item.health?.status === 'available' &&
-                  !diagnostic
-                "
-              >
-                <template v-if="item.route" #actions>
-                  <n-flex :size="6" class="tool-actions">
-                    <n-button
-                      size="small"
-                      type="primary"
-                      secondary
-                      :disabled="item.status !== 'ready'"
-                      @click="openIntegration(item)"
-                    >
-                      <template #icon><n-icon :component="Open16Regular" /></template>
-                      {{ actionNames[item.id] ?? `Open ${item.name}` }}
-                    </n-button>
-                    <n-button
-                      v-if="item.id === 'teamcenter' && item.configured"
-                      size="small"
-                      secondary
-                      :loading="verifyingTeamcenter"
-                      @click="verifyTeamcenter"
-                    >
-                      <template #icon><n-icon :component="ShieldCheckmark16Regular" /></template>
-                      Verify connection
-                    </n-button>
-                  </n-flex>
-                </template>
-              </IntegrationConnectionPanel>
-            </template>
+            </IntegrationConnectionPanel>
           </n-card>
         </n-grid-item>
       </n-grid>
@@ -338,8 +280,8 @@ onMounted(() => loadIntegrations())
         </n-flex>
         <template v-if="selectedHealth">
           <n-alert
-            :type="healthType(selectedHealth.status)"
-            :title="healthLabels[selectedHealth.status]"
+            :type="healthTags[selectedHealth.status].type"
+            :title="healthTags[selectedHealth.status].label"
           >
             {{ selectedHealth.detail }}
           </n-alert>
@@ -362,21 +304,31 @@ onMounted(() => loadIntegrations())
 
 <style scoped>
 .integration-card {
+  --card-padding: 16px;
+  --card-gap: 12px;
   block-size: 100%;
   container-type: inline-size;
   border-radius: v-bind('themeVars.borderRadius');
   font-size: v-bind('themeVars.fontSizeSmall');
 }
+@media (min-width: 900px) and (max-height: 760px) {
+  .integration-card {
+    --card-padding: 12px;
+    --card-gap: 10px;
+  }
+}
 .integration-card :deep(.n-card-header) {
-  padding-bottom: 4px;
+  padding-bottom: calc(var(--card-gap) - 2px);
 }
 .integration-card :deep(.n-card-header),
-.integration-card :deep(.n-card__content),
-.integration-card :deep(.n-card__footer) {
-  padding-inline: 12px;
+.integration-card :deep(.n-card__content) {
+  padding-inline: var(--card-padding);
 }
 .integration-card :deep(.n-card__content) {
-  padding-bottom: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--card-gap);
+  padding-bottom: var(--card-padding);
 }
 .tool-actions :deep(.n-button) {
   padding-inline: 7px;
@@ -412,16 +364,24 @@ onMounted(() => loadIntegrations())
   margin-inline-start: 6px;
   text-decoration: underline;
 }
-.needs-attention {
-  border-color: color-mix(
+.integration-card[data-status='setup'] {
+  --status-color: color-mix(
     in srgb,
-    v-bind('themeVars.warningColor') 60%,
-    v-bind('themeVars.borderColor')
+    v-bind('themeVars.warningColor') 80%,
+    v-bind('themeVars.errorColor')
   );
-  background-color: color-mix(
-    in srgb,
-    v-bind('themeVars.warningColor') 4%,
-    v-bind('themeVars.cardColor')
-  );
+}
+.integration-card[data-status='error'] {
+  --status-color: v-bind('themeVars.errorColor');
+}
+.integration-card[data-status='pending'] {
+  --status-color: v-bind('themeVars.infoColor');
+}
+.integration-card[data-status='ready'] {
+  --status-color: v-bind('themeVars.successColor');
+}
+.integration-card[data-status] {
+  border-color: color-mix(in srgb, var(--status-color) 68%, v-bind('themeVars.borderColor'));
+  background-color: color-mix(in srgb, var(--status-color) 8%, v-bind('themeVars.cardColor'));
 }
 </style>

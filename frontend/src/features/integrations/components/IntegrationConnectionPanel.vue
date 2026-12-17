@@ -1,40 +1,46 @@
 <script setup lang="ts">
 import {
   CheckmarkCircle20Regular,
+  Circle16Regular,
   PlugDisconnected20Regular,
-  Settings16Regular
+  Settings16Regular,
+  Warning16Regular
 } from '@vicons/fluent'
 import { NCard, useThemeVars } from 'naive-ui'
 import IntegrationFaultPath from './IntegrationFaultPath.vue'
 import type { ConnectionState } from '../api/personalConnection'
+import type { HubStatus } from '../models/integrationDiagnostics'
 
-withDefaults(
-  defineProps<{
-    name: string
-    state?: ConnectionState
-    detail?: string
-    connectedLabel?: string
-    configured?: boolean
-    faultStage?: string
-    actionsOnly?: boolean
-  }>(),
-  { configured: undefined }
-)
+defineProps<{
+  name: string
+  state?: ConnectionState
+  detail?: string
+  connectedLabel?: string
+  faultStage?: string
+  hub?: HubStatus
+}>()
 
 const themeVars = useThemeVars()
+const healthIcons = {
+  success: CheckmarkCircle20Regular,
+  error: Warning16Regular,
+  warning: Warning16Regular,
+  info: Circle16Regular,
+  default: Circle16Regular
+}
 </script>
 
 <template>
-  <div
-    class="connection-panel"
-    :class="{
-      'inline-actions':
-        configured !== undefined && (!state || state === 'connected') && !connectedLabel && !detail
-    }"
-  >
-    <div v-if="!actionsOnly" role="status" :class="{ 'hub-status': configured !== undefined }">
-      <component :is="configured === undefined ? NCard : 'div'" size="small" embedded>
-        <n-flex align="center" :size="[6, 4]">
+  <div class="connection-panel" :class="{ 'hub-panel': hub }">
+    <div role="status">
+      <component :is="hub ? 'div' : NCard" :class="{ 'hub-status': hub }" size="small" embedded>
+        <n-flex align="center" :size="[8, 8]">
+          <n-tag v-if="hub?.health" :type="hub.health.type" size="small" :bordered="false">
+            <template #icon>
+              <n-icon :component="healthIcons[hub.health.type]" />
+            </template>
+            {{ hub.health.label }}
+          </n-tag>
           <n-tag
             v-if="state"
             :type="state === 'connected' ? 'success' : 'default'"
@@ -58,59 +64,79 @@ const themeVars = useThemeVars()
             <template v-else>Connection required</template>
           </n-tag>
           <n-tag
-            v-if="configured !== undefined"
-            :type="configured ? 'success' : 'warning'"
+            v-if="hub && (state || !hub.configured || hub.health?.type !== 'success')"
+            :type="hub.configured ? 'success' : 'warning'"
             size="small"
             :bordered="false"
           >
             <template #icon>
               <n-icon :component="Settings16Regular" aria-hidden="true" />
             </template>
-            {{ configured ? 'Configured' : 'Needs configuration' }}
+            {{ hub.configured ? 'Configured' : 'Needs configuration' }}
           </n-tag>
         </n-flex>
-        <IntegrationFaultPath
-          v-if="faultStage && state === 'disconnected'"
-          class="account-path"
-          :target="name"
-          :stage="faultStage"
-        />
-        <n-text v-if="detail" class="connection-detail app-long-content">{{ detail }}</n-text>
+        <div v-if="hub?.diagnostic" class="connection-info">
+          <n-text v-if="detail" class="app-long-content">{{ detail }}</n-text>
+          <IntegrationFaultPath
+            :target="hub.diagnostic.target"
+            :stage="hub.diagnostic.stage"
+            :icon="hub.diagnostic.icon"
+          />
+          <n-text class="app-long-content">{{ hub.diagnostic.detail }}</n-text>
+        </div>
+        <div
+          v-else-if="hub && (detail || (faultStage && state === 'disconnected'))"
+          class="connection-info"
+        >
+          <IntegrationFaultPath
+            v-if="faultStage && state === 'disconnected'"
+            :target="name"
+            :stage="faultStage"
+          />
+          <n-text v-if="detail" class="app-long-content">{{ detail }}</n-text>
+        </div>
+        <n-text v-else-if="detail" class="connection-detail app-long-content">{{ detail }}</n-text>
       </component>
     </div>
-    <div v-if="state || $slots.actions" class="connection-actions">
+    <div v-if="$slots.actions" class="connection-actions">
       <slot name="actions" />
     </div>
   </div>
 </template>
 
 <style scoped>
-.connection-panel {
+.connection-panel,
+.hub-status,
+.connection-info {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
-.inline-actions {
-  flex-flow: row wrap;
-  align-items: center;
+.hub-panel {
+  flex: 1;
+  gap: var(--card-gap);
 }
-.inline-actions :deep(.n-button) {
-  padding-inline: 6px;
-  font-size: v-bind('themeVars.fontSizeTiny');
+.hub-status {
+  gap: var(--card-gap);
+  font-size: v-bind('themeVars.fontSizeSmall');
+}
+.connection-info {
+  gap: 8px;
 }
 .connection-detail {
   display: block;
   margin-block-start: 4px;
 }
-.account-path {
-  margin-block-start: 6px;
+.connection-actions:empty {
+  display: none;
 }
 .connection-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
-.hub-status {
-  font-size: v-bind('themeVars.fontSizeSmall');
+.hub-panel .connection-actions {
+  margin-block-start: auto;
+  gap: 10px;
 }
 </style>

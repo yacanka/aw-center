@@ -1,12 +1,18 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
 import IntegrationConnectionPanel from '@/features/integrations/components/IntegrationConnectionPanel.vue'
+import type { ConnectionState } from '@/features/integrations/api/personalConnection'
+import type { HubStatus } from '@/features/integrations/models/integrationDiagnostics'
 import { useJiraStore } from '../stores/jira'
 import JiraConnection from './JiraConnection.vue'
 
-const props = defineProps<{ openRoute?: string | null; showConnectionPath?: boolean }>()
+const props = defineProps<{
+  openRoute?: string | null
+  hub: HubStatus
+}>()
+const emit = defineEmits<{ connectionState: [state: ConnectionState] }>()
 const route = useRoute()
 const router = useRouter()
 const jira = useJiraStore()
@@ -24,6 +30,10 @@ const account = computed(() => {
 })
 
 const connected = computed(() => !checking.value && jira.isJiraConnected)
+const state = computed(() =>
+  checking.value ? 'checking' : connected.value ? 'connected' : 'disconnected'
+)
+watch(state, (value) => emit('connectionState', value), { immediate: true })
 const connectionDetail = computed(() => {
   if (checking.value) return ''
   if (connected.value) return account.value
@@ -96,10 +106,10 @@ onBeforeUnmount(() => {
     class="jira-connection"
     name="JIRA"
     connected-label="Connected to JIRA"
-    :configured="true"
-    :state="checking ? 'checking' : connected ? 'connected' : 'disconnected'"
+    :hub="hub"
+    :state="state"
     :detail="connectionDetail"
-    :fault-stage="showConnectionPath ? 'Sign-in' : undefined"
+    fault-stage="Sign-in"
   >
     <template #actions>
       <template v-if="connected">
@@ -138,14 +148,14 @@ onBeforeUnmount(() => {
 
 <style scoped>
 /* Reserve room for the sign-in path or the account without clipping longer names. */
-.jira-connection :deep(.hub-status) {
-  min-block-size: 4lh;
+.jira-connection :deep(.connection-info) {
+  min-block-size: 3lh;
 }
 
 /* IntegrationFaultPath stacks its icons and labels in narrow cards. */
 @container (max-width: 260px) {
-  .jira-connection :deep(.hub-status) {
-    min-block-size: 8lh;
+  .jira-connection :deep(.connection-info) {
+    min-block-size: 6lh;
   }
 }
 </style>

@@ -292,6 +292,8 @@ test('Session ID login displays its real account and failed PAT attempts clear t
   await expect(
     page.getByText('Use a personal access token belonging to your AW Center username.')
   ).toBeVisible()
+  await expect(page.locator('.integration-card')).toHaveAttribute('data-status', 'pending')
+  await expect(page.getByRole('button', { name: 'Open JIRA' })).toHaveCount(0)
   await expect(
     page.getByLabel('Personal Access Token', { exact: true }).and(page.locator('input'))
   ).toHaveValue('')
@@ -348,5 +350,6 @@ test('revalidates a saved token on entry and presents a replacement field after 
     page.getByLabel('Personal Access Token', { exact: true }).and(page.locator('input'))
   ).toHaveValue('')
   await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeDisabled()
+  await expect(page.locator('.integration-card')).toHaveAttribute('data-status', 'pending')
   expect(restoreCount).toBe(3)
 })

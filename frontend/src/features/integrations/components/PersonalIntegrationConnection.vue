@@ -13,14 +13,14 @@ import {
   type PersonalProvider
 } from '../api/personalConnection'
 import IntegrationConnectionPanel from './IntegrationConnectionPanel.vue'
+import type { HubStatus } from '../models/integrationDiagnostics'
 
 const props = defineProps<{
   provider: PersonalProvider
   name: string
   configured: boolean
   connection: PersonalConnectionCapability
-  showConfiguration?: boolean
-  showConnectionPath?: boolean
+  hub?: HubStatus
 }>()
 const emit = defineEmits<{ change: [status: PersonalConnectionStatus] }>()
 
@@ -51,13 +51,14 @@ const formTitle = computed(() => `Connect to ${props.name}`)
 const disconnectTitle = computed(() => `Disconnect from ${props.name}`)
 const connectionDetail = computed(() => {
   if (operationError.value) return operationError.value
+  if (formError.value && !formVisible.value) return formError.value
   if (status.value.state === 'connected') return ''
   if (status.value.state === 'checking')
     return pollPaused.value
       ? 'Check status to see whether validation finished.'
       : 'Validating credentials.'
   if (!props.configured)
-    return props.showConfiguration
+    return props.hub
       ? 'Ask an administrator to finish setup.'
       : 'The server configuration is incomplete.'
   if (!props.connection.can_connect) return 'Your account needs permission to connect.'
@@ -99,9 +100,14 @@ onBeforeUnmount(() => {
 
 function updateStatus(value: PersonalConnectionStatus) {
   if (disposed || value.version < status.value.version) return
-  const changed = value.version !== status.value.version || value.state !== status.value.state
+  if (value.version === status.value.version && value.state === status.value.state) return
+  operationError.value =
+    status.value.state === 'checking' && value.state === 'disconnected'
+      ? 'The credential could not be verified. Connect again to retry.'
+      : ''
+  formError.value = ''
   status.value = value
-  if (changed) emit('change', value)
+  emit('change', value)
 }
 
 function schedulePoll() {
@@ -121,8 +127,6 @@ async function readStatus() {
   try {
     const result = await fetchPersonalConnection(props.provider, controller.signal)
     if (disposed || result.version < status.value.version) return
-    if (status.value.state === 'checking' && result.state === 'disconnected')
-      operationError.value = 'The credential could not be verified. Connect again to retry.'
     updateStatus(result)
   } catch (cause) {
     if (!disposed) {
@@ -225,8 +229,8 @@ async function disconnect(version?: number) {
     :name="name"
     :state="status.state"
     :detail="connectionDetail"
-    :configured="showConfiguration ? configured : undefined"
-    :fault-stage="showConnectionPath ? (canConnect ? 'Sign-in' : 'Access') : undefined"
+    :hub="hub"
+    :fault-stage="canConnect ? 'Sign-in' : 'Access'"
   >
     <template #actions>
       <n-button

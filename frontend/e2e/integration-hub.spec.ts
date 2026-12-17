@@ -88,12 +88,6 @@ const mediaHealth = {
   source: 'live'
 }
 
-const probeResults = new Map([
-  ['office', officeHealth],
-  ['docproof', docproofHealth],
-  ['media', mediaHealth]
-])
-
 for (const { theme, width } of [
   { theme: 'light', width: 1440 },
   { theme: 'dark', width: 320 }
@@ -174,6 +168,7 @@ for (const { theme, width } of [
     const docproof = page.getByRole('dialog', { name: 'Connect to DocProof' })
     const docproofCard = page.locator('.integration-card').filter({ hasText: 'DocProof' })
     await expect(docproofCard).toBeVisible()
+    await expect(docproofCard).toHaveAttribute('data-status', 'pending')
     const docproofStatus = docproofCard.getByRole('status')
     await expect(docproofStatus.getByText('Configured', { exact: true })).toBeVisible()
     await expect(docproofStatus.getByText('Connection required', { exact: true })).toBeVisible()
@@ -186,6 +181,7 @@ for (const { theme, width } of [
     await expect(docproofCard.getByRole('button', { name: /^Open/ })).toHaveCount(0)
     await expect(docproofStatus.getByText('Configured', { exact: true })).toBeVisible()
     await expect(docproofStatus.getByText('Connected', { exact: true })).toBeVisible()
+    await expect(docproofCard).toHaveAttribute('data-status', 'ready')
     await expect(docproofCard.getByRole('img', { name: /Sign-in.*DocProof/ })).toHaveCount(0)
 
     const numaratorCard = page.locator('.integration-card').filter({ hasText: 'Numarator' })
@@ -194,6 +190,7 @@ for (const { theme, width } of [
     await numarator.getByLabel('API token').fill('test-numbering-token')
     await numarator.getByRole('button', { name: 'Connect', exact: true }).click()
     const disconnect = numaratorCard.getByRole('button', { name: 'Disconnect from Numarator' })
+    await expect(numaratorCard).toHaveAttribute('data-status', 'ready')
     await disconnect.click()
     const confirmation = page.getByRole('dialog', { name: 'Disconnect from Numarator?' })
     await expect(confirmation).toContainText('2 open allocations')
@@ -202,13 +199,22 @@ for (const { theme, width } of [
     await disconnect.click()
     await confirmation.getByRole('button', { name: 'Disconnect', exact: true }).click()
     await expect(numaratorCard.getByRole('button', { name: 'Connect to Numarator' })).toBeVisible()
+    await expect(numaratorCard).toHaveAttribute('data-status', 'pending')
     await expect(numaratorCard.getByRole('img', { name: /Sign-in.*Numarator/ })).toBeVisible()
 
     for (const name of ['AI Chat Service', 'JIRA']) {
       const card = page.locator('.integration-card').filter({ hasText: name })
+      await expect(card).toHaveAttribute('data-status', 'setup')
       const status = card.getByRole('status')
       await expect(status.getByText('Connection required', { exact: true })).toBeVisible()
       await expect(status.getByText('Needs configuration', { exact: true })).toBeVisible()
+      const setupHint = status.getByText('Ask an administrator to finish setup.')
+      await expect(setupHint).toBeVisible()
+      const hint = (await setupHint.boundingBox())!
+      const tag = (await status.getByText('Needs configuration', { exact: true }).boundingBox())!
+      const path = (await status.getByRole('img', { name: /Setup/ }).boundingBox())!
+      expect(hint.y).toBeGreaterThanOrEqual(tag.y + tag.height + 8)
+      expect(path.y).toBeGreaterThanOrEqual(hint.y + hint.height + 6)
       await expect(card.getByText('Needs configuration', { exact: true })).toHaveCount(1)
       await expect(
         status.locator('.n-tag').filter({ hasText: 'Needs configuration' }).locator('svg')
@@ -223,6 +229,11 @@ for (const { theme, width } of [
 }
 
 async function mockHub(page: Page, theme: string) {
+  const probeResults = new Map([
+    ['office', officeHealth],
+    ['docproof', docproofHealth],
+    ['media', mediaHealth]
+  ])
   await page.route('**/api/**', (route) => {
     const url = new URL(route.request().url())
     if (url.pathname.startsWith('/api/releases/')) return route.fulfill({ status: 204 })
@@ -260,7 +271,29 @@ async function mockHub(page: Page, theme: string) {
     }
     return route.fulfill({ json })
   })
+  return probeResults
 }
+
+test('JIRA keeps Disconnect available when a live check fails', async ({ page }) => {
+  const probeResults = await mockHub(page, 'light')
+  probeResults.set('jira', docproofHealth)
+  await page.route('**/api/integrations/jira/session/', (route) =>
+    route.request().method() === 'DELETE'
+      ? route.fulfill({ status: 204 })
+      : route.fulfill({ json: { state: 'connected', user: null, expires_at: null } })
+  )
+  await page.goto('/app/integrations')
+  const jira = page.locator('.integration-card').filter({ hasText: 'JIRA' })
+  const open = jira.getByRole('button', { name: 'Open JIRA' })
+  await expect(jira).toHaveAttribute('data-status', 'ready')
+  await expect(open).toBeEnabled()
+  await page.getByRole('button', { name: 'Run live checks' }).click()
+  await expect(jira).toHaveAttribute('data-status', 'error')
+  await expect(open).toHaveCount(0)
+  await jira.getByRole('button', { name: 'Disconnect from JIRA' }).click()
+  await expect(jira.getByRole('button', { name: 'Connect to JIRA' })).toBeVisible()
+  await expect(jira).toHaveAttribute('data-status', 'error')
+})
 
 test('Teamcenter opens and verifies its configured account from the Hub', async ({ page }) => {
   await mockHub(page, 'light')
@@ -283,8 +316,11 @@ test('Teamcenter opens and verifies its configured account from the Hub', async 
   await page.getByRole('button', { name: 'Verify connection' }).click()
   const fault = page.getByRole('img', { name: /Verification.*Teamcenter/ })
   await expect(fault).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open Teamcenter' })).toHaveCount(0)
+  await expect(page.locator('.integration-card')).toHaveAttribute('data-status', 'error')
   await page.getByRole('button', { name: 'Verify connection' }).click()
   await expect(fault).toHaveCount(0)
+  await expect(page.locator('.integration-card')).toHaveAttribute('data-status', 'ready')
   await expect(page.getByText('Teamcenter connection verified.')).toBeVisible()
   expect(verified).toBe(true)
   await expect(page.getByRole('button', { name: /^Connect to Teamcenter/ })).toHaveCount(0)
@@ -338,6 +374,12 @@ test('desktop catalog keeps all nine services in three rows and marks the offlin
   await expect(page.getByText('7 / 9 available')).toBeVisible()
   const cards = page.locator('.integration-card')
   await expect(cards).toHaveCount(9)
+  await expect(cards.getByRole('button', { name: /^Disconnect from/ })).toHaveCount(4)
+  await expect(cards.getByRole('button', { name: /^Open / })).toHaveCount(5)
+  const chat = cards.filter({ hasText: 'AI Chat Service' })
+  await expect(chat).toHaveAttribute('data-status', 'ready')
+  await expect(chat.getByRole('button', { name: /^Open/ })).toHaveCount(0)
+  await expect(chat.getByRole('button', { name: 'Disconnect from AI Chat Service' })).toBeEnabled()
   await expect(cards.getByRole('img', { name: /needs attention/ })).toHaveCount(1)
   const tops = await cards.evaluateAll((items) =>
     items.map((item) => item.getBoundingClientRect().top)
@@ -358,7 +400,7 @@ for (const theme of ['light', 'dark']) {
       page
     }) => {
       await page.setViewportSize({ width, height: 900 })
-      await mockHub(page, theme)
+      const probeResults = await mockHub(page, theme)
       await page.goto('/app/integrations')
 
       const cards = page.locator('.integration-card')
@@ -376,7 +418,13 @@ for (const theme of ['light', 'dark']) {
       await expect(teamcenterStatus.getByText('Connection required', { exact: true })).toHaveCount(
         0
       )
-      await expect(doors.getByRole('button', { name: 'Open DOORS' })).toBeDisabled()
+      for (const card of [doors, teamcenter, media, jira]) {
+        await expect(card.getByRole('button', { name: /^Open/ })).toHaveCount(0)
+      }
+      await expect(doors).toHaveAttribute('data-status', 'error')
+      await expect(teamcenter).toHaveAttribute('data-status', 'setup')
+      await expect(jira).toHaveAttribute('data-status', 'pending')
+      await expect(office).toHaveAttribute('data-status', 'ready')
       await expect(office.getByText(officeDescription, { exact: true })).toBeVisible()
       const officeAction = office.getByRole('button', { name: 'Open Office Toolkit' })
       await expect(officeAction).toBeEnabled()
@@ -387,6 +435,16 @@ for (const theme of ['light', 'dark']) {
       const jiraStatus = jira.getByRole('status')
       await expect(jiraStatus.getByText('Configured', { exact: true })).toBeVisible()
       await expect(jiraStatus.getByText('Connection required', { exact: true })).toBeVisible()
+      for (const card of [jira, teamcenter, office, doors]) {
+        const description = (await card.locator('.integration-description').boundingBox())!
+        const firstTag = (await card.getByRole('status').locator('.n-tag').first().boundingBox())!
+        const gap = firstTag.y - description.y - description.height
+        expect(gap).toBeGreaterThanOrEqual(10)
+        expect(gap).toBeLessThanOrEqual(16)
+      }
+      const configured = (await jiraStatus.getByText('Configured', { exact: true }).boundingBox())!
+      const connect = (await connectJira.boundingBox())!
+      expect(connect.y).toBeGreaterThanOrEqual(configured.y + configured.height + 12)
       if (width === 1440) {
         const jiraAction = (await connectJira.boundingBox())!
         const officeButton = (await officeAction.boundingBox())!
@@ -401,6 +459,8 @@ for (const theme of ['light', 'dark']) {
 
       await page.getByRole('button', { name: 'Run live checks' }).click()
       await expect(office.getByText('Degraded', { exact: true })).toBeVisible()
+      await expect(officeAction).toHaveCount(0)
+      await expect(office).toHaveAttribute('data-status', 'error')
       await expect(office.getByRole('img', { name: /Preview tools.*Office/ })).toBeVisible()
       await expect(docproof.getByRole('img', { name: /Live check.*DocProof/ })).toBeVisible()
       await expect(media.getByText('Unavailable', { exact: true })).toBeVisible()
@@ -439,6 +499,9 @@ for (const theme of ['light', 'dark']) {
       await expect(paused.getByText('0 ms', { exact: true })).toHaveCount(0)
       await page.keyboard.press('Escape')
       await expect(paused).toBeHidden()
+      probeResults.set('office', { ...officeHealth, status: 'available', detail: 'Parsers ready.' })
+      await page.getByRole('button', { name: 'Run live checks' }).click()
+      await expect(office).toHaveAttribute('data-status', 'ready')
       await officeAction.click()
       await expect(page).toHaveURL(/\/app\/compare$/)
     })
