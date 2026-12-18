@@ -57,7 +57,7 @@ def env_fields(values):
 def _connection(values, selected):
     profile = values['profile']
     tls = profiles.installation_home() / 'tls' / profile
-    result = {'host': '' if profile == 'prod' else '127.0.0.1', 'backend_port': 443 if profile == 'prod' else 8000,
+    result = {'host': '127.0.0.1', 'backend_port': 443 if profile == 'prod' else 8000,
               'frontend_port': 5173, 'tls_cert_file': str(tls / 'server.crt'),
               'tls_key_file': str(tls / 'server.key')}
     result.update({field: values[field] for field in result if values.get(field)})
@@ -314,7 +314,25 @@ def _migrate_existing_database(project, profile, database, settings, notify, *, 
         notify('phase', 'Veritabanı ve migration denetimi tamamlandı. Profili çalıştırabilirsiniz.')
 
 
+def _build_frontend(project, notify):
+    from .profile_resources import node_environment
+
+    notify('phase', 'Frontend derleniyor.')
+    with process.frontend_environment(True), process_environment(node_environment()):
+        _command([*process.npm_command(), 'run', 'build'], project.frontend, {},
+                 'Frontend derlemesi başarısız.', timeout=1800)
+
+
 def _gates(project, values, settings, notify):
+    # A source ZIP has no built UI. Publish missing files once, independently
+    # of the operator's optional checks on subsequent starts.
+    if values.get('profile') == 'prod':
+        build = not (project.frontend / 'dist/index.html').is_file()
+        if build:
+            require_unlinked(project.frontend / 'dist')
+            _build_frontend(project, notify)
+        if build or not (Path(settings['STATIC_ROOT']) / 'assets').is_dir():
+            values = {**values, 'collectstatic': True}
     for field, args in (
         ('deploy_check', ['check', '--deploy']), ('migration_check', ['migrate', '--check']),
         ('collectstatic', ['collectstatic', '--noinput']), ('verify_frontend', ['verify_frontend_artifact']),
@@ -423,7 +441,22 @@ def _serve(project, values, connection, settings, notify):
             process.supervise(children, health=report_health)
 
 
-def _create_tls(project, connection):
+def _prepare_tls(project, connection, notify):
+    import ssl
+
+    cert, key = (Path(connection[field]) for field in ('tls_cert_file', 'tls_key_file'))
+    default = profiles.installation_home() / 'tls' / 'prod'
+    if (cert == default / 'server.crt' and key == default / 'server.key'
+            and not cert.exists() and not key.exists()):
+        notify('phase', 'İlk açılış için kendinden imzalı TLS sertifikası oluşturuluyor.')
+        _create_tls(project, connection, replace=False)
+    try:
+        ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(cert, key, password=lambda: '')
+    except (OSError, ValueError):
+        raise LauncherError('TLS dosyalarını seçin veya profil için bir sertifika oluşturun.') from None
+
+
+def _create_tls(project, connection, *, replace=True):
     cert, key = (Path(connection[field]) for field in ('tls_cert_file', 'tls_key_file'))
     helper = Path(runtime.__file__).with_name('cert_pair.py')
     with process.frontend_environment(True):
@@ -439,22 +472,23 @@ def _create_tls(project, connection):
             raise LauncherError('Sertifika ve anahtar için iki farklı dosya yolu seçin.')
         for directory in {cert.parent, key.parent}:
             directory.mkdir(parents=True, exist_ok=True)
-        _publish_tls_pair(cert, key, pem, private_key)
+        _publish_tls_pair(cert, key, pem, private_key, replace=replace)
     return {'tls_cert_file': str(cert), 'tls_key_file': str(key)}
 
 
-def _publish_tls_pair(cert, key, pem, private_key):
+def _publish_tls_pair(cert, key, pem, private_key, *, replace=True):
     # Stage beside each destination so replacement also works across volumes.
     with tempfile.TemporaryDirectory(dir=cert.parent) as cert_stage, tempfile.TemporaryDirectory(dir=key.parent) as key_stage:
         staged_cert, staged_key = Path(cert_stage) / 'server.crt', Path(key_stage) / 'server.key'
         profiles._write_new(staged_cert, pem)
         profiles._write_new(staged_key, private_key)
         previous_cert = Path(cert_stage) / 'previous.crt'
-        if cert.exists():
+        if replace and cert.exists():
             os.link(cert, previous_cert)
-        os.replace(staged_cert, cert)
+        publish = os.replace if replace else os.link
+        publish(staged_cert, cert)
         try:
-            os.replace(staged_key, key)
+            publish(staged_key, key)
         except BaseException:
             if previous_cert.exists():
                 os.replace(previous_cert, cert)
@@ -472,7 +506,7 @@ def execute(action, values, notify, ask):
 
 
 def _execute_profile(action, values, notify, ask):
-    from .profile_resources import node_environment, selected_project
+    from .profile_resources import selected_project
 
     project = selected_project(values)
     selected = _selected(values)
@@ -490,23 +524,15 @@ def _execute_profile(action, values, notify, ask):
         raise LauncherError('Geçersiz profil işlemi.')
     settings, database, stored = _settings(project, values, connection, selected)
     if action == 'build':
-        notify('phase', 'Frontend derleniyor.')
-        with process.frontend_environment(True), process_environment(node_environment()):
-            _command([*process.npm_command(), 'run', 'build'], project.frontend, {},
-                     'Frontend derlemesi başarısız.', timeout=1800)
+        _build_frontend(project, notify)
         _identity(project, profiles.installation_home(), database, settings, stored)
         notify('phase', 'Statik dosyalar yayınlanıyor.')
         _django(project, settings, ['collectstatic', '--noinput'])
         return
-    if action == 'run' and values['profile'] == 'prod':
-        import ssl
-        try:
-            ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(
-                connection['tls_cert_file'], connection['tls_key_file'], password=lambda: '')
-        except (OSError, ValueError):
-            raise LauncherError('TLS dosyalarını seçin veya profil için bir sertifika oluşturun.') from None
     if action == 'run':
         runtime.require_port(connection['host'], connection['backend_port'])
+        if values['profile'] == 'prod':
+            _prepare_tls(project, connection, notify)
     if action == 'run' and values['profile'] == 'dev':
         if connection['backend_port'] == connection['frontend_port']:
             raise LauncherError('Backend ve frontend portları farklı olmalıdır.')

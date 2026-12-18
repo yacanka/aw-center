@@ -6,9 +6,13 @@ ZIP’in tamamını aynı klasöre çıkarın ve `AWCenterManager.exe` dosyasın
 
 ## Profil ayarları
 
-Local için başlangıç adresi `127.0.0.1`, backend portu `8000` ve frontend portu `5173` değerleridir. **Canlı yenileme** Django ve Vite’ın kaynak değişikliklerine tepkisini yönetir.
+İlk kurulumda her iki profil için de **Kaynaklar → Eksik paketleri kur** adımından sonra **Sunucu → Çalıştır** yeterlidir. `.env` seçmeniz gerekmez. Manager yeni SQLite veritabanı için uygulama anahtarlarını üretir ve ilk yönetici hesabını sorar. Sonradan yalnız değiştireceğiniz ayarları içeren bir `.env` seçebilirsiniz.
 
-Prod için makineye atanmış IPv4 adresini ve HTTPS portunu kullanın. Varsayılan port `443` değeridir. Sertifika ve özel anahtar dosyalarını seçebilirsiniz. TLS oluşturma düğmesi seçtiğiniz IP için kendinden imzalı bir sertifika ve özel anahtar üretir. Seçili yollarda dosya varsa üzerine yazılır. Yenilemeden sonra istemci cihazların yeni sertifikaya güvenmesi gerekir.
+Local, `127.0.0.1` üzerinde Django için `8000`, Vite için `5173` portunu kullanır. Varsayılan veritabanı `backend/db.sqlite3` dosyasıdır. **Canlı yenileme** Django ve Vite’ın kaynak değişikliklerine tepkisini yönetir.
+
+Prod, makinede algılanan IPv4 adresini ve HTTPS için `443` portunu kullanır. Adres bulunamazsa yalnız bu bilgisayardan erişilebilen `127.0.0.1` kullanılır. Varsayılan veritabanı `%LOCALAPPDATA%\AWCenter\state\production\db.sqlite3` dosyasıdır. Ağdan erişim için sunucunun sabit IPv4 adresini kullanın.
+
+Prod ilk açılışta varsayılan TLS konumunda iki dosya da yoksa seçili adres için kendinden imzalı bir sertifika ve özel anahtar oluşturur. **Çalıştır** mevcut dosyaları değiştirmez. Özel yollar seçtiğinizde iki dosyanın da bulunması gerekir. Tarayıcı kendinden imzalı sertifika için güven uyarısı gösterebilir. Adres değiştiğinde sertifikayı **Bu IP için sertifika oluştur** ile yenileyebilirsiniz. Bu işlem seçili dosyaların üzerine yazar.
 
 Her profil kendi `.env` dosyasını seçebilir. Seçili dosyadaki bağlantı değerleri formda görünür ve o dosya seçiliyken salt okunur olur. Örneğin `IPV4_ADDRESS` adresi, `PORT` Local ve Prod backend portunu, `DEV_FRONTEND_PORT` Local frontend portunu belirler. Dosya seçimini kaldırdığınızda elle girdiğiniz profil değerleri geri gelir. Manager seçilen dosyayı değiştirmez.
 
@@ -50,7 +54,7 @@ Proje klasöründe hazır bir `.venv` varsa varsayılan ortam odur. Listeden kur
 
 Çalıştır ilk kez kullanılacak bir SQLite dosyası için yönetici kullanıcı adı ve parolasını ister, şemayı hazırlar ve sunucuyu başlatır. Mevcut bir veritabanını güncellemek için Local veya Prod profilinde **Sunucu → İsteğe bağlı ayarlar → Bekleyen migration’ları uygula** seçeneğini işaretleyip **Çalıştır** düğmesine basın. Seçenek varsayılan olarak kapalıdır ve her profil için ayrı kaydedilir. Bekleyen migration varsa Manager önce veritabanı ve özel dosyaların yedeğini doğrular. Migration veya son kontrol başarısız olursa sunucu ve worker’lar başlatılmaz.
 
-Prod dağıtımında **Frontend’i derle** düğmesiyle statik arayüzü hazırlayın. **Gelişmiş ayarlar** altında Django dağıtım kontrolü, bekleyen migration kontrolü, statik dosyaları toplama ve frontend çıktısını doğrulama ayrı ayrı seçilebilir. Dördü de ilk kullanımda kapalıdır. Seçtiğiniz adım başarısız olursa başlatma durur ve hata ekranda gösterilir.
+Prod ilk açılışta derlenmiş arayüz eksikse arayüzü derler ve statik dosyaları yayımlar. Kaynak değişikliklerinden sonra **Frontend’i derle** ile yeniden derleyebilirsiniz. **Gelişmiş ayarlar** altında Django dağıtım kontrolü, bekleyen migration kontrolü, statik dosyaları toplama ve frontend çıktısını doğrulama ayrı ayrı seçilebilir. Dördü de ilk kullanımda kapalıdır. Seçtiğiniz adım başarısız olursa başlatma durur ve hata ekranda gösterilir.
 
 Bildirim worker’ı kuyruk tablolarına erişince açılış için hazır sayılır. Bekleyen bildirimler ve SMTP gönderimleri worker’da arka planda işlenir.
 

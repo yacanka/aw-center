@@ -112,6 +112,10 @@ class ProfileRuntimeTests(unittest.TestCase):
 
     def test_selected_migration_precedes_checks_and_server_in_both_profiles(self):
         steps = Mock()
+        tls = self.home / 'tls/prod'
+        tls.mkdir(parents=True)
+        (tls / 'server.crt').touch()
+        (tls / 'server.key').touch()
         with patch.object(runner.runtime, 'require_port'), \
              patch.object(runner, '_migrate_existing_database', steps.migrate, create=True), \
              patch.object(runner, '_gates', steps.gates), patch.object(runner, '_serve', steps.serve), \
@@ -194,6 +198,60 @@ class ProfileRuntimeTests(unittest.TestCase):
                 django.assert_not_called()
                 runner._gates(self.project, {field: True}, {}, self.notify)
                 django.assert_called_once_with(self.project, {}, args)
+
+    def test_run_without_env_uses_separate_defaults_and_prepares_prod_only_once(self):
+        def build(project, notify):
+            (project.frontend / 'dist').mkdir()
+            (project.frontend / 'dist/index.html').touch()
+
+        def django(project, settings, args, **kwargs):
+            if args[0] == 'collectstatic':
+                (Path(settings['STATIC_ROOT']) / 'assets').mkdir(parents=True)
+
+        with patch.object(runner.runtime, 'require_port'), patch.object(runner, '_serve') as serve, \
+             patch.object(runner, '_build_frontend', side_effect=build) as compile_web, \
+             patch.object(runner, '_django', side_effect=django) as commands, patch.object(ssl, 'SSLContext'), \
+             patch.object(runner, '_command', return_value=Mock(stdout=json.dumps(['certificate', 'private key']))):
+            for profile, port, db in [('dev', 8000, self.project.backend / 'db.sqlite3'),
+                                      ('prod', 443, self.home / 'state/production/db.sqlite3')]:
+                with self.subTest(profile=profile):
+                    values = {'profile': profile, 'source_root': str(self.root)}
+                    runner.execute('run', values, self.notify, self.ask)
+                    _, _, connection, settings, _ = serve.call_args.args
+                    self.assertEqual((connection['host'], connection['backend_port']), ('127.0.0.1', port))
+                    self.assertEqual(settings['DATABASE_URL'], runner._sqlite_url(db))
+                    self.assertTrue(db.is_file())
+                    if profile == 'dev':
+                        compile_web.assert_not_called()
+                        self.assertFalse(Path(connection['tls_key_file']).exists())
+                    else:
+                        self.assertEqual(Path(connection['tls_cert_file']).read_text(), 'certificate')
+                        self.assertEqual(Path(connection['tls_key_file']).read_text(), 'private key')
+                    env = self.root / 'extra.env'
+                    env.write_text('PORT=9443\nTEAMCENTER_BASE_URL=https://teamcenter.example.test\n')
+                    runner.execute('run', dict(values, env_file=str(env)), self.notify, self.ask)
+                    restarted = serve.call_args.args[3]
+                    self.assertEqual(restarted['PORT'], '9443')
+                    self.assertEqual(restarted['TEAMCENTER_BASE_URL'], 'https://teamcenter.example.test')
+                    for field in ('DATABASE_URL', 'SECRET_KEY', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY'):
+                        self.assertEqual(restarted[field], settings[field])
+        self.assertEqual(self.ask.call_count, 2)
+        compile_web.assert_called_once()
+        self.assertEqual([call.args[2][0] for call in commands.call_args_list], ['migrate', 'migrate', 'collectstatic'])
+
+    def test_prod_start_never_creates_custom_or_replaces_partial_tls_files(self):
+        values = dict(self.values, profile='prod')
+        with patch.object(runner, '_create_tls') as generate, patch.object(runner.runtime, 'require_port'):
+            with self.assertRaisesRegex(LauncherError, 'TLS'):
+                runner.execute('run', dict(values, tls_cert_file=str(self.root / 'custom.crt')), self.notify, self.ask)
+            key = Path(runner.effective_connection(values)['tls_key_file'])
+            key.parent.mkdir(parents=True)
+            key.write_bytes(b'preserve')
+            with self.assertRaisesRegex(LauncherError, 'TLS'):
+                runner.execute('run', values, self.notify, self.ask)
+            self.assertEqual(key.read_bytes(), b'preserve')
+            generate.assert_not_called()
+        self.ask.assert_not_called()
 
     def test_failed_gates_report_only_actionable_safe_fields(self):
         with patch.object(runner.process, 'controlled_run') as run:
@@ -438,10 +496,14 @@ class ProfileFirstStartIntegrationTests(unittest.TestCase):
         from scripts.launcher.installation_backup import has_unresolved_migration
 
         source = Path(__file__).resolve().parents[1]
-        project = ProfileProject(source, source / 'backend/manage.py', source / 'frontend/package.json',
-                                 source / 'requirements.txt', Path(sys.prefix))
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
+            # Keep this database test independent of Node and the checkout's build output.
+            project = ProfileProject(source, source / 'backend/manage.py', root / 'frontend/package.json',
+                                     source / 'requirements.txt', Path(sys.prefix))
+            (project.frontend / 'dist').mkdir(parents=True)
+            (project.frontend / 'dist/index.html').touch()
+            (root / 'staticfiles/assets').mkdir(parents=True)
             home = root / 'installation'
             db = root / 'data.sqlite3'
             db.touch()
