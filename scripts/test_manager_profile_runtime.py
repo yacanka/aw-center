@@ -211,6 +211,49 @@ class ProfileRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(LauncherError, 'assets/main.js'):
                 runner._django(self.project, {}, ['verify_frontend_artifact'])
 
+    def test_migration_diagnostics_distinguish_startup_and_storage_failures(self):
+        cases = [
+            ('ImproperlyConfigured: DOORS_PASSWORD must contain a Base64-encoded UTF-8 value.',
+             'DOORS_PASSWORD.*Base64'),
+            ("ValueError: Unknown level: 'private-value'", 'LOG_LEVEL'),
+            ('ImportError: DLL load failed while importing _sqlite3: private-value', 'SQLite.*Python'),
+            ('OperationalError: unable to open database file', 'SQLite.*klasör'),
+            ('OperationalError: attempt to write a readonly database', 'yazma izni'),
+            ('OperationalError: database or disk is full', 'disk'),
+            ('OperationalError: disk I/O error', 'disk'),
+        ]
+        with patch.object(runner.process, 'controlled_run') as run:
+            for error, expected in cases:
+                with self.subTest(error=error):
+                    run.return_value = subprocess.CompletedProcess([], 1, '', 'private-value\n' + error)
+                    with self.assertRaisesRegex(LauncherError, expected) as failure:
+                        runner._django(self.project, {}, ['migrate', '--noinput'])
+                    self.assertNotIn('private-value', str(failure.exception))
+                    self.assertNotIn('migration geçmişini', str(failure.exception))
+
+    def test_migration_error_reports_only_the_last_step_and_exit_code(self):
+        output = ('  Applying auth.0001_initial... OK\nprivate-value\n'
+                  '  Applying users.0002_email_identity_guard...')
+        with patch.object(runner.process, 'controlled_run') as run:
+            run.return_value = subprocess.CompletedProcess([], 17, output, 'RuntimeError: private-value')
+            with self.assertRaisesRegex(LauncherError, 'users.0002_email_identity_guard') as failure:
+                runner._django(self.project, {}, ['migrate', '--noinput'])
+            message = str(failure.exception)
+            self.assertIn('17', message)
+            self.assertNotIn('private-value', message)
+            self.assertNotIn('auth.0001', message)
+
+    def test_selected_profile_settings_are_preserved_when_isolating_django(self):
+        selected = {'TEAMCENTER_USERNAME': 'explicit', 'DOORS_PASSWORD': 'explicit',
+                    'LOG_LEVEL': 'WARNING', 'TEAMCENTER_BASE_URL': 'https://teamcenter.example.test'}
+        with patch.dict(os.environ, {'TEAMCENTER_USERNAME': 'external', 'DOORS_PASSWORD': 'external',
+                                    'LOG_LEVEL': 'debug', 'PYTHONHOME': 'external'}):
+            settings, *_ = runner._settings(self.project, self.values, runner.effective_connection(self.values), selected)
+            env = runner.process.environment(settings)
+        for key, value in selected.items():
+            self.assertEqual(env[key], value)
+        self.assertFalse(env.get('PYTHONHOME'))
+
     def test_local_reload_controls_both_actual_start_commands(self):
         values = {**self.values, 'live_reload': False}
         vite_entry = self.project.frontend / 'node_modules/vite/bin/vite.js'
@@ -358,6 +401,33 @@ class ProfileRuntimeTests(unittest.TestCase):
 @unittest.skipUnless(importlib.util.find_spec('django') and importlib.util.find_spec('cryptography'),
                      'requires the installed AW Center application dependencies')
 class ProfileFirstStartIntegrationTests(unittest.TestCase):
+    def test_local_first_start_uses_project_python_and_ignores_inactive_service_credentials(self):
+        from scripts.manager.profile_resources import ProfileProject
+
+        source = Path(__file__).resolve().parents[1]
+        project = ProfileProject(source, source / 'backend/manage.py', source / 'frontend/package.json',
+                                 source / 'requirements.txt', Path(sys.prefix))
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            database = root / 'Yerel kurulum + #1' / 'db.sqlite3'
+            env = root / 'local.env'
+            env.write_text(f'DATABASE_URL={runner._sqlite_url(database)}\n', encoding='utf-8')
+            values = dict(profile='dev', source_root=str(source), env_file=str(env))
+            (root / 'sqlite3.py').write_text('raise ImportError("foreign sqlite3")', encoding='utf-8')
+            inherited = {'PYTHONPATH': str(root), 'LOG_LEVEL': 'debug',
+                         'TEAMCENTER_USERNAME': 'not-base64!', 'DOORS_PASSWORD': 'not-base64!'}
+            ask = Mock(return_value=('A98765', 'Fixture-qG!13479'))
+            with patch.dict(os.environ, inherited), \
+                 patch.object(runner.profiles, 'installation_home', return_value=root / 'installation'), \
+                 patch('scripts.manager.profile_resources.selected_project', return_value=project), \
+                 patch.object(runner.runtime, 'require_port'), patch.object(runner, '_serve') as serve:
+                runner.execute('run', values, Mock(), ask)
+                runner._django(project, serve.call_args.args[3], ['migrate', '--check'])
+                runner.execute('run', values, Mock(), ask)
+            ask.assert_called_once()
+            with closing(sqlite3.connect(database)) as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM auth_user WHERE is_superuser=1').fetchone()[0], 1)
+
     def test_run_repair_restart_then_replace_deleted_database(self):
         for profile_name in ('dev', 'prod'):
             with self.subTest(profile=profile_name):

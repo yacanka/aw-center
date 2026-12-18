@@ -13,7 +13,7 @@ import tempfile
 import time
 
 from scripts.launcher import installation_profiles as profiles
-from scripts.launcher import process, runtime
+from scripts.launcher import process, runtime, toolchain
 from scripts.launcher.installation_backup import (
     MigrationCommandError, has_unresolved_migration, record_fresh_database, run_backed_up_migrations,
 )
@@ -85,6 +85,22 @@ def effective_connection(values):
     return _connection(values, _selected(values))
 
 
+def _django_environment(settings):
+    # process.environment merges the parent environment back into every child.
+    # Keep migrations, the admin helper, the server and workers on the same venv.
+    settings.update({key: value for key, value in toolchain.MANAGED_RUNTIME_ENVIRONMENT.items()
+                     if key.startswith('PYTHON')})
+    # Django decodes credentials during settings import, even for unused services.
+    # Block unrelated host credentials without overriding explicit profile values.
+    if not settings.get('TEAMCENTER_BASE_URL'):
+        settings.setdefault('TEAMCENTER_USERNAME', '')
+        settings.setdefault('TEAMCENTER_PASSWORD', '')
+    if not (settings.get('DOORS_EXECUTABLE') or settings.get('DOORS_DATABASE')):
+        settings.setdefault('DOORS_USERNAME', '')
+        settings.setdefault('DOORS_PASSWORD', '')
+    settings['LOG_LEVEL'] = (settings.get('LOG_LEVEL') or 'INFO').strip().upper()
+
+
 def _settings(project, values, connection, selected):
     home = profiles.installation_home()
     name = values['profile']
@@ -119,6 +135,7 @@ def _settings(project, values, connection, selected):
     settings.update(DATABASE_URL=_sqlite_url(database),
                     AWCENTER_ENV_FILE=os.devnull, DJANGO_SETTINGS_MODULE='awcenter.settings',
                     AWCENTER_MANAGED_PYTHON=str(project.python))
+    _django_environment(settings)
     return settings, database, stored
 
 
@@ -158,7 +175,7 @@ def _command(command, cwd, settings, label, *, payload=None, timeout=180, failur
 
 
 def _django(project, settings, args, *, timeout=180):
-    from .profile_diagnostics import django_failure
+    from .profile_diagnostics import django_failure, migration_failure
     role = process.non_notification_environment()
     if args == ['check', '--deploy']:
         # The transport and TLS flags are validatable without the SMTP login.
@@ -173,6 +190,8 @@ def _django(project, settings, args, *, timeout=180):
             pending = re.findall(r'^\[ \]\s+([A-Za-z][\w]*\.\d{4}_[A-Za-z0-9_]+)\s*$', plan.stdout, re.M)
             if pending:
                 return 'Bekleyen migration: ' + ', '.join(pending)
+        if args[0] == 'migrate':
+            return migration_failure(outcome, settings)
         return django_failure(args[0], outcome.stderr, settings)
     _command([*command, *args], project.backend, env, f'Django komutu başarısız: {" ".join(args)}.',
              timeout=timeout, failure=failure, safe_boundary=args == ['migrate', '--noinput'])
@@ -207,7 +226,7 @@ def _first_database(project, database, settings, ask, notify, profile=None):
         env = {**settings, 'DATABASE_URL': _sqlite_url(stage)}
         # The temporary database has its own state root until publication.
         for key in ('CACHE_DIRECTORY', 'MEDIA_ROOT', 'STATIC_ROOT'):
-            env.pop(key, None)
+            env[key] = ''
         notify('phase', 'Yeni SQLite veritabanı hazırlanıyor.')
         _django(project, env, ['migrate', '--noinput'], timeout=1800)
         from scripts.launcher.installation_probe import ADMIN_INPUT_ERRORS
@@ -252,7 +271,7 @@ def _migrate_existing_database(project, profile, database, settings, notify, *, 
     def rehearse_pending(snapshot, inventory, check):
         from scripts.launcher.installation_backup import _copy_media, _hash
         from scripts.launcher.restore_rehearsal import rehearsal_environment
-        from .profile_diagnostics import django_failure
+        from .profile_diagnostics import migration_failure
         work = private_directory(Path(profile['installation_home']) / 'recovery' / profile['name'])
         with tempfile.TemporaryDirectory(dir=work) as temp:
             clone = Path(temp)
@@ -268,10 +287,7 @@ def _migrate_existing_database(project, profile, database, settings, notify, *, 
                             cwd=project.backend, env=env, capture_output=True, text=True, encoding='utf-8',
                             errors='replace', timeout=1800)
                 if result.returncode:
-                    steps = re.findall(r'^\s*Applying ([A-Za-z0-9_]+\.\d{4}_[A-Za-z0-9_]+)\.\.\.', result.stdout, re.M)
-                    step = f' Son adım: {steps[-1]}.' if steps else ''
-                    raise MigrationCommandError('Kopyada migration başarısız oldu.' + step + ' '
-                                                + django_failure('migrate', result.stderr, env))
+                    raise MigrationCommandError('Kopyada migration başarısız oldu. ' + migration_failure(result, env))
 
     def migrate():
         try:

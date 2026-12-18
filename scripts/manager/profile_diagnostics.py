@@ -29,10 +29,45 @@ _CHECK_SETTINGS = {
 }
 
 
+_SQLITE_ERRORS = {
+    'database is locked': 'SQLite başka bir bağlantıda kilitli. Veritabanını kullanan uygulamaları kapatın.',
+    'unable to open database file': 'SQLite dosyası açılamadı. Veritabanı klasörünün yolunu ve yazma iznini kontrol edin.',
+    'readonly database': 'SQLite dosyası veya klasörü için yazma izni gerekiyor.',
+    'database or disk is full': 'SQLite yazamadı. Boş disk alanını ve kullanıcı kotasını kontrol edin.',
+    'disk I/O error': 'SQLite disk erişim hatası verdi. Yerel sürücüyü ve klasör izinlerini kontrol edin.',
+}
+
+
+def migration_failure(outcome, settings):
+    """Share safe diagnostics between live migrations and the backup rehearsal."""
+    steps = re.findall(r'^\s*Applying ([A-Za-z0-9_]+\.\d{4}_[A-Za-z0-9_]+)\.\.\.', outcome.stdout, re.M)
+    detail = django_failure('migrate', outcome.stderr, settings)
+    step = f' Son adım: {steps[-1]}.' if steps else ''
+    return f'{detail}{step} Çıkış kodu: {outcome.returncode}.'
+
+
+def _startup_failure(stderr):
+    field = re.search(r'ImproperlyConfigured: ((?:TEAMCENTER|DOORS|EMAIL_HOST)_(?:USERNAME|USER|PASSWORD)) '
+                      r'must contain a Base64-encoded UTF-8 value\.', stderr)
+    if field:
+        return f'{field.group(1)} ayarı geçersiz. UTF-8 metnin Base64 karşılığını kullanın.'
+    if 'ValueError: Unknown level:' in stderr:
+        return 'LOG_LEVEL için DEBUG, INFO, WARNING, ERROR veya CRITICAL kullanın.'
+    if 'ImproperlyConfigured: INTEGRATION_CREDENTIAL_ENCRYPTION_KEY' in stderr:
+        return 'JIRA_URL ayarlandığında INTEGRATION_CREDENTIAL_ENCRYPTION_KEY geçerli bir Fernet anahtarı olmalıdır.'
+    if 'DLL load failed while importing _sqlite3' in stderr:
+        return 'SQLite modülü yüklenemedi. Seçili Python 3.11 x64 kurulumunu ve DLL dosyalarını kontrol edin.'
+    if 'DLL load failed' in stderr or 'ImportError:' in stderr:
+        return 'Python bağımlılığı yüklenemedi. Python 3.11 x64 seçimini ve Kaynaklar sekmesindeki paketleri kontrol edin.'
+    return ''
+
+
 def django_failure(command, stderr, settings):
     missing = re.search(r"ModuleNotFoundError: No module named '([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)'", stderr)
     if missing:
         return 'Eksik Python modülü: ' + missing.group(1) + '. Kaynaklar sekmesinden Python paketlerini kurun.'
+    if reason := _startup_failure(stderr):
+        return reason
     codes = dict.fromkeys(re.findall(r'\(([a-z][a-z0-9_]*\.[EW][0-9]{3})\)', stderr))
     if codes:
         details = [f'{code} ({_CHECK_SETTINGS[int(code[-3:])]})'
@@ -49,11 +84,14 @@ def django_failure(command, stderr, settings):
     if command == 'collectstatic':
         return 'STATIC_ROOT yolunu ve yazma iznini kontrol edin.'
     if command in ('migrate', 'showmigrations'):
-        if 'database is locked' in stderr:
-            return 'SQLite başka bir bağlantıda kilitli. Veritabanını kullanan uygulamaları kapatın.'
+        for marker, message in _SQLITE_ERRORS.items():
+            if marker in stderr:
+                return message
         if 'IntegrityError' in stderr:
             return 'Mevcut veriler migration kısıtını karşılamıyor. Yedek kopyada ilgili veri migration’ını inceleyin.'
         if 'already exists' in stderr or 'duplicate column name' in stderr:
             return 'Tablo veya sütun zaten mevcut. Fiziksel şemayı migration geçmişiyle karşılaştırın.'
-        return 'DATABASE_URL, SQLite erişimi ve migration geçmişini kontrol edin.'
+        if 'ImproperlyConfigured:' in stderr:
+            return 'Django ayarları geçersiz. Seçili .env dosyasını ve ortam değişkenlerini kontrol edin.'
+        return 'Hatanın nedeni belirlenemedi. Python paketlerini ve seçili profil ayarlarını kontrol edin.'
     return ''
