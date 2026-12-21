@@ -101,6 +101,7 @@
 </template>
 
 <script setup lang="ts">
+import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import ImportPreviewNotices from './ImportPreviewNotices.vue'
 import ImportProgressIndicator from './ImportProgressIndicator.vue'
 import ImportValidationErrors from './ImportValidationErrors.vue'
@@ -135,6 +136,7 @@ const props = defineProps<{ collectionPath: string }>()
 const store = useCompdocController()
 const show = ref(false)
 const modulePath = ref('')
+const moduleExport = useIdempotentAction()
 const job = ref<Job | null>(null)
 const source = ref<DoorsImportSource | null>(null)
 const mapping = ref<Record<string, string | null>>({})
@@ -252,7 +254,9 @@ async function loadModule() {
   const collection = props.collectionPath
   loadingSource.value = true
   try {
-    const queued = await enqueueDoorsModuleExport(path, 10000, crypto.randomUUID())
+    const queued = await moduleExport.run(JSON.stringify([collection, path]), (key) =>
+      enqueueDoorsModuleExport(path, 10000, key)
+    )
     if (signal.aborted) return
     const exported = await waitForJob(queued, signal)
     if (signal.aborted) return

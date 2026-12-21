@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
+import { useSessionStore } from '@/features/session/stores/session'
+import ProjectManagement from '../components/ProjectManagement.vue'
+import { moduleLabels as services } from '../models/management'
 import {
   NAlert,
   NButton,
@@ -12,7 +15,6 @@ import {
   NTag
 } from 'naive-ui'
 import {
-  configurationErrorMessages,
   fetchProjectOverview,
   fieldLabels,
   statusLabels,
@@ -21,18 +23,11 @@ import {
 import { formatApiError } from '@/shared/api/apiError'
 import { useProjectCatalogStore } from '../stores/projectCatalog'
 
+const session = useSessionStore()
 const catalog = useProjectCatalogStore()
 const projects = ref<ProjectOverview[]>([])
 const loading = ref(false)
 const error = ref('')
-const services = { jira: 'JIRA', compliance: 'Uygunluk dokümanları', organization: 'Organizasyon' }
-const configurationUnavailable = computed(() =>
-  projects.value.some((project) => project.configuration.jira_component?.status === 'unavailable')
-)
-const configurationError = computed(
-  () => projects.value.find((project) => project.configuration_error)?.configuration_error
-)
-
 async function load(refresh = false) {
   if (loading.value) return
   loading.value = true
@@ -47,11 +42,14 @@ async function load(refresh = false) {
   }
 }
 
-onMounted(() => load())
+onMounted(() => {
+  if (!session.getUser.is_superuser) void load()
+})
 </script>
 
 <template>
-  <n-card title="Projects">
+  <ProjectManagement v-if="session.getUser.is_superuser" />
+  <n-card v-else title="Projects">
     <template #header-extra>
       <n-button
         aria-label="Yenile"
@@ -67,19 +65,6 @@ onMounted(() => load())
     <n-alert v-else-if="error" type="error" role="alert">{{ error }}</n-alert>
     <n-empty v-else-if="!projects.length" description="Erişebildiğiniz proje bulunmuyor." />
     <n-space v-else vertical :size="16" :aria-busy="loading">
-      <n-alert
-        v-if="configurationUnavailable"
-        type="warning"
-        title="Proje yapılandırma dosyası okunamadı."
-        role="status"
-      >
-        <p v-if="configurationError" class="configuration-diagnostic">
-          {{ configurationErrorMessages[configurationError] }}
-          <code>{{ configurationError }}</code>
-        </p>
-        Sunucunun kullandığı .env dosyasında <code>PROJECT_CONFIGURATION_FILE</code> ayarını ve JSON
-        dosyasını kontrol edin. Dosya yolu değiştiyse sunucuyu yeniden başlatın.
-      </n-alert>
       <n-collapse>
         <n-collapse-item v-for="project in projects" :key="project.slug" :name="project.slug">
           <template #header>
@@ -128,9 +113,6 @@ onMounted(() => load())
 </template>
 
 <style scoped>
-.configuration-diagnostic {
-  margin: 0 0 0.5rem;
-}
 dl {
   display: grid;
   grid-template-columns: minmax(8rem, 13rem) minmax(0, 1fr);

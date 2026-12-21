@@ -1,12 +1,9 @@
 from rest_framework import serializers
 
-from projects.registry import get_project_definitions_by_capability
-
 
 class CaptureSerializer(serializers.Serializer):
     project_slugs = serializers.ListField(
         child=serializers.SlugField(max_length=64), allow_empty=False,
-        max_length=len(get_project_definitions_by_capability("compliance")),
     )
     title = serializers.CharField(max_length=120, trim_whitespace=True)
     management_note = serializers.CharField(max_length=2000, allow_blank=True, default="", trim_whitespace=False)

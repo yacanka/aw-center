@@ -9,24 +9,23 @@ import ogm from '../assets/aircraft/ogm.webp'
 import stc1 from '../assets/aircraft/stc1.webp'
 import ozgur from '../assets/aircraft/ozgur.webp'
 
-defineProps<{ family: string }>()
+withDefaults(defineProps<{ artwork?: string }>(), { artwork: '' })
 
 const aircraft = new Map([
   ['bkm', bkm],
-  ['gokbey_jandarma', gokbey],
-  ['gokbey_sivil', gokbey],
-  ['mmu', kaan],
+  ['gokbey', gokbey],
+  ['kaan', kaan],
   ['hurkus', hurkus],
   ['hurjet', hurjet],
-  ['ogm_sah_10_ton_gmh', ogm],
-  ['havasoj', stc1],
+  ['ogm', ogm],
+  ['stc1', stc1],
   ['ozgur', ozgur]
 ])
 </script>
 
 <template>
   <span class="artwork" aria-hidden="true">
-    <img v-if="aircraft.has(family)" :src="aircraft.get(family)" alt="" decoding="async" />
+    <img v-if="aircraft.has(artwork)" :src="aircraft.get(artwork)" alt="" decoding="async" />
     <n-icon v-else size="clamp(1.75rem, 4cqw, 2.75rem)"><Document24Regular /></n-icon>
   </span>
 </template>

@@ -1,58 +1,27 @@
-"""Validate database projects against the central project registry."""
+"""Read-only validation, including installations without any projects."""
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import OperationalError, ProgrammingError
+from rest_framework.exceptions import ValidationError
 
-from orgs.models import Project
-from projects.registry import PROJECT_DEFINITIONS
+from projects.catalog import project_data, validate_data
+from projects.configuration import catalog_queryset, normalize_component
 
 
 class Command(BaseCommand):
-    """Report registry/database project slug alignment without mutating data."""
-
-    help = "Checks orgs.Project rows against enabled project registry definitions."
+    help = "Check the integrity of stored project definitions without changing them."
 
     def handle(self, *args, **options):
-        """Run a read-only registry alignment check."""
-        database_slugs = self.get_database_slugs()
-        missing_slugs = self.get_missing_catalog_slugs(database_slugs)
-        unknown_slugs = self.get_unknown_database_slugs(database_slugs)
-
-        self.write_warning_lines(unknown_slugs)
-
-        if missing_slugs:
-            raise CommandError(self.build_missing_message(missing_slugs))
-
-        self.stdout.write(self.style.SUCCESS("Project registry alignment check passed."))
-
-    @staticmethod
-    def get_database_slugs():
-        """Return existing orgs.Project slugs or fail when tables are unavailable."""
         try:
-            return set(Project.objects.values_list("slug", flat=True))
+            for project in catalog_queryset():
+                try:
+                    validate_data(project_data(project))
+                except ValidationError as error:
+                    raise CommandError(f"Invalid catalog entry: {project.slug}") from error
+                if project.group_id and not project.group:
+                    raise CommandError(f"Invalid project group: {project.slug}")
+                if any(c.normalized != normalize_component(c.name) for c in project.component_names.all()):
+                    raise CommandError(f"Invalid component index: {project.slug}")
         except (OperationalError, ProgrammingError) as error:
-            raise CommandError("orgs.Project table is unavailable; run migrations first.") from error
-
-    @staticmethod
-    def get_missing_catalog_slugs(database_slugs):
-        """Return technical catalog slugs absent from seeded business projects."""
-        return sorted(set(PROJECT_DEFINITIONS) - database_slugs)
-
-    @staticmethod
-    def get_unknown_database_slugs(database_slugs):
-        """Return database project slugs absent from the registry."""
-        registry_slugs = set(PROJECT_DEFINITIONS)
-        return sorted(database_slugs - registry_slugs)
-
-    def write_warning_lines(self, unknown_slugs):
-        """Write non-destructive warnings for database-only project slugs."""
-        if not unknown_slugs:
-            return
-
-        message = "Active orgs.Project rows missing from registry: "
-        self.stderr.write(self.style.WARNING(message + ", ".join(unknown_slugs)))
-
-    @staticmethod
-    def build_missing_message(missing_slugs):
-        """Return the failure message for missing enabled registry projects."""
-        return "Catalog projects missing from orgs.Project: " + ", ".join(missing_slugs)
+            raise CommandError("Project tables unavailable. Run migrations first.") from error
+        self.stdout.write(self.style.SUCCESS("Project registry integrity check passed."))

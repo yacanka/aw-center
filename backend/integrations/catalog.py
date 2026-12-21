@@ -21,7 +21,6 @@ def integration_catalog():
         _docproof_integration(),
         _numarator_integration(),
         _office_integration(),
-        _ai_integration(),
         _ai_chat_integration(),
         _media_integration(),
     ]
@@ -145,31 +144,6 @@ def _media_integration():
     )
 
 
-def _ai_integration():
-    models = (
-        settings.WORD_TRANSLATION_TR_EN_MODEL,
-        settings.WORD_TRANSLATION_EN_TR_MODEL,
-        settings.WORD_ANALYZER_BI_MODEL,
-        settings.WORD_ANALYZER_CROSS_MODEL,
-    )
-    runtimes = ("transformers", "sentence_transformers")
-    ready = all(importlib.util.find_spec(runtime) for runtime in runtimes) and all(
-        Path(model).is_dir() for model in models
-    )
-    return _item(
-        "ai",
-        "Local AI Toolkit",
-        ready,
-        "Local translation and document analysis.",
-        ["translation", "document-analysis", "local-models", "document-privacy"],
-        "/accelerator",
-        details=(
-            "Translate Word documents between Turkish and English or review a document for "
-            "compliance. Both workflows run the configured models on the AW Center host."
-        ),
-    )
-
-
 def _ai_chat_integration():
     configured = configuration_status() == "configured"
     return _item(
@@ -188,7 +162,7 @@ def _item(identifier, name, ready, description, capabilities, route, *, details,
     return {
         "id": identifier,
         "name": name,
-        "category": "external" if identifier not in {"office", "media", "ai"} else "local",
+        "category": "external" if identifier not in {"office", "media"} else "local",
         "status": "ready" if ready else "attention",
         "configured": ready if configured is None else configured,
         "description": description,

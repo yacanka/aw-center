@@ -28,10 +28,10 @@ Under `/api/projects/<slug>/compliance-documents/`:
 
 Document responses add `status_label`; the existing `status` string is unchanged. Field metadata and dashboard vocabulary are project-specific. Session authentication, CSRF, project roles, document versions and signed import confirmation remain enforced.
 
-The fresh-install baseline creates the catalog schema in the initial migrations.
-`compliance/0003_seed_default_statuses` adds Unknown to every project seeded by
-`orgs/0002_seed_projects`. No historical document values are imported. Projects
-created later receive Unknown automatically through the existing project signal.
+A fresh installation has no projects. Creating a project manually or importing it
+through [project management](private-workflow-configuration.md) adds exactly one
+protected Unknown status through the project creation signal. Repeating a catalog
+import preserves custom statuses and document history.
 This baseline does not upgrade earlier development databases; see the
 [local reset runbook](local-database-reset.md).
 
@@ -51,13 +51,9 @@ and `cover_page_no`. Path headers and retired secondary reference headers are
 excluded from automatic mapping. Preview the import again if its confirmation
 token was issued before the upgrade.
 
-`compliance/0005_document_fields` upgrades databases at `0004` in place. It renames
-the live and historical fields, drops `path`, and updates saved DOORS mappings
-and Numarator document snapshots. Stop the web and worker processes and take the
-standard database backup before applying the migration. Run the migration and
-pending-migration check, then start the matching backend and frontend release.
-Distribute the rebuilt Windows reader for upgraded SQLite files. It also reads
-files from the earlier schema. [Deployment runbook](deployment.md)
+The initial schema in `compliance/0001_baseline` creates the current document and
+history columns and enforces project-scoped document identity. Use an empty database
+for the first installation. See the [deployment runbook](deployment.md).
 
 ## Status presentation (issue #124)
 

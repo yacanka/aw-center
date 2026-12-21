@@ -5,12 +5,13 @@ from dataclasses import dataclass, field
 
 @dataclass(frozen=True)
 class ProjectDefinition:
-    """Static technical identity, optionally joined with private integration metadata.
+    """Database identity, optionally joined with private integration metadata.
 
     Business display name/enabled state remain in orgs.Project.
     """
 
     slug: str
+    version: int = 1
     capabilities: tuple[str, ...] = field(default_factory=tuple)
     jira_component: str | None = None
     dcc_label: str | None = None

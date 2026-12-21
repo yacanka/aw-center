@@ -3,7 +3,8 @@
 import json
 import re
 
-from orgs.models import Project
+from orgs.access_policy import enabled_for_module
+from projects.registry import GOKBEY_DCC_CONTROLLER
 
 from .access_policy import OPERATOR, require_projects_role
 from .document_fields import field, main_issue_fields, panel_fields
@@ -72,9 +73,11 @@ def resolve_enabled_projects(definitions):
     slugs = [definition.slug for definition in definitions]
     projects_by_slug = {
         project.slug: project
-        for project in Project.objects.filter(slug__in=slugs, enabled=True)
+        for project in enabled_for_module("jira").filter(slug__in=slugs)
     }
-    if set(projects_by_slug) != set(slugs):
+    if set(projects_by_slug) != set(slugs) or any(
+        projects_by_slug[item.slug].version != item.version for item in definitions
+    ):
         raise DccSnapshotError(
             "The JIRA task includes an unavailable project.",
             "DCC_PROJECT_INVALID",
@@ -99,6 +102,8 @@ def build_snapshot(connector, issue, issue_key, definitions, projects):
         "schema_version": SNAPSHOT_SCHEMA_VERSION,
         "issue_key": issue_key,
         "project_slug": primary.slug,
+        "project_version": projects[0].version,
+        "project_versions": {str(project.pk): project.version for project in projects},
         "project_slugs": [definition.slug for definition in definitions],
         "project_ids": [project.pk for project in projects],
         "project_label": primary.dcc_label or primary.jira_component or primary.slug,
@@ -124,7 +129,7 @@ def build_panel_values(panels, project):
     panel_values, classifications, responsible_values, panel_titles = [], [], set(), []
     for panel in panels:
         values, classification, responsible = panel_fields(
-            panel.fields, project.slug == "gokbey"
+            panel.fields, project.dcc_controller == GOKBEY_DCC_CONTROLLER
         )
         panel_values.append(values)
         classifications.append(classification)

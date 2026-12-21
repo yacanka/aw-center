@@ -35,12 +35,22 @@ def pending_numbering_uses(project, panel_id, *, ata=None, legacy_id=None):
     )
 
 
+class ProjectGroup(models.Model):
+    key = models.SlugField(unique=True)
+    label = models.CharField(max_length=255)
+
+
 class Project(models.Model):
-    """Business-owned project record keyed to the technical capability catalog."""
+    """Stable project identity shared by all enabled domains."""
 
     name = models.CharField(max_length=255)
     slug = models.SlugField(unique=True)
     enabled = models.BooleanField(default=True, db_index=True)
+    group = models.ForeignKey(ProjectGroup, null=True, blank=True, on_delete=models.PROTECT)
+    label = models.CharField(max_length=255, blank=True)
+    order = models.PositiveIntegerField(default=0)
+    artwork = models.CharField(max_length=32, blank=True)
+    version = models.PositiveIntegerField(default=1)
 
     class Meta:
         ordering = ["name", "id"]
@@ -50,6 +60,68 @@ class Project(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class ProjectCapability(models.Model):
+    project = models.ForeignKey(Project, related_name="module_links", on_delete=models.CASCADE)
+    domain = models.CharField(max_length=24)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=("domain", "project"), name="unique_project_module"),
+            models.CheckConstraint(condition=Q(domain__in=("jira", "organization", "compliance")),
+                                   name="supported_project_domain"),
+        ]
+
+
+class ProjectConfiguration(models.Model):
+    project = models.OneToOneField(Project, related_name="configuration", on_delete=models.CASCADE)
+    dcc_controller = models.CharField(max_length=64, blank=True)
+    dcc_label = models.CharField(max_length=255, blank=True)
+    dcc_template_name = models.CharField(max_length=255, blank=True)
+    mail_template_name = models.CharField(max_length=255, blank=True)
+    numarator_formats = models.JSONField(default=list, blank=True)
+
+
+class ProjectComponent(models.Model):
+    """One normalized JIRA namespace for primary names and aliases."""
+
+    project = models.ForeignKey(Project, related_name="component_names", on_delete=models.CASCADE)
+    name = models.CharField(max_length=255)
+    normalized = models.CharField(max_length=765, unique=True)
+    position = models.PositiveSmallIntegerField()
+
+    class Meta:
+        ordering = ("position",)
+        constraints = [models.UniqueConstraint(fields=("project", "position"), name="project_component_order")]
+
+
+class ProjectCertificate(models.Model):
+    project = models.OneToOneField(Project, related_name="certificate", on_delete=models.CASCADE)
+    storage_key = models.CharField(max_length=255)
+    size = models.PositiveIntegerField()
+    sha256 = models.CharField(max_length=64)
+    version = models.PositiveIntegerField()
+
+
+class CatalogSettings(models.Model):
+    """Shared cover rules and trusted shares for this installation (pk=1)."""
+
+    match_text = models.CharField(max_length=255, blank=True)
+    match_label = models.CharField(max_length=255, blank=True)
+    default_label = models.CharField(max_length=255, blank=True)
+    dashboard_shares = models.JSONField(default=list, blank=True)
+    version = models.PositiveIntegerField(default=0)
+
+
+class ProjectChange(models.Model):
+    project = models.ForeignKey(Project, null=True, related_name="changes", on_delete=models.PROTECT)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    version = models.PositiveIntegerField()
+    action = models.CharField(max_length=32)
+    fields = models.JSONField(default=list)
+    import_id = models.CharField(max_length=64, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
 
 
 class ResponsibilityRole(models.TextChoices):

@@ -80,7 +80,7 @@ gönderilmez. Eski kayıtları taşıma ayrı bir iş gerektirir.
 | `backend/compliance/numbering.py` | Proje yetkisi, format/context seçimi, işlem oluşturma, cover page bağlama ve mutabakat kuralları. |
 | `backend/compliance/numbering_executor.py` | Mevcut job lease'i altında adımları yürütür; client ile domain servisini birleştirir. |
 | `backend/compliance/models.py` ve yeni migration | Aşağıdaki işlem kaydı. Mevcut migration geçmişi değiştirilmez. |
-| `backend/compliance/api.py`, `urls.py`, serializer'lar | Proje kapsamlı başlatma/okuma/devam etme API'si. |
+| `backend/compliance/numbering_views.py`, `urls.py`, serializer'lar | Proje kapsamlı başlatma/okuma/devam etme API'si. |
 | `backend/automations/catalog.py` | `compliance.allocate_cover_page_number`, `local`, upload yok, başlangıç timeout'u 120 saniye. |
 | Frontend `features/compliance/api`, `composables`, `components` | Form seçimi, sabit istemci işlem kimliği, durum takibi; component doğrudan HTTP client kullanmaz. |
 
@@ -200,14 +200,12 @@ sözleşmesine çevrilir; upstream mesajları doğrudan yansıtılmaz.
 - Ortam başına sabit Numarator instance kimliği ve HTTPS origin. Kişisel
   anahtarlar Integration Hub'da kurulur. Başlangıç HTTP connect/read timeout'ları 3/10 saniye;
   redirect kapalı, TLS doğrulaması açık, yanıt boyutu sınırlı.
-- Proje slug → cover page format kodu ve izinli context eşlemesi backend'de
-  doğrulanan deployment ayarıdır. İş verisi/rol registry'ye taşınmaz. Formatın
-  gerçek kodu, format UUID'si ve gerekli alanları kurulum sırasında okunur;
-  örnek bir format adı production'da var kabul edilmez.
-  `projects.hys.numarator_formats` değerleri tek kod veya kod listesi olabilir:
+- Superuser, **Developer → Projeler** ekranında her etkin proje için izinli
+  format kodlarını kaydeder. Bu eşleme veritabanında tutulur. Aktarım dosyasında
+  `numarator_formats` bir kod listesidir. Örneğin
   `["COVER_PAGE","COVER_PAGE_YEAR"]`. Seçenekler bu sunucu allowlist'inden
   arayüze verilir. Birden fazla format varsa kullanıcı seçim yapmalıdır;
-  tek kodlu eski yapılandırma varsayılanını korur. İstemcinin `format_code` alanı
+  tek kod varsa otomatik seçilir. İstemcinin `format_code` alanı
   aynı allowlist'e karşı doğrulanır ve idempotency snapshot'ına kaydedilir.
   Liste Numarator'dan her form açılışında otomatik keşfedilmez; yönetici gerçek
   aktif format kodlarıyla API anahtarının format izinlerini birlikte yapılandırır.

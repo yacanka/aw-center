@@ -61,9 +61,8 @@ def can_connect(owner, provider):
     )
     projects = Project.objects.filter(enabled=True, pk__in=project_ids)
     if provider == "numarator":
-        from integrations.numarator.client import project_format_codes
-
-        return any(project_format_codes(slug) for slug in projects.values_list("slug", flat=True))
+        formats = project_configuration.numarator_project_formats()
+        return projects.filter(slug__in=formats).exists()
     return projects.exists()
 
 

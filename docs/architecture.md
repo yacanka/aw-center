@@ -109,7 +109,23 @@ tüketici/rehber ekleme akışı [ai-assistant.md](ai-assistant.md) içindedir.
 
 ## Project ve compliance aggregate'i
 
-Teknik project metadata'sı `projects.registry.PROJECT_DEFINITIONS` içindedir. Her teknik definition `slug`, capability'ler ve izin verilen server-side controller referanslarını taşır. JIRA component, belge etiketi ve şablon dosya adı eşleştirmeleri repo dışı özel JSON'dan yalnız entegrasyon tüketicilerinde birleştirilir; yapılandırma capability veya handler tanımlayamaz. Ayrıntılar `docs/private-workflow-configuration.md` içindedir. `orgs.Project` business karşılığıdır; fresh migration canonical satırları seed eder. API yalnız registry'de bulunan, enabled ve kullanıcı rolüyle erişilebilen project'leri döndürür.
+Belge ve içe aktarma uç noktaları proje erişimini `compliance.project_scope.ProjectComplianceMixin`
+üzerinden denetler. `compliance.import_views` Excel ve DOORS için ortak yanıt
+alanlarını üretir. DOORS çıktısı her istekte bir kez doğrulanır. Onay isteği
+dosyayı yeniden doğrular ve proje yazma kilidini almadan önce sütunları eşler.
+Kilit altında güncel kayıtlarla plan yeniden hesaplanır ve onaylanan planla
+karşılaştırılır.
+
+Belge listeleme sorgusu ve istemciye bildirilen filtre seçenekleri
+`compliance.document_filters` içinde aynı alan tanımlarını kullanır.
+`compliance.urls` belge işlemlerini `api`, numaralandırmayı `numbering_views`,
+dashboard sorgularını `dashboard_views`, belge geçişleri, inceleme ve takip
+işlemlerini `lifecycle_views` üzerinden bağlar. Excel ve DOORS için ortak
+`import_groups.expand` satır ve satır içi konum bilgisini hata raporuna kadar korur.
+
+`orgs.Project` ve ilişkili tablolar proje kataloğunun tek kaynağıdır. Proje kodu (`slug`) kalıcıdır. Grup, sıra, etiket, etkin modüller ve entegrasyon eşlemeleri veritabanından okunur. Kod yalnızca desteklenen modülleri, izin verilen işlem türlerini ve davranışlarını tanımlar. Yeni bir projeye mevcut işlevleri atamak için sürüm dağıtımı gerekmez.
+
+[Proje yönetiminde](private-workflow-configuration.md) elle kayıt ve seçili JSON aktarımı aynı doğrulama ve yazma yolunu kullanır. Yönetim, Dashboard User grubunda bulunmayan etkin superuser hesaplarıyla sınırlıdır. Eski sürümle yazma reddedilir ve başarılı işlemler kaydedilir. Kullanıcı kataloğu yalnız etkin ve erişilebilen projeleri gösterir. Katalog aktarımı kullanıcıya rol vermez.
 
 Compliance kayıtları tek `compliance.ComplianceDocument` tablosundadır ve `project` foreign key'i taşır. Cover page, workflow event, review, tracking, notification policy/log ve import audit aynı aggregate çevresindeki canonical modellerdir. Proje farkı schema/model kopyasıyla değil, gerekirse `projects/policies/` altındaki küçük ve testli strategy ile uygulanır.
 
@@ -131,7 +147,7 @@ Varsayılan `to_be_issued` ve `airworthiness_review` kodları değiştirilmeden 
 
 Önizleme salt okunurdur. `panel_changes` önerilen katalog eklemelerini, `warnings` eşleşmemiş ATA’ları, farklı kaynak satırlarında tekrar eden kapakları ve ortak kapak revizyonunun bağlı belgelere etkilerini gösterir. Onay, panel durumunu yeniden doğrular ve katalog ile belgeleri tek transaction içinde kaydeder. Doğrudan katalog düzenleme ve bağımsız panel içe aktarma organization manager rolü gerektirir.
 
-Belge kimliği migration'ından önce yedek kopyada `python manage.py check_compliance_identity` çalıştır. Komut, çakışan kayıtları belge UUID'leriyle raporlar.
+Belge kimliği kısıtları ilk kurulumda oluşturulur. `python manage.py check_compliance_identity` komutu olası çakışmaları belge UUID'leriyle raporlar.
 
 Excel import gerçek worksheet koordinatlarını dataframe tahsisinden önce kontrol
 eder; 100 sütun ve yapılandırılmış satır sınırı uygulanır. Başlık adayları yalnız
@@ -153,7 +169,7 @@ Project URL scope'u açıktır:
 /api/projects/<project_slug>/compliance-documents/
 ```
 
-Authorization her request'te URL project'i, object project'i ve `ProjectRoleAssignment` rolünü birlikte doğrular. Registry'deki internal handler/template metadata'sı browser project catalog'una açılmaz.
+Authorization her request'te URL project'i, object project'i ve `ProjectRoleAssignment` rolünü birlikte doğrular. Dahili işlem ve şablon bilgileri kullanıcı kataloğuna açılmaz.
 
 ## Durable job ve automation composition'ı
 
@@ -318,16 +334,15 @@ View/component'ler doğrudan Axios import etmez, global store locator kullanmaz 
 
 ## Deployment ve migration ilkeleri
 
-15.10.2026 migration baseline’ı güncel modellerden yeniden üretilmiştir ve yalnız boş
-veritabanına kurulum içindir. Canonical project kataloğu `orgs/0002_seed_projects`,
-Unknown statüleri `compliance/0003_seed_default_statuses` ile kurulur. Eski geliştirme
+18.12.2026 migration baseline’ı güncel modellerden yeniden üretilmiştir ve yalnız boş
+veritabanına kurulum içindir. Yeni kurulum boş katalogla açılır. Her yeni proje oluşturulduğunda bir `Unknown` durumu alır. Eski geliştirme
 veritabanına migration veya `--fake` uygulamak desteklenmez; disposable local reset
 için [runbook](local-database-reset.md) kullanılır. Bu baseline’dan sonraki model
 değişiklikleri yeni forward migration’larla ilerler.
 
 Güncel production Windows'ta versioned release checkout'undan `launcher.py prod`
 ile çalışır. Database ayrı production SQLite dosyasıdır; development database'iyle
-paylaşılmaz. Project seed migration'ın parçasıdır. Frontend ayrı Vite server olarak
+paylaşılmaz. Kurulumlar kendi proje kayıtlarını yönetir. Frontend ayrı Vite server olarak
 çalışmaz; build edilmiş artifact Django/WhiteNoise üzerinden sunulur.
 
 Release geçişinde web ve worker process'leri birlikte durdurulur; SQLite ile private

@@ -15,6 +15,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from orgs.models import normalize_panel_name
 
+from awcenter.file_security import calculate_upload_sha256
 from awcenter.spreadsheet_security import SpreadsheetLimitError, validate_worksheet_bounds
 
 from .compdoc_import import (
@@ -133,13 +134,11 @@ class ImportPlan:
         }
 
 
-def hash_upload(uploaded_file) -> str:
-    digest = hashlib.sha256()
-    uploaded_file.seek(0)
-    for chunk in uploaded_file.chunks():
-        digest.update(chunk)
-    uploaded_file.seek(0)
-    return digest.hexdigest()
+def import_target_fields():
+    return [
+        {"key": field, "label": field.replace("_", " ").title(), "required": field in REQUIRED_IMPORT_FIELDS}
+        for field in sorted(IMPORT_FIELDS)
+    ]
 
 
 def parse_excel_mapping(request):
@@ -169,109 +168,126 @@ def normalize_import_cell(value):
     return value
 
 
+def _workbook_header(workbook, pd):
+    header = HeaderMappingResult(0, {}, list(REQUIRED_IMPORT_FIELDS))
+    header_limit_error = None
+    for sheet_name in workbook.sheet_names:
+        try:
+            validate_worksheet_bounds(
+                workbook, sheet_name=sheet_name, max_columns=MAX_IMPORT_COLUMNS,
+                scan_rows=HEADER_SCAN_ROWS,
+            )
+        except SpreadsheetLimitError as error:
+            # An overwide header area must not block a usable later sheet.
+            header_limit_error = header_limit_error or error
+            continue
+        candidate = choose_header_row(workbook, pd, IMPORT_FIELDS, sheet_name=sheet_name)
+        if candidate.match_score > header.match_score:
+            header = candidate
+        if header.match_score[0] == 4:
+            break
+    if header.missing_fields and header_limit_error is not None:
+        raise header_limit_error
+    return header
+
+
+def _row_limit_error(row_limit):
+    return ValidationError(
+        {"file": f"Workbook exceeds the {row_limit}-row import limit."},
+        code="IMPORT_ROW_LIMIT",
+    )
+
+
+def _mapped_header(header, source_columns, column_mapping):
+    if column_mapping is None:
+        return header
+    columns = {str(column): column for column in source_columns}
+    if any(source not in columns for source in column_mapping):
+        raise ValidationError({"mapping": "An Excel column is no longer available."})
+    return replace(
+        header,
+        column_mapping={columns[source]: target for source, target in column_mapping.items()},
+        missing_fields=get_missing_required_fields(column_mapping.values(), IMPORT_FIELDS),
+    )
+
+
 def read_workbook(uploaded_file, *, column_mapping=None):
     """Parse the bounded source once, before acquiring any import write lock."""
     import pandas as pd
 
     uploaded_file.seek(0)
     row_limit = max(int(settings.AWCENTER_MAX_COMPDOC_IMPORT_ROWS), 1)
+    unreadable_cells = {}
     with pd.ExcelFile(uploaded_file) as workbook:
-        header = HeaderMappingResult(0, {}, list(REQUIRED_IMPORT_FIELDS))
-        header_limit_error = None
-        unreadable_cells = {}
         try:
-            for sheet_name in workbook.sheet_names:
-                try:
-                    validate_worksheet_bounds(
-                        workbook, sheet_name=sheet_name, max_columns=MAX_IMPORT_COLUMNS,
-                        scan_rows=HEADER_SCAN_ROWS,
-                    )
-                except SpreadsheetLimitError as error:
-                    # An overwide header area must not block a usable later sheet.
-                    header_limit_error = header_limit_error or error
-                    continue
-                candidate = choose_header_row(workbook, pd, IMPORT_FIELDS, sheet_name=sheet_name)
-                if candidate.match_score > header.match_score:
-                    header = candidate
-                if header.match_score[0] == 4:
-                    break
-            if header.missing_fields and header_limit_error is not None:
-                raise header_limit_error
+            header = _workbook_header(workbook, pd)
             validate_worksheet_bounds(
                 workbook, sheet_name=header.sheet_name, max_columns=MAX_IMPORT_COLUMNS,
                 max_rows=row_limit + HEADER_SCAN_ROWS, unreadable_cells=unreadable_cells,
             )
         except SpreadsheetLimitError as error:
             if error.limit_kind == "rows":
-                raise ValidationError(
-                    {"file": f"Workbook exceeds the {row_limit}-row import limit."},
-                    code="IMPORT_ROW_LIMIT",
-                ) from error
+                raise _row_limit_error(row_limit) from error
             raise ValidationError(
                 {"file": f"Workbook exceeds the {MAX_IMPORT_COLUMNS}-column import limit."},
                 code="IMPORT_COLUMN_LIMIT",
             ) from error
-        preview_frame = pd.read_excel(
+        frame = pd.read_excel(
             workbook, sheet_name=header.sheet_name, header=header.header_row_index, nrows=row_limit + 1,
             dtype=object, keep_default_na=False,
         )
-    if len(preview_frame) > row_limit:
-        raise ValidationError(
-            {"file": f"Workbook exceeds the {row_limit}-row import limit."},
-            code="IMPORT_ROW_LIMIT",
-        )
-    if column_mapping is not None:
-        columns = {str(column): column for column in preview_frame.columns}
-        if any(source not in columns for source in column_mapping):
-            raise ValidationError({"mapping": "An Excel column is no longer available."})
-        header = HeaderMappingResult(
-            header.header_row_index,
-            {columns[source]: target for source, target in column_mapping.items()},
-            get_missing_required_fields(column_mapping.values(), IMPORT_FIELDS),
-            header.sheet_name,
-            header.tracking_dashboard,
-        )
-    mapping = build_mapping_preview(preview_frame.columns, header)
-    mapping["source_columns"] = [str(column) for column in preview_frame.columns]
-    mapping["target_fields"] = [
-        {"key": field, "label": field.replace("_", " ").title(), "required": field in REQUIRED_IMPORT_FIELDS}
-        for field in sorted(IMPORT_FIELDS)
-    ]
+    if len(frame) > row_limit:
+        raise _row_limit_error(row_limit)
+    header = _mapped_header(header, frame.columns, column_mapping)
+    mapping = build_mapping_preview(frame.columns, header)
+    mapping["source_columns"] = [str(column) for column in frame.columns]
+    mapping["target_fields"] = import_target_fields()
     if mapping["missing_columns"]:
         return (), mapping
-    dataframe = preview_frame.loc[:, list(header.column_mapping)].rename(
-        columns=header.column_mapping,
-    )
-    dataframe = dataframe.astype(object).where(pd.notnull(dataframe), None)
+    selected = frame.loc[:, list(header.column_mapping)].rename(columns=header.column_mapping)
+    records = selected.astype(object).where(pd.notnull(selected), None).to_dict(orient="records")
+    return _workbook_rows(records, header, frame.columns, unreadable_cells, row_limit), mapping
 
+
+def _workbook_rows(records, header, columns, unreadable_cells, row_limit):
+    first_row = header.header_row_index + 2
+    # Pandas trims trailing cached-empty formula cells. Keep their physical rows
+    # so a known document cannot be imported from only its other fragments.
+    last_row = max(first_row + len(records) - 1, max(unreadable_cells, default=0))
+    if last_row - first_row + 1 > row_limit:
+        raise _row_limit_error(row_limit)
+
+    fields_by_column = {
+        i: header.column_mapping[column] for i, column in enumerate(columns, 1)
+        if column in header.column_mapping
+    }
     dates = {normalize_header(column): field for column, field in header.column_mapping.items()}
     tracking_dates = header.tracking_dashboard and (
         dates.get("eski hedef") == "target_date" and dates.get("hedef tarih") == "revised_target_date"
     )
     source_rows = []
-    first_row = header.header_row_index + 2
-    fields_by_column = {i: header.column_mapping[column] for i, column in enumerate(preview_frame.columns, 1)
-                        if column in header.column_mapping}
-    records = dataframe.to_dict(orient="records")
-    # Pandas trims trailing cached-empty formula cells. Keep their physical rows
-    # so a known document cannot be imported from only its other fragments.
-    last_row = max([first_row + len(records) - 1, *unreadable_cells])
-    if last_row - first_row + 1 > row_limit:
-        raise ValidationError({"file": f"Workbook exceeds the {row_limit}-row import limit."}, code="IMPORT_ROW_LIMIT")
-    for index in range(first_row, last_row + 1):
-        offset = index - first_row
-        source = records[offset] if offset < len(records) else dict.fromkeys(header.column_mapping.values())
+    for offset, index in enumerate(range(first_row, last_row + 1)):
+        record = records[offset] if offset < len(records) else dict.fromkeys(header.column_mapping.values())
         for column in unreadable_cells.get(index, ()):
             if column in fields_by_column:
-                source[fields_by_column[column]] = UNREADABLE_CELL
-        source = {field: normalize_import_cell(value) for field, value in source.items()}
-        populated = {field for field, value in source.items() if _scalar(value) not in (None, "")}
-        if not populated or (tracking_dates and populated == {"target_date"} and source["target_date"] == "."):
-            continue
-        if tracking_dates and source["target_date"] in (None, ""):
+                record[fields_by_column[column]] = UNREADABLE_CELL
+        source = _normalize_workbook_row(record, tracking_dates)
+        if source is not None:
+            source_rows.append((index, source))
+    return tuple(source_rows)
+
+
+def _normalize_workbook_row(record, tracking_dates):
+    source = {field: normalize_import_cell(value) for field, value in record.items()}
+    populated = {field for field, value in source.items() if _scalar(value) not in (None, "")}
+    if not populated:
+        return None
+    if tracking_dates:
+        if populated == {"target_date"} and source["target_date"] == ".":
+            return None
+        if source["target_date"] in (None, ""):
             source["target_date"], source["revised_target_date"] = source["revised_target_date"], None
-        source_rows.append((index, source))
-    return tuple(source_rows), mapping
+    return source
 
 
 def prepare_plan(
@@ -721,7 +737,7 @@ def create_confirmation(uploaded_file, user, project, plan, column_mapping=None)
     return signing.dumps(
         {
             "version": 1,
-            "sha256": hash_upload(uploaded_file),
+            "sha256": calculate_upload_sha256(uploaded_file),
             "user_id": str(user.pk),
             "project": project.slug,
             "database_fingerprint": plan_fingerprint(plan),
@@ -764,7 +780,7 @@ def verify_confirmation(token, uploaded_file, user, project, column_mapping=None
         (
             payload.get("version") == 1,
             payload.get("column_mapping") == column_mapping,
-            payload.get("sha256") == hash_upload(uploaded_file),
+            payload.get("sha256") == calculate_upload_sha256(uploaded_file),
             payload.get("user_id") == str(user.pk),
             payload.get("project") == project.slug,
             SHA256_PATTERN.fullmatch(str(payload.get("database_fingerprint", ""))),
@@ -794,7 +810,7 @@ def execute_plan(uploaded_file, project, request, expected_fingerprint, column_m
         audit_values={
             "source_filename": Path(str(uploaded_file.name)).name[:255],
             "source_size": max(int(uploaded_file.size or 0), 0),
-            "source_sha256": hash_upload(uploaded_file),
+            "source_sha256": calculate_upload_sha256(uploaded_file),
         },
     )
 

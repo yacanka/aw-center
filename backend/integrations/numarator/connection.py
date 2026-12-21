@@ -2,6 +2,7 @@
 
 import json
 
+from django.conf import settings
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import Q
@@ -14,14 +15,13 @@ from jobs.models import Job, JobStatus
 from jobs.services import create_job, request_cancellation
 from orgs.access_policy import authorized_project_ids
 from orgs.models import Project, ProjectRoleAssignment
+from projects import configuration as project_configuration
 
 from .client import (
     NumaratorAuthenticationError,
     NumaratorClient,
     NumaratorError,
     NumaratorRejectedError,
-    is_configured,
-    project_format_codes,
 )
 
 
@@ -68,11 +68,14 @@ def stop_queued_work(owner, fingerprint):
 
 
 def _allowed_formats(owner):
+    if not settings.NUMARATOR_BASE_URL:
+        return []
     project_ids = authorized_project_ids(
         owner, ProjectRoleAssignment.Domain.COMPLIANCE, ProjectRoleAssignment.Role.EDITOR,
     )
     slugs = Project.objects.filter(pk__in=project_ids).values_list("slug", flat=True)
-    return sorted({code for slug in slugs if is_configured(slug) for code in project_format_codes(slug)})
+    formats = project_configuration.numarator_project_formats()
+    return sorted({code for slug in slugs for code in formats.get(slug, ())})
 
 
 def _can_read_format(client, formats):

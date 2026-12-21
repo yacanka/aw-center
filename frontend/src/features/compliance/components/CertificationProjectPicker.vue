@@ -90,7 +90,7 @@ function cardDescription(card: CertificationCard) {
             @click="card.grouped ? (openFamily = card.key) : navigate($event)"
           >
             <span class="project-artwork">
-              <CertificationArtwork :family="card.key" />
+              <CertificationArtwork :artwork="card.artwork" />
             </span>
             <span class="project-card-footer">
               <span class="project-label">{{ card.label }}</span>

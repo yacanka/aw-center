@@ -4,7 +4,6 @@ from django.db.models import Q
 
 from orgs.access_policy import authorized_project_ids
 from orgs.models import Project, ProjectRoleAssignment
-from projects.registry import get_project_definitions_by_capability
 
 from .models import ComplianceDocument, DoorsImportMapping
 
@@ -17,7 +16,6 @@ def dashboard_projects(user, minimum_role):
 
     compliance = ProjectRoleAssignment.Domain.COMPLIANCE
     return Project.objects.filter(
-        slug__in=[definition.slug for definition in get_project_definitions_by_capability(compliance)],
         pk__in=authorized_project_ids(user, compliance, minimum_role),
     )
 

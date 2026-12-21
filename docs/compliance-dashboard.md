@@ -11,7 +11,7 @@ Assign the built-in **Dashboard User** role from the Users screen to open a
 dedicated Certification Dashboard workspace at sign-in. Assign each user's
 Compliance project roles separately to control which projects and actions they
 can access. The workspace includes the project dashboard, Compliance Documents,
-and the Doc Analyzer and Cover Page Creator tools linked from the project picker.
+and the Cover Page Creator tool linked from the project picker.
 The server enforces this scope even when the account has other AW Center roles.
 For DOORS imports, a Dashboard User with Compliance edit access can use modules
 already mapped to their projects. DocProof lookups use document numbers from
@@ -141,7 +141,7 @@ priority preview used by report generation.
 Workflow events are prefetched in batches of 500 documents, preventing queries per
 document. Timeline size grows with distinct milestone dates and panel counts.
 
-Regression coverage lives in `compliance.test_dashboard`, `compliance.test_risk`,
+Regression coverage lives in `tests.compliance.test_dashboard`, `tests.compliance.test_risk`,
 `compdocDashboard.test.ts` and `ComplianceDashboard.ui.test.ts`.
 
 ## Downloading a public dashboard snapshot
@@ -190,25 +190,25 @@ Istanbul date. The local dashboard shows all enabled Certification projects
 accessible in the selected file. Windows file and share permissions control
 access to the full database, including content outside the viewer.
 
-An administrator may list approved UNC roots in the `dashboard_shares` array
-of the [private project configuration](private-workflow-configuration.md). These published
-locations open automatically. On first use of another network location the
-recipient confirms the displayed destination before Windows connects to it.
+A superuser can add approved `\\server\share` roots in
+[project management](private-workflow-configuration.md). The EXE remembers
+whether its exact embedded destination was trusted at download time. A different
+network path requires confirmation before first use, even on that same share.
+The viewer can reuse a previously accepted, remembered path. These settings do
+not grant Windows permissions.
 
-The project picker shows embedded TC certificates when their projects are
-available in the selected SQLite source. Download a new EXE to pick up
-certificate updates. The download accepts up to 64 MiB of certificate PDFs in
-total. For projects without an embedded PDF, the viewer can use
-`PROJECT_CONFIGURATION_FILE` in the Windows user's environment with the same
-`projects.<slug>.tc_certificate` settings as the web app. The EXE carries the
-PDF contents and project keys. The configuration file and its server paths stay
-on the publishing server.
+The selected SQLite copy must include project groups, display settings and module
+assignments. Use a new backup if the viewer rejects an older catalog schema.
+The reader lists enabled projects with the Compliance module, including projects
+added after the executable was built. Refresh to see new labels and ordering.
+The offline viewer does not query live user roles. Limit access to the SQLite
+copy accordingly.
 
-The Hürjet branch now appears as **HRJ** with project slug `hrj`. Current Windows
-viewers also show the branch as HRJ when reading a SQLite backup created before
-the rename. If a private project configuration has a TC certificate entry for
-this branch, move its key from `projects.hjt` to `projects.hrj`. If a NumaraTör
-format is configured for the branch, set `projects.hrj.numarator_formats` in the private project configuration.
+Only TC certificates accessible to the downloader are embedded (20 MiB each,
+64 MiB total). A certificate appears only when its project is visible in the
+selected source. Without an embedded PDF the button stays hidden and the
+dashboard remains available. The viewer never opens a local PDF from a path in
+the database or environment. Download a new EXE to pick up certificate changes.
 
 ### Building the download template
 

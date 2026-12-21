@@ -5,12 +5,12 @@ from datetime import date, datetime, timedelta, timezone
 from itertools import chain, groupby
 from operator import itemgetter
 from pathlib import Path
+import re
 import sqlite3
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from orgs.project_catalog import LEGACY_PROJECT_NAMES, PROJECT_SELECTION
-from projects.registry import get_project_definitions_by_capability
+from orgs.project_catalog import ARTWORK_KEYS
 
 from .dashboard_analytics import (
     UNASSIGNED_PANEL_NAME, aggregate_dashboard, document_quality, paginate_dashboard_risks, publication_status,
@@ -28,7 +28,9 @@ class ProjectNotFound(LookupError):
 
 
 _REQUIRED_COLUMNS = {
-    "orgs_project": {"id", "slug", "name", "enabled"},
+    "orgs_project": {"id", "slug", "name", "enabled", "label", "order", "artwork", "group_id"},
+    "orgs_projectgroup": {"id", "key", "label"},
+    "orgs_projectcapability": {"project_id", "domain"},
     "orgs_panel": {"id", "project_id", "name", "ata"},
     "compliance_coverpage": {"id", "project_id", "number", "issue"},
     "compliance_compliancedocument": {
@@ -62,9 +64,6 @@ _DOCUMENT_TABLES = """
 """
 _ACTIVE_DOCUMENTS = "WHERE d.project_id = ? AND d.is_archived = 0 ORDER BY d.created_at DESC, d.{0}, d.id"
 _DATE_FIELDS = ("target_date", "revised_target_date", "release_date", "next_action_due_date")
-_COMPLIANCE_PROJECTS = frozenset(
-    item.slug for item in get_project_definitions_by_capability("compliance") if item.slug in PROJECT_SELECTION
-)
 try:
     _ISTANBUL = ZoneInfo("Europe/Istanbul")
 except ZoneInfoNotFoundError:
@@ -96,12 +95,46 @@ def _validate_schema(db):
 
 
 def _visible_projects(db):
-    rows = {row["slug"]: row for row in db.execute("SELECT id, slug, name, enabled FROM orgs_project ORDER BY name, id")}
-    legacy = rows.pop("hjt", None)
-    if legacy is not None:
-        # Prefer a migrated row even when it is disabled.
-        rows.setdefault("hrj", legacy)
-    return {slug: row for slug, row in rows.items() if slug in _COMPLIANCE_PROJECTS and row["enabled"] == 1}
+    rows = db.execute("""
+        SELECT p.id, p.slug, p.name, p.label, p."order", p.artwork, g.key AS group_key, g.label AS group_label
+        FROM orgs_project AS p
+        JOIN orgs_projectcapability AS c ON c.project_id = p.id AND c.domain = 'compliance'
+        LEFT JOIN orgs_projectgroup AS g ON g.id = p.group_id
+        WHERE p.enabled = 1
+        ORDER BY p."order", p.name, p.id
+    """)
+    projects = {}
+    for row in rows:
+        slug = row["slug"]
+        if slug in projects or not _valid_project(row):
+            raise DashboardReadError("The selected file contains an invalid project.")
+        projects[slug] = row
+    return projects
+
+
+def _valid_project(row):
+    """The selected SQLite file may not have been created by AW Center."""
+    def valid_code(value):
+        return isinstance(value, str) and len(value) <= 50 and re.fullmatch(r"[a-z0-9]+(?:[-_][a-z0-9]+)*", value)
+
+    def valid_text(value):
+        return isinstance(value, str) and len(value) <= 255 and value.isprintable()
+
+    if row["group_key"] is not None and not (valid_code(row["group_key"]) and valid_text(row["group_label"])):
+        return False
+    return (
+        valid_code(row["slug"]) and valid_text(row["name"]) and valid_text(row["label"])
+        and isinstance(row["order"], int) and 0 <= row["order"] <= 2147483647
+        and isinstance(row["artwork"], str)
+    )
+
+
+def _selection(row):
+    group = {"key": row["group_key"], "label": row["group_label"]} if row["group_key"] else None
+    selection = {"order": row["order"], "label": row["label"] or row["name"], "group": group}
+    if row["artwork"] in ARTWORK_KEYS:
+        selection["artwork"] = row["artwork"]
+    return selection
 
 
 def _project_id(db, slug):
@@ -224,8 +257,8 @@ class DashboardReader:
             return [
                 {
                     "slug": slug,
-                    "name": LEGACY_PROJECT_NAMES.get((slug, row["name"]), row["name"]),
-                    "selection": PROJECT_SELECTION[slug],
+                    "name": row["name"],
+                    "selection": _selection(row),
                 }
                 for slug, row in _visible_projects(db).items()
             ]

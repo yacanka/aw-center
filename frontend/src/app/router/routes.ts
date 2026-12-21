@@ -131,7 +131,9 @@ export const routes: RouteRecordRaw[] = [
     path: '/compdocs',
     children: [
       {
+        // Keep all sibling tools as specific as the case-sensitive project route.
         name: 'compdocsHome',
+        sensitive: true,
         path: 'home',
         meta: { certification: true },
         component: lazyRoute(() => import('@/features/compliance/pages/Home.vue'))
@@ -145,13 +147,16 @@ export const routes: RouteRecordRaw[] = [
       },
       {
         name: 'compdocsSettings',
+        sensitive: true,
         path: 'settings',
         meta: { certification: true },
         component: lazyRoute(() => import('@/features/compliance/pages/CompDocSettings.vue'))
       },
       {
         name: 'compdocs',
-        path: ':project',
+        // Only canonical project slugs may match routes beside the dashboard tools.
+        path: ':project([a-z0-9_-]{1,50})',
+        sensitive: true,
         meta: { certification: true },
         component: lazyRoute(() => import('@/features/compliance/pages/CompDocTable.vue'))
       }
@@ -160,14 +165,9 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/compdocs/coverpagecreator',
     name: 'coverpagecreator',
+    sensitive: true,
     meta: { certification: true },
     component: lazyRoute(() => import('@/features/compliance/pages/CoverPageCreator.vue'))
-  },
-  {
-    path: '/compdocs/docAnalyzer',
-    name: 'docAnalyzer',
-    meta: { certification: true },
-    component: lazyRoute(() => import('@/features/compliance/pages/DocAnalyzer.vue'))
   },
   {
     path: '/settings',

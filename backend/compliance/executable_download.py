@@ -5,10 +5,9 @@ from django.conf import settings
 from django.http import StreamingHttpResponse
 
 from awcenter.api_errors import error_response
-from awcenter.private_configuration import private_path_allowed
 from orgs.models import ProjectRoleAssignment
-from projects.configuration import dashboard_shares, load_tc_certificate_configuration
-from projects.tc_certificates import read_tc_certificate
+from projects.configuration import dashboard_shares
+from projects.tc_certificates import read_project_certificate
 
 from .dashboard_access import dashboard_projects
 from .executable_config import (
@@ -58,14 +57,11 @@ class ExecutableResponse(StreamingHttpResponse):
 
 
 def _authorized_certificates(user):
-    configured = load_tc_certificate_configuration()
-    if not configured:
-        return
-    slugs = dashboard_projects(user, ProjectRoleAssignment.Role.VIEWER).filter(slug__in=configured)
-    for slug in slugs.order_by("slug").values_list("slug", flat=True):
-        pdf = read_tc_certificate(configured[slug], path_allowed=private_path_allowed)
+    projects = dashboard_projects(user, ProjectRoleAssignment.Role.VIEWER).filter(certificate__isnull=False)
+    for project in projects.select_related("certificate").order_by("slug"):
+        pdf = read_project_certificate(project)
         if pdf is not None:
-            yield slug, pdf
+            yield project.slug, pdf
 
 
 def download_executable(request):

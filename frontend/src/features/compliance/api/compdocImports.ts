@@ -1,3 +1,4 @@
+import { createUuid } from '@/shared/utils/uuid'
 import { apiClient as axios } from '@/shared/api/http'
 import type { AxiosRequestConfig } from 'axios'
 
@@ -228,7 +229,7 @@ async function postImport<T>(
   signal?.throwIfAborted()
   if (!onProgress) return (await axios.post<T>(url + action, data(), config)).data
 
-  const id = crypto.randomUUID()
+  const id = createUuid()
   const polling = new AbortController()
   let timer: ReturnType<typeof setTimeout>
   let latest: ImportProgress = { phase: isUpload ? 'uploading' : 'reading', percentage: 0 }

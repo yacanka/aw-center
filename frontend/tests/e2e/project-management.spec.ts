@@ -1,0 +1,94 @@
+import { expect, test, type Page } from '@playwright/test'
+
+async function openProjects(page: Page, admin: boolean, theme: string) {
+  let project: Record<string, unknown> | undefined
+  let confirmation = ''
+  await page.route('**/api/**', (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    let json: unknown = { count: 0, results: [] }
+    if (path === '/api/session/')
+      json = {
+        state: 'authenticated',
+        user: { id: 1, username: 'tester', is_staff: admin, is_superuser: admin, is_active: true }
+      }
+    else if (path === '/api/users/preferences/') json = { theme, has_particles: false }
+    else if (path === '/api/projects/' || path === '/api/projects/overview/') json = []
+    else if (path === '/api/projects/management/') {
+      if (request.method() === 'POST') {
+        project = { ...request.postDataJSON(), version: 1, has_tc_certificate: false }
+        json = project
+      } else json = project ? [project] : []
+    } else if (path === '/api/projects/imports/preview/') {
+      json = {
+        confirmation_token: 'preview',
+        rows: [
+          {
+            slug: 'first',
+            status: 'new',
+            changes: { name: { before: null, after: 'First project' } },
+            errors: []
+          },
+          {
+            slug: 'second',
+            status: 'changed',
+            changes: { name: { before: 'Old', after: 'New' } },
+            errors: []
+          },
+          { slug: 'third', status: 'error', changes: {}, errors: ['Invalid code'] }
+        ]
+      }
+    } else if (path === '/api/projects/imports/confirm/') {
+      confirmation = request.postDataBuffer()!.toString()
+      json = { created: 1, updated: 0, skipped: 1, errors: 1 }
+    } else if (path.startsWith('/api/releases/')) return route.fulfill({ status: 204 })
+    return route.fulfill({ json })
+  })
+  await page.goto('/app/projects')
+  return { confirmation: () => confirmation, project: () => project }
+}
+
+for (const [width, theme] of [
+  [1440, 'light'],
+  [390, 'dark']
+] as const) {
+  test('Superuser manages an empty catalog in ' + theme + ' mode at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    const api = await openProjects(page, true, theme)
+    await expect(page.getByText(/Henüz proje yok/)).toBeVisible()
+    await page.getByRole('button', { name: 'Yeni proje' }).click()
+    const form = page.locator('.n-drawer-content')
+    await form.locator('input').first().fill('New project')
+    await form.locator('input').nth(1).fill('new-project')
+    await form.locator('.n-select').filter({ hasText: 'Modül seçin' }).click()
+    await page.locator('.n-base-select-option').filter({ hasText: 'JIRA' }).click()
+    await form.locator('input').first().click()
+    await form.getByRole('button', { name: 'Kaydet' }).click()
+    await expect(page.getByRole('button', { name: 'Düzenle New project' })).toBeVisible()
+    expect(api.project()).toMatchObject({
+      name: 'New project',
+      slug: 'new-project',
+      capabilities: ['jira']
+    })
+    await page.getByRole('button', { name: 'Dosyadan içe aktar' }).click()
+    await form.locator('input[type="file"]').setInputFiles({
+      name: 'projects.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from('{}')
+    })
+    await form.getByRole('button', { name: 'Önizle' }).click()
+    await expect(form.getByText('Invalid code')).toBeAttached()
+    await expect(form.getByRole('button', { name: '0 projeyi onayla' })).toBeDisabled()
+    await form.locator('tr').filter({ hasText: 'first' }).getByRole('checkbox').click()
+    await form.getByRole('button', { name: '1 projeyi onayla' }).click()
+    await expect(form).toHaveCount(0)
+    expect(api.confirmation()).toContain('["first"]')
+    expect(api.confirmation()).not.toContain('second')
+  })
+}
+
+test('non-admin sees the read-only project catalog', async ({ page }) => {
+  await openProjects(page, false, 'light')
+  await expect(page.getByText('Erişebildiğiniz proje bulunmuyor.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Yeni proje' })).toHaveCount(0)
+})

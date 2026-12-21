@@ -34,10 +34,11 @@ function isProjectRegistryItem(item: unknown): item is ProjectRegistryItem {
   const roles = item.roles
   if (
     typeof item.slug !== 'string' ||
+    item.slug.length > 50 ||
     !/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/.test(item.slug) ||
     typeof item.name !== 'string' ||
     !item.name.trim() ||
-    item.name.length > 200 ||
+    Array.from(item.name).length > 255 ||
     (item.has_tc_certificate !== undefined && typeof item.has_tc_certificate !== 'boolean') ||
     (item.selection !== undefined && !isProjectSelection(item.selection)) ||
     !isProjectCapabilityArray(capabilities) ||
@@ -55,6 +56,7 @@ function isProjectSelection(value: unknown): boolean {
   if (!isRecord(value)) return false
   const { order, label, group } = value
   return (
+    (value.artwork === undefined || typeof value.artwork === 'string') &&
     typeof order === 'number' &&
     Number.isSafeInteger(order) &&
     order >= 0 &&

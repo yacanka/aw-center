@@ -4,11 +4,11 @@
 
 - Django kaynakları `backend/`, Vue kaynakları `frontend/src/` altındadır. `backend/awcenter/` yalnız composition root, settings, root URL, ortak HTTP/güvenlik ve deployment kontrollerini barındırır.
 - Compliance Documents için tek canonical aggregate `backend/compliance/` içindedir. Proje başına Django app, model veya route üretme. Her kayıt `orgs.Project` foreign key'i ile scope edilir.
-- `backend/projects/registry.py` teknik ve read-only proje capability kataloğudur. İş verisi ve erişim rolleri `backend/orgs/` içindedir; ortak kimlik `slug` değeridir. Proje farkı gerçekten gerekiyorsa yalnız küçük bir `backend/projects/policies/` strategy'si ekle.
+- Kalıcı karar: Proje yönetiminin tek kaynağı veritabanıdır. Kimlik, grup, görünüm, modüller, entegrasyon ayarları, sertifika referansı ve roller `backend/orgs/` içinde tutulur. `backend/projects/` okuma ve yazma servislerini sağlar. Ürün koduna proje listesi, proje koduna bağlı koşul, statik eşleme veya proje ayar dosyası ekleme. Kodda yalnız desteklenen modüller, doğrulamalar ve izinli davranışlar tanımlanır. `slug` sabittir.
 - Durable job kernel'i `backend/jobs/`; statik executor metadata kataloğu `backend/automations/catalog.py`; callable çözümleme composition root'u `backend/awcenter/job_executors.py` içindedir. `jobs` feature app'lerini import etmez.
 - Vendor/integration adapterları ve HTTP/use-case yüzeyleri `backend/integrations/` altında kalır; JIRA application (Watcher, subtask, issue draft, doküman akışları ve kullanıcı içeriği) `backend/integrations/jira/` altında, mevcut `integrations` Django app'i içinde yönetilir; canonical API `/api/integrations/jira/`, capability/role domain `jira` değeridir. JIRA persistence başlangıç migration’ları doğrudan `integrations` app’ine aittir; eski `dcc` migration-only app’i yeni baseline’da bulunmaz. DOORS, Teamcenter veya DocProof için yeniden kök Django app oluşturma. Generic event bus, plugin framework veya yeni bir background-processing framework ekleme.
 - Frontend composition ve route'ları `frontend/src/app/`; ortak HTTP/CSRF, hata, download ve küçük primitive'ler `frontend/src/shared/`; business UI/API/composable'ları `frontend/src/features/<feature>/` içindedir; JIRA yüzeyi `frontend/src/features/integrations/jira/` altındadır. Session bootstrap/guard `features/session/`, proje kataloğu `features/projects/` altındadır. Component/page doğrudan Axios/shared HTTP client import etmez; feature API veya composable kullanır.
-- Kök `launcher.py` local setup/check/test/dev/offline-package akışlarına ek olarak Windows-native `prod` lifecycle'ını yönetir. `prod`; repository dışındaki explicit environment/TLS dosyası, statik IPv4, SQLite, tek ASGI server ve launcher-owned worker process'leri kullanır. Davranışı `scripts/launcher/`, testleri `scripts/test_launcher*.py` içindedir.
+- Kök `launcher.py` local setup/check/test/dev/offline-package akışlarına ek olarak Windows-native `prod` lifecycle'ını yönetir. `prod`; repository dışındaki explicit environment/TLS dosyası, statik IPv4, SQLite, tek ASGI server ve launcher-owned worker process'leri kullanır. Davranışı `scripts/launcher/`, testleri `scripts/tests/launcher/test_launcher*.py` içindedir.
 
 - Compliance dashboard’daki “Accumulated pending days” kartı #126 kapsamında `SHOW_PENDING_DAYS = false` ile geçici olarak gizlidir. Gelecekte geri açılabilmesi için grafik kodunu, yardımcılarını, testlerini ve backend `pending_days` hesabı/API sözleşmesini silme; burndown ve Document release status görünür kalır.
 
@@ -38,25 +38,33 @@
 - Job değişikliğinde create endpoint, idempotency key, `automations.catalog` kind/queue/upload/timeout metadata'sı, claim lease/execution token, cancellation, monotonic progress, terminal CAS fencing ve artifact retention birlikte ele alınır. `transaction.atomic`/`select_for_update` ve stale-worker korumasını zayıflatma.
 - Güncel Windows-native production'da `doors` queue, `DOORS_EXECUTABLE` veya `DOORS_DATABASE` tanımlandığında varsayılan olarak tek genel Windows worker tarafından çalıştırılır; `--exclude-doors` açık opt-out'tur. Static allowlist, disposable child process, timeout, cancellation, reconciliation ve SHA-256 artifact sınırlarını koru. Aynı kullanıcı oturumunda ikinci DOORS-capable worker'a izin verme.
 - Compliance import/lifecycle/review/notification değişikliklerinde project scope, optimistic `version`, confirmation token, audit/history ve transaction sınırlarını koru. Model/service'i atlayan bulk update ile türetilmiş alanları bozma.
-- Project capability değişikliği backend/frontend contract değişikliğidir: registry, seed/alignment testleri, `frontend/src/features/projects/models/projectRegistry.ts` ve tüketicileri aynı değişiklikte hizala. Internal handler/template/integration metadata'sını API'ye açma.
+- Proje oluşturma, düzenleme, modül seçimi, içe ve dışa aktarma, sertifika, kapak kuralı ve güvenilen ağ kökleri yalnız aktif Superuser yetkisindedir. Dashboard kısıtını koru. Rol yöneticiliği katalog yazma hakkı vermez. Tekil ve toplu kayıt aynı doğrulama ve atomik yazma yolunu kullanır. Sürüm CAS, değişiklik geçmişi ve proje/modül yetkisini her istekte koru. Yeni modül sözleşmesinde Django, Vue, salt okunur EXE ve testleri birlikte güncelle. Genel API’de özel yapılandırma ve işleyici adlarını gösterme.
 
 ## Migration, dependency ve üretilmiş dosyalar
 
 - Güncel production sözleşmesi aynı Windows kullanıcı oturumunda `launcher.py prod` + doğrudan TLS ASGI + ayrı SQLite/private-artifact state'idir. SQLite yerel NTFS üzerinde, repository/OneDrive/network share dışında, `DATABASE_CONN_MAX_AGE=0`, bounded busy timeout ve tek job worker ile kullanılır. Docker + fresh PostgreSQL 17 + Redis 7 sonraki olgunluk aşamasıdır. Shared/production database'i resetleme; backup al, forward-only migration ve forward-fix kullan.
-- Normal model değişikliğinde mevcut migration'ı yeniden yazma; yeni migration üret. Migration baseline değişikliği ancak açık repository-wide görevde yapılır ve disposable local database yeniden oluşturulur. 15.10.2026 baseline’ı yalnız boş veritabanına kurulum içindir; önceki geliştirme şemaları için upgrade veya fake-migration yolu yoktur. `orgs/0002_seed_projects` canonical projeleri, `compliance/0003_seed_default_statuses` Unknown statülerini seed eder.
-- Proje katalog satırları `orgs` data migration'ıyla seed edilir. `check_project_registry` salt-okunur doğrulamadır; runtime senkronizasyon komutu ekleme.
+- Normal model değişikliğinde mevcut migration'ı yeniden yazma; yeni migration üret. Migration baseline değişikliği ancak açık repository-wide görevde yapılır ve disposable local database yeniden oluşturulur. 18.12.2026 baseline’ı yalnız boş veritabanına kurulum içindir; önceki geliştirme şemaları için upgrade veya fake-migration yolu yoktur.
+- Yeni kurulum boş proje kataloğuyla başlar. `orgs/0002_empty_catalog` yalnız eski seed adımını karşılar. Migration, başlatma ve paketleme otomatik proje eklemez. İsteğe bağlı sürümlü JSON aktarımında önce farklar gösterilir ve yalnız açıkça seçilen projeler uygulanır. `check_project_registry` salt okunur kalır. Katalog dosyasını veya güvenilen ağ köklerini kurulum paketine ekleme.
 - Python dependency kaynağı `requirements.in`, üretilen lock `requirements.txt`'dir. Güncelleme komutu `uv pip compile --python-version 3.11.5 --universal requirements.in -o requirements.txt`; lock'u elle düzenleme. Backend bağımlılıklarını kurmak için CPython 3.11.5 veya daha yeni bir 3.11 yama sürümü gerekir.
 - Kullanıcının kalıcı kararı: geliştirme, test, CI ve production için desteklenen tek Python minor sürümü **CPython 3.11.x**'tir. `.python-version` bu hedefi seçer; minor sürüm hedefi yalnız kullanıcının açık talebiyle değiştirilir.
-- Frontend dependency kaynağı `frontend/package.json` ve `frontend/package-lock.json`; kurulum `npm ci` ile yapılır. Kök `package.json` yalnız frontend script proxy'sidir.
+- Frontend dependency kaynağı `frontend/package.json` ve `frontend/package-lock.json`. Masaüstü Manager Local ve Prod için varsayılan olarak `npm i` kullanır, temiz kurulumda `npm ci` seçilebilir. Bağımsız launcher ve CI kurulumları `npm ci` kullanır. Kök `package.json` yalnız frontend script proxy'sidir.
 - Secret, certificate, private key, endpoint credential veya gerçek kullanıcı verisi commit etme. `backend/.env` local ve git dışıdır; production değerleri process environment/secret manager'dan gelir.
-- `frontend/dist/`, `frontend/test-results/`, `frontend/playwright-report/`, `backend/static/`, `backend/staticfiles/`, `__pycache__/`, `.venv/`, `.runtime/`, private/media/model dizinleri, SQLite dosyaları ve release evidence üretilmiş/local state'tir; kaynak gibi düzenleme veya commit etme.
-- Gelecekteki container profilinin source'u read-only'dir; Django lifecycle'larının numeric non-root kimlik, dropped capabilities ve `no-new-privileges` sınırını koru. Her Compose lifecycle'ına yalnız ihtiyacı olan integration/mail environment'ını ve volume'u ver: notification worker private/AI-model/template volume'u veya integration credential'ı; cleanup worker mail/integration credential'ı veya AI-model/template volume'u; backend/local worker mail credential'ı almamalıdır.
-- Windows-native production'da database, private artifact, TLS, AI model ve DOCX template yolları `%LOCALAPPDATA%\AWCenter` altındaki açık ve birbirinden ayrılmış host yollarıdır; development production database/private-media yolunu paylaşmaz. Gelecekteki container profilinde private artifact volume ve read-only AI/template mount sınırları korunur.
-- Güncel host asset sözleşmesi `%LOCALAPPDATA%\AWCenter\assets\sets\<asset-set-id>\ai-models` ve `document-templates` dizinleridir. Gelecekteki container mount karşılıkları `/app/ai-models` ve `/app/document-templates` olarak kalır. `CUSTOM_TEMPLATE_DIR` veya model path'lerini source tree'ye ya da writable private artifact alanına yönlendirme.
+- `frontend/dist/`, `frontend/test-results/`, `frontend/playwright-report/`, `backend/static/`, `backend/staticfiles/`, `__pycache__/`, `.venv/`, `.runtime/`, private/media dizinleri, SQLite dosyaları ve release evidence üretilmiş/local state'tir; kaynak gibi düzenleme veya commit etme.
+- Gelecekteki container profilinin source'u read-only'dir; Django lifecycle'larının numeric non-root kimlik, dropped capabilities ve `no-new-privileges` sınırını koru. Her Compose lifecycle'ına yalnız ihtiyacı olan integration/mail environment'ını ve volume'u ver: notification worker private/template volume'u veya integration credential'ı; cleanup worker mail/integration credential'ı veya template volume'u; backend/local worker mail credential'ı almamalıdır.
+- Windows-native production'da database, private artifact, TLS ve DOCX template yolları `%LOCALAPPDATA%\AWCenter` altındaki açık ve birbirinden ayrılmış host yollarıdır; development production database/private-media yolunu paylaşmaz. Gelecekteki container profilinde private artifact volume ve read-only template mount sınırları korunur.
+- DOCX şablonları Windows'ta `%LOCALAPPDATA%\AWCenter\assets\sets\<asset-set-id>\document-templates`, container'da `/app/document-templates` altında tutulur. `CUSTOM_TEMPLATE_DIR` değerini kaynak ağacına veya yazılabilir özel dosya alanına yönlendirme.
+- Üründe AI erişimi yalnız `integrations.ai` üzerinden uzak servise yapılır. `tools/demo-video/` bağımlılıklarını ve model dosyalarını ürün ortamından ve kurulum paketlerinden ayrı tut.
 - Windows-native production yalnız `check --deploy`, pending-migration kontrolü, `collectstatic` ve `verify_frontend_artifact` kapılarından sonra açılır. Gelecekteki container profilinin ilk ingress'i ayrıca `run_release_smoke --stage core` ve `--stage notification` geçtikten sonra açılır; smoke komutunu upgrade/veri temizleme aracı olarak gevşetme.
 - Gelecekteki container production image reference'ı mutable tag olamaz. `deployment_preflight.py`, CI release evidence, `verify_release_image.py` ve `repository@sha256:<digest>` zincirini container aşamasında koru.
 - Dockerfile/Compose base ve infrastructure image digest'lerini veya CI action commit SHA pinlerini yalnız bağımlılık yükseltmesi olarak, deployment contract testleriyle birlikte değiştir; pinleri mutable tag/major referansa gevşetme.
 - Gelecekteki Redis authentication'ını command argümanına taşıma; restricted config + non-root process ve authenticated healthcheck sözleşmesini koru. Nginx container health'ini hosta açılan bypass route'uyla değil, loopback aggregate readiness listener'ıyla ölç.
+
+## Test yerleşimi
+
+- Testleri katman bazında topla. Üretim modülleri test yardımcılarını içe aktarmasın. Test dizinleri kurulum paketlerinin dışında kalır.
+- Django testleri `backend/tests/<uygulama>/test_*.py` altında, JIRA gibi alt alanlar `backend/tests/integrations/<alan>/` içindedir. Her Python test paketine `__init__.py` ekle. Mimari ve dağıtım testleri `architecture/` ve `deployment/`, ortak yardımcılar `fixtures/` altındadır. `backend/` içinde `python manage.py test` tümünü keşfeder.
+- Frontend testleri `frontend/tests/` altında `unit/<özellik>/`, `contracts/`, `e2e/` ve `viewer-e2e/` olarak ayrılır. Ortak örnek verileri `fixtures/` içinde tut. Node sözleşmeleri `test-*.mjs`, Vitest sözleşmeleri `*.test.mjs` kullanır.
+- Araç testleri `scripts/tests/{launcher,manager,packaging,release}/test_*.py` içindedir. Tümü için kökten `python -m unittest discover -s scripts/tests -t .` çalıştır. Ayrıntılar [test stratejisinde](docs/testing-strategy.md).
 
 ## Çalışma ve doğrulama
 
@@ -75,7 +83,7 @@ Değişiklik kapsamına göre exact kontroller:
 ../.venv/bin/python manage.py check
 ../.venv/bin/python manage.py makemigrations --check --dry-run
 ../.venv/bin/python manage.py migrate --check
-../.venv/bin/python manage.py test <app_veya_test_labeli>
+../.venv/bin/python manage.py test tests.compliance
 ../.venv/bin/python manage.py check_project_registry
 
 # Frontend (repository kökünden)
@@ -86,7 +94,7 @@ npm --prefix frontend run test:e2e
 npm --prefix frontend run build
 
 # Launcher ve release metadata
-.venv/bin/python -m unittest scripts.test_launcher scripts.test_launcher_jobs scripts.test_release_metadata
+.venv/bin/python -m unittest scripts.tests.launcher.test_launcher scripts.tests.launcher.test_launcher_jobs scripts.tests.release.test_release_metadata
 ```
 
 - Model değişikliğinde PostgreSQL üzerinde `migrate --check` ve `makemigrations --check --dry-run` çalıştır.
@@ -102,6 +110,6 @@ npm --prefix frontend run build
 - Kullanıcıya gösterilen tüm tarihleri `dd.MM.yyyy`, saatleri 24 saat biçiminde ve `Europe/Istanbul` (UTC+3) saat diliminde sun. Takvim tarihlerini saat dilimi dönüşümüyle kaydırma. API, storage, vendor payload ve date-picker value formatlarında ISO sözleşmesini koru; yalnız sunum biçimini TR standardına çevir. Frontend ortak biçimleyicileri `shared/utils/time.ts` içindedir.
 
 - AW Center ilk kez ürün olarak kullanılacak; bu ayrım/taşıma kapsamında eski API uyumu ve alias gerekmez. Mevcut veriler ve migration geçmişi korunur.
-- UserPreferences yalnız tercihlerdir. JIRA kayıtlı listeleri integrations.JiraUserContent, özel analiz soruları word.DocumentAnalysisUserContent içinde owner-scoped saklanır; session/user administration response'una içerik ekleme.
+- UserPreferences yalnız tercihlerdir. JIRA kayıtlı listeleri integrations.JiraUserContent içinde owner-scoped saklanır; session/user administration response'una içerik ekleme.
 - Görünüm reseti theme, has_particles, items_per_page, compact_view ve Watcher görünümünü sıfırlar; kayıtlı içerikleri, dil/timezone, bildirim/abonelik/gizlilik değerlerini ve diğer extra_settings anahtarlarını korur.
 - İçerik JSON yazmaları version CAS kullanır; SQLite üzerinde yalnız select_for_update korumasına güvenme. User save signal'ı tercih/içerik kaydetmez.

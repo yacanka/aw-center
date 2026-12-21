@@ -1,0 +1,196 @@
+<script setup lang="ts">
+import { computed, h, onMounted, ref } from 'vue'
+import { NButton, NTag, NText, useMessage, type DataTableColumns } from 'naive-ui'
+import { formatApiError } from '@/shared/api/apiError'
+import { saveBlobAsFile } from '@/shared/services/download'
+import { exportProjects, fetchManagedProjects, type ManagedProject } from '../api/projectManagement'
+import { moduleLabels, moduleOptions } from '../models/management'
+import type { ProjectCapability } from '../models/projectRegistry'
+import { useProjectCatalogStore } from '../stores/projectCatalog'
+import ProjectEditor from './ProjectEditor.vue'
+import ProjectImport from './ProjectImport.vue'
+import ProjectSettingsEditor from './ProjectSettingsEditor.vue'
+
+const message = useMessage()
+const catalog = useProjectCatalogStore()
+const projects = ref<ManagedProject[]>([])
+const loading = ref(false)
+const exporting = ref(false)
+const error = ref('')
+const query = ref('')
+const status = ref<'active' | 'inactive' | null>(null)
+const moduleFilter = ref<ProjectCapability | null>(null)
+const dialog = ref<'edit' | 'settings' | 'import' | null>(null)
+const current = ref<ManagedProject>()
+const filtered = computed(() => {
+  const term = query.value.trim().toLocaleLowerCase('tr')
+  return projects.value.filter(
+    (p) =>
+      (!status.value || p.enabled === (status.value === 'active')) &&
+      (!moduleFilter.value || p.capabilities.includes(moduleFilter.value)) &&
+      [p.name, p.slug, p.group?.label].some((part) => part?.toLocaleLowerCase('tr').includes(term))
+  )
+})
+function edit(project?: ManagedProject) {
+  current.value = project
+  dialog.value = 'edit'
+}
+const columns: DataTableColumns<ManagedProject> = [
+  {
+    title: 'Proje',
+    key: 'name',
+    minWidth: 175,
+    sorter: 'default',
+    render: (p) =>
+      h('div', { style: 'overflow-wrap:anywhere' }, [
+        h('strong', p.name),
+        h('br'),
+        h(NText, { depth: 3 }, () => p.slug)
+      ])
+  },
+  { title: 'Grup', key: 'group', minWidth: 118, render: (p) => p.group?.label || '—' },
+  {
+    title: 'Modüller',
+    key: 'capabilities',
+    minWidth: 148,
+    render: (p) => p.capabilities.map((key) => moduleLabels[key]).join(' · ') || '—'
+  },
+  {
+    title: 'Durum',
+    key: 'enabled',
+    width: 96,
+    render: (p) =>
+      h(NTag, { size: 'small', type: p.enabled ? 'success' : 'default' }, () =>
+        p.enabled ? 'Etkin' : 'Pasif'
+      )
+  },
+  {
+    title: '',
+    key: 'edit',
+    fixed: 'right',
+    width: 114,
+    render: (p) =>
+      h(
+        NButton,
+        { size: 'small', 'aria-label': 'Düzenle ' + p.name, onClick: () => edit(p) },
+        () => 'Düzenle'
+      )
+  }
+]
+
+async function load(refresh = false) {
+  if (loading.value) return
+  loading.value = true
+  error.value = ''
+  try {
+    const [items] = await Promise.all([
+      fetchManagedProjects(),
+      refresh ? catalog.refreshCatalog() : undefined
+    ])
+    projects.value = items
+  } catch (e) {
+    error.value = formatApiError(e)
+  } finally {
+    loading.value = false
+  }
+}
+
+function saved(result: string) {
+  dialog.value = null
+  message.success(result)
+  void load(true)
+}
+
+async function download() {
+  exporting.value = true
+  try {
+    saveBlobAsFile(await exportProjects(), 'aw-center-projects.v1.json')
+  } catch (e) {
+    message.error(formatApiError(e))
+  } finally {
+    exporting.value = false
+  }
+}
+onMounted(() => load())
+</script>
+
+<template>
+  <n-card title="Projeler">
+    <template #header-extra
+      ><n-button :loading="loading" @click="load(true)">Yenile</n-button></template
+    >
+    <n-space vertical size="large">
+      <n-flex>
+        <n-button type="primary" :disabled="loading || !!error" @click="edit()"
+          >Yeni proje</n-button
+        >
+        <n-button :disabled="loading || !!error" @click="dialog = 'import'"
+          >Dosyadan içe aktar</n-button
+        >
+        <n-button
+          :disabled="!projects.length || loading || !!error"
+          :loading="exporting"
+          @click="download"
+          >Tümünü dışa aktar</n-button
+        >
+        <n-button @click="dialog = 'settings'">Ortak ayarlar</n-button>
+      </n-flex>
+      <n-alert v-if="error" type="error" role="alert">{{ error }}</n-alert>
+      <n-spin v-else-if="loading && !projects.length" aria-label="Projeler yükleniyor" />
+      <n-empty
+        v-else-if="!projects.length"
+        description="Henüz proje yok. İlk projenizi oluşturun veya proje dosyanızı içe aktarın."
+      />
+      <template v-else>
+        <n-flex align="center">
+          <n-input
+            v-model:value="query"
+            clearable
+            placeholder="Ad, kod veya grup ara"
+            aria-label="Proje ara"
+            style="flex: 2 1 14rem"
+          />
+          <n-select
+            v-model:value="status"
+            clearable
+            aria-label="Durum"
+            placeholder="Tüm durumlar"
+            style="flex: 1 1 10rem"
+            :options="[
+              { value: 'active', label: 'Etkin' },
+              { value: 'inactive', label: 'Pasif' }
+            ]"
+          />
+          <n-select
+            v-model:value="moduleFilter"
+            clearable
+            aria-label="Modül"
+            placeholder="Tüm modüller"
+            :options="moduleOptions"
+            style="flex: 1 1 12rem"
+          />
+          <n-text depth="3" role="status"
+            >{{ filtered.length }} / {{ projects.length }} proje</n-text
+          >
+        </n-flex>
+        <n-data-table
+          :columns="columns"
+          :data="filtered"
+          :loading="loading"
+          :row-key="(p: ManagedProject) => p.slug"
+          :scroll-x="680"
+          :pagination="{ pageSize: 25 }"
+        />
+      </template>
+    </n-space>
+  </n-card>
+  <ProjectEditor
+    v-if="dialog === 'edit'"
+    :project="current"
+    :projects="projects"
+    @close="dialog = null"
+    @saved="saved"
+  />
+  <ProjectImport v-if="dialog === 'import'" @close="dialog = null" @saved="saved" />
+  <ProjectSettingsEditor v-if="dialog === 'settings'" @close="dialog = null" @saved="saved" />
+</template>

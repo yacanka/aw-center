@@ -1,59 +1,59 @@
-"""Optional TC certificate files selected by trusted project configuration."""
+"""Read only server-managed, project-bound certificate uploads."""
 
+from hashlib import sha256
 import os
 from pathlib import Path
+import re
 from stat import S_ISREG
 
 MAX_CERTIFICATE_BYTES = 20 * 1024 * 1024
 PDF_SIGNATURE = b"%PDF-"
 
 
-def configured_tc_certificates(configuration):
-    projects = configuration.get("projects")
-    if not isinstance(projects, dict):
-        return {}
-    return {
-        slug: path for slug, record in projects.items()
-        if isinstance(record, dict) and isinstance(path := record.get("tc_certificate"), str)
-    }
+def _certificate_path(project):
+    # The offline reader shares the size limit and signature without importing Django.
+    from django.conf import settings
+
+    certificate = getattr(project, "certificate", None)
+    if certificate is None or not len(PDF_SIGNATURE) <= certificate.size <= MAX_CERTIFICATE_BYTES:
+        return None
+    if not re.fullmatch(rf"project-certificates/{project.pk}/[0-9a-f]{{32}}\.pdf", certificate.storage_key):
+        return None
+    root = Path(settings.PRIVATE_MEDIA_ROOT).resolve(strict=True)
+    path = root / certificate.storage_key
+    # Reject symlinks and junctions even when they lead to a different project under the same root.
+    if path.resolve(strict=True) != path:
+        return None
+    return path
 
 
-def has_tc_certificate(value, *, path_allowed=None):
+def _matches_file(metadata, certificate):
+    return S_ISREG(metadata.st_mode) and metadata.st_size == certificate.size
+
+
+def has_project_certificate(project):
+    """Check availability without reading PDF bodies on the project list."""
     try:
-        with _open_tc_certificate(value, path_allowed):
-            return True
+        path = _certificate_path(project)
+        return path is not None and _matches_file(path.stat(), project.certificate)
     except (OSError, ValueError, RuntimeError):
         return False
 
 
-def read_tc_certificate(value, *, path_allowed=None):
+def read_project_certificate(project):
+    """Verify size, signature and digest before download or offline embedding."""
     try:
-        with _open_tc_certificate(value, path_allowed) as stream:
-            contents = stream.read(MAX_CERTIFICATE_BYTES + 1)
-            if len(contents) <= MAX_CERTIFICATE_BYTES and contents.startswith(PDF_SIGNATURE):
-                return contents
+        path = _certificate_path(project)
+        if path is None:
+            return None
+        certificate = project.certificate
+        with path.open("rb") as stream:
+            if not _matches_file(os.fstat(stream.fileno()), certificate):
+                return None
+            contents = stream.read(certificate.size + 1)
+        if (len(contents) == certificate.size and contents.startswith(PDF_SIGNATURE)
+                and sha256(contents).hexdigest() == certificate.sha256):
+            return contents
     except (OSError, ValueError, RuntimeError):
         return None
-
-
-def _open_tc_certificate(value, path_allowed):
-    if not value or not value.isprintable():
-        raise ValueError
-    path = Path(value)
-    if not path.is_absolute() or path.suffix.lower() != ".pdf":
-        raise ValueError
-    path = path.resolve(strict=True)
-    if (path_allowed is not None and not path_allowed(path)) or not path.is_file():
-        raise ValueError
-
-    stream = path.open("rb")
-    try:
-        metadata = os.fstat(stream.fileno())
-        if (not S_ISREG(metadata.st_mode) or metadata.st_size > MAX_CERTIFICATE_BYTES
-                or stream.read(len(PDF_SIGNATURE)) != PDF_SIGNATURE):
-            raise ValueError
-        stream.seek(0)
-        return stream
-    except BaseException:
-        stream.close()
-        raise
+    return None

@@ -104,23 +104,6 @@ def probe_media() -> ProbeOutcome:
     return ProbeOutcome("unavailable", "The configured media converter was not found.", "FFmpeg")
 
 
-def probe_ai() -> ProbeOutcome:
-    """Check local AI packages and model directories without loading them."""
-
-    runtimes = ("transformers", "sentence_transformers")
-    if not all(importlib.util.find_spec(runtime) for runtime in runtimes):
-        return ProbeOutcome("unavailable", "One or more local AI runtimes are missing.", "AI runtime")
-    models = (
-        settings.WORD_TRANSLATION_TR_EN_MODEL,
-        settings.WORD_TRANSLATION_EN_TR_MODEL,
-        settings.WORD_ANALYZER_BI_MODEL,
-        settings.WORD_ANALYZER_CROSS_MODEL,
-    )
-    if not all(Path(model).is_dir() for model in models):
-        return ProbeOutcome("not_configured", "One or more local AI models are missing.", "Models")
-    return ProbeOutcome("available", "Local AI runtimes and model directories are available.")
-
-
 def _http_probe(url: str, verify_ssl: bool | str) -> ProbeOutcome:
     if not url:
         return ProbeOutcome("not_configured", "The service endpoint is not configured.", "Setup")
@@ -177,6 +160,5 @@ PROBE_ADAPTERS = {
     "docproof": probe_docproof,
     "numarator": probe_numarator,
     "office": probe_office,
-    "ai": probe_ai,
     "media": probe_media,
 }

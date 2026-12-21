@@ -71,8 +71,9 @@ def run_core_smoke(*, operator_username: str, project_slug: str) -> dict:
     assert_fresh_install()
     require_operator(operator_username)
     project = Project.objects.filter(slug=project_slug, enabled=True).first()
-    if project is None:
-        raise ReleaseSmokeError("The smoke project is not enabled or was not seeded.")
+    required = {"jira", "organization", "compliance"}
+    if project is None or not required.issubset(project.module_links.values_list("domain", flat=True)):
+        raise ReleaseSmokeError("Select an enabled --project with JIRA, Organization and Compliance.")
 
     run_id = uuid.uuid4().hex
     username = _smoke_username("S")
@@ -336,6 +337,8 @@ def _dcc_snapshot(project, run_id: str) -> dict:
         "schema_version": 1,
         "issue_key": issue_key,
         "project_slug": project.slug,
+        "project_version": project.version,
+        "project_versions": {str(project.pk): project.version},
         "project_slugs": [project.slug],
         "project_ids": [project.pk],
         "project_label": project.name,

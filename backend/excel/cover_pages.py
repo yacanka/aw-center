@@ -11,7 +11,7 @@ from jobs.artifacts import materialize_job_input, temporary_output
 from jobs.contracts import JobExecutionFailure, JobExecutionResult
 from jobs.execution import update_progress
 from projects.configuration import ProjectConfigurationError
-from projects.registry import get_project_configuration
+from projects.configuration import cover_rule
 
 REQUIRED_COLUMNS = [
     "Cover Page Number", "Cover Page Issue", "ATA Chapter", "Disciplines",
@@ -156,7 +156,7 @@ def cover_filename(row, index):
 def resolve_project_label(cover_page_number):
     """Resolve a configured project label from a cover-page identifier."""
 
-    policy = get_project_configuration()["cover_pages"]
+    policy = cover_rule()
     if policy["match_text"].upper() in cover_page_number.upper():
         return policy["match_label"]
     return policy["default_label"]

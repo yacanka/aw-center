@@ -29,7 +29,7 @@ Aşağıdaki yollar kaynak pakete göredir. Hedef yollar repository köküne gö
 | 16 | `backend/projects/gokbey/dcc_subtasks.py` | RFM, Protection, OSD alanlarını ayrı bölümlere taşımak; Protection aday imzacısını eklemek; software imzacısını değiştirmek. `backend/projects/policies/dcc_panels.py` iki yeni Gökbey varyantı için uygular. Birden fazla panelin değerlendirmeleri birleştirilerek korunur. Kişi adı kaynak koda alınmadı: `software_as_name` ile dışarıdan yapılandırılır; boşsa mevcut imzacı korunur. JIRA nesnesine mutation ve `print(fields)` eklenmedi. Eski `gokbey` policy'si mevcut kayıtlar için korundu. |
 | 17 | `backend/projects/hys/dcc_subtasks.py` | Flight ve ICA isim/tarih alanları. Ortak küçük `control_flight_manuals` policy'sine aktarıldı; genel panel listesi korunuyor. |
 | 18 | `backend/projects/ozgur/dcc_subtasks.py` | HYS ile aynı flight/ICA alanları. Aynı policy kullanılıyor; ICA eşlemesi büyük/küçük harften bağımsız. |
-| 19 | `backend/projects/registry.py` | Özgür/Piku component yazımları, Gökbey Jandarma/Sivil ve Hürkuş projeleri. Teknik metadata registry'de; iş kayıtları `orgs/0004_seed_dcc_project_variants.py` forward-only migration'ında. Eski `gokbey` silinmedi, üyelikler başka projeye taşınmadı. `OZGUR` eski component adı da kabul ediliyor. Hürkuş yalnız `dcc` capability'sine sahip. Frontend kataloğu dinamik olduğundan sabit proje listesi eklenmedi; API capability/rol sözleşmesi test edildi. |
+| 19 | `backend/projects/registry.py` | Özgür/Piku component yazımları, Gökbey Jandarma/Sivil ve Hürkuş projeleri. O dönemde teknik bilgiler registry'de tutuluyordu. Güncel kurulum için [proje yönetimi rehberine](private-workflow-configuration.md) bakın. Eski `gokbey` silinmedi, üyelikler başka projeye taşınmadı. `OZGUR` eski component adı da kabul ediliyor. Hürkuş yalnız `dcc` capability'sine sahip. Frontend kataloğu dinamik olduğundan sabit proje listesi eklenmedi; API capability/rol sözleşmesi test edildi. |
 | 20 | `frontend/src/components/compdoc/CompDocTrackingDrawer.css` | Tracking alanlarının düzeni. Mevcut feature içindeki `CompDocTrackingPanel.css` ve panel düzeni kullanılıyor; kullanılmayan ikinci drawer CSS'i eklenmedi. |
 | 21 | `frontend/src/components/compdoc/CompDocTrackingDrawer.vue` | DocProof durumu, sorumlular, notification tercihleri ve geçmişi. Mevcut compliance tracking paneli, version kontrollü API ve durable notification worker korundu. Paketteki eski senkron `sendNow`/`sent` sözleşmesi ve version göndermeyen kayıt akışı geri getirilmedi. Bu dosya doğrudan taşınmadı; mevcut mimari eşdeğerleri korundu. |
 | 22 | `frontend/src/components/outlook/EcrTask.vue` | Vue proxy nedeniyle PDF kaynak Map anahtarının bulunamaması. Mevcut ECR artık nesne kimliğiyle PDF aramıyor; PDF workflow oluşturulurken private artifact'a bağlanıyor ve workflow ID ile izleniyor. Bu nedenle eski Map çözümü gerekmiyor. Mevcut `features/dcc/components/EcrTask.vue` dosyasına effectivity önerisinin açık kabul arayüzü eklendi. |
@@ -91,7 +91,7 @@ Güncel `npm run test:ci` zinciri tümüyle geçti. Oturum/davet Playwright test
 ayrıca **9/9** geçti; frontend typecheck, build ve artifact doğrulaması tekrar geçti.
 
 Repository genelindeki `format:check`, bu görevde değişmeyen
-`frontend/src/features/organization/api/organizationProjects.test.ts` dosyasındaki
+`frontend/tests/unit/organization/api/organizationProjects.test.ts` dosyasındaki
 mevcut biçim sorununu bildiriyor. İlgisiz dosya yeniden formatlanmadı.
 
 `.env.example` ile seçilen mevcut SQLite dosyasında schema migration'ları

@@ -53,6 +53,21 @@ def tracking_responsible_options(document):
     ]
 
 
+def parse_expected_version(payload, *, minimum=1):
+    """Validate a version from JSON or multipart input before an optimistic update."""
+    value = payload.get("version") if isinstance(payload, dict) else None
+    # Multipart values arrive as text. Never truncate JSON floats or coerce booleans.
+    if isinstance(value, str):
+        value = value.strip()
+        if len(value) <= 19 and value.isascii() and value.isdecimal():
+            value = int(value)
+    if type(value) is not int or value < minimum:
+        raise serializers.ValidationError(
+            {"version": f"A current version of at least {minimum} is required."}
+        )
+    return value
+
+
 class CoverPageSerializer(serializers.ModelSerializer):
     number = serializers.CharField(
         max_length=32,

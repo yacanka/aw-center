@@ -5,7 +5,7 @@ SQLite dosyası da dahil olmak üzere shared, staging veya production state üze
 kullanmayın. Production'da [deployment.md](deployment.md) backup ve forward-fix
 prosedürü uygulanır.
 
-15.10.2026 migration baseline’ı fresh database contract’ıdır; önceki local schema'yı dönüştüren bir geçiş hattı yoktur. Korunması gereken yerel veri varsa reset yerine export/backup ihtiyacını ayrıca değerlendirin.
+18.12.2026 migration baseline’ı fresh database contract’ıdır; önceki local schema'yı dönüştüren bir geçiş hattı yoktur. Korunması gereken yerel veri varsa reset yerine export/backup ihtiyacını ayrıca değerlendirin.
 
 ## Reset öncesi kontrol
 
@@ -43,7 +43,7 @@ awcenter_local_compose() {
 }
 ```
 
-Bu production-benzeri Compose reset'i için local env gerçek ve eşleşen digest evidence'ı, non-placeholder hostname, regular TLS certificate, group/other permission bit'i olmayan private key ile mevcut AI model ve document template dizinlerini göstermelidir. Bu girdileri atlamak için preflight'ı bypass etmeyin; daha hafif host geliştirme ihtiyacında aşağıdaki SQLite convenience yolunu kullanın.
+Bu production-benzeri Compose reset'i için local env gerçek ve eşleşen digest evidence'ı, non-placeholder hostname, regular TLS certificate, group/other permission bit'i olmayan private key ile mevcut belge şablonu dizinini göstermelidir. Bu girdileri atlamak için preflight'ı bypass etmeyin; daha hafif host geliştirme ihtiyacında aşağıdaki SQLite convenience yolunu kullanın.
 
 Önce hedefi görün:
 
@@ -92,7 +92,7 @@ awcenter_local_compose exec -T backend python manage.py check
 awcenter_local_compose exec -T backend python manage.py migrate --check
 awcenter_local_compose exec -T backend python manage.py check_project_registry
 awcenter_local_compose exec -T backend python manage.py shell -c \
-  "from orgs.models import Project; from projects.registry import PROJECT_DEFINITIONS; assert set(Project.objects.values_list('slug', flat=True)) == set(PROJECT_DEFINITIONS)"
+  "from orgs.models import Project; assert not Project.objects.exists()"
 ```
 
 ## Development SQLite profili
@@ -124,13 +124,16 @@ cd backend
 ../.venv/bin/python manage.py migrate --check
 ../.venv/bin/python manage.py check_project_registry
 ../.venv/bin/python manage.py shell -c \
-  "from orgs.models import Project; from projects.registry import PROJECT_DEFINITIONS; assert set(Project.objects.values_list('slug', flat=True)) == set(PROJECT_DEFINITIONS)"
+  "from orgs.models import Project; assert not Project.objects.exists()"
 cd ..
 python launcher.py check
 ```
 
-Fresh migration canonical project satırlarını `orgs/0002_seed_projects`, Unknown
-statülerini `compliance/0003_seed_default_statuses` ile seed eder. Ayrı bir runtime project-sync adımı yoktur.
+Boş katalog kontrolünü ilk kayıttan önce çalıştırın. `check_project_registry`
+salt okunur bir tutarlılık denetimidir ve boş kataloğu kabul eder. İlk projeyi
+[Projeler ekranından](private-workflow-configuration.md) oluşturun veya onaylı
+aktarım dosyasını önizleyip seçtiğiniz kayıtları uygulayın. Her yeni proje tek
+bir `Unknown` durumu alır.
 
 ## Yapılmaması gerekenler
 

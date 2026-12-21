@@ -71,17 +71,20 @@ def lines(value):
     return [number_text(value)]
 
 
-def expand(number, source, remaining):
+def _clean_cells(source):
+    """Keep cell errors for the report, excluding their raw values from identity matching."""
     problem = {field: "Resolve the spreadsheet error or recalculate and save the formula before import."
                for field, value in source.items() if value is UNREADABLE_CELL}
     for field, value in source.items():
         if isinstance(value, str) and "\x00" in value:
             problem[field] = "Remove the null character from this field before import."
-    if problem:
-        source = {field: None if field in problem else value for field, value in source.items()}
-    names = lines(source.get("document_name"))
-    numbers = lines(source.get("document_no"))
-    issues = lines(source.get("document_issue"))
+    values = dict(source)
+    for field in problem:
+        values[field] = None
+    return values, problem
+
+
+def _validate_document_lines(names, numbers, issues, remaining, problem):
     numbered = numbers != [None]
     count = len(numbers) if numbered else len(names)
     if max(count, len(names), len(issues)) > remaining:
@@ -95,29 +98,42 @@ def expand(number, source, remaining):
         problem["document_name"] = "Provide consecutive names for unnumbered documents."
     if issues != [None] and (len(issues) != count or None in issues):
         problem["document_issue"] = "Provide one issue per document or leave the entire cell empty."
-    uuid_text = identity_value(source.get("id"))
+    return count
+
+
+def _normalize_shared_fields(values, count, problem):
+    uuid_text = identity_value(values.get("id"))
     if count > 1 and uuid_text:
         problem["id"] = "A UUID identifies one document."
-    if len(names) == 1:
-        names = names * count
-    common = dict(source)
-    common["id"] = ""
+    values["id"] = ""
     if uuid_text:
         try:
-            common["id"] = str(UUID(uuid_text))
+            values["id"] = str(UUID(uuid_text))
         except ValueError:
             problem["id"] = "Use a valid document UUID."
-    if "cover_page_no" in common:
-        common["cover_page_no"] = number_text(common["cover_page_no"])
+    if "cover_page_no" in values:
+        values["cover_page_no"] = number_text(values["cover_page_no"])
     for field in ("cover_page_no", "cover_page_issue"):
-        if len(lines(common.get(field))) > 1:
+        if len(lines(values.get(field))) > 1:
             problem[field] = "Use one shared cover per source row."
+
+
+def expand(number, source, remaining):
+    """Expand one row, retaining positional errors even when its columns differ in length."""
+    common, problem = _clean_cells(source)
+    names = lines(common.get("document_name"))
+    numbers = lines(common.get("document_no"))
+    issues = lines(common.get("document_issue"))
+    count = _validate_document_lines(names, numbers, issues, remaining, problem)
+    _normalize_shared_fields(common, count, problem)
+
     result = []
     for index in range(count):
         values = dict(common)
-        values["document_no"] = numbers[index] if numbered else None
-        values["document_name"] = names[index] if index < len(names) else None
-        if "document_issue" in source:
+        values["document_no"] = numbers[index] if index < len(numbers) else None
+        name_index = 0 if len(names) == 1 else index
+        values["document_name"] = names[name_index] if name_index < len(names) else None
+        if "document_issue" in common:
             values["document_issue"] = issues[index] if index < len(issues) else None
         result.append(Fragment(number, index + 1, values, problem or None))
     return result

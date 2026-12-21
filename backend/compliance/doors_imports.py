@@ -3,7 +3,7 @@
 import hashlib
 import json
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from django.conf import settings
 from django.core import signing
@@ -11,6 +11,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from awcenter.private_files import PrivateFileIntegrityError, open_verified_private_file
+from jobs.models import Job
 
 from .compdoc_import import get_missing_required_fields, map_headers
 from .imports import (
@@ -89,11 +90,12 @@ def load_doors_source(job):
 
     rows = []
     objects = []
+    column_names = set(columns)
     for result in results:
         if not isinstance(result, dict) or not isinstance(result.get("attributes"), dict):
             raise _invalid_source()
         attributes = result["attributes"]
-        if set(attributes) - set(columns):
+        if not attributes.keys() <= column_names:
             raise _invalid_source()
         if any(isinstance(value, (dict, list)) for value in attributes.values()):
             raise _invalid_source()
@@ -167,19 +169,34 @@ def validate_mapping(mapping, columns):
     return dict(mapping)
 
 
-def prepare_doors_plan(job, project, request, mapping, *, lock_existing=False):
+@dataclass(frozen=True, slots=True)
+class MappedDoorsSource:
+    """One request's verified export and validated column links."""
+
+    job: Job
+    module_path: str
+    columns: list[str]
+    mapping: dict[str, str]
+    rows: tuple[tuple[int, dict], ...]
+    objects: list[dict]
+
+
+def load_mapped_source(job, mapping) -> MappedDoorsSource:
+    """Read and map the owned artifact before acquiring the project write lock."""
     source = load_doors_source(job)
     mapping = validate_mapping(mapping, source["columns"])
-    source_rows = tuple(
-        (
-            index,
-            {
-                target: normalize_import_cell(source["rows"][index - 1].get(column))
-                for column, target in mapping.items()
-            },
-        )
-        for index in range(1, len(source["rows"]) + 1)
+    rows = tuple(
+        (index, {target: normalize_import_cell(row[column]) for column, target in mapping.items()})
+        for index, row in enumerate(source["rows"], start=1)
     )
+    return MappedDoorsSource(
+        job=job, module_path=source["module_path"], columns=source["columns"],
+        mapping=mapping, rows=rows, objects=source["objects"],
+    )
+
+
+def prepare_doors_plan(source: MappedDoorsSource, project, request, *, lock_existing=False):
+    mapping = source.mapping
     preview_mapping = {
         "header_row": None,
         "mapped_columns": [
@@ -187,33 +204,34 @@ def prepare_doors_plan(job, project, request, mapping, *, lock_existing=False):
             for source_column, target in mapping.items()
         ],
         "unmapped_columns": [
-            column for column in source["columns"] if column not in mapping
+            column for column in source.columns if column not in mapping
         ],
         "missing_columns": get_missing_required_fields(mapping.values(), IMPORT_FIELDS),
     }
     plan = prepare_tabular_plan(
-        source_rows,
+        source.rows,
         project,
         request,
         mapping=preview_mapping,
         lock_existing=lock_existing,
     )
+
     def with_objects(item):
         rows = item.get("source_rows") or [item["row"]]
-        return {**item, "doors_object": source["objects"][item["row"] - 1],
-                "doors_objects": [source["objects"][row - 1] for row in rows]}
+        return {**item, "doors_object": source.objects[item["row"] - 1],
+                "doors_objects": [source.objects[row - 1] for row in rows]}
 
     return replace(plan, errors=tuple(map(with_objects, plan.errors)),
                    warnings=tuple(map(with_objects, plan.warnings)))
 
 
-def create_doors_confirmation(job, mapping, user, project, plan):
+def create_doors_confirmation(source: MappedDoorsSource, user, project, plan):
     return signing.dumps(
         {
             "version": 2,
-            "job_id": str(job.pk),
-            "sha256": job.output_sha256,
-            "mapping_sha256": mapping_fingerprint(mapping),
+            "job_id": str(source.job.pk),
+            "sha256": source.job.output_sha256,
+            "mapping_sha256": mapping_fingerprint(source.mapping),
             "user_id": str(user.pk),
             "project": project.slug,
             "database_fingerprint": plan_fingerprint(plan),
@@ -223,14 +241,14 @@ def create_doors_confirmation(job, mapping, user, project, plan):
     )
 
 
-def verify_doors_confirmation(token, job, mapping, user, project):
+def verify_doors_confirmation(token, source: MappedDoorsSource, user, project):
     payload = load_confirmation(token, salt=DOORS_CONFIRMATION_SALT)
     identity_matches = all(
         (
             payload.get("version") == 2,
-            payload.get("job_id") == str(job.pk),
-            payload.get("sha256") == job.output_sha256,
-            payload.get("mapping_sha256") == mapping_fingerprint(mapping),
+            payload.get("job_id") == str(source.job.pk),
+            payload.get("sha256") == source.job.output_sha256,
+            payload.get("mapping_sha256") == mapping_fingerprint(source.mapping),
             payload.get("user_id") == str(user.pk),
             payload.get("project") == project.slug,
             SHA256_PATTERN.fullmatch(str(payload.get("database_fingerprint", ""))),
@@ -243,32 +261,25 @@ def verify_doors_confirmation(token, job, mapping, user, project):
     return payload["database_fingerprint"]
 
 
-def execute_doors_plan(job, mapping, project, request, expected_fingerprint):
-    source = load_doors_source(job)
+def execute_doors_plan(source: MappedDoorsSource, project, request, expected_fingerprint):
     audit, plan = execute_source_plan(
         project,
         request,
         expected_fingerprint,
-        prepare_locked=lambda: prepare_doors_plan(
-            job,
-            project,
-            request,
-            mapping,
-            lock_existing=True,
-        ),
+        prepare_locked=lambda: prepare_doors_plan(source, project, request, lock_existing=True),
         audit_values={
-            "source_filename": _source_name(source["module_path"]),
-            "source_size": max(int(job.output_file.size or 0), 0),
-            "source_sha256": job.output_sha256,
+            "source_filename": _source_name(source.module_path),
+            "source_size": max(int(source.job.output_file.size or 0), 0),
+            "source_sha256": source.job.output_sha256,
         },
     )
     if audit.status == ImportAudit.Status.SUCCESS:
         DoorsImportMapping.objects.update_or_create(
             project=project,
-            module_path=source["module_path"],
+            module_path=source.module_path,
             defaults={
-                "mapping": dict(mapping),
-                "source_columns": source["columns"],
+                "mapping": source.mapping,
+                "source_columns": source.columns,
                 "updated_by": request.user,
                 "successful_at": audit.completed_at or timezone.now(),
             },

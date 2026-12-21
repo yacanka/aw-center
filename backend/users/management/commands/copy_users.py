@@ -5,7 +5,6 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import IntegrityError, connections, transaction, models
 from django.db.models import F
 from integrations.jira.user_content_models import JiraUserContent
-from word.models import DocumentAnalysisUserContent
 
 from users.models import UserPreferences
 
@@ -52,11 +51,10 @@ def get_legacy_preference_values(user_id):
         and field.column in legacy_columns
         and field.name not in {"created_at", "updated_at"}
     ]
-    for name in ("jira_list", "document_analysis_checks"):
-        if name in legacy_columns:
-            field = models.JSONField()
-            field.set_attributes_from_name(name)
-            fields.append(field)
+    if "jira_list" in legacy_columns:
+        field = models.JSONField()
+        field.set_attributes_from_name("jira_list")
+        fields.append(field)
     if not fields:
         return None
 
@@ -130,12 +128,13 @@ class Command(BaseCommand):
                     preference_values = get_legacy_preference_values(legacy_user.pk)
                     if preference_values is not None:
                         lists = preference_values.pop("jira_list", MISSING_CONTENT)
-                        checks = preference_values.pop("document_analysis_checks", MISSING_CONTENT)
-                        for model, field, content in ((JiraUserContent, "subtask_lists", lists),
-                                                      (DocumentAnalysisUserContent, "checks", checks)):
-                            if content is not MISSING_CONTENT:
-                                row, _ = model.objects.using(TARGET_DATABASE).get_or_create(user=target_user)
-                                model.objects.using(TARGET_DATABASE).filter(pk=row.pk).update(**{field: models.Value(content, output_field=models.JSONField()), "version": F("version") + 1})
+                        if lists is not MISSING_CONTENT:
+                            content = JiraUserContent.objects.using(TARGET_DATABASE)
+                            row, _ = content.get_or_create(user=target_user)
+                            content.filter(pk=row.pk).update(
+                                subtask_lists=models.Value(lists, output_field=models.JSONField()),
+                                version=F("version") + 1,
+                            )
                         preference_values.pop("version", None)
                         preferences, _ = UserPreferences.objects.using(TARGET_DATABASE).update_or_create(
                             user=target_user,

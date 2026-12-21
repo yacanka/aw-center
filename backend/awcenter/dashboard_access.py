@@ -4,7 +4,7 @@ from django.db.models import Q
 from django.db.models.fields.json import KeyTextTransform
 from django.http import JsonResponse
 
-from compliance.api import ProjectComplianceMixin
+from compliance.project_scope import ProjectComplianceMixin
 from compliance.dashboard_access import DASHBOARD_DOORS_MODULE_KEY, dashboard_doors_modules, dashboard_projects
 from jobs.models import Job
 from orgs.models import ProjectRoleAssignment
@@ -21,9 +21,6 @@ DASHBOARD_ROUTES = frozenset({
     "api/users/invitations/accept/",
     "api/projects/",
     "api/compliance/dashboard/export/",
-    "api/tools/word/analysis-checks/",
-    "api/tools/word/analysis-checks/<uuid:check_id>/",
-    "api/tools/word/jobs/analyze/",
     "api/tools/excel/get_excel_columns/",
     "api/tools/excel/jobs/cover-pages/",
     # Both integration actions enforce a Compliance role and project ownership.
@@ -89,8 +86,8 @@ def can_access_dashboard_job(user, job_id, *, include_doors):
     editable_projects = dashboard_projects(user, ProjectRoleAssignment.Role.EDITOR)
     scope = (
         Q(
-            kind__in=("word.analyze", "excel.cover_pages"),
-            workflow_run__isnull=True, source_job__isnull=True, jira_issue_draft__isnull=True,
+            kind="excel.cover_pages",
+            source_job__isnull=True, jira_issue_draft__isnull=True,
         )
         | Q(kind="compliance.describe_numbering_format", dashboard_project__in=editable_projects.values("slug"))
         | Q(kind="compliance.allocate_cover_page_number", cover_page_number_allocations__project__in=editable_projects)

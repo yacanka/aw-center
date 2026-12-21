@@ -49,9 +49,6 @@ load()
       <template #icon><ArrowDownload24Regular aria-hidden="true" /></template>
       Download dashboard JSON
     </n-button>
-    <router-link :to="{ name: 'docAnalyzer' }" custom v-slot="{ href, navigate }">
-      <n-button tag="a" tertiary :href="href" @click="navigate">Doc Analyzer</n-button>
-    </router-link>
     <router-link :to="{ name: 'coverpagecreator' }" custom v-slot="{ href, navigate }">
       <n-button tag="a" tertiary :href="href" @click="navigate">Cover Page Creator</n-button>
     </router-link>

@@ -13,6 +13,8 @@ from django.core.exceptions import ValidationError as ModelValidationError
 from django.db import IntegrityError, transaction
 from rest_framework.exceptions import APIException
 
+from awcenter.file_security import calculate_upload_sha256
+
 from .ata import is_single_line, normalize_ata_chapter
 from .models import Panel, PanelAtaChapter, normalize_panel_name
 
@@ -188,7 +190,7 @@ def create_panel_import_confirmation(uploaded_file, user, project, plan) -> str:
     return signing.dumps(
         {
             "version": 1,
-            "sha256": _hash_upload(uploaded_file),
+            "sha256": calculate_upload_sha256(uploaded_file),
             "user_id": str(user.pk),
             "project": project.slug,
             "database_fingerprint": _plan_fingerprint(plan),
@@ -216,7 +218,7 @@ def verify_panel_import_confirmation(token, uploaded_file, user, project) -> str
     if not all(
         (
             payload.get("version") == 1,
-            payload.get("sha256") == _hash_upload(uploaded_file),
+            payload.get("sha256") == calculate_upload_sha256(uploaded_file),
             payload.get("user_id") == str(user.pk),
             payload.get("project") == project.slug,
             re.fullmatch(r"[0-9a-f]{64}", fingerprint),
@@ -415,15 +417,6 @@ def _row_error(row, field, detail) -> dict:
         "code": "PANEL_IMPORT_ROW_INVALID",
         "fields": {field: detail},
     }
-
-
-def _hash_upload(uploaded_file) -> str:
-    digest = hashlib.sha256()
-    uploaded_file.seek(0)
-    for chunk in uploaded_file.chunks():
-        digest.update(chunk)
-    uploaded_file.seek(0)
-    return digest.hexdigest()
 
 
 def _plan_fingerprint(plan) -> str:

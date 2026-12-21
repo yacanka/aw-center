@@ -13,7 +13,7 @@ from .models import (
     normalize_panel_name,
     pending_numbering_uses,
 )
-from .project_catalog import PROJECT_SELECTION
+
 
 
 class GlobalProjectRoleAdminMixin:
@@ -46,24 +46,22 @@ class GlobalProjectRoleAdminMixin:
         return self._can_manage(request)
 
 
-class ProjectForm(forms.ModelForm):
-    class Meta:
-        model = Project
-        fields = "__all__"
-
-    def clean(self):
-        cleaned = super().clean()
-        if cleaned.get("enabled") and cleaned.get("slug") not in PROJECT_SELECTION:
-            self.add_error("enabled", "Only current catalog projects can be enabled.")
-        return cleaned
-
-
 @admin.register(Project)
 class ProjectAdmin(GlobalProjectRoleAdminMixin, admin.ModelAdmin):
-    form = ProjectForm
+    """All project changes go through the versioned management service."""
+
     list_display = ("name", "slug", "enabled")
     list_filter = ("enabled",)
     search_fields = ("name", "slug")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 class ProjectRoleAssignmentForm(forms.ModelForm):
@@ -73,10 +71,10 @@ class ProjectRoleAssignmentForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        choices = Q(enabled=True, slug__in=PROJECT_SELECTION)
+        choices = Q(enabled=True, module_links__isnull=False)
         if self.instance.pk:
             choices |= Q(pk=self.instance.project_id)
-        self.fields["project"].queryset = Project.objects.filter(choices)
+        self.fields["project"].queryset = Project.objects.filter(choices).distinct()
 
 
 @admin.register(ProjectRoleAssignment)

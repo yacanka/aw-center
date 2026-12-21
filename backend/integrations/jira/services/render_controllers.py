@@ -12,8 +12,7 @@ from projects.registry import GOKBEY_DCC_CONTROLLER, get_project_definition
 
 DccRenderController = Callable[[dict[str, Any]], Mapping[str, Any]]
 
-# Controller implementations are statically allowlisted. Project selection remains
-# technical, read-only metadata in the central project registry.
+# The database selects an allowlisted workflow key, never executable code.
 CONTROLLERS: dict[str, DccRenderController] = {
     GOKBEY_DCC_CONTROLLER: control_gokbey_dcc,
     "flight_manuals_dcc": control_flight_manuals,
@@ -23,14 +22,14 @@ CONTROLLERS: dict[str, DccRenderController] = {
 
 
 def apply_project_dcc_controller(
-    project_slug: str, render_context: Mapping[str, Any]
+    project_slug: str, render_context: Mapping[str, Any], *, definition=None
 ) -> dict[str, Any]:
     """Apply project rules to an isolated context, including panel reshaping."""
 
     if not isinstance(render_context, Mapping):
         raise TypeError("DCC render context must be a mapping.")
     controlled_context = deepcopy(dict(render_context))
-    definition = get_project_definition(project_slug)
+    definition = definition or get_project_definition(project_slug)
     controller_key = definition.dcc_controller
     if not controller_key:
         return controlled_context

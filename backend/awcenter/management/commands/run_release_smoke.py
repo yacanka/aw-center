@@ -15,7 +15,7 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--stage", choices=("core", "notification"), required=True)
         parser.add_argument("--operator-username", required=True)
-        parser.add_argument("--project", default="hys")
+        parser.add_argument("--project", help="Configured project code for the core smoke test.")
         parser.add_argument("--notification-recipient")
         parser.add_argument("--confirm-fresh-install", action="store_true")
 

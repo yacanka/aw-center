@@ -27,7 +27,10 @@ from compliance.executable_config import certificate_trailer, database_path_trai
 def seed(path, count, *, legacy=False):
     with closing(sqlite3.connect(path)) as db:
         db.executescript("""
-            CREATE TABLE orgs_project (id INTEGER PRIMARY KEY, slug TEXT, name TEXT, enabled INTEGER);
+            CREATE TABLE orgs_project (id INTEGER PRIMARY KEY, slug TEXT, name TEXT, enabled INTEGER,
+                label TEXT, "order" INTEGER, artwork TEXT, group_id INTEGER);
+            CREATE TABLE orgs_projectgroup (id INTEGER PRIMARY KEY, key TEXT, label TEXT);
+            CREATE TABLE orgs_projectcapability (project_id INTEGER, domain TEXT);
             CREATE TABLE orgs_panel (id INTEGER PRIMARY KEY, project_id INTEGER, name TEXT, ata TEXT);
             CREATE TABLE compliance_coverpage (id INTEGER PRIMARY KEY, project_id INTEGER, number TEXT, issue TEXT);
             CREATE TABLE compliance_documentstatus (project_id INTEGER, value TEXT, label TEXT);
@@ -36,7 +39,10 @@ def seed(path, count, *, legacy=False):
                 id TEXT PRIMARY KEY, project_id INTEGER, panel_id INTEGER, cover_page_id INTEGER, name TEXT,
                 number TEXT, issue TEXT, status TEXT, cat TEXT, moc TEXT, target_date TEXT, revised_target_date TEXT,
                 release_date TEXT, next_action_due_date TEXT, is_archived INTEGER, created_at TEXT, path TEXT);
-            INSERT INTO orgs_project VALUES (1, 'hys', 'Test project', 1);
+            INSERT INTO orgs_projectgroup VALUES (1, 'sample', 'Sample group');
+            INSERT INTO orgs_project VALUES (1, 'demo_tc', 'Test project', 1, 'TC', 3, '', 1);
+            INSERT INTO orgs_project VALUES (2, 'other', 'Other', 1, '', 1, '', NULL);
+            INSERT INTO orgs_projectcapability VALUES (1, 'compliance'), (2, 'jira');
             INSERT INTO orgs_panel VALUES (1, 1, 'Test panel', '27');
             INSERT INTO compliance_coverpage VALUES (1, 1, 'T-1', '1');
             INSERT INTO compliance_documentstatus VALUES (1, 'to_be_issued', 'To be issued');
@@ -110,11 +116,10 @@ def run(directory, count, share=None, *, legacy=False):
     shutil.copyfile(ROOT / 'packaging/dist' / exe.name, exe)
     pdf = b'%PDF-1.4\n%%EOF\n'
     with exe.open('ab') as stream:
-        stream.writelines(certificate_trailer([('hys', pdf)]))
+        stream.writelines(certificate_trailer([('demo_tc', pdf)]))
         stream.write(database_path_trailer(str(selected), auto_open_network=bool(share)))
     # Intercept the default browser for automation. Production uses the same local HTML handoff.
     env = {**os.environ, 'TEMP': str(directory), 'TMP': str(directory), 'LOCALAPPDATA': str(directory),
-           'PROJECT_CONFIGURATION_FILE': '',
            'BROWSER': f'"{Path(sys.executable).as_posix()}" -c pass %s'}
     start = monotonic()
     proc = subprocess.Popen([str(exe)], env=env, cwd=directory)
@@ -140,7 +145,7 @@ def run(directory, count, share=None, *, legacy=False):
         with opener.open(origin + page.icon, timeout=10) as icon:
             assert icon.headers.get_content_type() == 'image/vnd.microsoft.icon'
             assert icon.read() == ICON.read_bytes()
-        artwork = next((ROOT / 'frontend/dist-viewer/assets').glob('ozgur-*.webp'))
+        artwork = next((ROOT / 'frontend/dist-viewer/assets').glob('*.webp'))
         with opener.open(f'{origin}/assets/{artwork.name}', timeout=10) as image:
             assert image.headers.get_content_type() == 'image/webp'
             assert image.read() == artwork.read_bytes()
@@ -153,11 +158,11 @@ def run(directory, count, share=None, *, legacy=False):
         initial = query('projects')
         assert initial['source_kind'] == ('backup' if share else 'local')
         project = {
-            'slug': 'hys', 'name': 'Test project',
-            'selection': {'order': 13, 'label': 'HYS', 'group': {'key': 'ozgur', 'label': 'Özgür'}},
+            'slug': 'demo_tc', 'name': 'Test project',
+            'selection': {'order': 3, 'label': 'TC', 'group': {'key': 'sample', 'label': 'Sample group'}},
         }
         assert initial['projects'] == [{**project, 'has_tc_certificate': True}]
-        settings_path = 'projects/hys/settings'
+        settings_path = 'projects/demo_tc/settings'
         assert query(settings_path) == {'show_slice_labels': False}
         enabled = {'show_slice_labels': True}
         save_settings = Request(
@@ -167,20 +172,20 @@ def run(directory, count, share=None, *, legacy=False):
         with opener.open(save_settings, timeout=10) as response:
             assert json.load(response) == enabled
         assert query(settings_path) == enabled
-        download = Request(origin + '/viewer/projects/hys/tc-certificate', headers={
+        download = Request(origin + '/viewer/projects/demo_tc/tc-certificate', headers={
             'X-Dashboard-Session': page.session,
         })
         with opener.open(download, timeout=10) as response:
             assert response.headers.get_content_type() == 'application/pdf'
             assert response.read() == pdf
-        dashboard = query('projects/hys/dashboard')
+        dashboard = query('projects/demo_tc/dashboard')
         assert dashboard['total'] == count
         assert dashboard['risk']['priorities'][0]['document_name'] == 'Test document 1'
-        risk_page = query('projects/hys/risks?page=2&level=very_high')
+        risk_page = query('projects/demo_tc/risks?page=2&level=very_high')
         assert (risk_page['page'], risk_page['count'], len(risk_page['results'])) == (2, count, 25)
         assert all(row['level'] == 'very_high' for row in risk_page['results'])
         first_read = monotonic() - start
-        documents = query('projects/hys/documents')
+        documents = query('projects/demo_tc/documents')
         assert len(documents) == count
         document = next(item for item in documents if item['document_no'] == '1')
         assert document['document_name'] == 'Test document 1' and document['document_issue'] == '2'
@@ -188,6 +193,7 @@ def run(directory, count, share=None, *, legacy=False):
         assert not {'name', 'number', 'issue', 'path'}.intersection(document)
         with closing(sqlite3.connect(db)) as writer:
             writer.execute("UPDATE compliance_compliancedocument SET is_archived=1 WHERE id=?", (f'{1:032x}',))
+            writer.execute("UPDATE orgs_project SET label='Revised' WHERE id=1")
             writer.commit()
         if share:
             # Simulate a broken publication. The last verified snapshot must survive.
@@ -199,13 +205,14 @@ def run(directory, count, share=None, *, legacy=False):
             else:
                 raise AssertionError('The damaged backup was accepted.')
             assert query('projects')['read_at'] == initial['read_at']
-            assert query('projects/hys/dashboard')['total'] == count
+            assert query('projects/demo_tc/dashboard')['total'] == count
             publish_backup(db, selected)
         refresh = monotonic()
         query('refresh', 'POST')
+        assert query('projects')['projects'][0]['selection']['label'] == 'Revised'
         with opener.open(download, timeout=10) as response:
             assert response.read() == pdf
-        latest = query('projects/hys/dashboard')
+        latest = query('projects/demo_tc/dashboard')
         assert latest['total'] == count - 1 and latest['archived'] == 1
         schema = 'legacy' if legacy else 'canonical'
         print(f'EXE {exe.stat().st_size:,} bytes; {schema} schema; {count} documents; '

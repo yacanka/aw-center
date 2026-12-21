@@ -11,6 +11,7 @@ export type ProjectManagementRole = 'viewer' | 'editor' | 'manager'
 export type ProjectJiraRole = 'viewer' | 'operator' | 'publisher'
 
 export interface ProjectSelection {
+  artwork?: string
   order: number
   label: string
   group: { key: string; label: string } | null

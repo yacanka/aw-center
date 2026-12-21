@@ -19,16 +19,15 @@ mevcut local job worker'ından Numarator özel API'sine gider.
 2. Numarator'de her yetkili kullanıcı için ayrı API anahtarı oluştur. `allowed_formats`
    yalnız bu formatların UUID'lerini içersin. Gerekli scope'lar:
    `formats:read`, `numbers:generate`, `numbers:read`, `numbers:status`.
-3. AW Center'ın git dışındaki yerel environment dosyasında entegrasyonu aç.
-   Aşağıdaki kodları Numarator'de oluşturduğun gerçek format kodlarıyla değiştir:
+3. Superuser hesabıyla **Developer → Projeler** ekranını aç. Etkin projeye
+   Numarator'de oluşturduğun formatların kodlarını ekle. Aktarım dosyasında
+   `numarator_formats` alanı örneğin `["COVER_PAGE","COVER_PAGE_YEAR"]` olabilir.
+4. AW Center'ın git dışındaki yerel environment dosyasında entegrasyonu aç.
 
 ```dotenv
 NUMARATOR_BASE_URL=http://127.0.0.1:8100
-PROJECT_CONFIGURATION_FILE=/absolute/private/config/project-configuration.json
 INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=<ayrı-Fernet-anahtarı>
 ```
-
-Özel proje JSON dosyasındaki `projects.hys.numarator_formats` alanına örneğin `["COVER_PAGE","COVER_PAGE_YEAR"]` yazın.
 
 Her kullanıcı Integration Hub'da **Numarator → Connect** ile kendi API
 anahtarını girer. Yerel worker izinli bir formatı okuyarak bağlantıyı doğrular
@@ -112,12 +111,12 @@ Job mesajındaki güvenli hata nedenine göre kontrol et:
 - **HTTP 403:** Anahtarın gerekli scope'larını ve format erişimini kontrol et.
 - **HTTP 404:** Base URL'nin Numarator uygulamasına ait olduğunu, private v1
   API'nin mevcut olduğunu ve izinli aktif formatın **kodunu** kullandığını
-  kontrol et. `projects.hys.numarator_formats` UUID veya format adı değil kod içerir.
+  kontrol et. `numarator_formats` alanına format kodlarını gir.
 
 Environment veya credential değişikliklerinden sonra launcher ve worker'ları
 yeniden başlat. API anahtarını ya da upstream hata gövdesini loglara ekleme.
 
-AW Center'da `compliance.test_numbering`, Numarator client contract testleri ve
+AW Center'da `tests.compliance.test_numbering`, Numarator client contract testleri ve
 frontend `editor.test.ts`; Numarator'de launcher ile cookie/CSRF testleri bu
 sözleşmeyi kapsar. İki gerçek servisle kabul kontrolünde seçilen formatın çıktısı,
 aynı isteğin tekrarında tek tahsis ve uzak kaydın `used` durumu birlikte doğrulanır.
