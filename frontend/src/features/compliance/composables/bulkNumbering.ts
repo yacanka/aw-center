@@ -1,4 +1,11 @@
-import { computed, onBeforeUnmount, ref, type Ref } from 'vue'
+import { createUuid } from '@/shared/utils/uuid'
+import { computed, ref, type Ref } from 'vue'
+import { useLatestRequest } from '@/shared/composables/useLatestRequest'
+import {
+  isAllocationActive,
+  useAllocationMonitor,
+  type AllocationState
+} from './useAllocationMonitor'
 import {
   createCoverPageAllocation,
   fetchCoverPageAllocation,
@@ -17,17 +24,11 @@ import {
 import { resolvedChapters } from '../models/documentPanels'
 import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
 
-interface NumberingRow {
+interface NumberingRow extends AllocationState {
   document: ICompDoc
   operationId: string
   selected: boolean
   selectedChapter: string | null
-  allocation: CoverPageAllocation | null
-  error: string
-}
-
-function active(allocation: CoverPageAllocation | null): boolean {
-  return ['queued', 'running', 'cancel_requested'].includes(allocation?.job?.status || '')
 }
 
 /** Each row retains its own durable allocation identity, including after uncertain responses. */
@@ -40,7 +41,6 @@ export function useBulkNumbering(
   const visible = ref(false)
   const loading = ref(false)
   const submitting = ref(false)
-  const refreshing = ref(false)
   const started = ref(false)
   const configured = ref(false)
   const available = ref(false)
@@ -67,19 +67,28 @@ export function useBulkNumbering(
       .sort()
       .join(',')
   const error = ref('')
-  let disposed = false
-  let timer: ReturnType<typeof setTimeout> | undefined
+  const modal = useLatestRequest()
+  const monitor = useAllocationMonitor({
+    project: () => project,
+    enabled: () => visible.value && !submitting.value,
+    rows: () => rows.value,
+    intervalMs: 2000,
+    accept
+  })
+  const { refreshing, refresh } = monitor
   const selected = computed(() => rows.value.filter((row) => row.selected))
   const completed = computed(
     () => selected.value.filter((row) => row.allocation?.status === 'completed').length
   )
   const actionable = computed(() =>
     selected.value.filter(
-      (row) => row.allocation?.status !== 'completed' && (!active(row.allocation) || row.error)
+      (row) =>
+        row.allocation?.status !== 'completed' && (!isAllocationActive(row.allocation) || row.error)
     )
   )
   const canSubmit = computed(
     () =>
+      visible.value &&
       canEdit.value &&
       available.value &&
       formats.value.includes(format.value) &&
@@ -91,14 +100,19 @@ export function useBulkNumbering(
   )
 
   async function open() {
+    if (modal.isDisposed() || submitting.value) return
     visible.value = true
-    if (pageIds !== currentPageIds()) started.value = false
+    if (pageIds !== currentPageIds()) {
+      monitor.stop()
+      started.value = false
+    }
     if (started.value) await refresh()
     else await load()
   }
 
   async function load() {
-    if (loading.value || started.value) return
+    if (loading.value || started.value || !visible.value || modal.isDisposed()) return
+    const isCurrent = modal.begin()
     loading.value = true
     error.value = ''
     rows.value = []
@@ -113,26 +127,26 @@ export function useBulkNumbering(
       )
     )
     try {
-      await loadConnection()
-      if (disposed) return
+      await loadConnection(isCurrent)
+      if (!isCurrent()) return
       rows.value = documents.map((document) => ({
         document,
-        operationId: crypto.randomUUID(),
+        operationId: createUuid(),
         selected: true,
         selectedChapter: null,
         allocation: null,
         error: ''
       }))
     } catch (cause) {
-      if (!disposed) error.value = formatApiError(cause)
+      if (isCurrent()) error.value = formatApiError(cause)
     } finally {
-      loading.value = false
+      if (isCurrent()) loading.value = false
     }
   }
 
-  async function loadConnection() {
+  async function loadConnection(isCurrent: () => boolean) {
     const options = await fetchNumberingOptions(project)
-    if (disposed) return
+    if (!isCurrent()) return
     configured.value = options.configured === true
     available.value = options.available
     formats.value = options.formats
@@ -142,10 +156,11 @@ export function useBulkNumbering(
   }
 
   async function refreshConnection() {
+    const isCurrent = modal.capture()
     try {
-      await loadConnection()
+      await loadConnection(isCurrent)
     } catch (cause) {
-      if (!disposed) window.$message.error(formatApiError(cause))
+      if (isCurrent()) window.$message.error(formatApiError(cause))
     }
   }
 
@@ -156,7 +171,7 @@ export function useBulkNumbering(
   }
 
   function accept(row: NumberingRow, allocation: CoverPageAllocation) {
-    if (disposed) return
+    if (modal.isDisposed()) return
     const wasCompleted = row.allocation?.status === 'completed'
     if (
       allocation.job?.id !== row.allocation?.job?.id ||
@@ -180,10 +195,10 @@ export function useBulkNumbering(
       const existing = row.allocation
         ? await fetchCoverPageAllocation(project, row.allocation.id)
         : await fetchExistingCoverPageAllocation(project, row.document.id!)
-      if (disposed || !canEdit.value) return
+      if (modal.isDisposed() || !canEdit.value) return
       if (existing) {
         accept(row, existing)
-        if (existing.status !== 'completed' && !active(existing)) {
+        if (existing.status !== 'completed' && !isAllocationActive(existing)) {
           accept(row, await resumeCoverPageAllocation(project, existing))
         }
         return
@@ -207,7 +222,7 @@ export function useBulkNumbering(
         )
       )
     } catch (cause) {
-      if (!disposed) {
+      if (!modal.isDisposed()) {
         if (getApiErrorCode(cause) === 'INTEGRATION_CONNECTION_REQUIRED') available.value = false
         row.error = formatApiError(cause)
       }
@@ -215,52 +230,27 @@ export function useBulkNumbering(
   }
 
   async function submit() {
-    if (!canSubmit.value) return
-    clearTimeout(timer)
+    if (!canSubmit.value || modal.isDisposed()) return
+    monitor.stop()
     submitting.value = true
     if (!started.value) submittedContext.value = { ...context.payload.value }
     started.value = true
     const pending = [...actionable.value]
     for (const row of pending) {
-      if (disposed || !canEdit.value || !available.value) break
+      if (modal.isDisposed() || !canEdit.value || !available.value) break
       await submitRow(row)
     }
+    if (modal.isDisposed()) return
     submitting.value = false
-    schedule()
-  }
-
-  function schedule() {
-    clearTimeout(timer)
-    if (
-      !disposed &&
-      visible.value &&
-      rows.value.some((row) => active(row.allocation) && !row.error)
-    ) {
-      timer = setTimeout(() => void refresh(), 2000)
-    }
-  }
-
-  async function refresh() {
-    if (refreshing.value || submitting.value || disposed) return
-    clearTimeout(timer)
-    refreshing.value = true
-    for (const row of rows.value) {
-      if (disposed || !visible.value) break
-      if (!row.allocation || row.allocation.status === 'completed') continue
-      try {
-        accept(row, await fetchCoverPageAllocation(project, row.allocation.id))
-      } catch (cause) {
-        if (!disposed) row.error = formatApiError(cause)
-      }
-    }
-    refreshing.value = false
-    schedule()
+    monitor.schedule()
   }
 
   function close() {
     if (submitting.value) return
+    modal.invalidate()
     visible.value = false
-    clearTimeout(timer)
+    loading.value = false
+    monitor.stop()
   }
 
   function status(row: NumberingRow): string {
@@ -268,14 +258,10 @@ export function useBulkNumbering(
     const allocation = row.allocation
     if (!allocation) return row.selected ? 'Ready' : 'Not selected'
     if (allocation.status === 'completed') return allocation.number
-    if (active(allocation)) return allocation.job?.message || 'Queued'
+    if (isAllocationActive(allocation)) return allocation.job?.message || 'Queued'
     return allocation.error_detail || allocation.job?.message || 'Needs attention'
   }
 
-  onBeforeUnmount(() => {
-    disposed = true
-    clearTimeout(timer)
-  })
   return {
     context,
     usesAta,

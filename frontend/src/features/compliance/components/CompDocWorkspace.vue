@@ -4,6 +4,8 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useThemeVars } from 'naive-ui'
 import { ArrowReset24Regular, Delete24Regular } from '@vicons/fluent'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
+import { provideDocumentOptions } from '@/features/compliance/composables/useDocumentOptions'
+import { useSessionStore } from '@/features/session/stores/session'
 import CompDocActivity from '@/features/compliance/components/CompDocActivity.vue'
 import CompDocContextHelp from '@/features/compliance/components/CompDocContextHelp.vue'
 import CompDocOverview from '@/features/compliance/components/CompDocOverview.vue'
@@ -38,6 +40,8 @@ const emit = defineEmits<{
   changed: []
 }>()
 
+const session = useSessionStore()
+provideDocumentOptions(props, () => session.getUser.id)
 const displayDocument = computed(() =>
   props.document ? withCompdocDisplayStatus(props.document) : null
 )
@@ -104,7 +108,7 @@ watch(
     :trap-focus="true"
     @update:show="changeVisibility"
   >
-    <n-drawer-content v-if="document" closable :native-scrollbar="false">
+    <n-drawer-content v-if="document" :key="session.getUser.id" closable :native-scrollbar="false">
       <template #header>
         <n-space vertical :size="5" class="workspace-heading">
           <n-text depth="3" class="workspace-eyebrow">

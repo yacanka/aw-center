@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { ref } from 'vue'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
 import {
   createCompdocReview,
@@ -8,11 +8,8 @@ import {
   type CompdocReview,
   type CompdocReviewRequest
 } from '@/features/compliance/api/compdocLifecycle'
-import { formatApiError } from '@/shared/api/apiError'
-import {
-  fetchCompdocOptions,
-  type CompdocReferenceOption
-} from '@/features/compliance/api/compdocOptions'
+import { useDocumentOptions } from '../composables/useDocumentOptions'
+import { useDocumentPanel, type DocumentRequest } from '../composables/useDocumentPanel'
 
 const props = defineProps<{
   show: boolean
@@ -25,57 +22,32 @@ const reviews = ref<CompdocReview[]>([])
 const page = ref(1)
 const pageSize = 50
 const reviewCount = ref(0)
-const loading = ref(false)
 const decisionNotes = ref<Record<string, string>>({})
-const assignees = ref<CompdocReferenceOption[]>([])
 const request = ref<CompdocReviewRequest>(emptyRequest())
-let loadSequence = 0
-
-watch(
-  () => [props.show, props.document.id, props.project, props.document.version],
-  ([show]) => {
-    loadSequence += 1
-    loading.value = false
+const { users: assignees, load: loadOptions } = useDocumentOptions(props)
+const { busy: loading, run } = useDocumentPanel(props, {
+  reset() {
     reviews.value = []
     page.value = 1
     reviewCount.value = 0
-    assignees.value = []
     decisionNotes.value = {}
     request.value = emptyRequest()
-    if (show) void load()
   },
-  { immediate: true }
-)
-
-onBeforeUnmount(() => {
-  loadSequence += 1
+  load: loadReviews
 })
 
-async function load(requestedPage = page.value): Promise<boolean> {
-  if (!props.document.id) return false
-  const sequence = ++loadSequence
-  const documentId = props.document.id
-  const project = props.project
-  loading.value = true
-  try {
-    const loadedReviews = await fetchCompdocReviews(project, documentId, requestedPage, pageSize)
-    if (sequence !== loadSequence) return false
-    reviews.value = loadedReviews.results
-    reviewCount.value = loadedReviews.count
-    page.value = requestedPage
-    decisionNotes.value = {}
-    if (props.canEdit) {
-      const loadedAssignees = await fetchCompdocOptions(project, 'user')
-      if (sequence !== loadSequence) return false
-      assignees.value = loadedAssignees
-    }
-    return true
-  } catch (error) {
-    if (sequence === loadSequence) window.$message.error(formatApiError(error))
-    return false
-  } finally {
-    if (sequence === loadSequence) loading.value = false
-  }
+async function loadReviews({ project, documentId, isCurrent }: DocumentRequest, requestedPage = 1) {
+  const result = await fetchCompdocReviews(project, documentId, requestedPage, pageSize)
+  if (!isCurrent()) return
+  reviews.value = result.results
+  reviewCount.value = result.count
+  page.value = requestedPage
+  decisionNotes.value = {}
+  if (props.canEdit) await loadOptions('user')
+}
+
+function load(requestedPage: number) {
+  return run((scope) => loadReviews(scope, requestedPage))
 }
 
 function emptyRequest(): CompdocReviewRequest {
@@ -88,7 +60,8 @@ function emptyRequest(): CompdocReviewRequest {
   }
 }
 
-async function createReview() {
+function createReview() {
+  if (!props.canEdit) return
   if (
     !props.document.id ||
     !request.value.version ||
@@ -98,41 +71,27 @@ async function createReview() {
     window.$message.warning('Select an assignee and enter a request note.')
     return
   }
-  const sequence = loadSequence
-  const documentId = props.document.id
-  const project = props.project
-  loading.value = true
-  try {
-    await createCompdocReview(project, documentId, request.value)
-    if (sequence !== loadSequence) return
+  return run(async (scope) => {
+    await createCompdocReview(scope.project, scope.documentId, { ...request.value })
+    if (!scope.isCurrent()) return
     request.value = emptyRequest()
     window.$message.success('Review task created.')
-    await load(1)
-  } catch (error) {
-    if (sequence === loadSequence) window.$message.error(formatApiError(error))
-  } finally {
-    if (sequence === loadSequence) loading.value = false
-  }
+    await loadReviews(scope)
+  })
 }
 
-async function decide(task: CompdocReview, status: 'approved' | 'changes_requested' | 'cancelled') {
-  if (!props.document.id || (decisionNotes.value[task.id] || '').trim().length < 3) {
+function decide(task: CompdocReview, status: 'approved' | 'changes_requested' | 'cancelled') {
+  const note = decisionNotes.value[task.id] || ''
+  if (!props.document.id || note.trim().length < 3) {
     window.$message.warning('Enter a decision note.')
     return
   }
-  const sequence = loadSequence
-  const documentId = props.document.id
-  const project = props.project
-  loading.value = true
-  try {
-    await decideCompdocReview(project, documentId, task.id, status, decisionNotes.value[task.id])
-    if (sequence !== loadSequence) return
-    if (await load()) emit('changed')
-  } catch (error) {
-    if (sequence === loadSequence) window.$message.error(formatApiError(error))
-  } finally {
-    if (sequence === loadSequence) loading.value = false
-  }
+  return run(async (scope) => {
+    await decideCompdocReview(scope.project, scope.documentId, task.id, status, note)
+    if (!scope.isCurrent()) return
+    await loadReviews(scope, page.value)
+    if (scope.isCurrent()) emit('changed')
+  })
 }
 </script>
 

@@ -1,16 +1,14 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
 import {
   fetchCompdocWork,
   updateCompdocWork,
   type CompdocWork
 } from '@/features/compliance/api/compdocLifecycle'
-import { formatApiError } from '@/shared/api/apiError'
-import {
-  fetchCompdocOptions,
-  type CompdocReferenceOption
-} from '@/features/compliance/api/compdocOptions'
+import type { CompdocReferenceOption } from '@/features/compliance/api/compdocOptions'
+import { useDocumentOptions } from '../composables/useDocumentOptions'
+import { useDocumentPanel } from '../composables/useDocumentPanel'
 
 const props = defineProps<{
   show: boolean
@@ -21,10 +19,19 @@ const props = defineProps<{
 const emit = defineEmits<{ changed: [] }>()
 const work = ref<CompdocWork | null>(null)
 const reason = ref('')
-const loading = ref(false)
-const ownerOptions = ref<CompdocReferenceOption[]>([])
-const groupOptions = ref<CompdocReferenceOption[]>([])
-let loadSequence = 0
+const { users: ownerOptions, groups: groupOptions, load: loadOptions } = useDocumentOptions(props)
+const { busy: loading, run } = useDocumentPanel(props, {
+  reset() {
+    work.value = null
+    reason.value = ''
+  },
+  async load({ project, documentId, isCurrent }) {
+    const loaded = await fetchCompdocWork(project, documentId)
+    if (!isCurrent()) return
+    work.value = loaded
+    if (props.canEdit) await Promise.all([loadOptions('user'), loadOptions('group')])
+  }
+})
 const displayedOwnerOptions = computed(() =>
   includeCurrentOption(ownerOptions.value, work.value?.owner, work.value?.owner_username, 'User')
 )
@@ -37,69 +44,23 @@ const displayedGroupOptions = computed(() =>
   )
 )
 
-watch(
-  () => [props.show, props.document.id, props.project],
-  ([show]) => {
-    loadSequence += 1
-    loading.value = false
-    work.value = null
-    ownerOptions.value = []
-    groupOptions.value = []
-    if (show) void load()
-  },
-  { immediate: true }
-)
-
-async function load() {
-  if (!props.document.id) return
-  const sequence = ++loadSequence
-  const documentId = props.document.id
-  const project = props.project
-  loading.value = true
-  try {
-    const loadedWork = await fetchCompdocWork(project, documentId)
-    if (sequence !== loadSequence) return
-    work.value = loadedWork
-    if (props.canEdit) {
-      const [users, groups] = await Promise.all([
-        fetchCompdocOptions(project, 'user'),
-        fetchCompdocOptions(project, 'group')
-      ])
-      if (sequence !== loadSequence) return
-      ownerOptions.value = users
-      groupOptions.value = groups
-    }
-  } catch (error) {
-    if (sequence === loadSequence) window.$message.error(formatApiError(error))
-  } finally {
-    if (sequence === loadSequence) loading.value = false
-  }
-}
-
-async function save() {
-  if (!props.document.id || !work.value) return
-  const sequence = loadSequence
-  const documentId = props.document.id
-  const project = props.project
-  loading.value = true
-  try {
+function save() {
+  const draft = work.value
+  if (!draft || !props.canEdit) return
+  return run(async ({ project, documentId, isCurrent }) => {
     const updated = await updateCompdocWork(project, documentId, {
-      version: work.value.version,
-      owner: work.value.owner,
-      owner_group: work.value.owner_group,
-      next_action_due_date: work.value.next_action_due_date,
+      version: draft.version,
+      owner: draft.owner,
+      owner_group: draft.owner_group,
+      next_action_due_date: draft.next_action_due_date,
       reason: reason.value
     })
-    if (sequence !== loadSequence) return
+    if (!isCurrent()) return
     work.value = updated
     reason.value = ''
     window.$message.success('Document ownership updated.')
     emit('changed')
-  } catch (error) {
-    if (sequence === loadSequence) window.$message.error(formatApiError(error))
-  } finally {
-    if (sequence === loadSequence) loading.value = false
-  }
+  })
 }
 
 function includeCurrentOption(

@@ -1,0 +1,46 @@
+"""Project-scoped dashboard, risks and downloads."""
+
+from django.http import HttpResponse
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from awcenter.api_errors import error_response
+from projects.tc_certificates import read_project_certificate
+
+from .dashboard import build_dashboard, build_dashboard_risk_page
+from .dashboard_analytics import parse_risk_page_query
+from .executable_download import download_executable
+from .project_scope import ProjectComplianceMixin
+
+
+class DashboardView(ProjectComplianceMixin, APIView):
+    def get(self, request, project_slug):
+        return Response(build_dashboard(self.project))
+
+
+class DashboardRiskPageView(ProjectComplianceMixin, APIView):
+    def get(self, request, project_slug):
+        try:
+            query = parse_risk_page_query(request.query_params)
+        except ValueError as error:
+            return error_response(str(error), "INVALID_RISK_PAGE_QUERY")
+        return Response(build_dashboard_risk_page(self.project, query))
+
+
+class DashboardExecutableView(ProjectComplianceMixin, APIView):
+    def post(self, request, project_slug):
+        return download_executable(request)
+
+
+class DashboardTcCertificateView(ProjectComplianceMixin, APIView):
+    def get(self, request, project_slug):
+        contents = read_project_certificate(self.project)
+        if contents is None:
+            return error_response(
+                "TC sertifikası şu anda kullanılamıyor.", "TC_CERTIFICATE_UNAVAILABLE", response_status=404,
+            )
+        return HttpResponse(contents, content_type="application/pdf", headers={
+            "Content-Disposition": f'attachment; filename="{self.project.slug}-tc-certificate.pdf"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        })

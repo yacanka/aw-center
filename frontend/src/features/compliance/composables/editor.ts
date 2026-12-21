@@ -1,4 +1,6 @@
-import { computed, onBeforeUnmount, ref, type Ref } from 'vue'
+import { createUuid } from '@/shared/utils/uuid'
+import { computed, onBeforeUnmount, reactive, ref, toRefs, type Ref } from 'vue'
+import { isFailedJobStatus } from '@/features/jobs/api/jobs'
 import type { FormInst, FormRules } from 'naive-ui'
 import type { ICompDoc, IHistory } from '@/features/compliance/models/compdocs'
 import { validateForm } from '@/shared/composables/forms'
@@ -10,19 +12,20 @@ import {
 } from '@/features/compliance/api/compdocPayload'
 import {
   createCoverPageAllocation,
-  fetchCoverPageAllocation,
   fetchExistingCoverPageAllocation,
   fetchNumberingOptions,
-  resumeCoverPageAllocation,
-  type CoverPageAllocation
+  resumeCoverPageAllocation
 } from '@/features/compliance/api/compdocNumbering'
 import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
 import { isoToTurkishDateTime } from '@/shared/utils/time'
 import { numberingDocument, useNumberingContext } from './numberingContext'
+import {
+  isAllocationActive,
+  useAllocationMonitor,
+  type AllocationState
+} from './useAllocationMonitor'
 import { documentPanels, resolvedChapters } from '../models/documentPanels'
 import { useCompdocController } from '@/features/compliance/composables/compdocController'
-
-const ALLOCATION_REFRESH_MILLISECONDS = 1500
 
 export function useCompDocEditor(canEdit: Ref<boolean>) {
   const compdocStore = useCompdocController()
@@ -47,7 +50,22 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
   const numberingFormats = ref<string[]>([])
   const numberingFormat = ref<string | null>(null)
   const numberSource = ref<'manual' | 'numarator'>('manual')
-  const allocation = ref<CoverPageAllocation | null>(null)
+  const allocationState = reactive<AllocationState>({ allocation: null, error: '' })
+  const { allocation, error: allocationPollError } = toRefs(allocationState)
+  const monitor = useAllocationMonitor({
+    project: () => openedProject,
+    enabled: () => isCurrentEditor(editorRevision),
+    rows: () => [allocationState],
+    intervalMs: 1500,
+    accept(row, result) {
+      row.allocation = result
+      if (result.job?.error_code === 'INTEGRATION_CONNECTION_REQUIRED') {
+        numberingAvailable.value = false
+      }
+      handleAllocationState()
+    },
+    onError: (message) => window.$message.error(message)
+  })
   const selectedChapter = ref<string | null>(null)
   const chapters = computed(() => resolvedChapters(compdoc.value))
   const numberingIdentity = computed(() => numberingDocument(compdoc.value, selectedChapter.value))
@@ -67,25 +85,20 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
   )
   const allocationOperationId = ref('')
   const allocationSubmitting = ref(false)
-  const allocationPollError = ref('')
-  const allocationTimer = ref<number | undefined>()
   const readonly = computed(() => popupMode.value === 'view')
   const formReadonly = computed(
     () => readonly.value || allocationSubmitting.value || Boolean(allocation.value)
   )
-  const allocationActive = computed(() => {
-    if (allocationSubmitting.value) return true
-    if (allocationPollError.value) return false
-    const jobStatus = allocation.value?.job?.status
-    return jobStatus === 'queued' || jobStatus === 'running' || jobStatus === 'cancel_requested'
-  })
+  const allocationActive = computed(
+    () =>
+      allocationSubmitting.value ||
+      (!allocationPollError.value && isAllocationActive(allocation.value))
+  )
   const allocationFailed = computed(() => {
-    const jobStatus = allocation.value?.job?.status
+    const status = allocation.value?.job?.status
     return (
       Boolean(allocationPollError.value) ||
-      jobStatus === 'failed' ||
-      jobStatus === 'reconciliation_required' ||
-      jobStatus === 'cancelled'
+      Boolean(status && (isFailedJobStatus(status) || status === 'cancelled'))
     )
   })
   const allocationMessage = computed(() => {
@@ -118,7 +131,7 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
 
   function openModal(value: ICompDoc, mode: string): void {
     editorRevision += 1
-    stopAllocationRefresh()
+    monitor.stop()
     openedProject = compdocStore.getProjectName
     saving.value = false
     conflict.value = null
@@ -132,7 +145,7 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
     allocation.value = null
     allocationPollError.value = ''
     allocationSubmitting.value = false
-    allocationOperationId.value = crypto.randomUUID()
+    allocationOperationId.value = createUuid()
     numberSource.value = 'manual'
     numberingConfigured.value = false
     numberingAvailable.value = false
@@ -144,7 +157,7 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
 
   function closeModal(): void {
     editorRevision += 1
-    stopAllocationRefresh()
+    monitor.stop()
     showModal.value = false
   }
 
@@ -295,12 +308,12 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
   }
 
   async function retryAllocation(): Promise<void> {
-    if (!allocation.value || allocationSubmitting.value) return
+    if (!allocation.value || allocationActive.value || !isCurrentEditor(editorRevision)) return
     const revision = editorRevision
     allocationSubmitting.value = true
     try {
       if (allocationPollError.value) {
-        await refreshAllocation()
+        await monitor.refresh()
         return
       }
       const resumed = await resumeCoverPageAllocation(compdocStore.getProjectName, allocation.value)
@@ -322,41 +335,6 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
     }
   }
 
-  function scheduleAllocationRefresh(): void {
-    stopAllocationRefresh()
-    const status = allocation.value?.job?.status
-    if (
-      isCurrentEditor(editorRevision) &&
-      !allocationPollError.value &&
-      (status === 'queued' || status === 'running' || status === 'cancel_requested')
-    ) {
-      allocationTimer.value = window.setTimeout(refreshAllocation, ALLOCATION_REFRESH_MILLISECONDS)
-    }
-  }
-
-  async function refreshAllocation(): Promise<void> {
-    if (!allocation.value) return
-    const revision = editorRevision
-    try {
-      const refreshed = await fetchCoverPageAllocation(
-        compdocStore.getProjectName,
-        allocation.value.id
-      )
-      if (!isCurrentEditor(revision)) return
-      allocation.value = refreshed
-      allocationPollError.value = ''
-      if (refreshed.job?.error_code === 'INTEGRATION_CONNECTION_REQUIRED') {
-        numberingAvailable.value = false
-      }
-      handleAllocationState()
-    } catch (error) {
-      if (!isCurrentEditor(revision)) return
-      allocationPollError.value = formatApiError(error)
-      window.$message.error(allocationPollError.value)
-      stopAllocationRefresh()
-    }
-  }
-
   function handleAllocationState(): void {
     if (allocation.value?.status === 'completed' && allocation.value.document) {
       if (popupMode.value === 'new') compdocStore.acceptCreatedCompdoc(allocation.value.document)
@@ -365,18 +343,13 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
       closeModal()
       return
     }
-    scheduleAllocationRefresh()
-  }
-
-  function stopAllocationRefresh(): void {
-    if (allocationTimer.value) window.clearTimeout(allocationTimer.value)
-    allocationTimer.value = undefined
+    monitor.schedule()
   }
 
   onBeforeUnmount(() => {
     disposed = true
     editorRevision += 1
-    stopAllocationRefresh()
+    monitor.stop()
   })
 
   async function update(): Promise<void> {

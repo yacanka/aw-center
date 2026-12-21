@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { ref } from 'vue'
+import { useDocumentPanel } from '../composables/useDocumentPanel'
 import { useRouter } from 'vue-router'
 import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
 import InlinePersonalIntegrationConnection from '@/features/integrations/components/InlinePersonalIntegrationConnection.vue'
@@ -27,65 +28,52 @@ const props = defineProps<{
 const tracking = ref<CompDocTracking | null>(null)
 const router = useRouter()
 const session = useSessionStore()
-const loading = ref(false)
-const actionLoading = ref(false)
 const error = ref('')
 const reconnectDocProof = ref(false)
 const dirty = ref(false)
-let loadSequence = 0
-onBeforeUnmount(() => {
-  loadSequence++
-})
-watch(
-  [() => props.project, () => props.document.id],
-  () => {
-    ++loadSequence
+
+function clearError() {
+  error.value = ''
+  reconnectDocProof.value = false
+}
+
+const {
+  busy,
+  actionLoading,
+  reload: load,
+  run,
+  capture
+} = useDocumentPanel(props, {
+  retainDraft: () => Boolean(tracking.value),
+  reset() {
     tracking.value = null
     dirty.value = false
-    loading.value = false
-    actionLoading.value = false
-    error.value = ''
-    reconnectDocProof.value = false
-    if (props.show) void load()
+    clearError()
   },
-  { immediate: true }
-)
-watch(
-  () => props.show,
-  (visible) => {
-    if (visible && !tracking.value && !loading.value) void load()
-  }
-)
-async function load() {
-  if (!props.document.id) return
-  const sequence = ++loadSequence
-  const documentId = props.document.id
-  const project = props.project
-  loading.value = true
-  error.value = ''
-  try {
+  async load({ project, documentId, isCurrent }) {
+    clearError()
     const loaded = await fetchCompDocTracking(project, documentId)
-    if (sequence !== loadSequence) return
+    if (!isCurrent()) return
     tracking.value = loaded
     dirty.value = false
-  } catch (cause) {
-    if (sequence === loadSequence) error.value = formatApiError(cause)
-  } finally {
-    if (sequence === loadSequence) loading.value = false
+  },
+  onError(cause) {
+    error.value = formatApiError(cause)
+    reconnectDocProof.value =
+      actionLoading.value && getApiErrorCode(cause) === 'INTEGRATION_CONNECTION_REQUIRED'
   }
-}
+})
+
 function applyPreferences(value: CompDocTrackingPreferenceValues) {
   if (!tracking.value) return
   Object.assign(tracking.value, value)
   dirty.value = true
 }
-async function save() {
-  if (!tracking.value || !props.document.id || !props.canEdit || actionLoading.value) return
-  const sequence = loadSequence
-  const documentId = props.document.id
-  const project = props.project
-  await runAction(async () => {
-    const draft = tracking.value!
+function save() {
+  const draft = tracking.value
+  if (!draft || !props.canEdit) return
+  return run(async ({ project, documentId, isCurrent }) => {
+    clearError()
     const updated = await saveCompDocTracking(project, documentId, {
       responsible_mode: draft.responsible_mode,
       responsible_person_ids: draft.responsible_person_ids,
@@ -93,63 +81,45 @@ async function save() {
       notification_events: draft.notification_events,
       version: draft.version
     }).catch(async (cause) => {
-      if (getApiErrorCode(cause) === 'VERSION_CONFLICT' && sequence === loadSequence) {
+      if (isCurrent() && getApiErrorCode(cause) === 'VERSION_CONFLICT') {
         const current = await fetchCompDocTracking(project, documentId)
-        if (sequence === loadSequence && tracking.value) {
-          tracking.value.version = current.version
-          tracking.value.responsible_options = current.responsible_options
+        if (isCurrent()) {
+          draft.version = current.version
+          draft.responsible_options = current.responsible_options
           throw new Error('Tracking changed. Review your retained selections and save again.')
         }
       }
       throw cause
     })
-    if (sequence !== loadSequence) return
+    if (!isCurrent()) return
     tracking.value = updated
     dirty.value = false
     window.$message.success('Tracking preferences saved.')
   })
 }
-async function refreshDocProof() {
-  if (!tracking.value || !props.document.id || dirty.value) return
-  const sequence = loadSequence
-  const documentId = props.document.id
-  const project = props.project
-  await runAction(async () => {
-    const updated = await refreshCompDocTracking(project, documentId, tracking.value!.version)
-    if (sequence !== loadSequence) return
+
+function refreshDocProof() {
+  const draft = tracking.value
+  if (!draft || !props.canEdit || dirty.value) return
+  return run(async ({ project, documentId, isCurrent }) => {
+    clearError()
+    const updated = await refreshCompDocTracking(project, documentId, draft.version)
+    if (!isCurrent()) return
     tracking.value = updated
     window.$message.success('DocProof evidence refreshed.')
   })
 }
+
 function openDocProofConnection() {
   void router.push({ name: 'integrations', query: { connect: 'docproof' } })
 }
 function handleDocProofConnection(status: PersonalConnectionStatus) {
-  if (status.state === 'connected' && reconnectDocProof.value) {
-    error.value = ''
-    reconnectDocProof.value = false
-  }
+  if (status.state === 'connected' && reconnectDocProof.value) clearError()
 }
-async function runAction(action: () => Promise<void>) {
-  const sequence = loadSequence
-  actionLoading.value = true
-  error.value = ''
-  reconnectDocProof.value = false
-  try {
-    await action()
-  } catch (cause) {
-    if (sequence === loadSequence) {
-      error.value = formatApiError(cause)
-      reconnectDocProof.value = getApiErrorCode(cause) === 'INTEGRATION_CONNECTION_REQUIRED'
-    }
-  } finally {
-    if (sequence === loadSequence) actionLoading.value = false
-  }
-}
-
 async function confirmLeave(): Promise<boolean> {
   if (!dirty.value) return true
-  if (actionLoading.value) return false
+  if (busy.value) return false
+  const isCurrent = capture()
   return new Promise((resolve) => {
     window.$dialog.warning({
       title: 'Save tracking changes?',
@@ -157,12 +127,12 @@ async function confirmLeave(): Promise<boolean> {
       positiveText: 'Save and leave',
       negativeText: 'Discard and leave',
       onPositiveClick: async () => {
-        await save()
-        resolve(!dirty.value)
+        if (isCurrent()) await save()
+        resolve(isCurrent() && !dirty.value)
       },
       onNegativeClick: () => {
-        dirty.value = false
-        resolve(true)
+        if (isCurrent()) dirty.value = false
+        resolve(isCurrent())
       },
       onClose: () => resolve(false),
       onMaskClick: () => resolve(false),
@@ -174,7 +144,7 @@ defineExpose({ confirmLeave })
 </script>
 <template>
   <section class="workspace-section">
-    <n-spin :show="loading || actionLoading">
+    <n-spin :show="busy">
       <n-space v-if="tracking" vertical class="tracking-stack">
         <n-alert v-if="error" type="error" :bordered="false">
           {{ error }}

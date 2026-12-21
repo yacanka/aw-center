@@ -1,6 +1,6 @@
 import { apiClient } from '@/shared/api/http'
 import { compdocCollectionPath } from '@/shared/api/apiPaths'
-import { getPaginatedResults, getPaginationMeta } from '@/shared/services/pagination'
+import { fetchAllPages } from '@/shared/services/pagination'
 
 export type CompdocOptionKind = 'panel' | 'user' | 'group'
 
@@ -37,20 +37,12 @@ export async function fetchCompdocOptions(
   kind: CompdocOptionKind | 'ata'
 ): Promise<Array<CompdocReferenceOption | CompdocAtaOption>> {
   const path = `${compdocCollectionPath(project)}options/`
-  const results: Array<CompdocReferenceOption | CompdocAtaOption> = []
-  let page = 1
-
-  while (true) {
-    const response = await apiClient.get<unknown>(path, {
+  return fetchAllPages<CompdocReferenceOption | CompdocAtaOption>(async (page) => {
+    const { data } = await apiClient.get<unknown>(path, {
       params: { kind, page, page_size: 200 }
     })
-    const current = getPaginatedResults<CompdocReferenceOption | CompdocAtaOption>(response.data)
-    const pagination = getPaginationMeta(response.data)
-    if (!pagination) throw new Error('The compliance option response is invalid.')
-    results.push(...current)
-    if (!pagination.next || results.length >= pagination.count || !current.length) return results
-    page += 1
-  }
+    return data
+  })
 }
 
 export function isCompdocPanelReference(

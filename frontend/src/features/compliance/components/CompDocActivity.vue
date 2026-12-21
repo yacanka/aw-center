@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { ref } from 'vue'
 import type { ICompDoc, ICompDocActivity } from '@/features/compliance/models/compdocs'
 import { fetchCompdocActivity } from '@/features/compliance/api/compdocLifecycle'
 import { isoToTurkishDateTime } from '@/shared/utils/time'
-import { formatApiError } from '@/shared/api/apiError'
+import { useDocumentPanel } from '../composables/useDocumentPanel'
 
 const props = defineProps<{
   show: boolean
@@ -11,44 +11,23 @@ const props = defineProps<{
   document: ICompDoc
 }>()
 const activity = ref<ICompDocActivity[]>([])
-const loading = ref(false)
 const nextCursor = ref<string | null>(null)
 const hasMore = ref(true)
-let loadSequence = 0
-
-watch(
-  () => [props.show, props.project, props.document.id, props.document.version],
-  ([show]) => {
-    loadSequence += 1
-    loading.value = false
+const { busy: loading, reload: loadActivity } = useDocumentPanel(props, {
+  reset() {
     activity.value = []
     nextCursor.value = null
     hasMore.value = true
-    if (show) void loadActivity()
   },
-  { immediate: true }
-)
-
-async function loadActivity() {
-  if (!props.document.id || !hasMore.value || loading.value) return
-  const cursor = nextCursor.value
-  const sequence = ++loadSequence
-  const documentId = props.document.id
-  const project = props.project
-  loading.value = true
-  try {
-    const loaded = await fetchCompdocActivity(project, documentId, cursor)
-    if (sequence === loadSequence) {
-      activity.value.push(...loaded.results)
-      nextCursor.value = loaded.nextCursor
-      hasMore.value = Boolean(loaded.nextCursor)
-    }
-  } catch (error) {
-    if (sequence === loadSequence) window.$message.error(formatApiError(error))
-  } finally {
-    if (sequence === loadSequence) loading.value = false
+  async load({ project, documentId, isCurrent }) {
+    if (!hasMore.value) return
+    const loaded = await fetchCompdocActivity(project, documentId, nextCursor.value)
+    if (!isCurrent()) return
+    activity.value.push(...loaded.results)
+    nextCursor.value = loaded.nextCursor
+    hasMore.value = Boolean(loaded.nextCursor)
   }
-}
+})
 
 function activityContent(item: ICompDocActivity): string {
   if (item.type === 'workflow') {

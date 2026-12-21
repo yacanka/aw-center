@@ -51,27 +51,6 @@ export function waitForRetry(delayMilliseconds: number) {
   return new Promise((resolve) => window.setTimeout(resolve, delayMilliseconds))
 }
 
-/** Run asynchronous work with a fixed concurrency limit while preserving order. */
-export async function mapWithConcurrencyLimit<T, R>(
-  items: T[],
-  limit: number,
-  task: (item: T) => Promise<R>
-) {
-  const results: R[] = []
-  let nextIndex = 0
-
-  async function worker() {
-    while (nextIndex < items.length) {
-      const currentIndex = nextIndex++
-      results[currentIndex] = await task(items[currentIndex])
-    }
-  }
-
-  const workers = Array.from({ length: Math.min(limit, items.length) }, worker)
-  await Promise.all(workers)
-  return results
-}
-
 function serializeFilter(key: string, value: unknown): [string, string | boolean | unknown[]][] {
   if (value === null || value === undefined || value === '') return []
   if (Array.isArray(value)) {

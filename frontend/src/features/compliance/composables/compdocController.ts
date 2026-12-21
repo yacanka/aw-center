@@ -1,4 +1,4 @@
-import type { AxiosError, AxiosResponse } from 'axios'
+import type { AxiosResponse } from 'axios'
 import { inject, provide, reactive, type InjectionKey } from 'vue'
 import { apiClient } from '@/shared/api/http'
 import type {
@@ -26,6 +26,7 @@ import { toTitleCase } from '@/shared/utils/text'
 import {
   compactPaginationQuery,
   getPaginationMeta,
+  isInvalidPage,
   type PaginationMeta,
   type PaginationQuery
 } from '@/shared/services/pagination'
@@ -184,16 +185,6 @@ async function fetchCompDocFields(state: CompdocState): Promise<unknown> {
   } catch {
     return null
   }
-}
-
-// DRF uses NOT_FOUND for both invalid pages and missing resources.
-function isInvalidPage(error: AxiosError<{ code?: string; detail?: string }>) {
-  const response = error?.response
-  return (
-    response?.status === 404 &&
-    response.data?.code === 'NOT_FOUND' &&
-    response.data.detail === 'Invalid page.'
-  )
 }
 
 async function fetchCompdocs(

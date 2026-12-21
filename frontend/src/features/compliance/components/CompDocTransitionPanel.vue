@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
+import { todayInIstanbulIso } from '@/shared/utils/time'
+import { useDocumentPanel } from '../composables/useDocumentPanel'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
 import { useCompdocStatuses } from '@/features/compliance/composables/statuses'
 import {
@@ -18,7 +20,6 @@ const { statuses, loading, error, load } = useCompdocStatuses(
   () => props.project,
   () => props.show
 )
-const saving = ref(false)
 const transition = ref<TransitionRequest>(emptyTransition())
 const currentWorkflowStatus = computed(() =>
   props.document.status === 'delayed' ? 'to_be_issued' : props.document.status
@@ -37,52 +38,41 @@ const canSubmit = computed(
     transition.value.status !== currentWorkflowStatus.value
 )
 
-watch(
-  () => [props.show, props.document.id, props.document.version],
-  ([show]) => {
-    if (show) transition.value = emptyTransition()
-  },
-  { immediate: true }
-)
-
-function emptyTransition(): TransitionRequest {
-  return {
-    version: props.document.version || 0,
-    status: '',
-    effective_date: localDate(),
-    next_action_due_date: props.document.next_action_due_date,
-    reason: ''
-  }
-}
-
-function localDate(): string {
-  const today = new Date()
-  const year = today.getFullYear()
-  const month = String(today.getMonth() + 1).padStart(2, '0')
-  const day = String(today.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-
-async function submitTransition(): Promise<void> {
-  if (!canSubmit.value || !props.document.id) {
-    window.$message.error('Reload the document before recording a transition.')
-    return
-  }
-  saving.value = true
-  try {
-    await transitionCompdoc(props.project, props.document.id, transition.value)
-    window.$message.success('Lifecycle transition recorded.')
+const { busy: saving, run } = useDocumentPanel(props, {
+  reset() {
     transition.value = emptyTransition()
-    emit('changed')
-  } catch (error) {
+  },
+  onError(error) {
     if (getApiErrorCode(error) === 'VERSION_CONFLICT') {
       transition.value = emptyTransition()
       emit('changed')
     }
     window.$message.error(formatApiError(error))
-  } finally {
-    saving.value = false
   }
+})
+
+function emptyTransition(): TransitionRequest {
+  return {
+    version: props.document.version || 0,
+    status: '',
+    effective_date: todayInIstanbulIso(),
+    next_action_due_date: props.document.next_action_due_date,
+    reason: ''
+  }
+}
+
+function submitTransition() {
+  if (!canSubmit.value) {
+    window.$message.error('Reload the document before recording a transition.')
+    return
+  }
+  return run(async ({ project, documentId, isCurrent }) => {
+    await transitionCompdoc(project, documentId, { ...transition.value })
+    if (!isCurrent()) return
+    window.$message.success('Lifecycle transition recorded.')
+    transition.value = emptyTransition()
+    emit('changed')
+  })
 }
 </script>
 

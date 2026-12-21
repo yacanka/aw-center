@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref, watch, onBeforeUnmount } from 'vue'
+import { ref, watch } from 'vue'
+import { isActiveJobStatus } from '@/features/jobs/api/jobs'
+import { useLatestRequest } from '@/shared/composables/useLatestRequest'
 import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import {
@@ -22,65 +24,76 @@ const rows = ref<OpenAllocation[]>([])
 const loading = ref(false)
 const resuming = ref(false)
 const connectionRequired = ref(false)
-let sequence = 0
-onBeforeUnmount(() => {
-  sequence++
-})
+const reads = useLatestRequest()
+const actions = useLatestRequest()
+
 async function load() {
-  const request = ++sequence
+  if (!open.value || reads.isDisposed()) return
+  const isCurrent = reads.begin()
   rows.value = []
   loading.value = true
   try {
     const data = await listOpenAllocations(props.project, page.value, status.value)
-    if (request === sequence) {
+    if (isCurrent()) {
       rows.value = data.results
       count.value = data.count
     }
   } catch (error) {
-    if (request === sequence) window.$message.error(formatApiError(error))
+    if (isCurrent()) window.$message.error(formatApiError(error))
   } finally {
-    if (request === sequence) loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 watch(
-  status,
+  [status, () => props.project],
   () => {
     page.value = 1
   },
   { flush: 'sync' }
 )
-watch([open, status, page], () => {
-  if (open.value) void load()
-  else {
-    sequence++
-    connectionRequired.value = false
-  }
+watch([open, () => props.project], () => {
+  actions.invalidate()
+  resuming.value = false
+  connectionRequired.value = false
+  count.value = 0
+  if (open.value) return
+  reads.invalidate()
+  rows.value = []
+  loading.value = false
 })
+watch([open, status, page, () => props.project], () => {
+  if (open.value) void load()
+})
+
 async function refreshConnection() {
+  const isCurrent = actions.capture()
   try {
     const options = await fetchNumberingOptions(props.project)
-    connectionRequired.value = options.configured === true && !options.available
+    if (isCurrent()) connectionRequired.value = options.configured === true && !options.available
   } catch (error) {
-    window.$message.error(formatApiError(error))
+    if (isCurrent()) window.$message.error(formatApiError(error))
   }
 }
 
 async function resume(row: OpenAllocation) {
-  if (resuming.value) return
+  if (!open.value || resuming.value || isActiveJobStatus(row.job_status ?? undefined)) return
   resuming.value = true
-  const request = sequence
+  const isCurrent = actions.begin()
+  const sameList = reads.capture()
   try {
     await resumeCoverPageAllocation(props.project, row)
   } catch (error) {
-    if (request === sequence) {
+    if (isCurrent() && sameList()) {
       if (getApiErrorCode(error) === 'INTEGRATION_CONNECTION_REQUIRED') {
         connectionRequired.value = true
       }
       window.$message.error(formatApiError(error))
     }
   } finally {
-    resuming.value = false
-    if (request === sequence) await load()
+    if (isCurrent()) {
+      resuming.value = false
+      if (sameList()) await load()
+    }
   }
 }
 
@@ -117,10 +130,7 @@ defineExpose({ openModal })
               {{ row.status.replaceAll('_', ' ') }} · {{ row.job_status || 'No queued job' }}
               <n-button
                 size="small"
-                :disabled="
-                  resuming ||
-                  ['queued', 'running', 'cancel_requested'].includes(row.job_status || '')
-                "
+                :disabled="resuming || isActiveJobStatus(row.job_status ?? undefined)"
                 @click="resume(row)"
                 >Resume</n-button
               >

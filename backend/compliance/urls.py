@@ -1,41 +1,49 @@
 from django.urls import path
 
 from .api import (
-    ActivityView,
-    StatusCollectionView,
-    StatusDetailView,
-    ArchiveView,
-    DashboardView,
-    DashboardRiskPageView,
-    DashboardExecutableView,
-    DashboardTcCertificateView,
     DocumentCollectionView,
     DocumentDetailView,
     DocumentFieldsView,
     DocumentHistoryView,
-    ReferenceOptionCollectionView,
-    DocProofRefreshView,
-    DoorsImportConfirmView,
-    DoorsImportPreviewView,
-    DoorsImportSourceView,
-    DoorsImportSettingsView,
     ExportView,
-    ImportAuditCollectionView,
-    ImportAuditDetailView,
-    ImportConfirmView,
-    ImportPreviewView,
-    ImportProgressView,
-    NotificationPolicyView,
-    NumberingOptionsView,
+    ReferenceOptionCollectionView,
+    StatusCollectionView,
+    StatusDetailView,
+)
+from .numbering_views import (
     CoverPageAllocationCollectionView,
     CoverPageAllocationDetailView,
     CoverPageAllocationResumeView,
+    NumberingOptionsView,
+)
+from .dashboard_views import (
+    DashboardExecutableView,
+    DashboardRiskPageView,
+    DashboardTcCertificateView,
+    DashboardView,
+)
+from .lifecycle_views import (
+    ActivityView,
+    ArchiveView,
+    DocProofRefreshView,
+    NotificationPolicyView,
     RestoreView,
     ReviewCollectionView,
     ReviewDecisionView,
     TrackingView,
     TransitionView,
     WorkView,
+)
+from .import_views import (
+    DoorsImportConfirmView,
+    DoorsImportPreviewView,
+    DoorsImportSourceView,
+    DoorsImportSettingsView,
+    ImportAuditCollectionView,
+    ImportAuditDetailView,
+    ImportConfirmView,
+    ImportPreviewView,
+    ImportProgressView,
 )
 
 

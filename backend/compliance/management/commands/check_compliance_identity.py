@@ -6,7 +6,7 @@ from compliance.models import ComplianceDocument
 
 
 class Command(BaseCommand):
-    help = "Check a Compliance database for conflicting document identities before migration."
+    help = "Check a Compliance database for conflicting document identities."
 
     def add_arguments(self, parser):
         parser.add_argument("--database", choices=tuple(connections), default=DEFAULT_DB_ALIAS)
@@ -25,5 +25,5 @@ class Command(BaseCommand):
                 if count <= 20:
                     self.stderr.write(f"Project {project_id}, duplicate {key[1]}: {previous} / {pk}")
         if count:
-            raise CommandError(f"Resolve {count} duplicate document identities before migrating.")
+            raise CommandError(f"Resolve {count} duplicate document identities.")
         self.stdout.write("No conflicting compliance document identities found.")

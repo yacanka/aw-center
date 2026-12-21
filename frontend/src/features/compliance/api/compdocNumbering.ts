@@ -1,7 +1,8 @@
+import { createUuid } from '@/shared/utils/uuid'
 import { apiClient } from '@/shared/api/http'
 import { compdocCollectionPath } from '@/shared/api/apiPaths'
 import type { CompDocCreatePayload } from '@/features/compliance/api/compdocPayload'
-import type { Job } from '@/features/jobs/api/jobs'
+import type { Job, JobStatus } from '@/features/jobs/api/jobs'
 export interface NumberingOptions {
   provider: 'numarator'
   configured: boolean
@@ -92,7 +93,7 @@ export type OpenAllocation = Pick<
   'id' | 'version' | 'status' | 'number' | 'updated_at'
 > & {
   document_name: string
-  job_status: string | null
+  job_status: JobStatus | null
 }
 
 export async function listOpenAllocations(project: string, page: number, status: string | null) {
@@ -124,7 +125,7 @@ export async function fetchNumberingFormat(
   const { data: initial } = await apiClient.post<Job>(
     `${compdocCollectionPath(project)}numbering-options/`,
     {
-      client_operation_id: crypto.randomUUID(),
+      client_operation_id: createUuid(),
       format_code: code
     },
     { signal }

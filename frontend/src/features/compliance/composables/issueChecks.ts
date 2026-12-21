@@ -1,10 +1,10 @@
+import { mapWithConcurrencyLimit } from '@/shared/utils/concurrency'
 import { ref, type Ref } from 'vue'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
 import { searchDocproof } from '@/features/integrations/api/docproof'
 import type { IssueValues } from '@/features/compliance/composables/issueColumns'
 import {
   collectUniqueTechDocumentNumbers,
-  mapWithConcurrencyLimit,
   waitForRetry
 } from '@/features/compliance/composables/table'
 
