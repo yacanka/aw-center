@@ -40,9 +40,7 @@ x-awcenter-worker-integrations: &awcenter-worker-integrations
   TEAMCENTER_PASSWORD: "${TEAMCENTER_PASSWORD:-}"
 
 x-awcenter-runtime-assets-environment: &awcenter-runtime-assets-environment
-  PROJECT_CONFIGURATION_FILE: /app/document-templates/project-configuration.json
   GOKBEY_DCC_POLICY_FILE: /app/document-templates/gokbey-dcc-policy.json
-  MODEL_RUNTIME_DIR: /app/ai-models
   CUSTOM_TEMPLATE_DIR: /app/document-templates
 
 x-awcenter-mail-environment: &awcenter-mail-environment
@@ -100,7 +98,6 @@ services:
       <<: [*awcenter-core-environment, *awcenter-backend-integrations, *awcenter-runtime-assets-environment]
     volumes:
       - private-artifacts:/app/private_media
-      - "${AI_MODEL_DIRECTORY:?Set AI_MODEL_DIRECTORY}:/app/ai-models:ro"
       - "${DOCUMENT_TEMPLATE_DIRECTORY:?Set DOCUMENT_TEMPLATE_DIRECTORY}:/app/document-templates:ro"
     expose:
       - "8000"
@@ -119,7 +116,6 @@ services:
       <<: [*awcenter-core-environment, *awcenter-worker-integrations, *awcenter-runtime-assets-environment]
     volumes:
       - private-artifacts:/app/private_media
-      - "${AI_MODEL_DIRECTORY:?Set AI_MODEL_DIRECTORY}:/app/ai-models:ro"
       - "${DOCUMENT_TEMPLATE_DIRECTORY:?Set DOCUMENT_TEMPLATE_DIRECTORY}:/app/document-templates:ro"
     command:
       - python

@@ -205,26 +205,14 @@ def unique_items(items):
 
 
 CERTIFICATES_DIR = BASE_DIR / "certificates"
-MODEL_RUNTIME_DIR = Path(
-    env.path(
-        "MODEL_RUNTIME_DIR",
-        default=BASE_DIR.parent / ".runtime" / "ai-models",
-    )
-)
 CUSTOM_TEMPLATE_DIR = Path(
     env.path(
         "CUSTOM_TEMPLATE_DIR",
         default=BASE_DIR.parent / ".runtime" / "document-templates",
     )
 )
-WORD_TRANSLATION_TR_EN_MODEL = MODEL_RUNTIME_DIR / "opus-mt-tr-en"
-WORD_TRANSLATION_EN_TR_MODEL = MODEL_RUNTIME_DIR / "opus-mt-en-tr"
-WORD_ANALYZER_BI_MODEL = MODEL_RUNTIME_DIR / "paraphrase-multilingual"
-WORD_ANALYZER_CROSS_MODEL = MODEL_RUNTIME_DIR / "ms-marco-cross-encoder"
-WORD_ANALYZER_MAX_UNITS = 10000
 COVER_PAGE_TEMPLATE_PATH = CUSTOM_TEMPLATE_DIR / "cover_page_template.docx"
 COVER_PAGE_MAX_ROWS = 1000
-PROJECT_CONFIGURATION_FILE = env.str("PROJECT_CONFIGURATION_FILE", default="").strip()
 DDF_ASSESSMENT_POLICY_FILE = env.str("DDF_ASSESSMENT_POLICY_FILE", default="").strip()
 REPOSITORY_DIR = BASE_DIR.parent
 FRONTEND_DIST_DIR = BASE_DIR / "frontend-dist" if _container else REPOSITORY_DIR / "frontend" / "dist"

@@ -21,7 +21,7 @@ import tempfile
 from .model import LauncherError, Project, Scope
 from .offline_manifest import (artifact_metadata, ensure_wheels_only, file_sha256,
                                lock_metadata, target_metadata, verify_offline_manifest)
-from .packaging import EXCLUDED_NAMES, EXCLUDED_PARTS, EXCLUDED_SUFFIXES
+from .packaging import EXCLUDED_NAMES, EXCLUDED_PARTS, EXCLUDED_SOURCE_PATHS, EXCLUDED_SUFFIXES, TEST_ROOTS
 from .process import check_cancelled, controlled_run
 
 INSTALL_MANIFEST = 'install-manifest.json'
@@ -70,7 +70,6 @@ PRODUCTION_SAMPLE = '''# Managed Prod only. Copy outside the source tree before 
 # TEAMCENTER_BASE_URL=
 # DOCPROOF_URL=
 # NUMARATOR_BASE_URL=
-# PROJECT_CONFIGURATION_FILE=
 '''
 
 
@@ -220,7 +219,7 @@ def _verify_inventory(root: Path, expected, *, exclude: tuple[str, ...], source_
 def verify_asset_source(directory: Path) -> dict:
     """Validate an explicitly supplied, immutable, approved private asset set.
 
-    Only ai-models/ and DOCX document-templates/ files are transferable. Private
+    Only DOCX files under document-templates/ are transferable. Private
     integration JSON and credentials never belong in a distributable bundle.
     """
     directory = Path(directory).absolute()
@@ -236,9 +235,9 @@ def verify_asset_source(directory: Path) -> dict:
         raise LauncherError('approved asset set is empty')
     for entry in expected:
         relative = _relative_path(entry.get('path') if isinstance(entry, dict) else None)
-        if len(relative.parts) < 2 or relative.parts[0] not in {'ai-models', 'document-templates'}:
+        if len(relative.parts) < 2 or relative.parts[0] != 'document-templates':
             raise LauncherError('asset set contains an unsupported artifact')
-        if relative.parts[0] == 'document-templates' and relative.suffix.lower() != '.docx':
+        if relative.suffix.lower() != '.docx':
             raise LauncherError('only approved DOCX templates may be imported')
     _verify_inventory(directory, expected, exclude=(ASSET_MANIFEST,))
     return manifest
@@ -250,8 +249,12 @@ def _source_files(project: Project) -> list[Path]:
     selected = []
     checkout = (root / '.git').exists() and shutil.which('git') is not None
     for current, directories, files in os.walk(root, followlinks=False):
+        # Exclude test and demo sources only during selection. Manifest verification
+        # must still catch unlisted files introduced in a distributed copy.
+        relative = Path(current).relative_to(root)
         directories[:] = [name for name in directories if name not in SOURCE_EXCLUSIONS and
-                          not _generated_source((Path(current) / name).relative_to(root))]
+                          relative / name not in EXCLUDED_SOURCE_PATHS + TEST_ROOTS and
+                          not _generated_source(relative / name)]
         if not checkout and Path(current) == root:
             directories[:] = [name for name in directories if name in EXTRACTED_ROOT_DIRECTORIES]
         for name in directories:
@@ -509,7 +512,7 @@ for line in text.splitlines():
 
 
 def _acquire_wheels(project: Project, destination: Path, settings, overrides: dict, *,
-                    local_source=None, check_lock=False) -> None:
+                    local_source=None, check_lock=False, reuse_cache=False) -> None:
     from .installation_dependencies import PackageSourceError, availability_failure
     from .installation_sources import acquisition_urls
     python = os.environ.get('AWCENTER_MANAGED_PYTHON', sys.executable)
@@ -518,6 +521,9 @@ def _acquire_wheels(project: Project, destination: Path, settings, overrides: di
         requirements = project.requirements
         if check_lock or local_source is not None or 'python_full_version' in requirements.read_text(encoding='utf-8'):
             requirements = _patch_requirements(project, python, Path(temporary) / 'requirements.txt', overrides)
+        cached = Path(python).parent.parent / 'manager-wheels'
+        if reuse_cache and local_source is None and cached.is_dir():
+            local_source = cached
         if local_source is not None:
             selected = Path(temporary) / 'wheels'
             selected.mkdir()
@@ -525,10 +531,13 @@ def _acquire_wheels(project: Project, destination: Path, settings, overrides: di
             for wheel in local_source.glob('*.whl'):
                 check_cancelled()
                 _safe_path(local_source, wheel)
-            _require_success(_capture([python, '-m', 'pip', 'download', '--no-index', '--only-binary=:all:',
-                                       '--find-links', local_source, '--dest', selected, '-r', requirements],
-                                      project, overrides),
-                             'Yerel Python paketlerini seçme', requirements=project.requirements)
+            result = _capture([python, '-m', 'pip', 'download', '--no-index', '--only-binary=:all:',
+                               '--find-links', local_source, '--dest', selected, '-r', requirements], project, overrides)
+            if result.returncode and reuse_cache and indexes:
+                settings.report('Yerel wheel dosyaları eksik. Seçili kaynaktan hazırlanıyor.')
+                selected = None
+            else:
+                _require_success(result, 'Yerel Python paketlerini seçme', requirements=project.requirements)
         else:
             offline = _offline_source(project, settings)
             selected = offline / 'wheels' if offline else None
@@ -602,8 +611,16 @@ def _copy_locked_npm_content(project: Project, cache: Path, destination: Path) -
                     raise LauncherError('npm önbelleğindeki paket bütünlük kontrolünden geçemedi.')
 
 
+def _npm_cache_directory(project, overrides):
+    result = _capture([*_npm_argv(), 'config', 'get', 'cache'], project, overrides)
+    cache = Path(result.stdout.strip())
+    if not result.returncode and cache.is_absolute() and (cache / '_cacache').is_dir():
+        return cache
+    return None
+
+
 def _acquire_npm(project: Project, destination: Path, settings, overrides: dict, *,
-                 local_source=None, lock_content_only=False) -> None:
+                 local_source=None, lock_content_only=False, npm_command='ci', reuse_cache=False) -> None:
     from .installation_dependencies import PackageTimeoutError, availability_failure
     from .installation_sources import acquisition_urls, stage_npm_lock
     registries = acquisition_urls(settings, 'https://registry.npmjs.org', settings.npm_registry_url)
@@ -626,8 +643,13 @@ def _acquire_npm(project: Project, destination: Path, settings, overrides: dict,
             stage_npm_lock(project.frontend / 'package-lock.json', stage / 'package-lock.json', corporate)
             cache = stage / 'cache'
             isolated = Project(stage, stage / 'manage.py', stage / 'package.json', project.requirements)
+            if reuse_cache:
+                previous = _npm_cache_directory(isolated, overrides)
+                if previous:
+                    settings.report('Kurulu npm paketlerinin önbellekteki arşivleri kullanılıyor')
+                    _copy_locked_npm_content(project, previous, cache)
             try:
-                result = _capture([*npm, 'ci', '--ignore-scripts', '--cache', cache,
+                result = _capture([*npm, npm_command, '--ignore-scripts', '--cache', cache,
                                    '--registry', registry, '--replace-registry-host=' + ('never' if corporate else 'npmjs'),
                                    '--no-audit', '--no-fund'], isolated, overrides)
             except PackageTimeoutError as error:
@@ -681,7 +703,8 @@ def _component_versions(project, overrides, kind):
 
 
 def _prepare_dependencies(project: Project, directory: Path, settings, *,
-                          local_sources: tuple[Path, Path] | None = None, project_archive=False) -> None:
+                          local_sources: tuple[Path, Path] | None = None, project_archive=False,
+                          npm_command='ci', reuse_cache=False, build=True) -> None:
     """Acquire complete caches without Git, workspace installs or raw diagnostics."""
     from .certificates import package_trust_environment
     from .process import required_tool
@@ -698,12 +721,12 @@ def _prepare_dependencies(project: Project, directory: Path, settings, *,
         directory.mkdir(parents=True)
         settings.report('Çevrimdışı Python bağımlılıkları hazırlanıyor')
         _acquire_wheels(project, directory / 'wheels', settings, trusted_env, local_source=wheel_source,
-                        check_lock=project_archive)
+                        check_lock=project_archive, reuse_cache=reuse_cache)
         settings.report('Çevrimdışı npm bağımlılıkları hazırlanıyor')
         _acquire_npm(project, directory / 'npm-cache', settings, trusted_env, local_source=npm_source,
-                     lock_content_only=project_archive)
-        settings.report('npm paketleri çevrimdışı kurulum ve build ile doğrulanıyor')
-        _verify_npm_offline(project, directory / 'npm-cache', trusted_env)
+                     lock_content_only=project_archive, npm_command=npm_command, reuse_cache=reuse_cache)
+        settings.report('npm paketleri çevrimdışı kurulumla doğrulanıyor')
+        _verify_npm_offline(project, directory / 'npm-cache', trusted_env, npm_command=npm_command, build=build)
         manifest = {'format_version': 1, 'commit': source_provenance(project),
                     'target': target_metadata(), 'toolchain': _dependency_toolchain(project, trusted_env),
                     'locks': lock_metadata(project, Scope()), 'artifacts': artifact_metadata(directory)}
@@ -711,7 +734,7 @@ def _prepare_dependencies(project: Project, directory: Path, settings, *,
     verify_offline_manifest(project, Scope(), directory)
 
 
-def _verify_npm_offline(project: Project, cache: Path, environment: dict) -> None:
+def _verify_npm_offline(project: Project, cache: Path, environment: dict, *, npm_command='ci', build=True) -> None:
     """Run lifecycle scripts and a build using only the prepared npm cache.
 
     Cache population alone uses --ignore-scripts and cannot prove native optional
@@ -726,8 +749,10 @@ def _verify_npm_offline(project: Project, cache: Path, environment: dict) -> Non
                         ignore=shutil.ignore_patterns('node_modules', 'dist', 'test-results',
                                                      'playwright-report', '.env*', '.npmrc'))
         isolated = Project(staging, staging / 'manage.py', staging / 'package.json', None)
-        for command in ([*npm, 'ci', '--offline', '--cache', str(smoke_cache), '--no-audit', '--no-fund'],
-                        [*npm, 'run', 'build']):
+        commands = [[*npm, npm_command, '--offline', '--cache', str(smoke_cache), '--no-audit', '--no-fund']]
+        if build:
+            commands.append([*npm, 'run', 'build'])
+        for command in commands:
             result = _capture(command, isolated, {**environment, 'NPM_CONFIG_OFFLINE': 'true'})
             _require_success(result, 'Offline npm lifecycle/build smoke')
 

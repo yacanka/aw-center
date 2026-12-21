@@ -55,7 +55,7 @@ COPY requirements.txt /app/requirements.txt
 COPY backend /app
 COPY --from=frontend-build /frontend/dist /app/frontend-dist
 
-RUN mkdir -p /app/ai-models /app/document-templates /app/private_media /app/static \
+RUN mkdir -p /app/document-templates /app/private_media /app/static \
     && export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(64))')" \
         IPV4_ADDRESS=127.0.0.1 \
         PORT=8000 \

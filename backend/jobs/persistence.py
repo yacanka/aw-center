@@ -1,11 +1,12 @@
 """Workflow-agnostic persistence primitives for durable jobs and artifacts."""
 
-import hashlib
 import logging
 import re
 
 from django.db import IntegrityError, transaction
 from rest_framework.exceptions import APIException, ValidationError
+
+from awcenter.file_security import calculate_upload_sha256
 
 from .models import Job, JobEvent
 
@@ -29,8 +30,6 @@ def create_job(
     idempotency_key="",
     request_id="",
     source_job=None,
-    workflow_run=None,
-    workflow_step=None,
     reconcile_on_lease_loss=False,
 ):
     """Create an owned durable job and persist its validated input."""
@@ -51,8 +50,6 @@ def create_job(
         normalized_key,
         request_id,
         source_job,
-        workflow_run,
-        workflow_step,
         reconcile_on_lease_loss,
     )
     if not created:
@@ -75,8 +72,6 @@ def persist_job(
     key,
     request_id,
     source_job=None,
-    workflow_run=None,
-    workflow_step=None,
     reconcile_on_lease_loss=False,
 ):
     """Persist job metadata and its input artifact."""
@@ -94,8 +89,6 @@ def persist_job(
                 key,
                 request_id,
                 source_job,
-                workflow_run,
-                workflow_step,
                 reconcile_on_lease_loss,
             )
             job.input_file.save(upload.name, upload, save=True)
@@ -120,8 +113,6 @@ def create_job_record(
     key,
     request_id,
     source_job=None,
-    workflow_run=None,
-    workflow_step=None,
     reconcile_on_lease_loss=False,
 ):
     """Create one job metadata row before its input artifact is committed."""
@@ -136,8 +127,6 @@ def create_job_record(
         idempotency_key=key,
         request_id=request_id,
         source_job=source_job,
-        workflow_run=workflow_run,
-        workflow_step=workflow_step,
         reconcile_on_lease_loss=bool(reconcile_on_lease_loss),
     )
 
@@ -153,16 +142,6 @@ def record_event(job, message, code="", details=None):
         code=str(code)[:64],
         details=details or {},
     )
-
-
-def calculate_upload_sha256(uploaded_file):
-    """Calculate a streaming SHA-256 digest without retaining upload bytes."""
-
-    digest = hashlib.sha256()
-    for chunk in uploaded_file.chunks():
-        digest.update(chunk)
-    uploaded_file.seek(0)
-    return digest.hexdigest()
 
 
 def validate_idempotency_key(value):

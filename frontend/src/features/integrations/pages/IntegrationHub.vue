@@ -3,7 +3,6 @@ import { formatTurkishDateTime } from '@/shared/utils/time'
 import {
   ArrowClockwise16Regular,
   BoxMultiple24Regular,
-  BrainCircuit24Regular,
   Chat24Regular,
   Checkmark16Regular,
   Database24Regular,
@@ -57,14 +56,12 @@ const icons: Record<string, Component> = {
   docproof: DocumentText24Regular,
   numarator: Tag24Regular,
   office: Grid24Regular,
-  ai: BrainCircuit24Regular,
   'ai-chat': Chat24Regular,
   media: VideoClip24Regular
 }
 const shortNames: Record<string, string> = {
   doors: 'DOORS',
   office: 'Office',
-  ai: 'Local AI',
   'ai-chat': 'AI Chat',
   media: 'Media'
 }

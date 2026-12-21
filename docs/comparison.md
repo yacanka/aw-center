@@ -64,11 +64,11 @@ Default bounds: 50 MiB per file through the existing upload policy; 101 MiB inte
 ## Verification
 
 ```sh
-python backend/manage.py test comparison.tests word.tests excel.tests pdf.tests jobs.tests.test_worker jobs.tests.test_api jobs.tests.test_artifacts jobs.tests.test_document_jobs jobs.tests.test_isolated_worker automations.test_architecture awcenter.test_architecture awcenter.test_endpoint_security --noinput
+python backend/manage.py test tests.comparison tests.word.test_comparison tests.excel.test_comparison tests.pdf.test_api tests.jobs.test_worker tests.jobs.test_api tests.jobs.test_artifacts tests.jobs.test_document_jobs tests.jobs.test_isolated_worker tests.architecture.test_automations tests.architecture.test_awcenter tests.awcenter.test_endpoint_security --noinput
 npm --prefix frontend run test:ci
 npm --prefix frontend run typecheck
 npm --prefix frontend run format:check
-cd frontend && npx playwright test e2e/compare.spec.ts
+cd frontend && npx playwright test tests/e2e/compare.spec.ts
 ```
 
 Use the project's CPython 3.11 environment. Build the frontend and run `collectstatic --clear --noinput` and `verify_frontend_artifact` before release. Restart the local worker to load the new static executor catalog.

@@ -181,7 +181,7 @@ const showFallback = computed(() =>
 const guideQuery = ref('')
 const questions: Record<string, string> = {
   'pdf-split': 'How do I split a PDF?',
-  accelerator: 'How do I translate a document?',
+  outlook: 'How do I open an Outlook message and download an attachment?',
   jobs: 'Where can I download my job output?',
   compare: 'How do I compare two documents?'
 }

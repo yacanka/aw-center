@@ -1,10 +1,3 @@
-export interface AnalysisCheckSummary {
-  id: string
-  title: string
-  score: number
-  status: 'success' | 'warning' | 'error'
-}
-
 export interface DccReadinessCheck {
   code: string
   title: string
@@ -17,10 +10,6 @@ export interface JobResultSummary {
   type?: string
   issue_key?: string
   project?: string
-  overall_score?: number
-  passed?: number
-  total?: number
-  checks?: AnalysisCheckSummary[]
   output_name?: string
   panel_count?: number
   presentation_id?: string | number

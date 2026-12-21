@@ -26,7 +26,7 @@ class JobSerializer(serializers.ModelSerializer):
         fields = [
             "id", "kind", "title", "status", "progress", "message", "error_code",
             "input_name", "output_name", "result_summary", "attempt", "max_attempts",
-            "source_job", "workflow_run", "workflow_step",
+            "source_job",
             "request_id",
             "created_at", "started_at", "completed_at", "confirmation_expires_at", "updated_at",
             "can_cancel", "download_url", "recovery_hint", "jira_draft",
@@ -55,7 +55,7 @@ class JobSerializer(serializers.ModelSerializer):
         return recovery_hint("RECONCILIATION_REQUIRED" if job.status == JobStatus.RECONCILIATION_REQUIRED else job.error_code)
 
     def get_jira_draft(self, job):
-        """Return a content-free reference to an existing analysis review draft."""
+        """Return a content-free reference to an existing meeting minutes draft."""
 
         return self.context.get("job_links", {}).get(job.pk)
 

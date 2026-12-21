@@ -85,14 +85,3 @@ def set_job_state(job, status, progress, message, code=""):
                 "request_id": job.request_id or "-",
             },
         )
-    notify_workflow(job)
-
-
-def notify_workflow(job):
-    """Synchronize an attached workflow without weakening job completion."""
-
-    if not job.workflow_run_id:
-        return
-    from .workflow_services import synchronize_workflow_job
-
-    synchronize_workflow_job(job)

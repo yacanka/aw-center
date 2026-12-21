@@ -22,9 +22,8 @@ const COMMAND_ALIASES: Record<string, string> = {
   '/compdocs/home':
     'uyumluluk belge dashboard panel risk oncelik takvim teslimat durum akis bekleyen gun',
   '/integrations': 'baglanti kopru servis durum health jira doors teamcenter docproof',
-  '/jobs':
-    'islem kuyruk gorev gecmis retry tekrar iptal artifact workflow otomasyon akis recipe pipeline',
-  '/outlook': 'mail eposta msg ecr task gorev',
+  '/jobs': 'islem kuyruk gorev gecmis retry tekrar iptal artifact workflow otomasyon akis',
+  '/accelerator/outlook': 'mail eposta msg ecr task gorev',
   '/jira': 'ecr change degisiklik dcc watcher session issue task documents template belge sablon',
   '/doors/poclinker': 'gereksinim requirement link baglanti poc',
   '/doors/agent': 'gereksinim requirement nesne object',
@@ -33,7 +32,6 @@ const COMMAND_ALIASES: Record<string, string> = {
   '/compare': 'excel word pdf xlsx docx karsilastir fark spreadsheet belge dokuman',
   '/pdf/split': 'bol ayir parca dokuman',
   '/media-converter': 'video resim donustur convert image',
-  '/accelerator': 'translator translation ceviri tercume translate word yapay zeka ai',
   '/mermaid': 'mermaid diyagram diagram sema şema akis akış flowchart sequence gantt',
   '/ddfAssistant': 'ddf asistan excel jira',
   '/pptxGallery': 'powerpoint sunum slayt galeri',

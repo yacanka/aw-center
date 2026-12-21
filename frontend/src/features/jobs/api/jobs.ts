@@ -1,3 +1,4 @@
+import { createUuid } from '@/shared/utils/uuid'
 import { apiClient as axios } from '@/shared/api/http'
 import { saveBlobAsFile } from '@/shared/services/download'
 import type { MediaConversionParameters } from '@/features/tools/api/mediaTools'
@@ -44,8 +45,6 @@ export interface Job {
   attempt: number
   max_attempts: number
   source_job: string | null
-  workflow_run: string | null
-  workflow_step: number | null
   request_id: string
   created_at: string
   started_at: string | null
@@ -143,16 +142,6 @@ export async function createMediaJob(
   return enqueueFileJob('tools/media/jobs/', file, parameters)
 }
 
-/** Enqueue a durable local-model Word translation. */
-export async function createWordTranslationJob(file: File, translateType: string): Promise<Job> {
-  return enqueueFileJob('tools/word/jobs/translate/', file, { translate_type: translateType })
-}
-
-/** Enqueue private explainable Word document analysis. */
-export async function createDocumentAnalysisJob(file: File, checkIds: string[]): Promise<Job> {
-  return enqueueFileJob('tools/word/jobs/analyze/', file, { check_ids: JSON.stringify(checkIds) })
-}
-
 /** Enqueue durable cover-page generation from a validated workbook. */
 export async function createCoverPageJob(file: File): Promise<Job> {
   return enqueueFileJob('tools/excel/jobs/cover-pages/', file)
@@ -167,7 +156,7 @@ async function enqueueFileJob(path: string, file: File, parameters: object = {})
   ])
   const attempts = fileAttempts.get(file) ?? new Map<string, string>()
   fileAttempts.set(file, attempts)
-  const key = attempts.get(fingerprint) ?? crypto.randomUUID()
+  const key = attempts.get(fingerprint) ?? createUuid()
   attempts.set(fingerprint, key)
   const response = await axios.post<Job>(path, createFormData(file, parameters), {
     headers: { 'Idempotency-Key': key }

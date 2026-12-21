@@ -45,7 +45,7 @@ class EnvironmentImportError(LauncherError):
     _DETAILS = {
         'env_local_path_unsafe': (
             'Seçilen .env veya uygulama dosya yolu paket hazırlığının değiştirebileceği bir dizinde.',
-            'Kaynak .env, SQLite, özel dosya, model ve template yollarını .venv, node_modules, '
+            'Kaynak .env, SQLite, özel dosya ve şablon yollarını .venv, node_modules, '
             'dist ve paket yedek dizinlerinin dışında tutun. Mevcut dosyalar değiştirilmedi.'),
         'env_runtime_source_invalid': (
             'Üretilmiş çalışma yapılandırması kaynak .env dosyası olarak seçilemez.',
@@ -118,7 +118,7 @@ RELEVANT_KEYS = {
 PROFILE_BOUND_KEYS = {
     'AWCENTER_DEPLOYMENT_MODE', 'IPV4_ADDRESS', 'PORT', 'DEV_FRONTEND_PORT',
     'DATABASE_URL', 'PRIVATE_MEDIA_ROOT', 'CACHE_DIRECTORY', 'STATIC_ROOT',
-    'MEDIA_ROOT', 'MODEL_RUNTIME_DIR', 'CUSTOM_TEMPLATE_DIR',
+    'MEDIA_ROOT', 'CUSTOM_TEMPLATE_DIR',
 }
 
 
@@ -228,7 +228,6 @@ def _configuration(profile):
         'AWCENTER_MAIL_TRANSPORT': 'disabled',
         'JIRA_URL': '', 'DOCPROOF_URL': '', 'TEAMCENTER_BASE_URL': '', 'NUMARATOR_BASE_URL': '',
         'DOORS_EXECUTABLE': '', 'DOORS_DATABASE': '',
-        'MODEL_RUNTIME_DIR': (home / 'assets' / 'sets' / profile['asset_set'] / 'ai-models').as_posix(),
         'CUSTOM_TEMPLATE_DIR': (home / 'assets' / 'sets' / profile['asset_set'] / 'document-templates').as_posix(),
     }
     if production:
@@ -304,22 +303,12 @@ def _validate_environment(profile, values):
     conflicts = [key for key in PROFILE_BOUND_KEYS if key in expected and values.get(key) != expected[key]]
     if conflicts:
         raise EnvironmentImportError('env_managed_setting_conflict', keys=conflicts)
-    asset_models = Path(expected['MODEL_RUNTIME_DIR'])
-    asset_templates = Path(expected['CUSTOM_TEMPLATE_DIR'])
-    optional_asset_paths = {
-        'WORD_TRANSLATION_TR_EN_MODEL': asset_models / 'opus-mt-tr-en',
-        'WORD_TRANSLATION_EN_TR_MODEL': asset_models / 'opus-mt-en-tr',
-        'WORD_ANALYZER_BI_MODEL': asset_models / 'paraphrase-multilingual',
-        'WORD_ANALYZER_CROSS_MODEL': asset_models / 'ms-marco-cross-encoder',
-        'COVER_PAGE_TEMPLATE_PATH': asset_templates / 'cover_page_template.docx',
-    }
-    conflicts = [key for key, path in optional_asset_paths.items() if key in values and values[key] != path.as_posix()]
-    if conflicts:
-        raise EnvironmentImportError('env_managed_setting_conflict', keys=conflicts)
-    for path in optional_asset_paths.values():
-        require_unlinked(path)
+    template = Path(expected['CUSTOM_TEMPLATE_DIR']) / 'cover_page_template.docx'
+    if values.get('COVER_PAGE_TEMPLATE_PATH', template.as_posix()) != template.as_posix():
+        raise EnvironmentImportError('env_managed_setting_conflict', keys=('COVER_PAGE_TEMPLATE_PATH',))
+    require_unlinked(template)
     _validate_identity_keys(values)
-    for key in ('DATABASE_URL', 'PRIVATE_MEDIA_ROOT', 'CACHE_DIRECTORY', 'MODEL_RUNTIME_DIR', 'CUSTOM_TEMPLATE_DIR', 'STATIC_ROOT', 'MEDIA_ROOT'):
+    for key in ('DATABASE_URL', 'PRIVATE_MEDIA_ROOT', 'CACHE_DIRECTORY', 'CUSTOM_TEMPLATE_DIR', 'STATIC_ROOT', 'MEDIA_ROOT'):
         value = values.get(key, '')
         if value:
             require_unlinked(Path(value.removeprefix('sqlite:///')))
@@ -380,7 +369,7 @@ def _require_separate(home, name, values, source_root):
             return True
         return any(same_path(directory, ancestor) for ancestor in (path, *path.parents))
 
-    # Only writable namespaces must be disjoint. Canonical model/template
+    # Only writable namespaces must be disjoint. Canonical template
     # assets are shared read-only inputs and deliberately excluded.
     keys = ('DATABASE_URL', 'PRIVATE_MEDIA_ROOT', 'CACHE_DIRECTORY', 'MEDIA_ROOT', 'STATIC_ROOT')
     current_state, other_state = ({key: state_path(configuration[key]) for key in keys if configuration.get(key)}
@@ -472,19 +461,11 @@ def _digest(content):
 
 def _asset_values(profile, values):
     result = dict(values)
-    explicit = set(profile.get('local_configuration', {}).get('asset_path_keys', ()))
-    models = Path(profile['installation_home']) / 'assets/sets' / profile['asset_set'] / 'ai-models'
-    templates = models.parent / 'document-templates'
-    if 'MODEL_RUNTIME_DIR' in explicit:
-        models = Path(values['MODEL_RUNTIME_DIR'])
-    if 'CUSTOM_TEMPLATE_DIR' in explicit:
-        templates = Path(values['CUSTOM_TEMPLATE_DIR'])
-    # Old snapshots may contain individual model paths. Django and the
-    # installation inventory now resolve the same filenames under the roots.
-    for key in ('WORD_TRANSLATION_TR_EN_MODEL', 'WORD_TRANSLATION_EN_TR_MODEL',
-                'WORD_ANALYZER_BI_MODEL', 'WORD_ANALYZER_CROSS_MODEL', 'COVER_PAGE_TEMPLATE_PATH'):
-        result.pop(key, None)
-    result.update(MODEL_RUNTIME_DIR=models.as_posix(), CUSTOM_TEMPLATE_DIR=templates.as_posix())
+    explicit = profile.get('local_configuration', {}).get('asset_path_keys', ())
+    if 'CUSTOM_TEMPLATE_DIR' not in explicit:
+        templates = Path(profile['installation_home']) / 'assets/sets' / profile['asset_set'] / 'document-templates'
+        result['CUSTOM_TEMPLATE_DIR'] = templates.as_posix()
+    result.pop('COVER_PAGE_TEMPLATE_PATH', None)
     return result
 
 

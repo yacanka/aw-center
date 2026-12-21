@@ -2,20 +2,11 @@
 
 Uzak AI erişimi backend'in `integrations.ai` modülünde çözülür. URL, model,
 ve limitler sunucu ayarlarıdır; browser'a veya Integration Hub
-cevabına aktarılmaz. Yerel Word çeviri ve analiz modellerini gösteren mevcut
-`Local AI Toolkit` (`ai`) bu uzak servis yapılandırmasından bağımsızdır.
+cevabına aktarılmaz.
 Kullanıcı Bearer token'ını Integration Hub'da **AI Chat Service → Connect** ile
 girerek Assistant, DDF ve Jira PDF değerlendirmelerine bağlanır.
 
 ## Kurulum doğrulaması
-
-Yerel Word model setini kurduktan sonra, seçilen profilin backend ortamında
-`python manage.py queue_model_smoke --owner-id <kullanıcı-kimliği> --direction en2tr`
-çalıştırın. `tr2en` de desteklenir. Komut sentetik bir DOCX ile normal yerel
-worker'a çeviri ve ardından analiz işi verir. Sahibi, Job Center'da iki adımın
-sonucunu ve özel analiz JSON'unda model setini, kullanılan eşikleri ve analiz
-sürümünü görebilir. Yönetilen asset seti dışında `unmanaged-config-…` kimliği
-seçili model yapılandırmasının özetidir.
 
 DDF sınıflandırma gecikmesini ölçmek için özel DDF politikası ve assessment
 servisi yapılandırılmış ortamda `python manage.py benchmark_ddf_assessment --runs 3`
@@ -246,8 +237,8 @@ yetkisiz hedef ve uydurma kimlik senaryolarını değerlendirin. İlgili komutla
 
 ```sh
 # Repository kökünden
-.venv/bin/python backend/manage.py test integrations.tests
-npm --prefix frontend run test:unit -- src/features/assistant
+.venv/bin/python backend/manage.py test tests.integrations
+npm --prefix frontend run test:unit -- tests/unit/assistant
 npm --prefix frontend run test:e2e -- assistant.spec.ts session.spec.ts session-theme.spec.ts
 npm --prefix frontend run format:check
 npm --prefix frontend run typecheck

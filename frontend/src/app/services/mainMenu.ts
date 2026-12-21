@@ -61,16 +61,7 @@ function workflowOptions(
 ): ProjectMenuOption[] {
   const options = [
     developerGroup(),
-    groupItem(
-      'Workflow Accelerator',
-      '/accelerator',
-      'workflowAccelerator',
-      ArrowRepeatAll24Regular,
-      [
-        menuItem('Accelerator', '/accelerator', 'accelerator', ArrowRepeatAll24Regular),
-        menuItem('Outlook Task', '/accelerator/outlook', 'outlook', Mail24Regular)
-      ]
-    ),
+    menuItem('Outlook Task', '/accelerator/outlook', 'outlook', Mail24Regular),
     doorsGroup(),
     menuItem('Teamcenter', '/teamcenter/agent', 'teamcenter', Glasses24Regular),
     menuItem('Compare', '/compare', 'compare', ArrowRepeatAll24Regular),

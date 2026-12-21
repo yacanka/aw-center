@@ -3,15 +3,13 @@ from dataclasses import replace
 
 from orgs.access_policy import authorized_project_ids
 from orgs.models import Project
-from projects.registry import get_project_definitions_by_capability
 
 from .catalog import GuideEntry, load_guides
 
 
 def _domain_projects(user, domain):
-    slugs = [entry.slug for entry in get_project_definitions_by_capability(domain)]
     return tuple(Project.objects.filter(
-        pk__in=authorized_project_ids(user, domain, "viewer"), slug__in=slugs,
+        pk__in=authorized_project_ids(user, domain, "viewer"),
     ).order_by("slug"))
 
 

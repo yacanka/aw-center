@@ -65,10 +65,6 @@ class Job(models.Model):
     source_job = models.ForeignKey(
         "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="handoff_jobs"
     )
-    workflow_run = models.ForeignKey(
-        "jobs.WorkflowRun", null=True, blank=True, on_delete=models.SET_NULL, related_name="jobs"
-    )
-    workflow_step = models.PositiveSmallIntegerField(null=True, blank=True)
     request_id = models.CharField(max_length=64, blank=True)
     worker_id = models.CharField(max_length=128, blank=True)
     execution_token = models.UUIDField(null=True, blank=True, editable=False)
@@ -125,6 +121,3 @@ class WorkerHeartbeat(models.Model):
 
     class Meta:
         ordering = ["-heartbeat_at"]
-
-
-from .workflow_models import WorkflowRun, WorkflowRunEvent, WorkflowStatus  # noqa: E402, F401

@@ -116,7 +116,7 @@ def _windows_native_runtime_checks(database_engine):
     directories = (
         settings.REPOSITORY_DIR,
         settings.PRIVATE_MEDIA_ROOT,
-        settings.MEDIA_ROOT, settings.MODEL_RUNTIME_DIR, settings.CUSTOM_TEMPLATE_DIR,
+        settings.MEDIA_ROOT, settings.CUSTOM_TEMPLATE_DIR,
         settings.CACHES["default"].get("LOCATION"),
     )
     files = (settings.ENV_FILE, *settings.DEPLOYMENT_TLS_FILES, settings.DATABASES["default"].get("NAME"))
@@ -168,7 +168,6 @@ def _windows_native_runtime_checks(database_engine):
     for path, label in (
         (settings.STATIC_ROOT, "collected static"),
         (settings.MEDIA_ROOT, "media"),
-        (settings.MODEL_RUNTIME_DIR, "AI models"),
         (settings.CUSTOM_TEMPLATE_DIR, "document templates"),
     ):
         if not Path(path).is_absolute() or _is_within(path, settings.REPOSITORY_DIR):

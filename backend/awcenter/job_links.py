@@ -2,10 +2,11 @@
 
 from integrations.jira.access_policy import readable_resources
 from integrations.jira.issue_draft_models import JiraIssueDraft
+from integrations.jira.meeting_jobs import MEETING_JOB_KIND
 
 
 def job_links(actor, jobs):
-    source_ids = [job.pk for job in jobs if job.kind in {"word.analyze", "jira.read_meeting_minutes"}]
+    source_ids = [job.pk for job in jobs if job.kind == MEETING_JOB_KIND]
     if not source_ids:
         return {}
     drafts = readable_resources(actor, JiraIssueDraft.objects.filter(source_job_id__in=source_ids))

@@ -135,20 +135,6 @@ EXECUTOR_CATALOG = (
         timeout_seconds=300,
     ),
     ExecutorMetadata(
-        kind="word.analyze",
-        dotted_path="word.analysis.execute_document_analysis",
-        queue=LOCAL_QUEUE,
-        upload_policy=WORD_DOCUMENT_POLICY,
-        timeout_seconds=900,
-    ),
-    ExecutorMetadata(
-        kind="word.translate",
-        dotted_path="word.job_executor.execute_word_translation",
-        queue=LOCAL_QUEUE,
-        upload_policy=WORD_DOCUMENT_POLICY,
-        timeout_seconds=900,
-    ),
-    ExecutorMetadata(
         kind="presentations.convert",
         dotted_path="pptxgallery.job_executor.execute_presentation_conversion",
         queue=LOCAL_QUEUE,

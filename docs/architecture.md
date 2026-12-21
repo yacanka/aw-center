@@ -48,8 +48,8 @@ Process sınırı yalnız command ayrımı değildir; secret ve filesystem capab
 
 | Lifecycle | Ek environment | Erişim |
 |---|---|---|
-| `backend` | Browser/API integration ayarları | SQLite, private artifact `rw`, AI/DOCX `ro` |
-| `worker` | Local executor ve isteğe bağlı DOORS ayarları | SQLite, private artifact `rw`, AI/DOCX `ro` |
+| `backend` | Browser/API integration ayarları | SQLite, private artifact `rw`, DOCX `ro` |
+| `worker` | Local executor ve isteğe bağlı DOORS ayarları | SQLite, private artifact `rw`, DOCX `ro` |
 | `notification-worker` | Mail transport | SQLite |
 | `cleanup-worker` | Retention ayarı | SQLite, private artifact `rw` |
 
@@ -202,7 +202,8 @@ etkinse varsayılan olarak ayrıca `doors` allowlist'ini composition root üzeri
 çözer. Her iki runtime'daki `--exclude-doors` açık opt-out'tur.
 Böylece job kernel feature koduna, feature kodu da worker implementation'ına bağlanmaz.
 
-Workflow/handoff servisleri workflow-agnostic `jobs.persistence` primitive'lerini kullanır. Import graph'ta `services ↔ workflow_services ↔ handoffs` cycle'ı yoktur.
+JIRA taslağı yalnızca kullanıcıya ait, tamamlanmış bir toplantı tutanağı işinden
+üretilir. Özel raporun SHA-256 değeri taslak oluşturulmadan önce doğrulanır.
 
 ### ECR workflow
 
@@ -253,7 +254,7 @@ Canonical root surface:
 
 - `/api/session/`, `/api/users/`
 - `/api/projects/` ve project-scoped organization/compliance
-- `/api/attention/`, `/api/integrations/jira/`, `/api/jobs/`, `/api/workflows/` ve `/api/workflows/ecr/`
+- `/api/attention/`, `/api/integrations/jira/`, `/api/jobs/` ve `/api/workflows/ecr/`
 - `/api/integrations/...`, `/api/tools/...`, `/api/releases/`
 - `/app/`, `/health/live/`, `/health/ready/`, `/admin/`
 
@@ -261,7 +262,7 @@ API error'ları `awcenter.api_errors` ile `{ detail, code, ... }` biçimindedir;
 
 ## File, static ve private artifact sınırı
 
-Windows üretiminde `STATIC_ROOT` kaynak, özel medya, medya, önbellek, model ve şablon dizinleriyle çakışamaz. Alt ve üst dizin ilişkileri de çakışmadır. Yapılandırma, TLS dosyaları ve SQLite veritabanı bu ağacın dışında kalmalıdır. `awcenter.E042` hatasında ayrı bir statik çıktı dizini seçilmeden temizleme başlatılmaz.
+Windows üretiminde `STATIC_ROOT` kaynak, özel medya, medya, önbellek ve şablon dizinleriyle çakışamaz. Alt ve üst dizin ilişkileri de çakışmadır. Yapılandırma, TLS dosyaları ve SQLite veritabanı bu ağacın dışında kalmalıdır. `awcenter.E042` hatasında ayrı bir statik çıktı dizini seçilmeden temizleme başlatılmaz.
 
 Upload request'i önce absolute body limitinden, sonra domain `UploadPolicy` ad/uzantı/boyut/imza/arşiv kontrollerinden geçer. Dosya adı veya client MIME tek başına güven kaynağı değildir.
 
@@ -269,9 +270,8 @@ Runtime verileri dört ayrı sınıfta tutulur:
 
 1. `frontend/dist`: release öncesi üretilen Vue artifact.
 2. Collected static: `%LOCALAPPDATA%\AWCenter\static` altında yeniden üretilebilir state.
-3. AI ağırlıkları: `%LOCALAPPDATA%\AWCenter\assets\<set>\ai-models` altında read-only kullanım.
-4. Operator-managed DOCX şablonları: aynı asset set içindeki `document-templates` dizini.
-5. Job input/output: `%LOCALAPPDATA%\AWCenter\private-media` altında owner-scoped ve hash'li state.
+3. DOCX şablonları `%LOCALAPPDATA%\AWCenter\assets\sets\<asset-set-id>\document-templates` altında salt okunur tutulur.
+4. Job input/output: `%LOCALAPPDATA%\AWCenter\private-media` altında owner-scoped ve hash'li state.
 
 Private media static olarak servis edilmez. Private download, authenticated owner
 authorization kontrolü ve stored SHA-256 doğrulamasıyla Django üzerinden akar.

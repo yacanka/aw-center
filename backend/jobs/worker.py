@@ -51,9 +51,6 @@ __all__ = ["claim_next_job", "execute_claimed_job", "recover_expired_jobs", "upd
 def claim_next_job(worker_id, eligible_kinds=None):
     """Atomically lease the oldest queued job to one unique execution claim."""
 
-    from .workflow_controls import reconcile_active_workflows
-
-    reconcile_active_workflows()
     recover_expired_jobs()
     return _claim_queued_job(worker_id, eligible_kinds)
 
@@ -87,9 +84,6 @@ def _claim_queued_job(worker_id, eligible_kinds, job_id=None):
         job.message = "Worker started the job."
         job.save()
         record_event(job, job.message)
-        from .workflow_services import synchronize_workflow_job
-
-        synchronize_workflow_job(job)
         touch_worker(worker_id, job)
     logger.info(
         "Job claim started",

@@ -13,7 +13,7 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from .installation_bundle import (ASSET_MANIFEST, _json_object, _relative_path,
+from .installation_bundle import (_json_object, _relative_path,
                                   _safe_path, _verify_inventory, install_inventory,
                                   verify_asset_source)
 from .installation_permissions import require_private, require_unlinked, secure_path
@@ -21,10 +21,8 @@ from .installation_profiles import installation_home, read_profile_environment
 from .installation_sources import (Artifact, _validate_artifact, fetch_artifact,
                                    load_catalog, safe_extract)
 from .model import LauncherError
-from .offline_manifest import file_sha256
 
-MODEL_DIRECTORIES = ('opus-mt-tr-en', 'opus-mt-en-tr', 'paraphrase-multilingual', 'ms-marco-cross-encoder')
-PRIVATE_KEYS = ('PROJECT_CONFIGURATION_FILE', 'DDF_ASSESSMENT_POLICY_FILE', 'GOKBEY_DCC_POLICY_FILE')
+PRIVATE_KEYS = ('DDF_ASSESSMENT_POLICY_FILE', 'GOKBEY_DCC_POLICY_FILE')
 TOOL_KEYS = {'ffmpeg': ('FFMPEG_EXECUTABLE', 'ffmpeg'), 'ffprobe': ('', 'ffprobe'),
              'soffice': ('SOFFICE_BIN', 'soffice'), 'pdftoppm': ('PDFTOPPM_BIN', 'pdftoppm')}
 OPTIONAL_ARTIFACTS = {'ffmpeg': ('ffmpeg', 'ffprobe'), 'libreoffice': ('soffice',),
@@ -133,68 +131,23 @@ def _tool_path(name: str, values: dict, extra_path: str = '') -> str | None:
     return shutil.which(configured or fallback, path=extra_path or None)
 
 
-def _asset_directory(project, profile, values) -> Path:
-    return _home(profile) / 'assets' / 'sets' / _relative_path(profile.get('asset_set', 'default'))
-
-
-def _model_present(path: Path) -> bool:
-    """Bounded presence check; multi-GB model hashes are verified during import."""
-    try:
-        require_unlinked(path)
-        with os.scandir(path) as entries:
-            for index, entry in enumerate(entries):
-                if index >= 512:
-                    return False
-                if entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_size:
-                    return True
-    except (LauncherError, OSError):
-        return False
-    return False
-
-
 def _approved_templates(assets: Path, templates: Path) -> bool:
     try:
         require_unlinked(templates)
         if templates.resolve() != (assets / 'document-templates').resolve():
             return False
-        manifest = _json_object(_safe_path(assets, assets / ASSET_MANIFEST))
-        entries = manifest.get('artifacts')
-        if manifest.get('format_version') != 1 or manifest.get('asset_set') != assets.name or not isinstance(entries, list):
-            return False
-        approved = []
-        for item in entries:
-            if not isinstance(item, dict):
-                return False
-            relative = _relative_path(item.get('path'))
-            if relative.parts[0] != 'document-templates':
-                continue
-            if set(item) != {'path', 'size', 'sha256'} or relative.suffix.lower() != '.docx':
-                return False
-            path = _safe_path(assets, assets / relative)
-            if path.stat().st_size != item['size'] or file_sha256(path) != item['sha256']:
-                return False
-            approved.append(path)
-        return bool(approved)
-    except (LauncherError, OSError, KeyError, TypeError):
+        return verify_asset_source(assets)['asset_set'] == assets.name
+    except (LauncherError, OSError):
         return False
 
 
-def _model_rows(project, profile, values: dict) -> list[dict]:
-    assets = _asset_directory(project, profile, values)
-    model_root = _configured_path(values['MODEL_RUNTIME_DIR'], project) if values.get('MODEL_RUNTIME_DIR') else assets / 'ai-models'
-    rows = []
-    for name in MODEL_DIRECTORIES:
-        path = model_root / name
-        present = _model_present(path)
-        rows.append(_row(name, 'configured' if present else 'missing',
-                         'Local model files present; inference and current integrity not verified.' if present else
-                         'Supply the approved local model directory; no model download is assumed.'))
+def _template_row(project, profile, values: dict) -> dict:
+    assets = _home(profile) / 'assets' / 'sets' / _relative_path(profile.get('asset_set', 'default'))
     templates = _configured_path(values['CUSTOM_TEMPLATE_DIR'], project) if values.get('CUSTOM_TEMPLATE_DIR') else assets / 'document-templates'
     approved = _approved_templates(assets, templates)
-    rows.append(_row('document-templates', 'configured' if approved else 'missing',
-                     'Approved DOCX template asset set verified; rendering not verified.' if approved else
-                     'Supply DOCX templates with an approved asset-manifest.json and immutable SHA-256 hashes.'))
-    return rows
+    return _row('document-templates', 'configured' if approved else 'missing',
+                'Approved DOCX template asset set verified; rendering not verified.' if approved else
+                'Supply DOCX templates with an approved asset-manifest.json and immutable SHA-256 hashes.')
 
 
 def _private_row(key: str, value: str, project) -> dict:
@@ -232,12 +185,15 @@ def _remote_rows(values: dict) -> list[dict]:
         ('JIRA', ('JIRA_URL', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY')),
         ('Teamcenter', ('TEAMCENTER_BASE_URL',)),
         ('DocProof', ('DOCPROOF_URL', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY')),
-        ('Numarator', ('NUMARATOR_BASE_URL', 'PROJECT_CONFIGURATION_FILE', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY')),
+        ('Numarator', ('NUMARATOR_BASE_URL', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY')),
         ('AI API', ('AI_API_URL', 'AI_API_MODEL_ID', 'AI_API_ALLOWED_HOSTS', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY')),
     )
     rows = []
     for name, required in definitions:
         configured = all(values.get(key, '').strip() for key in required)
+        if name == 'Numarator' and configured:
+            rows.append(_row(name, 'configured', 'Endpoint configured; project formats and connectivity not verified.'))
+            continue
         rows.append(_row(name, 'configured' if configured else 'missing',
                          'Configured; remote connectivity, authorization and corporate TLS not verified.' if configured else
                          'Supply approved endpoint, trust and credential configuration; integration remains unverified.'))
@@ -258,7 +214,7 @@ def inspect_features(project, profile) -> list[dict]:
         rows.append(_row(name, 'configured' if present else 'missing',
                          'Executable available; conversion runtime not verified.' if present else
                          'Executable missing; use a reviewed optional tool artifact or approved local installation.'))
-    rows.extend(_model_rows(project, profile, values))
+    rows.append(_template_row(project, profile, values))
     doors = any(values.get(key, '').strip() for key in ('DOORS_EXECUTABLE', 'DOORS_DATABASE'))
     rows.append(_row('DOORS', 'configured' if doors else 'missing',
                      'DOORS target configured; client, license, connection and worker execution not verified.' if doors else
@@ -375,7 +331,7 @@ def _install_tool(home: Path, name: str, artifact, settings) -> None:
 def install_features(project, profile, settings, *, assets=None, feature_catalog=None) -> list[dict]:
     """Attempt reviewed optional tools, import explicit assets, then report every gap.
 
-    No Office, DOORS, model or private configuration download is invented. Artifact
+    No Office, DOORS or private configuration download is invented. Artifact
     manifests from mirrors cannot authorize execution; only load_catalog can.
     """
     home = _external_home(project, profile)

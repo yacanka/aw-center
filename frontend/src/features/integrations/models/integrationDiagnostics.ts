@@ -74,7 +74,6 @@ const setup: Record<string, IntegrationDiagnostic> = {
   docproof: { stage: 'Setup', detail: 'Configure the DocProof endpoint.' },
   numarator: { stage: 'Setup', detail: 'Check the numbering service and project settings.' },
   office: { stage: 'Parsers', detail: 'Install the required document parsers.' },
-  ai: { stage: 'Local AI', detail: 'Check the local AI runtimes and model directories.' },
   'ai-chat': { stage: 'Setup', detail: 'Review the chat provider configuration.' },
   media: { stage: 'FFmpeg', detail: 'Check that the configured media converter is installed.' }
 }

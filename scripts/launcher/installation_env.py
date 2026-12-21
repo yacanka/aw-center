@@ -6,7 +6,7 @@ import stat
 
 from .installation_permissions import require_unlinked
 from .installation_profiles import (
-    RETIRED_JIRA_KEY,
+    IGNORED_RUNTIME_KEYS, RETIRED_JIRA_KEY,
     EnvironmentImportError, _check_inherited, _environment_content, _require_separate, _validate_environment,
     _write_replace, parse_environment, read_profile_environment,
 )
@@ -46,7 +46,8 @@ def read_application_environment(source: Path, *, managed_import=False) -> dict[
         if len(content) > MAX_ENV_BYTES:
             raise EnvironmentImportError('env_file_invalid')
         values = parse_environment(content)
-        values.pop(RETIRED_JIRA_KEY, None)
+        for key in IGNORED_RUNTIME_KEYS:
+            values.pop(key, None)
         forbidden = [key for key in values if key in _CONTROL_KEYS or key.startswith(_CONTROL_PREFIXES)]
         if forbidden and managed_import:
             raise EnvironmentImportError('env_process_setting_forbidden', keys=forbidden)

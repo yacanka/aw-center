@@ -37,7 +37,7 @@ urlpatterns = [
     path("api/integrations/docproof/", include("integrations.docproof_urls")),
     path("api/users/", include("users.urls")),
     path("api/jobs/", include("jobs.urls")),
-    path("api/workflows/", include("automations.workflow_urls")),
+    path("api/workflows/ecr/", include("automations.ecr_urls")),
     path("api/releases/", include("releases.urls")),
     path("api/tools/ddf/", include("ddf.urls")),
     path("api/tools/excel/", include("excel.urls")),

@@ -20,8 +20,6 @@ const messages = [
   'Check DOORS module quality before the next handoff.',
   'Connect requirements with the work they support.',
   'Update Teamcenter properties through a focused workflow.',
-  'Put document analysis to work for your next review.',
-  'Translate Word documents as part of your working day.',
   'Take Word attachments from Outlook into your workflow.',
   'Convert media for the next step in your work.',
   'Prepare presentations for a different format.',

@@ -129,36 +129,6 @@
     ]
   },
   {
-    "id": "accelerator",
-    "title": "Workflow Accelerator",
-    "path": "/accelerator",
-    "purpose": "Translate Word documents or run a sequence of document processing steps.",
-    "inputs": [
-      "Source file, workflow recipe and any required parameters"
-    ],
-    "outputs": [
-      "Private job results and workflow history"
-    ],
-    "steps": [
-      "Choose a DOCX file and select translation alone or translation followed by analysis. Select the direction and start the workflow.",
-      "Follow translation progress on the page. Download the result when it finishes, or open a workflow step in Job Center.",
-      "For an Outlook MSG file, select the attachment analysis recipe."
-    ],
-    "limitations": [
-      "Recipes and workers depend on deployment configuration."
-    ],
-    "keywords": [
-      "automation",
-      "workflow",
-      "recipe",
-      "otomasyon",
-      "translator",
-      "translation",
-      "word",
-      "çeviri"
-    ]
-  },
-  {
     "id": "outlook",
     "title": "Outlook Task",
     "path": "/accelerator/outlook",
@@ -518,31 +488,6 @@
       "compliance",
       "dashboard",
       "uyumluluk"
-    ]
-  },
-  {
-    "id": "doc-analyzer",
-    "title": "Doc Analyzer",
-    "path": "/compdocs/docAnalyzer",
-    "purpose": "Queue private document analysis with checks and custom questions.",
-    "inputs": [
-      "Document, selected checks and optional questions"
-    ],
-    "outputs": [
-      "Analysis job and downloadable result"
-    ],
-    "steps": [
-      "Upload supported document; choose checks/questions; queue and download result."
-    ],
-    "limitations": [
-      "Requires configured analysis services and worker; human review needed."
-    ],
-    "keywords": [
-      "document",
-      "analysis",
-      "question",
-      "belge",
-      "analiz"
     ]
   },
   {

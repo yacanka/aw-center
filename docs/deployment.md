@@ -5,11 +5,16 @@ kullanın. Aşağıdaki manuel launcher akışı desteklenmeye devam eder. Yöne
 yardımcı ayrı private `prod.env`/profil oluşturur; mevcut manuel production.env
 dosyasını veya verilerini otomatik sahiplenmez ve üzerine yazmaz.
 
-Bu kaynak revizyonunun 15.10.2026 migration baseline’ı yalnız boş veritabanına ilk
-kurulumu destekler. Önceki geliştirme şemaları bu migration’larla yükseltilmez veya
-fake edilmez. Disposable local ortamlar için [reset runbook](local-database-reset.md)
-kullanılır; shared/production state üzerinde bu reset uygulanmaz. Yeni baseline ile
-kurulmuş ortamların sonraki güncellemeleri normal forward migration akışını izler.
+18.12.2026 tarihli ilk kurulum şeması boş veritabanı gerektirir. Önceki geliştirme
+veritabanlarını ayrı tutun. İlk kurulum için yeni bir veritabanı yolu seçin.
+Eski şemaya `migrate`, `--fake` veya `--fake-initial` uygulamayın.
+[Yerel sıfırlama kılavuzu](local-database-reset.md) yalnız gözden çıkarılabilir
+geliştirme veritabanları içindir.
+
+İlk kurulumda Django güncel tabloları ve kısıtları doğrudan oluşturur.
+`migrate` boş proje kataloğunu, `Dashboard User` grubunu ve e-posta kimliği
+korumasını kurar. Her yeni projeye oluşturulduğunda `Unknown` durumu eklenir.
+Sonraki sürümler bu şema üzerinden yeni migration dosyalarıyla ilerler.
 
 ## Desteklenen güncel topoloji
 
@@ -51,7 +56,6 @@ Production state'i repository'nin ve OneDrive'ın dışında tutulur:
 │  │  └─ cache\
 │  └─ doors-worker.lock
 ├─ assets\sets\<asset-set-id>\
-│  ├─ ai-models\
 │  └─ document-templates\
 ├─ releases\<release-id>\source\
 ├─ tls\application\
@@ -68,16 +72,6 @@ JIRA session state'ini paylaşır; erişimi yalnız aynı Windows kullanıcısı
 Launcher logları foreground PowerShell oturumunun stdout/stderr akışındadır. Kalıcı
 log gerekiyorsa bu akış erişim kontrollü, repository dışındaki bir hedefe operasyon
 katmanında yönlendirilmelidir.
-
-AI dizini yalnız şu ağırlık alt dizinlerini barındırır:
-
-```text
-ai-models\
-├─ opus-mt-tr-en\
-├─ opus-mt-en-tr\
-├─ paraphrase-multilingual\
-└─ ms-marco-cross-encoder\
-```
 
 DOCX şablonları `document-templates\` altında tutulur. Mail HTML gövdeleri runtime
 asset değildir; ilgili Django app'inin tracked `templates/` dizininde kalır.
@@ -141,7 +135,7 @@ türetilir. Standart HTTPS portu 443 bağlantıda gösterilmez. Eski dosyada bu
 ayarlar ayrıca yazılıysa satırları kaldırın. Bu değerler otomatik hesaplanır.
 
 Frontend çıktısı çalışan release'in `frontend/dist` dizininden okunur.
-Model alt dizinleri `MODEL_RUNTIME_DIR`, kapak şablonu `CUSTOM_TEMPLATE_DIR`
+Kapak şablonu `CUSTOM_TEMPLATE_DIR`
 altında aranır. Standart dizin yapısında tek tek dosya yolu vermek gerekmez.
 
 Launcher sırasıyla Windows/statik-IP/path/TLS kontrollerini, Django deploy
@@ -161,6 +155,13 @@ python backend/manage.py createsuperuser
 Remove-Item Env:AWCENTER_ENV_FILE
 Remove-Item Env:AWCENTER_DEPLOYMENT_MODE
 ```
+
+İlk yöneticiyle **Developer → Projeler** ekranını açın. Proje ekleyin veya
+[ayrı teslim edilen katalog dosyasını](private-workflow-configuration.md)
+önizleyip gereken kayıtları seçin. Rol atamalarını, özel eşlemeleri, şablonları
+ve sertifikaları ayrıca tamamlayın. Numarator kullanılacaksa önce etkin bir
+projeye format kodu tanımlayın. Ardından `NUMARATOR_BASE_URL` ayarını açın.
+Yedek alırken veritabanıyla birlikte özel sertifika dosyalarını da koruyun.
 
 ## DOORS
 
@@ -246,7 +247,7 @@ geçiş ayrı bir repository-wide migration olarak ele alınacaktır:
 - fresh PostgreSQL 17 schema;
 - authenticated Redis 7;
 - digest-pinned immutable image;
-- private artifact volume ve read-only AI/template mount'ları;
+- private artifact volume ve read-only template mount'ları;
 - DOORS entegrasyonu için ayrıca tasarlanacak Windows execution sınırı;
 - SQLite verisinin taşınması gerekiyorsa ayrıca review edilmiş, one-shot ve
   geri-dönüş kapılı veri migration'ı.
@@ -256,4 +257,4 @@ olarak verilmez.
 
 ### Migration kopyası ve işletim yedeği
 
-Manager migration öncesi SQLite ve özel medya dosyalarını birlikte doğrular. Sürüm 2 manifestte amaç `pre_migration`, dosya boyutları ve SHA-256 değerleri bulunur. Manager önceki sürümsüz manifestleri de doğrular. Bu kopya aynı kurulumun migration öncesindeki veri durumunu temsil eder. Felaket kurtarma için işletim yedeğine ayrıca ortam ayarları, TLS, şablonlar, model setleri ve çalıştırılan sürümün dağıtım kaydı dahildir. Bu varlıklar için erişim denetimini ve ayrı geri yükleme hedefini koruyun.
+Manager migration öncesi SQLite ve özel medya dosyalarını birlikte doğrular. Sürüm 2 manifestte amaç `pre_migration`, dosya boyutları ve SHA-256 değerleri bulunur. Manager önceki sürümsüz manifestleri de doğrular. Bu kopya aynı kurulumun migration öncesindeki veri durumunu temsil eder. Felaket kurtarma için işletim yedeğine ayrıca ortam ayarları, TLS, şablonlar ve çalıştırılan sürümün dağıtım kaydı dahildir. Bu varlıklar için erişim denetimini ve ayrı geri yükleme hedefini koruyun.
