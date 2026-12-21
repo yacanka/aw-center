@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDebouncedSearch } from '@/shared/composables/useDebouncedSearch'
 import { computed, h, ref, onMounted, onUnmounted, watch } from 'vue'
 import {
   useThemeVars,
@@ -190,6 +191,7 @@ function confirmDelete(user: IUser) {
   })
 }
 async function fetchUsers() {
+  cancelSearch()
   if (!canView.value) return
   error.value = false
   try {
@@ -211,10 +213,9 @@ function paginate(value: number) {
   page.value = value
   void fetchUsers()
 }
-let searchTimer: ReturnType<typeof setTimeout> | undefined
-watch(search, () => {
-  clearTimeout(searchTimer)
-  searchTimer = setTimeout(applyFilters, 300)
+const cancelSearch = useDebouncedSearch([search], applyFilters, {
+  delayMs: 300,
+  invalidate: store.invalidateUserSearch
 })
 watch(account, applyFilters)
 async function loadCatalogs() {
@@ -229,7 +230,6 @@ onMounted(() => {
   void loadCatalogs()
 })
 onUnmounted(() => {
-  clearTimeout(searchTimer)
   store.clearList()
 })
 </script>

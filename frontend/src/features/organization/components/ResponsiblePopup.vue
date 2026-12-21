@@ -67,7 +67,7 @@ import { type FormInst, type FormRules } from 'naive-ui'
 import type { IResponsible, IPerson } from '../models/orgs'
 import { useOrganizationController } from '../composables/organizationController'
 import { validateForm } from '@/shared/composables/forms'
-import NSearch from '@/shared/components/NSearch.vue'
+import NSearch from './NSearch.vue'
 
 const orgsStore = useOrganizationController()
 const emit = defineEmits<{ saved: [] }>()

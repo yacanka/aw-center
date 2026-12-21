@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { ref } from 'vue'
 import { formatApiError } from '@/shared/api/apiError'
 import { usePresentationController } from '@/features/tools/composables/presentationController'
@@ -16,28 +17,23 @@ import type { Job } from '@/features/jobs/api/jobs'
 const msg = useMessage()
 const title = ref('')
 const controller = usePresentationController()
-let pendingAttempt: { fingerprint: string; key: string } | null = null
+const upload = useIdempotentAction()
 
 async function handleUploadReq({ file, onFinish, onError }: UploadCustomRequestOptions) {
   if (!file.file) return
 
   const form = new FormData()
-  form.append('title', title.value || file.name.replace(/\.pptx?$/i, ''))
+  const fingerprint = title.value.trim() || file.name.replace(/\.pptx?$/i, '')
+  form.append('title', fingerprint)
   form.append('file', file.file)
-  const fingerprint = [
-    title.value.trim(),
-    file.file.name,
-    file.file.size,
-    file.file.lastModified
-  ].join(':')
-  if (pendingAttempt?.fingerprint !== fingerprint) {
-    pendingAttempt = { fingerprint, key: crypto.randomUUID() }
-  }
 
   window.$loadingBar.start()
   try {
-    const job = await controller.uploadPresentation(form, pendingAttempt.key)
-    pendingAttempt = null
+    const job = await upload.run(
+      fingerprint,
+      (key) => controller.uploadPresentation(form, key),
+      file.file
+    )
     onFinish()
     window.$loadingBar.finish()
     msg.success('Presentation conversion queued.')

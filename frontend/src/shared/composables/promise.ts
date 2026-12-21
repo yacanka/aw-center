@@ -39,7 +39,7 @@ function handleSuccessfulResponse<T>(response: AxiosResponse<T>) {
  */
 export async function handleRequest<T>(
   request: Promise<AxiosResponse<T>>,
-  onSuccess: (data: T) => void,
+  onSuccess: ((data: T) => void) | undefined,
   onError: (errorMsg: string) => void,
   onFinally?: () => void,
   options: RequestOptions = {}
@@ -49,7 +49,7 @@ export async function handleRequest<T>(
     const successData = isPaginatedResponse(data)
       ? data.results
       : (data as { message?: T })?.message || data
-    onSuccess(successData as T)
+    onSuccess?.(successData as T)
     return data
   } catch (error) {
     const axiosError = error as AxiosError<ErrorPayload>

@@ -1,3 +1,4 @@
+import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { readJson, writeJson } from '@/shared/services/storage'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type {
@@ -23,7 +24,7 @@ import { saveBlobAsFile } from '@/shared/services/download'
 
 export function useManagementReports(userId?: number) {
   const scopeStorage = userId ? 'management-reports.scope:' + userId : null
-  let pendingCapture: { input: string; key: string } | null = null
+  const capture = useIdempotentAction()
   const baselineGuard = createReportRequestGuard()
   const baselineSearch = ref('')
   const baselinePage = ref(1)
@@ -106,13 +107,8 @@ export function useManagementReports(userId?: number) {
         result = await fetchSavedReport(id, baseline.value || undefined, request.signal)
       } else if (mode === 'save') {
         const input = JSON.stringify([scope(), title.value.trim(), note.value])
-        if (pendingCapture?.input !== input) pendingCapture = { input, key: crypto.randomUUID() }
-        result = await captureReport(
-          scope(),
-          title.value.trim(),
-          note.value,
-          request.signal,
-          pendingCapture.key
+        result = await capture.run(input, (key) =>
+          captureReport(scope(), title.value.trim(), note.value, request.signal, key)
         )
       } else {
         result = await fetchReportOverview(scope(), request.signal)
@@ -120,7 +116,6 @@ export function useManagementReports(userId?: number) {
       if (!request.isCurrent()) return
       envelope.value = result
       if (mode === 'save') {
-        pendingCapture = null
         title.value = ''
         note.value = ''
         await Promise.all([loadHistory(), findBaselines()])

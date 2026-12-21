@@ -1,3 +1,4 @@
+import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { usePageJob } from '@/features/jobs/composables/usePageJob'
 import { formatApiError } from '@/shared/api/apiError'
@@ -35,8 +36,7 @@ export function useComparison() {
   let generation = 0
   let disposed = false
   let downloadOnCompletion: string | null = null
-  let requestKey = ''
-  let requestSignature = ''
+  const submission = useIdempotentAction()
   let inspectedJobId = ''
 
   const family = computed(() =>
@@ -110,7 +110,7 @@ export function useComparison() {
     monitor.reset()
     error.value = ''
     downloadOnCompletion = null
-    requestSignature = ''
+    submission.reset()
     options.value.output_type = family.value === 'excel' ? 'excel' : 'word'
   }
 
@@ -139,25 +139,20 @@ export function useComparison() {
       options: options.value,
       selection: selection.value
     })
-    if (requestSignature !== fingerprint) {
-      requestSignature = fingerprint
-      requestKey = crypto.randomUUID()
-    }
     const version = generation
     queueing.value = true
     error.value = ''
     try {
-      const next = await enqueueComparison(
-        inspecting,
-        input,
-        options.value,
-        requestKey,
-        inspecting ? selection.value : undefined
+      const next = await submission.run(fingerprint, (key) =>
+        enqueueComparison(
+          inspecting,
+          input,
+          options.value,
+          key,
+          inspecting ? selection.value : undefined
+        )
       )
       if (disposed || generation !== version) return
-      // Acknowledgement ends this logical submission. Only an unknown HTTP
-      // outcome reuses its key; a later user-initiated attempt must be new.
-      requestSignature = ''
       downloadOnCompletion = inspecting ? null : next.id
       if (inspecting) inspectedJobId = ''
       monitor.setJob(next)

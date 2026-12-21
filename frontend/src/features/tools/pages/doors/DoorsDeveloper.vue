@@ -100,6 +100,7 @@
 </template>
 
 <script setup lang="ts">
+import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatApiError } from '@/shared/api/apiError'
 import PageJobStatus from '@/features/jobs/components/PageJobStatus.vue'
@@ -145,7 +146,11 @@ const result = ref<DoorsDeveloperResult | null>(null)
 const resultLoading = ref(false)
 const resultError = ref('')
 let disposed = false
-const attempts = new Map<Operation, { fingerprint: string; key: string }>()
+const submissions = {
+  check: useIdempotentAction(),
+  update: useIdempotentAction(),
+  create: useIdempotentAction()
+}
 
 const positionOptions = ['first', 'after', 'before', 'below', 'below_last'].map((value) => ({
   label: value,
@@ -259,17 +264,11 @@ async function queue(
 ): Promise<void> {
   if (!canQueue.value) return
   const fingerprint = JSON.stringify(input)
-  const currentAttempt = attempts.get(operation)
-  if (!currentAttempt || currentAttempt.fingerprint !== fingerprint) {
-    attempts.set(operation, { fingerprint, key: crypto.randomUUID() })
-  }
 
   busy.value = operation
   lastError.value = ''
   try {
-    const queuedJob = await action(attempts.get(operation)!.key)
-    setJob(queuedJob)
-    attempts.delete(operation)
+    setJob(await submissions[operation].run(fingerprint, action))
     lastError.value = ''
     window.$message.success('DOORS automation job queued.')
   } catch (error) {

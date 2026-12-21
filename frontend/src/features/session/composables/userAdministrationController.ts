@@ -5,6 +5,7 @@ import { handleRequest } from '@/shared/composables/promise'
 import { notifyError, notifySuccess } from '@/shared/services/notify'
 import {
   compactPaginationQuery,
+  fetchAllPages,
   getPaginationMeta,
   type PaginationMeta,
   type PaginationQuery
@@ -28,6 +29,7 @@ export interface UserAdministrationController extends UserAdministrationState {
   readonly getPermissions: IPermission[]
   readonly getGroups: IGroup[]
   readonly isLoading: boolean
+  invalidateUserSearch(): void
   clearList(): void
   fetchUsers(query?: PaginationQuery): Promise<void>
   updateUser(id: number, data: IUser): Promise<void>
@@ -71,8 +73,11 @@ export function createUserAdministrationController(): UserAdministrationControll
     isLoading: { get: () => state.loading }
   })
 
-  controller.clearList = () => {
+  controller.invalidateUserSearch = () => {
     state.requestVersion++
+  }
+  controller.clearList = () => {
+    controller.invalidateUserSearch()
     state.users = []
   }
   controller.fetchUsers = (query = {}) => fetchUsers(state, query)
@@ -180,21 +185,15 @@ async function deleteUser(state: UserAdministrationState, id: number): Promise<v
 
 /** Publish catalog data only after every page has loaded, so edits cannot drop unseen access. */
 async function fetchCatalog<T>(path: string, query: PaginationQuery): Promise<T[]> {
-  const items: T[] = []
-  let page = 1
-  let hasNext = true
-  while (hasNext) {
-    const response = await handleRequest<T[]>(
+  return fetchAllPages<T>((page) =>
+    handleRequest<unknown>(
       apiClient.get(`${usersPath}/${path}/`, {
         params: { ...compactPaginationQuery(query), page, page_size: 200 }
       }),
-      (data) => items.push(...data),
+      undefined,
       notifyError
     )
-    hasNext = Boolean(getPaginationMeta<T>(response)?.next)
-    page += 1
-  }
-  return items
+  )
 }
 
 async function fetchPermissions(

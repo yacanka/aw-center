@@ -172,6 +172,7 @@
 </template>
 
 <script setup lang="ts">
+import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { formatApiError } from '@/shared/api/apiError'
@@ -233,7 +234,7 @@ const propertyUpdatesJson = ref(
     2
   )
 )
-let propertyUpdateAttempt: { fingerprint: string; key: string } | null = null
+const propertyUpdate = useIdempotentAction()
 
 const statusMessage = computed(() =>
   status.value?.configured
@@ -383,14 +384,12 @@ async function queuePropertyUpdate(): Promise<void> {
   const updates = parsePropertyUpdates(propertyUpdatesJson.value)
   if (!updates) return
   const fingerprint = JSON.stringify(updates)
-  if (propertyUpdateAttempt?.fingerprint !== fingerprint) {
-    propertyUpdateAttempt = { fingerprint, key: crypto.randomUUID() }
-  }
 
   isQueueingUpdate.value = true
   try {
-    lastUpdateJob.value = await enqueueTeamcenterPropertyUpdate(updates, propertyUpdateAttempt.key)
-    propertyUpdateAttempt = null
+    lastUpdateJob.value = await propertyUpdate.run(fingerprint, (key) =>
+      enqueueTeamcenterPropertyUpdate(updates, key)
+    )
     window.$message.success('Teamcenter property update queued.')
   } catch (error) {
     window.$message.error(formatApiError(error))

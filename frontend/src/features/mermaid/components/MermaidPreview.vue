@@ -34,6 +34,7 @@
 </template>
 
 <script setup lang="ts">
+import { createUuid } from '@/shared/utils/uuid'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useThemeVars } from 'naive-ui'
 import rendererUrl from '../../../../.cache/mermaid/renderer.js?url'
@@ -56,7 +57,7 @@ const emit = defineEmits<{
 const themeVars = useThemeVars()
 const panel = ref<HTMLElement>(),
   frame = ref<HTMLIFrameElement>()
-const channel = ref(crypto.randomUUID()),
+const channel = ref(createUuid()),
   ready = ref(false),
   failed = ref(false),
   busy = ref(false),
@@ -218,7 +219,7 @@ function onMessage(event: MessageEvent) {
 }
 function requestExport(format: 'svg' | 'png', factor: number, transparent: boolean): Promise<Blob> {
   if (!canExport.value) return Promise.reject(new Error('Önce güncel kodu başarıyla çizin.'))
-  const requestId = crypto.randomUUID()
+  const requestId = createUuid()
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(requestId)
@@ -244,7 +245,7 @@ function restart() {
   ready.value = false
   failed.value = false
   hasDrawing.value = false
-  channel.value = crypto.randomUUID()
+  channel.value = createUuid()
   startTimeout()
 }
 window.addEventListener('message', onMessage)

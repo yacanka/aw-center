@@ -1,4 +1,5 @@
 import { inject, provide, reactive, watchEffect, type InjectionKey } from 'vue'
+import { useLatestRequest } from '@/shared/composables/useLatestRequest'
 import type { IPerson, IPanel, IProject, IResponsible } from '@/features/organization/models/orgs'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import { toTitleCase } from '@/shared/utils/text'
@@ -55,6 +56,7 @@ const organizationControllerKey: InjectionKey<OrganizationController> =
 export function createOrganizationController(): OrganizationController {
   const state = reactive(createOrganizationState()) as OrganizationState
   const controller = state as OrganizationController
+  const panelRequests = useLatestRequest()
 
   Object.defineProperties(controller, {
     isLoading: { get: () => state.loading },
@@ -72,11 +74,15 @@ export function createOrganizationController(): OrganizationController {
     state.projects.find((project) => project.slug === slug)?.roles.organization === 'manager'
   controller.setProject = (projectName) => {
     if (state.project === projectName) return
+    panelRequests.invalidate()
+    state.loading = false
     state.project = projectName
     state.panels = []
     state.responsibles = []
+    state.responsiblesCount = 0
+    state.responsiblesRequestId++
   }
-  controller.fetchPanels = () => projects.fetchPanels(state)
+  controller.fetchPanels = () => projects.fetchPanels(state, panelRequests.begin())
   controller.createPanel = (data) => projects.createPanel(state, data)
   controller.updatePanel = (id, data) => projects.updatePanel(state, id, data)
   controller.deletePanel = (id) => projects.deletePanel(state, id)

@@ -161,6 +161,7 @@
 </template>
 
 <script setup lang="ts">
+import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { formatTurkishTime } from '@/shared/utils/time'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatApiError } from '@/shared/api/apiError'
@@ -241,7 +242,7 @@ const resultError = ref('')
 const showDetails = ref(false)
 let disposed = false
 let resultRequest = 0
-let pendingAttempt: { path: string; key: string } | null = null
+const submission = useIdempotentAction()
 const steps = [
   { progress: 10, label: 'Modülü aç ve attribute değerlerini oku' },
   { progress: 45, label: 'ATA chapter ve panel attribute’larını bul' },
@@ -305,13 +306,11 @@ async function loadStatus(): Promise<void> {
 async function queueCheck(): Promise<void> {
   if (!canQueue.value) return
   const path = modulePath.value.trim()
-  if (pendingAttempt?.path !== path) pendingAttempt = { path, key: crypto.randomUUID() }
   queueing.value = true
   lastError.value = ''
   try {
-    const queued = await enqueueDoorsQualityCheck(path, pendingAttempt.key)
+    const queued = await submission.run(path, (key) => enqueueDoorsQualityCheck(path, key))
     if (!disposed) setJob(queued)
-    pendingAttempt = null
   } catch (error) {
     lastError.value = formatApiError(error)
   } finally {

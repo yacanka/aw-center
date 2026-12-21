@@ -17,6 +17,7 @@ from awcenter.api_errors import error_response
 from awcenter.file_security import (
     IMAGE_POLICY,
     PRESENTATION_POLICY,
+    calculate_upload_sha256,
     validate_request_upload,
 )
 from awcenter.private_files import PrivateFileIntegrityError, open_verified_private_file
@@ -93,7 +94,7 @@ class PresentationViewSet(ModelViewSet):
             owner=request.user,
             title=title,
             source_name=Path(upload.name).name[:180],
-            source_sha256=_upload_digest(upload),
+            source_sha256=calculate_upload_sha256(upload),
         )
         presentation.save()
         try:
@@ -257,14 +258,6 @@ def _required_idempotency_key(request):
 
         raise ValidationError({"idempotency_key": "Idempotency-Key is required."})
     return key
-
-
-def _upload_digest(upload):
-    digest = hashlib.sha256()
-    for chunk in upload.chunks():
-        digest.update(chunk)
-    upload.seek(0)
-    return digest.hexdigest()
 
 
 def _private_image_response(field_file, expected_sha256, filename):

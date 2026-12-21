@@ -1,3 +1,4 @@
+import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { cancelJob, downloadJob, type Job } from '@/features/jobs/api/jobs'
@@ -26,7 +27,7 @@ export function useDoorsScriptAttributes() {
   const options = computed(() => names.value.map((name) => ({ label: name, value: name })))
   let revision = 0
   let disposed = false
-  let attempt: { path: string; key: string } | undefined
+  const submission = useIdempotentAction()
   let requestedPath: string | undefined
 
   onBeforeUnmount(() => {
@@ -85,11 +86,9 @@ export function useDoorsScriptAttributes() {
     monitor.downloading.value = false
     error.value = ''
     enqueuing.value = true
-    if (attempt?.path !== path) attempt = { path, key: crypto.randomUUID() }
     try {
-      const job = await enqueueDoorsModuleAttributes(path, attempt.key)
+      const job = await submission.run(path, (key) => enqueueDoorsModuleAttributes(path, key))
       if (disposed || currentRevision !== revision) return
-      attempt = undefined
       monitor.setJob(job)
     } catch (failure) {
       if (!disposed && currentRevision === revision) error.value = formatApiError(failure)

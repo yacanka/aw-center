@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { createUuid } from '@/shared/utils/uuid'
 import { onMounted, ref } from 'vue'
 import { useMessage, useThemeVars } from 'naive-ui'
 import { useRouter } from 'vue-router'
@@ -60,7 +61,7 @@ async function remove(id: string) {
 async function reconvert(id: string) {
   if (busy.value.has(id)) return
   busy.value.add(id)
-  const key = reconvertAttempts.get(id) || crypto.randomUUID()
+  const key = reconvertAttempts.get(id) || createUuid()
   reconvertAttempts.set(id, key)
   try {
     const job = await controller.reconvertPresentation(id, key)

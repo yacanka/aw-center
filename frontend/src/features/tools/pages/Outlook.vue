@@ -148,7 +148,13 @@ function handleItemHeaderClick() {}
 </script>
 
 <template>
-  <div>
+  <n-space vertical size="large">
+    <n-card>
+      <n-flex justify="space-between" align="center">
+        <n-h2 style="margin: 0">Outlook Task</n-h2>
+        <n-button @click="router.push({ name: 'jobs' })">Open Job Center</n-button>
+      </n-flex>
+    </n-card>
     <n-alert
       v-show="taskStatus.status != ''"
       :title="taskStatus.title"
@@ -206,7 +212,7 @@ function handleItemHeaderClick() {}
     <n-card v-if="msg" title="Attachments">
       <NDataTable :columns="columns" :data="msg.attachments" :bordered="false" :scroll-x="720" />
     </n-card>
-  </div>
+  </n-space>
 </template>
 
 <style scoped>

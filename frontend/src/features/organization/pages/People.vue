@@ -96,7 +96,8 @@
   <PeopleUpload ref="peopleUpload" :query="query" />
 </template>
 <script setup lang="ts">
-import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { useDebouncedSearch } from '@/shared/composables/useDebouncedSearch'
+import { computed, ref, watch, onMounted } from 'vue'
 import {
   fetchPersonAssignments,
   removePersonAssignment,
@@ -140,13 +141,9 @@ async function load() {
     if (requested === query.value) error.value = formatApiError(e)
   }
 }
-let timer: ReturnType<typeof setTimeout> | undefined
-watch(search, (value) => {
-  clearTimeout(timer)
-  timer = setTimeout(() => {
-    appliedSearch.value = value.trim()
-    page.value = 1
-  }, 250)
+useDebouncedSearch([search], () => {
+  appliedSearch.value = search.value.trim()
+  page.value = 1
 })
 watch(query, load)
 function changeSize(size: number) {
@@ -154,7 +151,6 @@ function changeSize(size: number) {
   page.value = 1
 }
 onMounted(load)
-onBeforeUnmount(() => clearTimeout(timer))
 function deletePerson(person: IPerson) {
   if (person.id === undefined) return
   const id = person.id

@@ -1,51 +1,48 @@
 import { apiClient as axios } from '@/shared/api/http'
-import type { AxiosResponse } from 'axios'
+import { handleRequest } from '@/shared/composables/promise'
 import type { IPanel, IResponsible } from '@/features/organization/models/orgs'
-import { notifySuccess } from '@/shared/services/notify'
-import { getPaginationMeta, getPaginatedResults } from '@/shared/services/pagination'
+import { notifyError, notifySuccess } from '@/shared/services/notify'
+import { fetchAllPages, getPaginationMeta } from '@/shared/services/pagination'
 import { organizationPath } from '@/shared/api/apiPaths'
 import { runOrganizationRequest } from '@/features/organization/api/organizationRequest'
 import type { OrganizationState } from '@/features/organization/composables/organizationState'
+
 /** Load panels for the selected project. */
-export async function fetchPanels(state: OrganizationState): Promise<void> {
+export async function fetchPanels(
+  state: OrganizationState,
+  current: () => boolean = () => true
+): Promise<void> {
   if (!state.project) {
     state.panels = []
     return
   }
   const requestedProject = state.project
-  await runOrganizationRequest<IPanel[]>(
-    state,
-    fetchAllPanels(organizationPath(state.project, 'panels')),
-    (panels) => {
-      if (state.project === requestedProject) {
-        state.panels = panels.map((panel) => ({
-          ...panel,
-          project: panel.project_slug || requestedProject
-        }))
-      }
+  const isCurrent = () => current() && state.project === requestedProject
+  const path = organizationPath(requestedProject, 'panels')
+  state.loading = true
+  try {
+    const panels = await fetchAllPages<IPanel>(
+      (page) =>
+        handleRequest<unknown>(
+          axios.get(path, { params: { page, page_size: 200 } }),
+          undefined,
+          (message) => {
+            if (isCurrent()) notifyError(message)
+          }
+        ),
+      isCurrent
+    )
+    if (isCurrent()) {
+      state.panels = panels.map((panel) => ({
+        ...panel,
+        project: panel.project_slug || requestedProject
+      }))
     }
-  )
-}
-
-async function fetchAllPanels(path: string): Promise<AxiosResponse<IPanel[]>> {
-  const panels: IPanel[] = []
-  let next: string | null = path
-  let params: { page_size: number } | undefined = { page_size: 200 }
-  let firstResponse: AxiosResponse<unknown> | undefined
-  while (next) {
-    const response: AxiosResponse<unknown> = await axios.get(next, { params })
-    firstResponse ??= response
-    const page = getPaginatedResults<IPanel>(response.data)
-    panels.push(...page)
-    next = isPaginatedPanelResponse(response.data) ? response.data.next : null
-    params = undefined
+  } catch (error) {
+    if (isCurrent()) throw error
+  } finally {
+    if (isCurrent()) state.loading = false
   }
-  if (!firstResponse) throw new Error('Panel collection URL is missing.')
-  return { ...firstResponse, data: panels }
-}
-
-function isPaginatedPanelResponse(value: unknown): value is { next: string | null } {
-  return Boolean(value && typeof value === 'object' && 'next' in value)
 }
 
 /** Create a project panel. */

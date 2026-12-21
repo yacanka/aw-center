@@ -1,3 +1,4 @@
+import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { formatApiError } from '@/shared/api/apiError'
 import { useSessionStore } from '@/features/session/stores/session'
@@ -35,7 +36,7 @@ export function usePocLinker() {
   const result = ref<DoorsRequirementLinkResult | null>(null)
   const resultLoading = ref(false)
   const resultJobId = ref('')
-  let pendingAttempt: { fingerprint: string; key: string } | null = null
+  const submission = useIdempotentAction()
   const pageJob = usePageJob('poc_linker_job')
 
   const canCreateLinks = computed(() =>
@@ -95,14 +96,12 @@ export function usePocLinker() {
     if (!canQueue.value) return
     const input = normalizedInput()
     const fingerprint = JSON.stringify(input)
-    if (pendingAttempt?.fingerprint !== fingerprint) {
-      pendingAttempt = { fingerprint, key: crypto.randomUUID() }
-    }
     queueing.value = true
     result.value = null
     try {
-      const job = await enqueueDoorsRequirementLink(input, pendingAttempt.key)
-      pendingAttempt = null
+      const job = await submission.run(fingerprint, (key) =>
+        enqueueDoorsRequirementLink(input, key)
+      )
       localStorage.setItem(STORAGE_KEY, JSON.stringify(input))
       pageJob.setJob(job)
       window.$message.success(

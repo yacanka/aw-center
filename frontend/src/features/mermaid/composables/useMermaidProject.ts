@@ -1,3 +1,4 @@
+import { createUuid } from '@/shared/utils/uuid'
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import {
   createDiagram,
@@ -74,7 +75,7 @@ export function useMermaidProject(userId: Ref<number | undefined>) {
         return
       }
       const snapshot: Draft = {
-        revision: crypto.randomUUID(),
+        revision: createUuid(),
         project: validateProject(project.value),
         dirty: dirty.value,
         live: live.value,

@@ -1,3 +1,5 @@
+import { createUuid } from '@/shared/utils/uuid'
+
 /** Portable v1 contract shared with the standalone Mermaid Atölyesi editor. */
 export const FORMAT = 'mermaid-atolyesi-project'
 export const THEMES = ['studio', 'default', 'forest', 'dark', 'neutral'] as const
@@ -73,7 +75,7 @@ export function validateProject(value: unknown): MermaidProject {
 export function createDiagram(options: Partial<Omit<MermaidDiagram, 'id'>> = {}): MermaidDiagram {
   return validateDiagram(
     {
-      id: `diagram-${crypto.randomUUID()}`,
+      id: `diagram-${createUuid()}`,
       title: 'Şema 1',
       code: '',
       theme: 'studio',

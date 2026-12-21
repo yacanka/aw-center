@@ -1,5 +1,6 @@
 """Central upload validation policies for AW Center file-processing endpoints."""
 
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 import re
@@ -89,6 +90,18 @@ ATTACHMENT_POLICY = UploadPolicy(
     "AWCENTER_MAX_ATTACHMENT_UPLOAD_BYTES",
     100 * MEBIBYTE,
 )
+
+
+def calculate_upload_sha256(uploaded_file) -> str:
+    """Hash an entire seekable Django upload in chunks and rewind it for the next reader."""
+    digest = hashlib.sha256()
+    uploaded_file.seek(0)
+    try:
+        for chunk in uploaded_file.chunks():
+            digest.update(chunk)
+    finally:
+        uploaded_file.seek(0)
+    return digest.hexdigest()
 
 
 def validate_request_upload(request, field_name: str, policy: UploadPolicy):

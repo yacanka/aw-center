@@ -112,6 +112,14 @@ export function getTodayEUFormat() {
   return formatTurkishDate(new Date())
 }
 
+/** Istanbul calendar date for API and date-picker values, independent of the browser zone. */
+export function todayInIstanbulIso(now = new Date()): string {
+  const parts = instantDateFormatter.formatToParts(now)
+  return ['year', 'month', 'day']
+    .map((type) => parts.find((part) => part.type === type)!.value)
+    .join('-')
+}
+
 export function sortedDates(dates: any[]) {
   return dates.sort((a, b) => {
     const [ad, am, ay] = a.split('.').map(Number)
