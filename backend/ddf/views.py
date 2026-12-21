@@ -14,7 +14,7 @@ from ddf.models import DDF
 from ddf.assessment_policy import DdfPolicyConfigurationError, assessment_prompt
 from ddf.imports import DDFImportError, read_ddf
 from ddf.permissions import DDFPermission, IsDDFOwner, DDFAssessmentPermission
-from ddf.serializers import DDFSerializer
+from ddf.serializers import DDFAssessmentSerializer, DDFSerializer
 from integrations.assessment import AssessmentServiceError, request_assessment
 
 from awcenter.file_security import WORD_POLICY, validate_request_upload
@@ -103,24 +103,21 @@ def upload_ddf(request):
 @api_view(["POST"])
 @permission_classes([IsAuthenticated, DDFAssessmentPermission])
 def ddf_assessment(request):
-    ddf_data = request.data
-    ddf = get_object_or_404(DDF, id=ddf_data.get("id"))
+    serializer = DDFAssessmentSerializer(data=request.data)
+    if not serializer.is_valid():
+        return error_response(
+            "Invalid DDF assessment request.",
+            code=ErrorCodes.VALIDATION_ERROR,
+            response_status=400,
+        )
+    ddf = get_object_or_404(DDF, id=serializer.validated_data["id"])
     if ddf.created_by_id != request.user.id:
         return error_response(
             "You do not have permission to access this DDF.",
             code=ErrorCodes.FORBIDDEN,
             response_status=403,
         )
-    comments = ddf_data.get("comments")
-    if not isinstance(comments, list) or any(
-        not isinstance(comment, (list, tuple)) or len(comment) < 3
-        for comment in comments
-    ):
-        return error_response(
-            "Invalid DDF assessment request.",
-            code=ErrorCodes.VALIDATION_ERROR,
-            response_status=400,
-        )
+    comments = serializer.validated_data["comments"]
 
     if comments != ddf.comments:
         return assessment_conflict()

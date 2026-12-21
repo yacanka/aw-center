@@ -7,8 +7,8 @@ from django.contrib.auth import get_user_model
 from django.db import connections
 from django.test import TransactionTestCase
 
-from .models import DDF
-from .serializers import DDFSerializer
+from ddf.models import DDF
+from ddf.serializers import DDFSerializer
 
 
 class DdfWriteConcurrencyTests(TransactionTestCase):
@@ -34,10 +34,11 @@ class DdfWriteConcurrencyTests(TransactionTestCase):
                 connections.close_all()
 
         with ThreadPoolExecutor(max_workers=2) as pool:
+            comments = [["1", "Section", "New comment"]]
             first = pool.submit(update, 0, {"doc_name": "Updated"})
-            second = pool.submit(update, 1, {"comments": ["New comment"]})
+            second = pool.submit(update, 1, {"comments": comments})
             first.result(timeout=30)
             second.result(timeout=30)
         document.refresh_from_db()
         self.assertEqual(document.doc_name, "Updated")
-        self.assertEqual(document.comments, ["New comment"])
+        self.assertEqual(document.comments, comments)

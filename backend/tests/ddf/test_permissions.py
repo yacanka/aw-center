@@ -147,7 +147,7 @@ class DDFPermissionTests(TestCase):
 
     @patch("ddf.views.request_assessment", return_value="Teknik Görüş, Bilgi Görüşü")
     def test_private_prompt_preserves_comment_order_and_excludes_record_metadata(self, assessment):
-        from awcenter.workflow_test_utils import private_workflow_configuration
+        from tests.fixtures.workflow import private_workflow_configuration
         with private_workflow_configuration():
             self.user.user_permissions.add(Permission.objects.get(codename="change_ddf"))
             self.client.force_authenticate(user=self.user)
@@ -189,7 +189,7 @@ class DDFPermissionTests(TestCase):
     def test_invalid_private_prompt_keeps_saved_data_and_returns_sanitized_error(self, assessment):
         import json
         from pathlib import Path
-        from awcenter.workflow_test_utils import private_workflow_configuration
+        from tests.fixtures.workflow import private_workflow_configuration
         self.user.user_permissions.add(Permission.objects.get(codename="change_ddf"))
         self.client.force_authenticate(user=self.user)
         with private_workflow_configuration() as files:

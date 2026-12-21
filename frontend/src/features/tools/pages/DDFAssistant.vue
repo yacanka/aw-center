@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { formatTurkishDate } from '@/shared/utils/time'
-import { computed, h, ref, onMounted, onUnmounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, h, ref, onMounted } from 'vue'
+import { useDdfAssessment } from '@/features/tools/composables/useDdfAssessment'
 import { NButton, NDataTable, NSpace, NIcon, DataTableColumns, PaginationInfo } from 'naive-ui'
 import { provideDdfController } from '@/features/tools/composables/ddfController'
 import { popupStore } from '@/app/stores/popupStore'
-import { IDdf } from '@/features/tools/models/ddf'
+import { canAssess, commentPreview, commentRows, type IDdf } from '@/features/tools/models/ddf'
 import UpdateForm from '@/features/tools/components/ddf/DDFPopup.vue'
 import UploadPopup from '@/features/tools/components/ddf/UploadPopup.vue'
 import Details from '@/features/tools/components/ddf/DetailedInfo.vue'
@@ -20,40 +20,33 @@ import {
 import { getDateFilterMenuFunc } from '@/shared/components/table/advancedFilterMenus'
 import { getStringFilterMenuFunc } from '@/shared/components/table/valueFilterMenus'
 import { getDateFilterFunc, getStringFilterFunc } from '@/shared/services/tableFilters'
-import { RequestError } from '@/shared/composables/promise'
 
 const popup = popupStore()
-const router = useRouter()
-const reconnectAi = ref(false)
 const store = provideDdfController()
-const viewPopup = ref()
-const uploadPopup = ref()
-const table = ref()
-const graph = ref()
+const { analyze, reconnectAi, openAiConnection, invalidate } = useDdfAssessment(store, (data) =>
+  popup.open('Result', data, false)
+)
+const viewPopup = ref<InstanceType<typeof UpdateForm>>()
+const uploadPopup = ref<InstanceType<typeof UploadPopup>>()
+const graph = ref<InstanceType<typeof Graph>>()
 
 const filterValue = ref<Record<string, any>>({})
 
-const page = ref(1)
-const pageSize = ref(10)
-
 const pagination = computed<Partial<PaginationInfo>>(() => ({
-  page: page.value,
-  pageSize: pageSize.value,
+  page: store.currentPage,
+  pageSize: store.pageSize,
   itemCount: store.pagination.count,
   showSizePicker: true,
   pageSizes: [10, 25, 50, 100]
 }))
 
-const onFilter = (attrib: string, filterData: any) => {
+const onFilter = (attrib: string, filterData: unknown) => {
   filterValue.value[attrib] = filterData
-  page.value = 1
-  fetchDdf()
+  void fetchDdf(1)
 }
 
 const onClean = (attrib: string) => {
-  filterValue.value[attrib] = null
-  page.value = 1
-  fetchDdf()
+  onFilter(attrib, null)
 }
 
 const columns: DataTableColumns<IDdf> = [
@@ -131,7 +124,7 @@ const columns: DataTableColumns<IDdf> = [
     title: 'Comments',
     key: 'comments',
     filter: (value, row) => {
-      return row.comments.some((comment) => comment.includes(String(value)))
+      return commentRows(row.comments)?.some((comment) => comment.includes(String(value))) ?? false
     },
     width: 120,
     ellipsis: {
@@ -143,13 +136,7 @@ const columns: DataTableColumns<IDdf> = [
         {
           ghost: true,
           size: 'small',
-          focusable: false,
-          onClick: () => {
-            const combinedArray = row.comments.map(
-              (element, index) => `[${row.comment_types[index]}] ${element[2]}`
-            )
-            popup.open('Comments', combinedArray)
-          }
+          onClick: () => popup.open('Comments', commentPreview(row))
         },
         {
           default: () => 'Show'
@@ -162,7 +149,6 @@ const columns: DataTableColumns<IDdf> = [
     key: 'actions',
     minWidth: 120,
     render(row: IDdf) {
-      const analyzeDisabled = ref(false)
       return h(
         NSpace,
         {},
@@ -174,10 +160,10 @@ const columns: DataTableColumns<IDdf> = [
                 ghost: true,
                 size: 'small',
                 type: 'info',
-                focusable: false,
+                'aria-label': 'View document',
                 renderIcon: () => h(Eye24Regular),
                 onClick: () => {
-                  viewPopup.value.openModal(row, 'view')
+                  viewPopup.value?.openModal(row, 'view')
                 }
               },
               { default: () => null }
@@ -188,7 +174,8 @@ const columns: DataTableColumns<IDdf> = [
                 ghost: true,
                 size: 'small',
                 type: 'error',
-                focusable: false,
+                'aria-label': 'Delete document',
+                disabled: store.saving,
                 renderIcon: () => h(Delete24Regular),
                 onClick: () => {
                   window.$dialog.error({
@@ -196,17 +183,7 @@ const columns: DataTableColumns<IDdf> = [
                     content: 'Are you sure to delete?',
                     positiveText: 'Yes',
                     negativeText: 'No',
-                    onPositiveClick: () => {
-                      if (row.id === undefined) return
-                      store
-                        .deleteDdf(row.id)
-                        .then(() => {
-                          console.log('Request deleted: ', row.doc_name)
-                        })
-                        .catch((err: any) => {
-                          console.error('Error while deleting ', row.doc_name, ': ', err)
-                        })
-                    }
+                    onPositiveClick: async () => (await store.deleteDdf(row.id)).ok
                   })
                 }
               },
@@ -218,26 +195,9 @@ const columns: DataTableColumns<IDdf> = [
                 ghost: true,
                 size: 'small',
                 type: 'warning',
-                focusable: false,
-                disabled: analyzeDisabled.value,
-                //renderIcon: () => h(Eye24Regular),
-                onClick: () => {
-                  analyzeDisabled.value = true
-                  reconnectAi.value = false
-                  store
-                    .assessment(row)
-                    .then((res) => {
-                      popup.open('Result', res, false)
-                    })
-                    .catch((error: unknown) => {
-                      reconnectAi.value =
-                        error instanceof RequestError &&
-                        error.code === 'INTEGRATION_CONNECTION_REQUIRED'
-                    })
-                    .finally(() => {
-                      analyzeDisabled.value = false
-                    })
-                }
+                disabled: !canAssess(row),
+                loading: store.isAssessing(row.id),
+                onClick: () => analyze(row)
               },
               { default: () => 'Analyze' }
             )
@@ -248,52 +208,17 @@ const columns: DataTableColumns<IDdf> = [
   }
 ]
 
-function fetchDdf() {
+function fetchDdf(page = store.currentPage, pageSize = store.pageSize) {
+  invalidate()
   return store.fetchDdf({
     ...filterValue.value,
-    page: page.value,
-    page_size: pageSize.value
+    page,
+    page_size: pageSize
   })
-}
-
-function openAiConnection() {
-  void router.push({ name: 'integrations', query: { connect: 'ai-chat' } })
-}
-
-function handlePageUpdate(newPage: number) {
-  page.value = newPage
-  fetchDdf()
-}
-
-function handlePageSizeUpdate(newPageSize: number) {
-  pageSize.value = newPageSize
-  page.value = 1
-  fetchDdf()
-}
-
-function showpUploadForm() {
-  uploadPopup.value.setActive(true)
 }
 
 function rowKey(row: IDdf) {
-  return row.id ?? `${row.project}:${row.doc_no}:${row.doc_issue}`
-}
-
-function showAddDdfForm(mode: string) {
-  viewPopup.value.openModal({}, mode)
-}
-
-function showAnalyzeBar() {
-  const filteredTable = table.value.data.filter((ddf: Record<string, any>) => {
-    for (const key in filterValue.value) {
-      if (filterValue.value[key] && !ddf[key].includes(filterValue.value[key])) {
-        //console.log(ddf[key], filterValue.value[key])
-        return false
-      }
-    }
-    return true
-  })
-  graph.value.openModal(filteredTable)
+  return row.id
 }
 
 function deleteAllDdfs() {
@@ -302,20 +227,11 @@ function deleteAllDdfs() {
     content: 'Are you sure to delete all DDF?',
     positiveText: 'Yes',
     negativeText: 'No',
-    onPositiveClick: async () => {
-      const res = await store.deleteDdfs()
-      console.log(res)
-    }
+    onPositiveClick: async () => (await store.deleteDdfs()).ok
   })
 }
 
-onMounted(() => {
-  fetchDdf()
-})
-
-onUnmounted(() => {
-  store.clearList()
-})
+onMounted(() => fetchDdf())
 </script>
 
 <template>
@@ -325,7 +241,7 @@ onUnmounted(() => {
   </n-alert>
   <n-flex justify="space-between">
     <n-flex>
-      <n-button @click="showpUploadForm" :focusable="false">
+      <n-button @click="uploadPopup?.setActive(true)" :disabled="store.saving">
         <template #icon>
           <n-icon size="24">
             <ChannelAdd24Regular />
@@ -333,7 +249,7 @@ onUnmounted(() => {
         </template>
         Import
       </n-button>
-      <n-button @click="showAddDdfForm('new')" :focusable="false">
+      <n-button @click="viewPopup?.openModal(undefined, 'new')" :disabled="store.saving">
         <template #icon>
           <n-icon size="24">
             <Add24Regular />
@@ -341,7 +257,10 @@ onUnmounted(() => {
         </template>
         New
       </n-button>
-      <n-button @click="showAnalyzeBar" :focusable="false">
+      <n-button
+        @click="graph?.openModal(store.getList)"
+        :disabled="!!store.listError || store.isLoading"
+      >
         <template #icon>
           <n-icon size="24">
             <DataBarVertical24Regular />
@@ -351,7 +270,7 @@ onUnmounted(() => {
       </n-button>
     </n-flex>
     <n-flex>
-      <n-button ghost type="error" @click="deleteAllDdfs" :focusable="false">
+      <n-button ghost type="error" @click="deleteAllDdfs" :disabled="store.saving">
         <template #icon>
           <n-icon size="24">
             <Delete24Regular />
@@ -361,7 +280,11 @@ onUnmounted(() => {
       </n-button>
     </n-flex>
   </n-flex>
-  <n-flex justify="end">
+  <n-alert v-if="store.listError" type="error" role="alert">
+    {{ store.listError }}
+    <n-button :loading="store.isLoading" @click="store.fetchDdf()">Retry</n-button>
+  </n-alert>
+  <n-flex v-else justify="end">
     <n-text> <strong>Total: </strong>{{ store.pagination.count }} </n-text>
   </n-flex>
   <n-data-table
@@ -370,14 +293,13 @@ onUnmounted(() => {
     type="expand"
     :tree="true"
     :columns="columns"
-    :data="store.getList"
+    :data="store.listError ? [] : store.getList"
     remote
-    :pagination="pagination"
+    :pagination="store.listError ? false : pagination"
     :scroll-x="1350"
-    ref="table"
     :row-key="rowKey"
-    @update:page="handlePageUpdate"
-    @update:page-size="handlePageSizeUpdate"
+    @update:page="fetchDdf"
+    @update:page-size="(size: number) => fetchDdf(1, size)"
   />
   <UpdateForm ref="viewPopup" />
   <UploadPopup ref="uploadPopup" />

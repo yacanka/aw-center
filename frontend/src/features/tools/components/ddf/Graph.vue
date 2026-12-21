@@ -19,7 +19,7 @@
 <script setup lang="ts">
 import { defineAsyncComponent, ref } from 'vue'
 import type { ChartData, ChartOptions } from 'chart.js'
-import { IDdf } from '@/features/tools/models/ddf'
+import { classifications, type IDdf } from '@/features/tools/models/ddf'
 import { ensureChartPluginsRegistered, pieChartOptions } from '@/shared/stores/chartStore'
 
 const Pie = defineAsyncComponent(() => import('vue-chartjs').then((module) => module.Pie))
@@ -53,8 +53,8 @@ function calculatePieChart(ddfs: IDdf[]) {
     'Panel Ekleme/Çıkarma Görüşü': 0
   }
   ddfs.forEach((ddf: IDdf) => {
-    ddf.comment_types.forEach((type) => {
-      counter[type]++
+    classifications(ddf).forEach((type) => {
+      if (Object.hasOwn(counter, type)) counter[type]++
     })
   })
   pieChartData.value.datasets[0].data = [

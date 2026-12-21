@@ -1,144 +1,135 @@
-import { inject, provide, reactive, type InjectionKey } from 'vue'
-import { apiClient } from '@/shared/api/http'
-import { handleRequest } from '@/shared/composables/promise'
-import type { IDdf } from '@/features/tools/models/ddf'
+import { computed, inject, provide, reactive, type InjectionKey } from 'vue'
+import * as api from '@/features/tools/api/ddf'
+import { canAssess, type DdfChanges, type DdfDraft, type IDdf } from '@/features/tools/models/ddf'
+import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
+import { useLatestRequest } from '@/shared/composables/useLatestRequest'
+import { usePaginatedList } from '@/shared/composables/usePaginatedList'
 import { notifyError, notifySuccess } from '@/shared/services/notify'
 import {
+  clampPage,
   compactPaginationQuery,
-  getPaginationMeta,
-  type PaginationMeta,
   type PaginationQuery
 } from '@/shared/services/pagination'
-import { API_PATHS } from '@/shared/api/apiPaths'
 
-type MessageResponse = { message: string }
-
-export interface DdfController {
-  ddfList: IDdf[]
-  pagination: PaginationMeta
-  loading: boolean
-  readonly getList: IDdf[]
-  readonly isLoading: boolean
-  clearList(): void
-  uploadDdf(ddf: FormData): Promise<IDdf>
-  fetchDdf(query?: PaginationQuery): Promise<void>
-  createDdf(newDdf: IDdf): Promise<void>
-  updateDdf(ddfId: number, updatedData: IDdf): Promise<void>
-  deleteDdf(ddfId: number): Promise<void>
-  deleteDdfs(): Promise<void>
-  assessment(ddf: IDdf): Promise<unknown>
-}
-
+type DdfResult<T> = { ok: true; data: T } | { ok: false; code?: string }
+export type DdfController = ReturnType<typeof createDdfController>
 const ddfControllerKey: InjectionKey<DdfController> = Symbol('ddf-controller')
 
-/** Create DDF table/form state owned by one assistant route visit. */
-export function createDdfController(): DdfController {
-  const state = reactive({
-    ddfList: [] as IDdf[],
-    pagination: { count: 0, next: null, previous: null } as PaginationMeta,
-    loading: false
-  })
+/** Table and write state belong to one assistant route visit. */
+export function createDdfController() {
+  let filters: PaginationQuery = {}
+  const list = usePaginatedList((page, page_size) =>
+    api.fetchDdfPage({ ...filters, page, page_size })
+  )
+  const writes = useLatestRequest()
+  const pending = reactive(new Set<'edit' | number>())
+  const saving = computed(() => pending.has('edit'))
+  const loading = computed(() => list.loading.value || saving.value)
 
-  async function persistDdf(
-    request: ReturnType<typeof apiClient.post<IDdf>>,
-    mode: 'created' | 'updated',
-    ddfId?: number
-  ): Promise<void> {
-    state.loading = true
-    await handleRequest<IDdf>(
-      request,
-      (data) => applyMutation(data, mode, ddfId),
-      notifyError,
-      () => (state.loading = false)
-    )
+  function fetchDdf(query?: PaginationQuery) {
+    if (query) {
+      const { page = 1, page_size = list.pageSize.value, ...values } = query
+      filters = compactPaginationQuery(values)
+      list.currentPage.value = page
+      list.pageSize.value = page_size
+    }
+    return list.load()
   }
 
-  function applyMutation(data: IDdf, mode: 'created' | 'updated', ddfId?: number): void {
-    if (mode === 'created') state.ddfList.unshift(data)
-    const index = state.ddfList.findIndex((ddf) => ddf.id === ddfId)
-    if (mode === 'updated' && index >= 0) state.ddfList[index] = data
-    notifySuccess(mode === 'created' ? 'New document added successfully.' : 'Updated successfully.')
+  function clearList() {
+    writes.invalidate()
+    list.clear()
+    filters = {}
+    pending.clear()
+  }
+
+  /** A failed refresh has its own retry. It must never resubmit a completed write. */
+  async function runWrite<T>(
+    send: () => Promise<T>,
+    onSaved?: (data: T) => void,
+    key: 'edit' | number = 'edit'
+  ): Promise<DdfResult<T>> {
+    const current = writes.capture()
+    if (!current() || pending.has(key)) return { ok: false }
+    pending.add(key)
+    try {
+      const data = await send()
+      if (!current()) return { ok: false }
+      onSaved?.(data)
+      await list.load()
+      return current() ? { ok: true, data } : { ok: false }
+    } catch (error) {
+      if (!current()) return { ok: false }
+      const code = getApiErrorCode(error)
+      notifyError(formatApiError(error))
+      if (code === 'DDF_COMMENTS_CONFLICT' || code === 'DDF_ASSESSMENT_CONFLICT') {
+        await list.load()
+      }
+      return { ok: false, code }
+    } finally {
+      if (current()) pending.delete(key)
+    }
+  }
+
+  function afterDelete(id: number) {
+    if (!list.loading.value && list.items.value.some((row) => row.id === id)) {
+      list.currentPage.value = clampPage(
+        list.currentPage.value,
+        list.total.value - 1,
+        list.pageSize.value
+      )
+    }
+    notifySuccess('Deleted successfully.')
   }
 
   return reactive({
-    get ddfList() {
-      return state.ddfList
-    },
-    get pagination() {
-      return state.pagination
-    },
-    get loading() {
-      return state.loading
-    },
-    get getList() {
-      return state.ddfList
-    },
-    get isLoading() {
-      return state.loading
-    },
-    clearList() {
-      state.ddfList = []
-    },
-    async uploadDdf(ddf: FormData): Promise<IDdf> {
-      state.loading = true
-      return handleRequest<IDdf>(
-        apiClient.post(`${API_PATHS.ddf}/upload/`, ddf),
-        (data) => {
-          state.ddfList.unshift(data)
-          notifySuccess('DDF content successfully read.')
-        },
-        notifyError,
-        () => (state.loading = false)
+    ddfList: list.items,
+    getList: list.items,
+    pagination: list.pagination,
+    currentPage: list.currentPage,
+    pageSize: list.pageSize,
+    listError: list.errorMessage,
+    loading,
+    isLoading: loading,
+    saving,
+    isAssessing: (id: number) => pending.has(id),
+    clearList,
+    fetchDdf,
+    uploadDdf(body: FormData) {
+      return runWrite(
+        () => api.uploadDdf(body),
+        () => notifySuccess('DDF content successfully read.')
       )
     },
-    async fetchDdf(query: PaginationQuery = {}): Promise<void> {
-      state.loading = true
-      const response = await handleRequest<IDdf[]>(
-        apiClient.get(`${API_PATHS.ddf}/`, { params: compactPaginationQuery(query) }),
-        (data) => (state.ddfList = data),
-        notifyError,
-        () => (state.loading = false)
-      )
-      state.pagination = getPaginationMeta<IDdf>(response) || state.pagination
-    },
-    async createDdf(newDdf: IDdf): Promise<void> {
-      await persistDdf(apiClient.post(`${API_PATHS.ddf}/`, newDdf), 'created')
-    },
-    async updateDdf(ddfId: number, updatedData: IDdf): Promise<void> {
-      await persistDdf(apiClient.put(`${API_PATHS.ddf}/${ddfId}/`, updatedData), 'updated', ddfId)
-    },
-    async deleteDdf(ddfId: number): Promise<void> {
-      state.loading = true
-      await handleRequest<void>(
-        apiClient.delete(`${API_PATHS.ddf}/${ddfId}/`),
-        () => {
-          state.ddfList = state.ddfList.filter((ddf) => ddf.id !== ddfId)
-          notifySuccess('Deleted successfully.')
-        },
-        notifyError,
-        () => (state.loading = false)
+    createDdf(draft: DdfDraft) {
+      return runWrite(
+        () => api.createDdf(draft),
+        () => notifySuccess('New document added successfully.')
       )
     },
-    async deleteDdfs(): Promise<void> {
-      state.loading = true
-      await handleRequest<MessageResponse>(
-        apiClient.delete(`${API_PATHS.ddf}/`),
-        (data) => {
-          state.ddfList = []
-          notifySuccess(data.message)
-        },
-        notifyError,
-        () => (state.loading = false)
+    updateDdf(id: number, changes: DdfChanges) {
+      return runWrite(
+        () => api.updateDdf(id, changes),
+        () => notifySuccess('Updated successfully.')
       )
     },
-    async assessment(ddf: IDdf): Promise<unknown> {
-      return handleRequest<unknown>(
-        apiClient.post(`${API_PATHS.ddf}/assessment/`, ddf),
-        () => undefined,
-        notifyError
+    deleteDdf(id: number) {
+      return runWrite(
+        () => api.deleteDdf(id),
+        () => afterDelete(id)
       )
+    },
+    deleteDdfs() {
+      return runWrite(api.deleteDdfs, ({ message }) => {
+        list.clear()
+        notifySuccess(message)
+      })
+    },
+    async assessment(record: IDdf): Promise<DdfResult<string[]>> {
+      if (!canAssess(record)) return { ok: false }
+      return runWrite(() => api.assessDdf(record), undefined, record.id)
     }
-  }) as DdfController
+  })
 }
 
 export function provideDdfController(controller = createDdfController()) {
