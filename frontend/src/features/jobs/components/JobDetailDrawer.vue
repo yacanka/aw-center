@@ -23,23 +23,6 @@
             </n-descriptions-item>
           </n-descriptions>
           <n-card
-            v-if="job.result_summary.type === 'document_analysis'"
-            title="Document analysis summary"
-            size="small"
-          >
-            <n-space vertical>
-              <div v-for="check in job.result_summary.checks || []" :key="check.id">
-                <n-text>{{ check.title }}</n-text>
-                <n-progress
-                  type="line"
-                  :percentage="Math.round(check.score * 100)"
-                  :status="check.status"
-                  indicator-placement="inside"
-                />
-              </div>
-            </n-space>
-          </n-card>
-          <n-card
             v-if="job.result_summary.type === 'dcc_preview'"
             title="DCC snapshot review"
             size="small"
@@ -88,7 +71,7 @@
           >
             Verify current Teamcenter values
           </router-link>
-          <JiraIssueDraftPanel :job="job" />
+          <JiraIssueDraftPanel v-if="show && supportsJiraIssueDraft(job)" :job="job" />
           <n-timeline>
             <n-timeline-item
               v-for="event in job.events || []"
@@ -106,11 +89,15 @@
 </template>
 
 <script setup lang="ts">
+import { defineAsyncComponent } from 'vue'
 import { formatTurkishDateTime } from '@/shared/utils/time'
-import JiraIssueDraftPanel from '@/features/jobs/components/JiraIssueDraftPanel.vue'
+import { supportsJiraIssueDraft } from '@/features/integrations/jira/models/meetingMinutes'
 import { isFailedJobStatus, type Job, type JobStatus } from '@/features/jobs/api/jobs'
 import { useMediaQuery } from '@/shared/composables/mediaQuery'
 
+const JiraIssueDraftPanel = defineAsyncComponent(
+  () => import('@/features/integrations/jira/components/JiraIssueDraftPanel.vue')
+)
 const isNarrow = useMediaQuery('(max-width: 640px)')
 
 defineProps<{ show: boolean; loading: boolean; job: Job | null }>()

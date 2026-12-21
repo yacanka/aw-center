@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { computed, nextTick, ref, useId } from 'vue'
 import { useRoute } from 'vue-router'
 import { useThemeVars } from 'naive-ui'
@@ -25,7 +26,7 @@ const error = ref('')
 const route = useRoute()
 const pageJob = usePageJob('document_job')
 const { job, cancelling, downloading, errorMessage, active } = pageJob
-let attempt: { input: string; key: string } | undefined
+const generation = useIdempotentAction()
 const template = computed(() => issue.value?.templates.find((item) => item.id === selection.value))
 const templateOptions = computed(
   () => issue.value?.templates.map((item) => ({ label: item.name, value: item.id })) || []
@@ -51,7 +52,7 @@ function select(id: string | null) {
   selection.value = id
   manual.value.clear()
   error.value = ''
-  attempt = undefined
+  generation.reset()
 }
 
 function resolved(value: ResolvedDocumentIssue | null) {
@@ -91,12 +92,10 @@ async function generate() {
     manual_values: Object.fromEntries(manual.value)
   }
   const input = JSON.stringify(payload)
-  if (attempt?.input !== input) attempt = { input, key: crypto.randomUUID() }
   busy.value = true
   error.value = ''
   try {
-    pageJob.setJob(await generateJiraDocument(payload, attempt.key))
-    attempt = undefined
+    pageJob.setJob(await generation.run(input, (key) => generateJiraDocument(payload, key)))
   } catch (failure) {
     error.value = documentError(failure)
   } finally {

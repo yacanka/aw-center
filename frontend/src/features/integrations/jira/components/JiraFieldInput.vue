@@ -101,7 +101,7 @@
 import { computed } from 'vue'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { IJiraField, JiraFieldValue } from '@/features/integrations/jira/models/jira'
-import { jiraInputToken, resolveJiraFieldInputType } from '@/shared/utils/jiraFieldInput'
+import { jiraInputToken, resolveJiraFieldInputType } from '../models/jiraFieldInput'
 
 const props = defineProps<{
   field: IJiraField

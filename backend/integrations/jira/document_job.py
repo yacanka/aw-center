@@ -11,10 +11,12 @@ from jobs.artifacts import (
 )
 from jobs.contracts import JobExecutionFailure, JobExecutionResult
 from jobs.worker import update_progress
+from orgs.access_policy import enabled_for_module
 from projects.registry import UnknownProjectDefinitionError, get_project_integration_definition
 from projects.policies.gokbey import DccPolicyConfigurationError
 from projects.configuration import ProjectConfigurationError
 
+from .job_parameters import revisions_match
 from .services.render_controllers import apply_project_dcc_controller
 from .services.template_resolver import DccTemplateResolutionError, resolve_dcc_template_path
 
@@ -69,8 +71,11 @@ def render_snapshot(snapshot, output_path):
 
     try:
         from docxtpl import DocxTemplate
-        document = create_template_document(snapshot, DocxTemplate)
-        render_document(document, snapshot, output_path)
+        project = rendering_project(snapshot)
+        document = DocxTemplate(resolve_dcc_template_path(project))
+        render_document(document, snapshot, output_path, project)
+    except JobExecutionFailure:
+        raise
     except ProjectConfigurationError as error:
         raise JobExecutionFailure(
             "Private project configuration is unavailable or invalid.",
@@ -93,28 +98,45 @@ def render_snapshot(snapshot, output_path):
         ) from error
 
 
-def create_template_document(snapshot, template_class):
-    """Create one allowlisted project template instance."""
+def rendering_project(snapshot):
+    """Use one current definition for both template and workflow to avoid mixing revisions."""
 
-    project = get_project_integration_definition(snapshot["project_slug"])
-    return template_class(resolve_dcc_template_path(project))
+    slug = snapshot["project_slug"]
+    project = get_project_integration_definition(slug)
+    projects = enabled_for_module("jira")
+    identifiers = snapshot.get("project_ids")
+    projects = projects.filter(pk__in=identifiers) if identifiers else projects.filter(slug=slug)
+    projects = list(projects.only("pk", "slug", "version"))
+    current = {str(p.pk): p.version for p in projects}
+    primary = next((p for p in projects if p.slug == slug), None)
+    expected = snapshot.get("project_version", project.version)
+    if (type(expected) is not int or expected != project.version
+            or primary is None or primary.version != project.version
+            or (identifiers and str(primary.pk) != str(identifiers[0]))
+            or (identifiers and set(map(str, identifiers)) != set(current))
+            or not revisions_match(snapshot, current)):
+        raise JobExecutionFailure(
+            "The project configuration changed. Capture the JIRA source again.",
+            "DCC_PROJECT_CHANGED",
+        )
+    return project
 
 
-def render_document(document, snapshot, output_path):
+def render_document(document, snapshot, output_path, project=None):
     """Render template fields and save the DCC document."""
 
-    render_context = build_render_context(snapshot)
+    render_context = build_render_context(snapshot, project=project)
     document.render(render_context, autoescape=True)
     document.save(output_path)
 
 
-def build_render_context(snapshot):
+def build_render_context(snapshot, *, project=None):
     """Upgrade legacy panel fields and apply the project controller."""
 
     placeholders = snapshot["placeholders"]
     if snapshot.get("schema_version") == 1:
         placeholders = upgrade_legacy_panel_fields(placeholders, snapshot.get("panel_count"))
-    context = apply_project_dcc_controller(snapshot["project_slug"], placeholders)
+    context = apply_project_dcc_controller(snapshot["project_slug"], placeholders, definition=project)
     context["panels"] = [template_panel_fields(panel) for panel in context.get("Panels", [])]
     context.setdefault("extras", context.get("Project_Subtasks", {}))
     return context

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, h, nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
 import { Settings20Regular } from '@vicons/fluent'
 import { useRouter } from 'vue-router'
 import {
@@ -12,19 +12,9 @@ import {
   useThemeVars
 } from 'naive-ui'
 import type { IJiraTrackedIssue } from '@/features/integrations/jira/models/records'
-import { fetchJiraTrackedIssues } from '@/features/integrations/jira/api/jiraRecords'
-import {
-  importWatcherIssue,
-  fetchWatcherStatus,
-  deleteWatcherRecord,
-  fetchWatcherPreferences,
-  updateWatcherPreferences,
-  type WatcherPreferences,
-  type WatcherStatus
-} from '../api/watcher'
+import { useWatcherRecords } from '../composables/useWatcherRecords'
+import { useWatcherPreferences } from '../composables/useWatcherPreferences'
 import { getStringFilterMenuFunc } from '@/shared/components/table/valueFilterMenus'
-import type { PaginationMeta } from '@/shared/services/pagination'
-import { formatApiError } from '@/shared/api/apiError'
 import DccReminderDialog from '../components/DccReminderDialog.vue'
 import WatcherDetails from '../components/WatcherDetails.vue'
 import WatcherSettings from '../components/WatcherSettings.vue'
@@ -66,11 +56,45 @@ onMounted(() => {
   })
   if (watcherElement.value) resizeObserver.observe(watcherElement.value)
 })
-const records = ref<IJiraTrackedIssue[]>([])
-const loading = ref(false)
-const pageMeta = ref<PaginationMeta>({ count: 0, next: null, previous: null })
-const page = ref(1)
-const pageSize = ref(12)
+
+const {
+  records,
+  pageMeta,
+  loading,
+  page,
+  pageSize,
+  selectedRecord,
+  filters,
+  issueFilter,
+  titleFilter,
+  listError,
+  importVisible,
+  issueReference,
+  mutationBusy,
+  mutationError,
+  hasFilters,
+  showListTools,
+  clearFilters,
+  fetchDcc,
+  handlePageUpdate,
+  handlePageSizeUpdate,
+  openImport,
+  addIssue,
+  remove,
+  updateFilter,
+  statuses,
+  statusErrors,
+  syncingIds,
+  syncing,
+  checkedCount,
+  syncFinished,
+  syncTotal,
+  applyStatus,
+  syncRow,
+  syncPage
+} = useWatcherRecords()
+const { preferences, preferencesLoading, applyPreferences, loadPreferences, saveOutstanding } =
+  useWatcherPreferences()
 const reminderDialog = ref<InstanceType<typeof DccReminderDialog> | null>(null)
 const assessmentDialog = ref<InstanceType<typeof WatcherAssessmentDialog> | null>(null)
 const projectCatalog = useProjectCatalogStore()
@@ -81,41 +105,10 @@ const canOperate = computed(
       hasProjectJiraRole(project.roles.jira, 'operator')
     )
 )
-const statuses = ref<Record<string, WatcherStatus>>({})
-const statusErrors = ref<Record<string, string>>({})
-const syncingIds = ref<string[]>([])
-const syncing = ref(false)
-const filters = ref<Record<string, unknown>>({})
-const issueFilter = computed({
-  get: () => String(filters.value.issue || ''),
-  set: (value: string) => {
-    filters.value.issue = value
-  }
-})
-const titleFilter = computed({
-  get: () => String(filters.value.title || ''),
-  set: (value: string) => {
-    filters.value.title = value
-  }
-})
-const preferences = ref<WatcherPreferences>({ outstanding_only: false, detail_fields: {} })
-const preferencesLoading = ref(true)
-let preferenceSequence = 0
-let filterTimer: ReturnType<typeof setTimeout> | undefined
-const listError = ref('')
 const settingsVisible = ref(false)
-const importVisible = ref(false)
-const issueReference = ref('')
-const mutationBusy = ref(false)
-const mutationError = ref('')
-let requestSequence = 0
-let disposed = false
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   cancelAnimationFrame(resizeFrame)
-  clearTimeout(filterTimer)
-  disposed = true
-  requestSequence++
 })
 const theme = useThemeVars()
 const themeStyle = computed(() => ({
@@ -125,13 +118,7 @@ const themeStyle = computed(() => ({
   '--watcher-radius': theme.value.borderRadius,
   '--watcher-font': theme.value.fontFamily
 }))
-const selectedRecord = ref<IJiraTrackedIssue | null>(null)
 const detailsVisible = ref(false)
-const checkedCount = computed(() => records.value.filter((row) => statuses.value[row.id]).length)
-const hasFilters = computed(() => Boolean(issueFilter.value || titleFilter.value))
-const showListTools = computed(() => records.value.length > 0 || hasFilters.value)
-const syncFinished = ref(0)
-const syncTotal = ref(0)
 const columns = computed<DataTableColumns<IJiraTrackedIssue>>(() => [
   {
     title: 'Issue',
@@ -230,11 +217,6 @@ function openDetails(row: IJiraTrackedIssue): void {
   detailsVisible.value = true
   if (!statuses.value[row.id]) void syncRow(row)
 }
-function clearFilters(): void {
-  issueFilter.value = ''
-  titleFilter.value = ''
-  applyFilters()
-}
 function canEdit(row: IJiraTrackedIssue): boolean {
   return (
     projectCatalog.status === 'ready' &&
@@ -242,200 +224,12 @@ function canEdit(row: IJiraTrackedIssue): boolean {
     row.project_slugs.every((slug) => projectCatalog.hasJiraRole(slug, 'operator'))
   )
 }
-async function fetchDcc(): Promise<void> {
-  clearTimeout(filterTimer)
-  const sequence = ++requestSequence
-  loading.value = true
-  listError.value = ''
-  try {
-    const result = await fetchJiraTrackedIssues({
-      page: page.value,
-      page_size: pageSize.value,
-      issue: issueFilter.value.trim(),
-      title: titleFilter.value.trim()
-    })
-    if (sequence !== requestSequence) return
-    // Settings/status requests can finish after this list was read on the server.
-    // Keep their newer metadata so subsequent mutations use the current version.
-    for (const record of result.results) {
-      const status = statuses.value[record.id]
-      if (!status || status.record_version <= record.version) continue
-      record.title = status.title
-      record.version = status.record_version
-      record.components = status.components
-    }
-    records.value = result.results
-    pageMeta.value = result.pagination
-  } catch (error) {
-    if (sequence !== requestSequence) return
-    records.value = []
-    pageMeta.value = { count: 0, next: null, previous: null }
-    listError.value = formatApiError(error)
-  } finally {
-    if (sequence === requestSequence) loading.value = false
-  }
-}
-function applyFilters(): void {
-  clearTimeout(filterTimer)
-  page.value = 1
-  void fetchDcc()
-}
-function handlePageUpdate(value: number): void {
-  clearTimeout(filterTimer)
-  page.value = value
-  void fetchDcc()
-}
-function handlePageSizeUpdate(value: number): void {
-  pageSize.value = value
-  applyFilters()
-}
-function applyStatus(id: string, status: WatcherStatus): void {
-  if (disposed) return
-  const current = records.value.find((record) => record.id === id)
-  const selected = selectedRecord.value?.id === id ? selectedRecord.value : null
-  // A newer table mutation takes precedence over an older discovery response.
-  if (
-    Math.max(
-      current?.version ?? 0,
-      selected?.version ?? 0,
-      statuses.value[id]?.record_version ?? 0
-    ) > status.record_version
-  )
-    return
-  statuses.value[id] = status
-  delete statusErrors.value[id]
-  for (const record of [current, selected]) {
-    if (!record) continue
-    record.title = status.title
-    record.version = status.record_version
-    record.components = status.components
-  }
-}
-function applyPreferences(value: WatcherPreferences): void {
-  if (!disposed) preferences.value = value
-}
-async function syncRow(row: IJiraTrackedIssue): Promise<void> {
-  if (syncingIds.value.includes(row.id)) return
-  syncingIds.value.push(row.id)
-  delete statuses.value[row.id]
-  delete statusErrors.value[row.id]
-  try {
-    const status = await fetchWatcherStatus(row.id)
-    if (disposed) return
-    applyStatus(row.id, status)
-  } catch (error) {
-    statusErrors.value[row.id] = formatApiError(error)
-  } finally {
-    syncingIds.value = syncingIds.value.filter((id) => id !== row.id)
-  }
-}
-async function syncPage(): Promise<void> {
-  if (syncing.value) return
-  syncing.value = true
-  const rows = [...records.value]
-  syncFinished.value = 0
-  syncTotal.value = rows.length
-  try {
-    for (const row of rows) {
-      if (disposed) break
-      await syncRow(row)
-      syncFinished.value++
-    }
-  } finally {
-    syncing.value = false
-  }
-}
-function openImport(): void {
-  issueReference.value = ''
-  mutationError.value = ''
-  importVisible.value = true
-}
-async function addIssue(): Promise<void> {
-  if (!issueReference.value.trim() || mutationBusy.value) return
-  mutationBusy.value = true
-  mutationError.value = ''
-  try {
-    const record = await importWatcherIssue(issueReference.value.trim())
-    importVisible.value = false
-    issueFilter.value = ''
-    titleFilter.value = ''
-    page.value = 1
-    await fetchDcc()
-    await syncRow(record)
-    window.$message.success(`${record.issue} added to Watcher.`)
-  } catch (error) {
-    mutationError.value = formatApiError(error)
-  } finally {
-    mutationBusy.value = false
-  }
-}
-function remove(row: IJiraTrackedIssue): void {
-  window.$dialog.warning({
-    title: 'Remove from Watcher',
-    content: `Remove ${row.issue} from your tracked records? The JIRA issue remains available.`,
-    positiveText: 'Remove',
-    negativeText: 'Cancel',
-    onPositiveClick: async () => {
-      try {
-        await deleteWatcherRecord(row)
-        delete statuses.value[row.id]
-        delete statusErrors.value[row.id]
-        if (records.value.length === 1 && page.value > 1) page.value--
-        await fetchDcc()
-      } catch (error) {
-        window.$message.error(formatApiError(error))
-        return false
-      }
-    }
-  })
-}
-function updateFilter(key: string, value: unknown): void {
-  filters.value[key] = value
-}
-watch(
-  [issueFilter, titleFilter],
-  () => {
-    // Invalidate the previous request immediately, including during the debounce interval.
-    requestSequence++
-    loading.value = false
-    page.value = 1
-    clearTimeout(filterTimer)
-    filterTimer = setTimeout(() => void fetchDcc(), 250)
-  },
-  { flush: 'sync' }
-)
 function rowProps(row: IJiraTrackedIssue) {
   return {
     onDblclick: (event: MouseEvent) => {
       if ((event.target as HTMLElement).closest('button, a, input')) return
       openDetails(row)
     }
-  }
-}
-async function loadPreferences(): Promise<void> {
-  try {
-    preferences.value = await fetchWatcherPreferences()
-  } catch (error) {
-    window.$message.error(formatApiError(error))
-  } finally {
-    preferencesLoading.value = false
-  }
-}
-async function saveOutstanding(value: boolean): Promise<void> {
-  const sequence = ++preferenceSequence
-  const previous = preferences.value.outstanding_only
-  preferences.value.outstanding_only = value
-  preferencesLoading.value = true
-  try {
-    const result = await updateWatcherPreferences({ outstanding_only: value })
-    if (!disposed && sequence === preferenceSequence) preferences.value = result
-  } catch (error) {
-    if (!disposed && sequence === preferenceSequence) {
-      preferences.value.outstanding_only = previous
-      window.$message.error(formatApiError(error))
-    }
-  } finally {
-    if (sequence === preferenceSequence) preferencesLoading.value = false
   }
 }
 onMounted(() => {

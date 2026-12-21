@@ -15,16 +15,13 @@ from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 
 from awcenter.api_errors import error_response
-from integrations.jira.sessions import (
-    JiraSessionError,
-    has_legacy_jira_credential,
-    jira_connector_for,
-)
+from integrations.jira.sessions import JiraSessionError, jira_connector_for
 from jobs.api import job_creation_response
 from jobs.confirmation import create_confirmation_job
 from jobs.models import Job
 from jobs.services import IdempotencyConflict, find_idempotent_job, require_idempotency_key
 
+from .session_http import jira_session_error_response, reject_jira_credentials
 from .document_preview import prepare_dcc_preview
 from .document_snapshot import (
     DccSnapshotError, capture_dcc_snapshot, extract_issue_key, validate_snapshot_size,
@@ -44,12 +41,10 @@ JOB_KIND = "dcc.create_document"
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@reject_jira_credentials
 def preview_dcc_document_job(request):
     """Capture and dry-render a private snapshot without exposing it to workers."""
 
-    legacy_error = reject_legacy_session_input(request)
-    if legacy_error:
-        return legacy_error
     issue_reference = str(request.data.get("url") or "").strip()
     validation_response = validate_request_values(issue_reference)
     if validation_response:
@@ -57,11 +52,7 @@ def preview_dcc_document_job(request):
     try:
         connector = jira_connector_for(request.user)
     except JiraSessionError as error:
-        return error_response(
-            error.detail,
-            code=error.code,
-            response_status=error.response_status,
-        )
+        return jira_session_error_response(error)
     return capture_preview_response(request, connector, issue_reference)
 
 
@@ -94,7 +85,7 @@ def create_snapshot_preview(request, connector, issue_reference):
         return replay_snapshot_preview(request.user, existing, issue_key)
     snapshot = capture_dcc_snapshot(connector, issue_key, request.user)
     validate_snapshot_size(snapshot)
-    parameters = build_preview_parameters(issue_key, snapshot["project_ids"])
+    parameters = build_preview_parameters(issue_key, snapshot)
     return persist_snapshot_preview(request, issue_key, parameters, snapshot, key)
 
 
@@ -123,12 +114,10 @@ def persist_snapshot_preview(request, issue_key, parameters, snapshot, key):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@reject_jira_credentials
 def confirm_dcc_document_job(request, job_id):
     """Queue the exact owned snapshot after an explicit, time-bounded confirmation."""
 
-    legacy_error = reject_legacy_session_input(request)
-    if legacy_error:
-        return legacy_error
     with transaction.atomic():
         job = Job.objects.select_for_update().filter(
             pk=job_id, owner=request.user, kind=JOB_KIND,
@@ -138,7 +127,7 @@ def confirm_dcc_document_job(request, job_id):
         projects = enabled_projects_by_ids(job.parameters.get("project_ids", ()))
         require_projects_role(request.user, projects, OPERATOR)
         try:
-            return confirm_dcc_preview(job, request.data)
+            return confirm_dcc_preview(job, request.data, projects=projects)
         except DccSnapshotError as error:
             return snapshot_error_response(error)
         except JobExecutionFailure as error:
@@ -165,15 +154,3 @@ def validate_request_values(issue_reference):
     if len(issue_reference) > 2048:
         return error_response("JIRA task URL is too long.", code="DCC_FIELDS_INVALID")
     return None
-
-
-def reject_legacy_session_input(request):
-    """Reject browser credentials outside the canonical JIRA session resource."""
-
-    if not has_legacy_jira_credential((request.data, request.query_params)):
-        return None
-    return error_response(
-        "Connect JIRA through the integrations session endpoint.",
-        code="JIRA_SESSION_CANONICAL_REQUIRED",
-        response_status=400,
-    )

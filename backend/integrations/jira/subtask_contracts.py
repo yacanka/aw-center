@@ -1,6 +1,6 @@
 """Shared validation and JIRA inspection helpers for subtask workflows."""
 
-from orgs.models import Project
+from orgs.access_policy import enabled_for_module
 
 from integrations.jira.create_contract import field_supported, value_supported
 from integrations.jira.contracts import MAX_FIELD_TEXT_LENGTH
@@ -9,8 +9,7 @@ from integrations.jira.sessions import jira_connector_for
 
 from .access_policy import OPERATOR, require_projects_role
 from .document_fields import field
-from .document_snapshot import extract_issue_key, validate_parent_issue
-from .document_snapshot import DccSnapshotError
+from .document_snapshot import DccSnapshotError, extract_issue_key, resolve_enabled_projects, validate_parent_issue
 from .services.project_resolver import DccProjectResolutionError, resolve_projects_from_jira_components
 
 RESERVED_METADATA_FIELDS = frozenset({"project", "parent", "issuetype", "summary"})
@@ -34,15 +33,7 @@ def inspect_subtask_target(actor, issue_reference, *, include_summary=False):
             "The JIRA task does not identify a supported DCC project.",
             "DCC_PROJECT_INVALID",
         ) from error
-    project_slugs = [definition.slug for definition in definitions]
-    projects = list(
-        Project.objects.filter(slug__in=project_slugs, enabled=True).order_by("pk")
-    )
-    if {project.slug for project in projects} != set(project_slugs):
-        raise DccSnapshotError(
-            "The JIRA task includes an unavailable project.",
-            "DCC_PROJECT_INVALID",
-        )
+    projects = sorted(resolve_enabled_projects(definitions), key=lambda project: project.pk)
     require_projects_role(actor, projects, OPERATOR)
     metadata = sanitize_subtask_fields(connector.get_subtask_fields(), include_summary=include_summary)
     return connector, issue_key, projects, metadata

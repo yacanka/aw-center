@@ -12,7 +12,7 @@
       </n-flex>
     </n-card>
 
-    <n-alert v-if="errorMessage" type="error" closable @close="errorMessage = ''">
+    <n-alert v-if="errorMessage" type="error" closable @close="dismissError">
       {{ errorMessage }}
     </n-alert>
     <n-alert v-if="catalog.status === 'error'" type="error" :bordered="false">
@@ -283,10 +283,7 @@
                 Update the approval plan and check it again.
               </template>
               <template #connection-action>
-                <n-popconfirm
-                  v-if="approvalFingerprint() !== loadedApprovalFingerprint"
-                  @positive-click="openJiraConnection()"
-                >
+                <n-popconfirm v-if="approvalDirty" @positive-click="openJiraConnection()">
                   <template #trigger>
                     <n-button text type="primary">Connect in Integration Hub</n-button>
                   </template>
@@ -426,74 +423,57 @@
 </template>
 
 <script setup lang="ts">
-import { formatTurkishDateTime } from '@/shared/utils/time'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import type { UploadFileInfo } from 'naive-ui'
-import { useRoute, useRouter } from 'vue-router'
+import { formatTurkishDateTime as formatDate } from '@/shared/utils/time'
+import { useRouter } from 'vue-router'
+import type { EcrSnapshot, EcrWorkflowStatus } from '../api/ecrWorkflows'
 import { useJiraConnectionNavigation } from '../composables/useJiraConnectionNavigation'
-import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
-import {
-  approveEcrWorkflow,
-  createEcrWorkflow,
-  fetchEcrWorkflow,
-  fetchEcrWorkflows,
-  preflightEcrWorkflow,
-  publishEcrWorkflow,
-  rejectEcrWorkflow,
-  resumeEcrWorkflow,
-  type EcrSnapshot,
-  type EcrSubtask,
-  type EcrApprovalInput,
-  type EcrWorkflow,
-  type EcrWorkflowStatus
-} from '@/features/integrations/jira/api/ecrWorkflows'
-import type { JiraIssueDraftPreflight } from '@/features/integrations/jira/api/jiraIssueDrafts'
-import type { JiraFieldValue } from '@/features/integrations/jira/models/jira'
-import JiraDraftPreflightPanel from '@/features/jobs/components/JiraDraftPreflightPanel.vue'
-import { cancelJob } from '@/features/jobs/api/jobs'
-import { useJiraStore } from '@/features/integrations/jira/stores/jira'
-import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
+import { useEcrWorkflow } from '../composables/useEcrWorkflow'
+import JiraDraftPreflightPanel from './JiraDraftPreflightPanel.vue'
 import { useMediaQuery } from '@/shared/composables/mediaQuery'
 
-const route = useRoute()
 const router = useRouter()
 const { openJiraConnection } = useJiraConnectionNavigation()
-const catalog = useProjectCatalogStore()
-const jiraStore = useJiraStore()
 const isNarrow = useMediaQuery('(max-width: 640px)')
-const workflows = ref<EcrWorkflow[]>([])
-const selectedWorkflow = ref<EcrWorkflow | null>(null)
-const files = ref<UploadFileInfo[]>([])
-const selectedPdf = computed(() => files.value[0]?.file || null)
-const selectedProjectSlugs = ref<string[]>([])
-const totalWorkflows = ref(0)
-const currentPage = ref(1)
-const pageSize = 10
-const loadingList = ref(false)
-const loadingDetail = ref(false)
-const creating = ref(false)
-const acting = ref(false)
-const errorMessage = ref('')
-const createIdempotencyKey = ref('')
-const actionIdempotencyKeys = new Map<string, string>()
-const preflightResult = ref<JiraIssueDraftPreflight | null>(null)
-const preflightFingerprint = ref('')
-const maxSubtasks = 20
-let refreshTimer: number | undefined
-let disposed = false
-let selectionRevision = 0
-let detailRequestRevision = 0
-let listRequestRevision = 0
-
-watch(files, () => {
-  createIdempotencyKey.value = ''
-})
-
-const approvalForm = reactive({
-  project_key: '',
-  extra_fields: {} as Record<string, JiraFieldValue>,
-  subtasks: [] as EcrSubtask[]
-})
+const {
+  workflows,
+  totalWorkflows,
+  currentPage,
+  pageSize,
+  loadingList,
+  loadWorkflows,
+  catalog,
+  jiraStore,
+  errorMessage,
+  dismissError,
+  selectedWorkflow,
+  acting,
+  loadingDetail,
+  selectWorkflow,
+  files,
+  selectedProjectSlugs,
+  creating,
+  projectOptions,
+  canCreate,
+  canApprove,
+  requiresJiraConnection,
+  publicationProgress,
+  loadProjects,
+  createWorkflow,
+  checkEcrPreflight,
+  approveWorkflow,
+  rejectWorkflow,
+  publishWorkflow,
+  resumeWorkflow,
+  cancelPublication,
+  approvalForm,
+  maxSubtasks,
+  addSubtask,
+  removeSubtask,
+  updateEcrField,
+  approvalDirty,
+  preflightDirty,
+  preflightResult
+} = useEcrWorkflow()
 
 const snapshotFields: ReadonlyArray<{
   key: keyof EcrSnapshot
@@ -522,370 +502,8 @@ const snapshotFields: ReadonlyArray<{
   }
 ]
 
-const projectOptions = computed(() =>
-  catalog.jiraProjects
-    .filter((project) => catalog.hasJiraRole(project.slug, 'operator'))
-    .map((project) => ({ label: project.name, value: project.slug }))
-)
-const canCreate = computed(
-  () =>
-    Boolean(selectedPdf.value) &&
-    selectedProjectSlugs.value.length > 0 &&
-    catalog.status === 'ready' &&
-    !creating.value
-)
-const canApprove = computed(
-  () =>
-    Boolean(approvalForm.project_key.trim()) &&
-    approvalForm.subtasks.every((subtask) => Boolean(subtask.summary.trim())) &&
-    Boolean(preflightResult.value?.ready) &&
-    !preflightDirty.value &&
-    !acting.value
-)
-const preflightDirty = computed(
-  () => Boolean(preflightResult.value) && preflightFingerprint.value !== approvalFingerprint()
-)
-const loadedApprovalFingerprint = ref('')
-const requiresJiraConnection = computed(() =>
-  Boolean(
-    selectedWorkflow.value?.allowed_actions.publish ||
-    selectedWorkflow.value?.allowed_actions.resume
-  )
-)
-const publicationProgress = computed(() => {
-  if (!selectedWorkflow.value) return 0
-  const publication = selectedWorkflow.value.publication
-  const completedUnits = Number(publication.attachment_confirmed) + publication.subtasks_confirmed
-  const totalUnits = 1 + publication.subtasks_total
-  return totalUnits ? Math.round((completedUnits / totalUnits) * 100) : 0
-})
-
-onMounted(initialize)
-onBeforeUnmount(() => {
-  disposed = true
-  selectionRevision++
-  detailRequestRevision++
-  listRequestRevision++
-  stopRefresh()
-})
-
-async function initialize(): Promise<void> {
-  const selection = selectionRevision
-  await Promise.allSettled([loadProjects(), loadWorkflows(), refreshJiraConnection()])
-  if (!isCurrentSelection(selection)) return
-  const linkedWorkflow = route.query.ecr_workflow
-  if (typeof linkedWorkflow === 'string') await selectWorkflow(linkedWorkflow, false)
-}
-
-async function loadProjects(): Promise<void> {
-  try {
-    await catalog.load(true)
-  } catch {
-    // The store exposes a fail-closed error state and the UI offers an explicit retry.
-  }
-}
-
-async function refreshJiraConnection(): Promise<void> {
-  try {
-    await jiraStore.fetchJiraConnection()
-  } catch {
-    // Connection state remains disconnected; publication controls stay disabled.
-  }
-}
-
-async function loadWorkflows(): Promise<void> {
-  if (disposed) return
-  const revision = ++listRequestRevision
-  loadingList.value = true
-  try {
-    const page = await fetchEcrWorkflows(currentPage.value, pageSize)
-    if (disposed || revision !== listRequestRevision) return
-    workflows.value = page.results
-    totalWorkflows.value = page.count
-    errorMessage.value = ''
-  } catch (error) {
-    if (!disposed && revision === listRequestRevision) errorMessage.value = formatApiError(error)
-  } finally {
-    if (!disposed && revision === listRequestRevision) loadingList.value = false
-  }
-}
-
-async function createWorkflow(): Promise<void> {
-  if (disposed || !canCreate.value || !selectedPdf.value) return
-  const selection = selectionRevision
-  creating.value = true
-  errorMessage.value = ''
-  if (!createIdempotencyKey.value) createIdempotencyKey.value = crypto.randomUUID()
-  try {
-    const workflow = await createEcrWorkflow(
-      selectedPdf.value,
-      selectedProjectSlugs.value,
-      createIdempotencyKey.value
-    )
-    if (!isCurrentSelection(selection)) return
-    createIdempotencyKey.value = ''
-    files.value = []
-    await loadWorkflows()
-    if (!isCurrentSelection(selection)) return
-    await selectWorkflow(workflow.id)
-    if (disposed || selectedWorkflow.value?.id !== workflow.id) return
-    window.$message.success('The immutable ECR snapshot is ready for review.')
-  } catch (error) {
-    if (isCurrentSelection(selection)) errorMessage.value = formatApiError(error)
-  } finally {
-    if (!disposed) creating.value = false
-  }
-}
-
-async function selectWorkflow(workflowId: string, updateUrl = true): Promise<void> {
-  if (disposed) return
-  const selection = ++selectionRevision
-  const revision = ++detailRequestRevision
-  acting.value = false
-  loadingDetail.value = true
-  stopRefresh()
-  try {
-    const workflow = await fetchEcrWorkflow(workflowId)
-    if (!isCurrentDetail(selection, revision)) return
-    setSelectedWorkflow(workflow)
-    if (updateUrl) {
-      await router.replace({ query: { ...route.query, ecr_workflow: workflowId } })
-    }
-    if (!isCurrentDetail(selection, revision)) return
-    errorMessage.value = ''
-  } catch (error) {
-    if (isCurrentDetail(selection, revision)) errorMessage.value = formatApiError(error)
-  } finally {
-    if (isCurrentDetail(selection, revision)) {
-      loadingDetail.value = false
-      scheduleRefresh()
-    }
-  }
-}
-
-function setSelectedWorkflow(workflow: EcrWorkflow): void {
-  selectedWorkflow.value = workflow
-  approvalForm.project_key = workflow.approval.project_key
-  approvalForm.extra_fields = { ...workflow.approval.extra_fields }
-  approvalForm.subtasks = workflow.approval.subtasks.map((subtask) => ({ ...subtask }))
-  loadedApprovalFingerprint.value = approvalFingerprint()
-  preflightResult.value = null
-  preflightFingerprint.value = ''
-}
-
-function addSubtask(): void {
-  if (approvalForm.subtasks.length >= maxSubtasks) return
-  approvalForm.subtasks.push(emptySubtask())
-}
-
-function removeSubtask(index: number): void {
-  approvalForm.subtasks.splice(index, 1)
-}
-
-async function approveWorkflow(): Promise<void> {
-  if (!selectedWorkflow.value || !canApprove.value) return
-  await runWorkflowAction(() => approveEcrWorkflow(selectedWorkflow.value!, approvalPayload()))
-}
-
-async function checkEcrPreflight(): Promise<void> {
-  if (disposed || !selectedWorkflow.value || !approvalForm.project_key.trim()) return
-  const selection = selectionRevision
-  const revision = ++detailRequestRevision
-  const fingerprint = approvalFingerprint()
-  stopRefresh()
-  acting.value = true
-  errorMessage.value = ''
-  try {
-    const result = await preflightEcrWorkflow(selectedWorkflow.value, approvalPayload())
-    if (!isCurrentDetail(selection, revision)) return
-    preflightResult.value = result
-    preflightFingerprint.value = fingerprint
-  } catch (error) {
-    if (isCurrentDetail(selection, revision)) showJiraActionError(error)
-  } finally {
-    if (isCurrentDetail(selection, revision)) {
-      acting.value = false
-      scheduleRefresh()
-    }
-  }
-}
-
-function updateEcrField(identifier: string, value: JiraFieldValue): void {
-  if (value === null || value === '' || (Array.isArray(value) && !value.length)) {
-    delete approvalForm.extra_fields[identifier]
-  } else {
-    approvalForm.extra_fields[identifier] = value
-  }
-}
-
-async function rejectWorkflow(): Promise<void> {
-  if (!selectedWorkflow.value) return
-  await runWorkflowAction(() => rejectEcrWorkflow(selectedWorkflow.value!))
-}
-
-async function publishWorkflow(): Promise<void> {
-  if (!selectedWorkflow.value) return
-  const workflow = selectedWorkflow.value
-  await runWorkflowAction(() =>
-    publishEcrWorkflow(workflow, idempotencyKeyFor(workflow, 'publish'))
-  )
-}
-
-async function resumeWorkflow(): Promise<void> {
-  if (!selectedWorkflow.value) return
-  const workflow = selectedWorkflow.value
-  await runWorkflowAction(() => resumeEcrWorkflow(workflow, idempotencyKeyFor(workflow, 'resume')))
-}
-
-async function cancelPublication(): Promise<void> {
-  const jobId = selectedWorkflow.value?.publication.job_id
-  if (disposed || !jobId) return
-  const selection = selectionRevision
-  detailRequestRevision++
-  stopRefresh()
-  acting.value = true
-  errorMessage.value = ''
-  try {
-    await cancelJob(jobId)
-    if (!isCurrentSelection(selection)) return
-    await refreshSelectedWorkflow()
-    if (!isCurrentSelection(selection)) return
-    window.$message.success('Publication cancellation requested.')
-  } catch (error) {
-    await handleActionError(error, selection)
-  } finally {
-    if (isCurrentSelection(selection)) {
-      acting.value = false
-      scheduleRefresh()
-    }
-  }
-}
-
-async function runWorkflowAction(action: () => Promise<EcrWorkflow>): Promise<void> {
-  if (disposed) return
-  const selection = selectionRevision
-  const revision = ++detailRequestRevision
-  stopRefresh()
-  acting.value = true
-  errorMessage.value = ''
-  try {
-    const workflow = await action()
-    if (!isCurrentDetail(selection, revision)) return
-    setSelectedWorkflow(workflow)
-    await Promise.all([loadWorkflows(), refreshSelectedWorkflow()])
-  } catch (error) {
-    await handleActionError(error, selection)
-  } finally {
-    if (isCurrentSelection(selection)) {
-      acting.value = false
-      scheduleRefresh()
-    }
-  }
-}
-
-async function handleActionError(error: unknown, selection: number): Promise<void> {
-  if (!isCurrentSelection(selection)) return
-  const code = getApiErrorCode(error)
-  if (code === 'ECR_VERSION_CONFLICT') {
-    await refreshSelectedWorkflow()
-    if (!isCurrentSelection(selection)) return
-    errorMessage.value = 'The workflow changed. The latest reviewed version has been loaded.'
-    return
-  }
-  showJiraActionError(error)
-}
-
-function showJiraActionError(error: unknown): void {
-  const code = getApiErrorCode(error)
-  if (code === 'JIRA_SESSION_REQUIRED' || code === 'JIRA_SESSION_INVALID') {
-    jiraStore.invalidateJiraConnection()
-  }
-  errorMessage.value = formatApiError(error)
-}
-
-async function refreshSelectedWorkflow(): Promise<void> {
-  const workflowId = selectedWorkflow.value?.id
-  if (disposed || !workflowId) return
-  const selection = selectionRevision
-  const revision = ++detailRequestRevision
-  stopRefresh()
-  try {
-    const workflow = await fetchEcrWorkflow(workflowId)
-    if (isCurrentDetail(selection, revision)) setSelectedWorkflow(workflow)
-  } catch (error) {
-    if (isCurrentDetail(selection, revision)) errorMessage.value = formatApiError(error)
-  } finally {
-    if (isCurrentDetail(selection, revision)) scheduleRefresh()
-  }
-}
-
-function scheduleRefresh(): void {
-  stopRefresh()
-  if (
-    !disposed &&
-    !loadingDetail.value &&
-    !acting.value &&
-    selectedWorkflow.value?.status === 'publishing'
-  ) {
-    refreshTimer = window.setTimeout(refreshSelectedWorkflow, 2000)
-  }
-}
-
-function stopRefresh(): void {
-  if (refreshTimer !== undefined) window.clearTimeout(refreshTimer)
-  refreshTimer = undefined
-}
-
-function isCurrentSelection(selection: number): boolean {
-  return !disposed && selection === selectionRevision
-}
-
-function isCurrentDetail(selection: number, revision: number): boolean {
-  return isCurrentSelection(selection) && revision === detailRequestRevision
-}
-
-function idempotencyKeyFor(workflow: EcrWorkflow, action: 'publish' | 'resume'): string {
-  const key = [workflow.id, workflow.version, action].join(':')
-  let idempotencyKey = actionIdempotencyKeys.get(key)
-  if (!idempotencyKey) {
-    idempotencyKey = crypto.randomUUID()
-    actionIdempotencyKeys.set(key, idempotencyKey)
-  }
-  return idempotencyKey
-}
-
-function normalizeSubtask(subtask: EcrSubtask): EcrSubtask {
-  return {
-    summary: subtask.summary.trim(),
-    description: subtask.description.trim(),
-    assignee: subtask.assignee.trim(),
-    priority: subtask.priority.trim(),
-    due_date: subtask.due_date?.trim() || null
-  }
-}
-
-function approvalPayload(): EcrApprovalInput {
-  return {
-    project_key: approvalForm.project_key.trim(),
-    extra_fields: { ...approvalForm.extra_fields },
-    subtasks: approvalForm.subtasks.map(normalizeSubtask)
-  }
-}
-
-function approvalFingerprint(): string {
-  return JSON.stringify(approvalPayload())
-}
-
-function emptySubtask(): EcrSubtask {
-  return { summary: '', description: '', assignee: '', priority: '', due_date: null }
-}
-
 function openJobCenter(jobId: string): void {
   void router.push({ name: 'jobs', query: { job: jobId } })
-}
-
-function formatDate(value: string): string {
-  return formatTurkishDateTime(value)
 }
 
 function statusLabel(status: EcrWorkflowStatus): string {

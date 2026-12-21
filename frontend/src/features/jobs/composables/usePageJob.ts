@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
 import {
   useRoute,
   useRouter,
@@ -15,7 +15,8 @@ import {
   type Job
 } from '@/features/jobs/api/jobs'
 
-const REFRESH_INTERVAL_MILLISECONDS = 2000
+import { useLatestRequest } from '@/shared/composables/useLatestRequest'
+import { usePolling } from '@/shared/composables/usePolling'
 
 class PageJobMonitor {
   readonly job = ref<Job | null>(null)
@@ -23,8 +24,10 @@ class PageJobMonitor {
   readonly cancelling = ref(false)
   readonly downloading = ref(false)
   readonly active = computed(() => isActiveJobStatus(this.job.value?.status))
-  private refreshTimer: number | undefined
-  private revision = 0
+  private readonly requests = useLatestRequest()
+  private readonly downloads = useLatestRequest()
+  private readonly polling = usePolling(() => this.refresh())
+  private pendingAction?: Ref<boolean>
   private disposed = false
 
   constructor(
@@ -35,28 +38,30 @@ class PageJobMonitor {
 
   readonly restore = async (): Promise<void> => {
     const jobId = this.route.query[this.queryKey]
-    if (typeof jobId === 'string') await this.refresh(jobId)
+    if (typeof jobId === 'string') await this.refresh(jobId, true)
   }
 
-  readonly refresh = async (jobId = this.job.value?.id): Promise<void> => {
-    if (!jobId) return
-    const revision = this.revision
+  readonly refresh = async (jobId = this.job.value?.id, clearError = false): Promise<void> => {
+    if (!jobId || this.disposed || this.pendingAction) return
+    this.polling.stop()
+    const current = this.requests.begin()
     try {
       const next = await fetchJob(jobId)
-      if (this.disposed || revision !== this.revision) return
+      if (!current()) return
       this.setJob(next, false)
-      this.errorMessage.value = ''
+      // An automatic poll of the previous job cannot resolve a failed submission.
+      if (clearError) this.errorMessage.value = ''
     } catch (error) {
-      if (this.disposed || revision !== this.revision) return
+      if (!current()) return
       this.errorMessage.value = formatApiError(error)
-      this.stopRefresh()
     }
   }
 
   readonly setJob = (nextJob: Job, updateUrl = true): void => {
     if (this.disposed) return
-    if (updateUrl) {
-      this.revision++
+    this.invalidateRequests()
+    if (updateUrl || this.job.value?.id !== nextJob.id) {
+      this.downloads.invalidate()
       this.cancelling.value = false
       this.downloading.value = false
     }
@@ -66,42 +71,57 @@ class PageJobMonitor {
         query: { ...this.route.query, [this.queryKey]: nextJob.id }
       })
     }
-    this.scheduleRefresh()
+    this.polling.schedule(this.active.value)
+  }
+
+  /** A new job action supersedes pending reads and actions, even before the new job is known. */
+  readonly runAction = async (
+    busy: Ref<boolean>,
+    action: () => Promise<Job>,
+    onSuccess: () => void
+  ): Promise<void> => {
+    if (this.disposed) return
+    this.invalidateRequests()
+    const current = this.requests.capture()
+    this.pendingAction = busy
+    busy.value = true
+    this.errorMessage.value = ''
+    let next: Job
+    try {
+      next = await action()
+    } catch (error) {
+      if (!current()) return
+      this.invalidateRequests()
+      this.errorMessage.value = formatApiError(error)
+      this.polling.schedule(this.active.value)
+      return
+    }
+    if (!current()) return
+    this.setJob(next)
+    onSuccess()
   }
 
   readonly cancel = async (): Promise<void> => {
     const currentJob = this.job.value
-    if (!currentJob || this.disposed || this.cancelling.value) return
-    const revision = this.revision
-    this.cancelling.value = true
-    this.errorMessage.value = ''
-    try {
-      const next = await cancelJob(currentJob.id)
-      if (!this.isCurrentAction(revision, currentJob.id)) return
-      this.setJob(next)
-      window.$message.success('Cancellation requested.')
-    } catch (error) {
-      if (this.isCurrentAction(revision, currentJob.id)) {
-        this.errorMessage.value = formatApiError(error)
-      }
-    } finally {
-      if (this.isCurrentAction(revision, currentJob.id)) this.cancelling.value = false
-    }
+    if (!currentJob || this.cancelling.value) return
+    await this.runAction(
+      this.cancelling,
+      () => cancelJob(currentJob.id),
+      () => window.$message.success('Cancellation requested.')
+    )
   }
 
   readonly download = async (): Promise<void> => {
     const currentJob = this.job.value
     if (!currentJob || this.disposed || this.downloading.value) return
-    const revision = this.revision
+    const current = this.downloads.begin()
     this.downloading.value = true
     try {
       await downloadJob(currentJob)
     } catch (error) {
-      if (this.isCurrentAction(revision, currentJob.id)) {
-        this.errorMessage.value = formatApiError(error)
-      }
+      if (current()) this.errorMessage.value = formatApiError(error)
     } finally {
-      if (this.isCurrentAction(revision, currentJob.id)) this.downloading.value = false
+      if (current()) this.downloading.value = false
     }
   }
 
@@ -111,15 +131,10 @@ class PageJobMonitor {
     }
   }
 
-  readonly stopRefresh = (): void => {
-    if (this.refreshTimer) window.clearTimeout(this.refreshTimer)
-    this.refreshTimer = undefined
-  }
-
   /** Detach the old input and invalidate any outstanding restoration/poll. */
   readonly reset = (queryUpdates: LocationQueryRaw = {}): void => {
-    this.revision++
-    this.stopRefresh()
+    this.invalidateRequests()
+    this.downloads.invalidate()
     this.job.value = null
     this.cancelling.value = false
     this.downloading.value = false
@@ -131,8 +146,8 @@ class PageJobMonitor {
 
   readonly dispose = (): void => {
     this.disposed = true
-    this.revision++
-    this.stopRefresh()
+    this.invalidateRequests()
+    this.downloads.invalidate()
   }
 
   get bindings() {
@@ -145,21 +160,18 @@ class PageJobMonitor {
       errorMessage: this.errorMessage,
       job: this.job,
       openJobCenter: this.openJobCenter,
-      refresh: () => (this.job.value ? this.refresh() : this.restore()),
+      refresh: () => (this.job.value ? this.refresh(this.job.value.id, true) : this.restore()),
       reset: this.reset,
+      runAction: this.runAction,
       setJob: this.setJob
     }
   }
 
-  private scheduleRefresh(): void {
-    this.stopRefresh()
-    if (this.active.value) {
-      this.refreshTimer = window.setTimeout(this.refresh, REFRESH_INTERVAL_MILLISECONDS)
-    }
-  }
-
-  private isCurrentAction(revision: number, jobId: string): boolean {
-    return !this.disposed && revision === this.revision && this.job.value?.id === jobId
+  private invalidateRequests(): void {
+    this.requests.invalidate()
+    this.polling.stop()
+    if (this.pendingAction) this.pendingAction.value = false
+    this.pendingAction = undefined
   }
 }
 
@@ -167,7 +179,6 @@ class PageJobMonitor {
 export function usePageJob(queryKey: string) {
   const monitor = new PageJobMonitor(queryKey, useRoute(), useRouter())
   onMounted(monitor.restore)
-  onBeforeUnmount(monitor.stopRefresh)
   onBeforeUnmount(monitor.dispose)
   return monitor.bindings
 }

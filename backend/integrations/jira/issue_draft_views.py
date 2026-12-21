@@ -8,17 +8,13 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from awcenter.api_errors import error_response
 from integrations.jira.contracts import JiraDraftPreflightUnavailable
 from integrations.jira.create_contract import inspect_create_contract
-from integrations.jira.sessions import (
-    JiraSessionError,
-    has_legacy_jira_credential,
-    jira_connector_for,
-)
+from integrations.jira.sessions import JiraSessionError, jira_connector_for
 from jobs.api import job_creation_response
 from jobs.models import Job
 
+from .session_http import jira_session_error_response, reject_jira_credentials
 from .access_policy import OPERATOR, PUBLISHER, VIEWER, require_resource_role
 from .issue_draft_contracts import validate_version
 from .issue_draft_models import JiraIssueDraft
@@ -35,6 +31,7 @@ from .issue_draft_services import (
     create_issue_draft,
     update_issue_draft,
 )
+from .meeting_jobs import MEETING_JOB_KIND
 from .publication_jobs import enqueue_draft_publication
 
 
@@ -49,14 +46,12 @@ def subject_draft(user, draft_id):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@reject_jira_credentials
 def issue_draft_create(request):
-    legacy_error = reject_legacy_session_payload(request)
-    if legacy_error:
-        return legacy_error
     serializer = JiraIssueDraftCreateSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     source_job = get_object_or_404(
-        Job.objects.filter(owner=request.user),
+        Job.objects.filter(owner=request.user, kind=MEETING_JOB_KIND),
         pk=serializer.validated_data["source_job_id"],
     )
     project_key = (
@@ -79,10 +74,8 @@ def issue_draft_create(request):
 
 @api_view(["GET", "PATCH"])
 @permission_classes([IsAuthenticated])
+@reject_jira_credentials
 def issue_draft_detail(request, draft_id):
-    legacy_error = reject_legacy_session_payload(request)
-    if legacy_error:
-        return legacy_error
     draft = subject_draft(request.user, draft_id)
     if request.method == "GET":
         require_resource_role(request.user, draft, VIEWER)
@@ -98,10 +91,8 @@ def issue_draft_detail(request, draft_id):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@reject_jira_credentials
 def issue_draft_approve(request, draft_id):
-    legacy_error = reject_legacy_session_payload(request)
-    if legacy_error:
-        return legacy_error
     draft = subject_draft(request.user, draft_id)
     require_resource_role(request.user, draft, OPERATOR)
     serializer = JiraIssueDraftVersionSerializer(data=request.data)
@@ -116,10 +107,8 @@ def issue_draft_approve(request, draft_id):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@reject_jira_credentials
 def issue_draft_publish(request, draft_id):
-    legacy_error = reject_legacy_session_payload(request)
-    if legacy_error:
-        return legacy_error
     draft = subject_draft(request.user, draft_id)
     require_resource_role(request.user, draft, PUBLISHER)
     serializer = JiraIssueDraftPublishSerializer(data=request.data)
@@ -137,10 +126,8 @@ def issue_draft_publish(request, draft_id):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@reject_jira_credentials
 def issue_draft_preflight(request, draft_id):
-    legacy_error = reject_legacy_session_payload(request)
-    if legacy_error:
-        return legacy_error
     draft = subject_draft(request.user, draft_id)
     require_resource_role(request.user, draft, PUBLISHER)
     serializer = JiraIssueDraftPreflightSerializer(data=request.data)
@@ -154,24 +141,6 @@ def issue_draft_preflight(request, draft_id):
     except Exception as error:
         raise JiraDraftPreflightUnavailable() from error
     return Response(result)
-
-
-def reject_legacy_session_payload(request):
-    if not has_legacy_jira_credential((request.data, request.query_params)):
-        return None
-    return error_response(
-        "Connect JIRA through the integrations session endpoint.",
-        code="JIRA_SESSION_CANONICAL_REQUIRED",
-        response_status=400,
-    )
-
-
-def jira_session_error_response(error):
-    return error_response(
-        error.detail,
-        code=error.code,
-        response_status=error.response_status,
-    )
 
 
 def serialize_draft(draft, request):

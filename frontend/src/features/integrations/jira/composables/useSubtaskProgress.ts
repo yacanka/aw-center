@@ -1,3 +1,4 @@
+import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { computed, ref, watch } from 'vue'
 import { usePageJob } from '@/features/jobs/composables/usePageJob'
 import { isActiveJobStatus, type Job } from '@/features/jobs/api/jobs'
@@ -18,7 +19,7 @@ export function useSubtaskProgress(queryKey: 'subtask_job' | 'excel_subtask_job'
   })
   const busy = computed(() => submitting.value || active.value)
   let notifiedResult = ''
-  let attempt: { fingerprint: string; file?: File; key: string } | null = null
+  const submission = useIdempotentAction()
 
   function notify(status: Exclude<ProgressStatus, 'default'>, description: string): void {
     window.$notification[status]({
@@ -72,12 +73,6 @@ export function useSubtaskProgress(queryKey: 'subtask_job' | 'excel_subtask_job'
     file?: File
   ): Promise<void> {
     if (busy.value) return
-    // A lost response must replay the same request, including its provider markers.
-    // File identity distinguishes replacement workbooks with identical metadata.
-    if (attempt?.fingerprint !== fingerprint || attempt.file !== file) {
-      attempt = { fingerprint, file, key: crypto.randomUUID() }
-    }
-    const currentAttempt = attempt
     submitting.value = true
     loadingBar.value = {
       show: true,
@@ -86,8 +81,7 @@ export function useSubtaskProgress(queryKey: 'subtask_job' | 'excel_subtask_job'
       content: 'Preparing subtask creation...'
     }
     try {
-      const accepted = await action(currentAttempt.key)
-      if (attempt === currentAttempt) attempt = null
+      const accepted = await submission.run(fingerprint, action, file)
       setJob(accepted)
     } catch (error) {
       loadingBar.value.status = 'error'

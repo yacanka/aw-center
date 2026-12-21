@@ -92,6 +92,6 @@ than source code. See [private DCC policy setup](dcc-private-policy.md) for the
 schema, permissions, deployment transition and DocProof CA behavior. JIRA
 snapshots and the existing dynamic reminder recipient rules remain unchanged.
 
-Project/component, document-label and template mappings now come from
-`PROJECT_CONFIGURATION_FILE`. Technical slugs/capabilities, role enforcement and
-stored records remain unchanged. See [private workflow setup](private-workflow-configuration.md).
+Superusers manage JIRA components, aliases, document labels and template names
+in [project management](private-workflow-configuration.md). The server checks the
+project's enabled modules and the user's role on each request.

@@ -4,20 +4,15 @@ from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
 from integrations.jira.contracts import normalize_project_key, validate_extra_fields
-from orgs.models import Project
-from projects.registry import get_project_definitions_by_capability
 
 from .issue_draft_models import (
     JiraIssueDraft,
     JiraIssueDraftEvent,
     JiraIssueDraftStatus,
 )
-from .access_policy import OPERATOR, PUBLISHER, has_resource_role
+from .access_policy import OPERATOR, PUBLISHER, resource_roles
+from .serializers import JiraProjectSlugs
 from .services.jira_links import build_jira_issue_url
-
-JIRA_PROJECT_SLUGS = tuple(
-    definition.slug for definition in get_project_definitions_by_capability("jira")
-)
 
 
 class JiraIssueDraftEventSerializer(serializers.ModelSerializer):
@@ -84,8 +79,9 @@ class JiraIssueDraftSerializer(serializers.ModelSerializer):
         actor = getattr(request, "user", None)
         if not actor or not actor.is_authenticated:
             return empty_actions()
-        operator = has_resource_role(actor, draft, OPERATOR)
-        publisher = has_resource_role(actor, draft, PUBLISHER)
+        roles = resource_roles(actor, draft)
+        operator = OPERATOR in roles
+        publisher = PUBLISHER in roles
         status = draft.status
         return {
             "edit": operator
@@ -111,13 +107,7 @@ class JiraIssueDraftSerializer(serializers.ModelSerializer):
 class JiraIssueDraftCreateSerializer(serializers.Serializer):
     source_job_id = serializers.UUIDField()
     project_key = serializers.CharField(required=False, allow_blank=True, max_length=20)
-    project_slugs = serializers.SlugRelatedField(
-        source="projects",
-        queryset=Project.objects.filter(enabled=True, slug__in=JIRA_PROJECT_SLUGS),
-        slug_field="slug",
-        many=True,
-        allow_empty=False,
-    )
+    project_slugs = JiraProjectSlugs()
     assigned_users = serializers.PrimaryKeyRelatedField(
         queryset=get_user_model().objects.all(),
         many=True,
@@ -127,9 +117,6 @@ class JiraIssueDraftCreateSerializer(serializers.Serializer):
 
     def validate_project_key(self, value):
         return normalize_project_key(value) if value else value
-
-    def validate_project_slugs(self, value):
-        return unique_projects(value)
 
 
 class JiraIssueDraftUpdateSerializer(serializers.Serializer):
@@ -146,14 +133,7 @@ class JiraIssueDraftUpdateSerializer(serializers.Serializer):
         many=True,
         required=False,
     )
-    project_slugs = serializers.SlugRelatedField(
-        source="projects",
-        queryset=Project.objects.filter(enabled=True, slug__in=JIRA_PROJECT_SLUGS),
-        slug_field="slug",
-        many=True,
-        allow_empty=False,
-        required=False,
-    )
+    project_slugs = JiraProjectSlugs(required=False)
     version = serializers.IntegerField(min_value=1)
 
     def validate(self, attributes):
@@ -167,9 +147,6 @@ class JiraIssueDraftUpdateSerializer(serializers.Serializer):
     def validate_extra_fields(self, value):
         return validate_extra_fields(value)
 
-    def validate_project_slugs(self, value):
-        return unique_projects(value)
-
 
 class JiraIssueDraftVersionSerializer(serializers.Serializer):
     version = serializers.IntegerField(min_value=1)
@@ -181,12 +158,6 @@ class JiraIssueDraftPublishSerializer(JiraIssueDraftVersionSerializer):
 
 class JiraIssueDraftPreflightSerializer(JiraIssueDraftVersionSerializer):
     pass
-
-
-def unique_projects(projects):
-    if len({project.pk for project in projects}) != len(projects):
-        raise serializers.ValidationError("Project slugs must be unique.")
-    return projects
 
 
 def empty_actions():

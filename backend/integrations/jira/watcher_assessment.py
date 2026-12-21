@@ -11,10 +11,10 @@ from awcenter.api_errors import error_response
 from awcenter.file_security import PDF_POLICY, validate_request_upload
 from automations.ecr_parser import EcrPdfParseError, parse_ecr_pdf
 from integrations.assessment import AssessmentServiceError, request_assessment
-from orgs.models import Project
+
+from .serializers import JiraProjectSlugs
+from .session_http import reject_jira_credentials
 from .access_policy import OPERATOR, require_projects_role
-from .record_serializers import JIRA_PROJECT_SLUGS
-from .subtask_views import reject_legacy_session
 
 PANELS = (
     "Structural Panel Assessment", "Software Panel Assessment", "Systems Engineering Assessment",
@@ -34,10 +34,7 @@ ASSESSMENT_FIELDS = (
 
 
 class AssessmentUploadSerializer(serializers.Serializer):
-    project_slugs = serializers.SlugRelatedField(
-        source="projects", many=True, allow_empty=False, slug_field="slug",
-        queryset=Project.objects.filter(enabled=True, slug__in=JIRA_PROJECT_SLUGS),
-    )
+    project_slugs = JiraProjectSlugs()
 
 
 def assessment_prompt(snapshot):
@@ -56,10 +53,8 @@ def assessment_prompt(snapshot):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@reject_jira_credentials
 def assess_watcher_pdf(request):
-    legacy_error = reject_legacy_session(request)
-    if legacy_error:
-        return legacy_error
     serializer = AssessmentUploadSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     require_projects_role(request.user, serializer.validated_data["projects"], OPERATOR)

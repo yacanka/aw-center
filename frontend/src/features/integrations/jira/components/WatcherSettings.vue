@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { NAlert, NButton, NFormItem, NSelect, NSpace, NText } from 'naive-ui'
 import { formatApiError } from '@/shared/api/apiError'
-import { fetchJiraTrackedIssues } from '../api/jiraRecords'
+import { useLatestRequest } from '@/shared/composables/useLatestRequest'
+import { useWatcherComponentDiscovery } from '../composables/useWatcherComponentDiscovery'
 import {
   fetchWatcherPreferences,
-  fetchWatcherStatus,
   updateWatcherPreferences,
   type WatcherDetailField,
   type WatcherPreferences,
@@ -34,13 +34,10 @@ const initialized = ref(false)
 const error = ref('')
 const success = ref('')
 const discoveryNotice = ref('')
-const knownStatuses = new Map<string, WatcherStatus>()
-let sequence = 0
-let disposed = false
-onBeforeUnmount(() => {
-  disposed = true
-  sequence++
-})
+const request = useLatestRequest()
+const { discover, readStatus } = useWatcherComponentDiscovery((id, status) =>
+  props.onRecordSynced?.(id, status)
+)
 
 const componentOptions = computed(() => {
   const names = new Set(records.value.flatMap((record) => record.components ?? []))
@@ -62,16 +59,8 @@ function belongsToComponent(record: IJiraTrackedIssue, key: string) {
   )
 }
 
-async function readStatus(id: string) {
-  const status = await fetchWatcherStatus(id)
-  // The server may update the title/version even after selection changes or this modal closes.
-  // Refresh the parent record before fencing this component's local UI response.
-  props.onRecordSynced?.(id, status)
-  return status
-}
-
 async function initialize() {
-  const request = ++sequence
+  const current = request.begin()
   loading.value = true
   initialized.value = false
   error.value = ''
@@ -79,38 +68,15 @@ async function initialize() {
   discoveryNotice.value = ''
   fields.value = []
   sourceRecord.value = null
-  knownStatuses.clear()
   try {
     const settings = await fetchWatcherPreferences()
-    if (request !== sequence) return
+    if (!current()) return
     preferences.value = settings
-    const loaded = new Map<string, IJiraTrackedIssue>()
-    let page = 1
-    let hasMore = true
-    // Read every authorized page so component choices never depend on the current table page.
-    while (hasMore) {
-      const result = await fetchJiraTrackedIssues({ page, page_size: 100 })
-      if (request !== sequence) return
-      for (const record of result.results) loaded.set(record.id, record)
-      hasMore = Boolean(result.pagination.next)
-      page++
-    }
-    let unresolved = 0
-    for (const record of loaded.values()) {
-      if (record.components != null) continue
-      try {
-        const status = await readStatus(record.id)
-        if (request !== sequence) return
-        record.components = status.components ?? []
-        knownStatuses.set(record.id, status)
-      } catch {
-        if (request !== sequence) return
-        unresolved++
-      }
-    }
+    const { records: loaded, unresolved } = await discover(current)
+    if (!current()) return
     if (unresolved)
       discoveryNotice.value = `${unresolved} tracked issue(s) could not be loaded. Their components remain unknown. Reload components to retry.`
-    records.value = [...loaded.values()]
+    records.value = loaded
     initialized.value = true
     const next = componentOptions.value.some((option) => option.value === component.value)
       ? component.value
@@ -118,9 +84,9 @@ async function initialize() {
     if (next) await selectComponent(next)
     else component.value = null
   } catch (reason) {
-    if (request === sequence) error.value = formatApiError(reason)
+    if (current()) error.value = formatApiError(reason)
   } finally {
-    if (request === sequence) loading.value = false
+    if (current()) loading.value = false
   }
 }
 
@@ -129,7 +95,7 @@ async function selectComponent(key: string) {
   sourceRecord.value = null
   fields.value = []
   selected.value = []
-  const request = ++sequence
+  const current = request.begin()
   loading.value = true
   error.value = ''
   success.value = ''
@@ -139,14 +105,13 @@ async function selectComponent(key: string) {
     for (const record of candidates) {
       let status: WatcherStatus
       try {
-        status = knownStatuses.get(record.id) ?? (await readStatus(record.id))
+        status = await readStatus(record.id)
       } catch (reason) {
-        if (request !== sequence) return
+        if (!current()) return
         lastError = formatApiError(reason)
         continue
       }
-      if (request !== sequence) return
-      knownStatuses.delete(record.id)
+      if (!current()) return
       record.components = status.components ?? []
       if (!belongsToComponent(record, key)) continue
       sourceRecord.value = record
@@ -166,9 +131,9 @@ async function selectComponent(key: string) {
       lastError ||
       'No tracked issue has this component anymore. Reload components to refresh the list.'
   } catch (reason) {
-    if (request === sequence) error.value = formatApiError(reason)
+    if (current()) error.value = formatApiError(reason)
   } finally {
-    if (request === sequence) loading.value = false
+    if (current()) loading.value = false
   }
 }
 
@@ -181,7 +146,7 @@ async function save() {
     loading.value
   )
     return
-  const request = sequence
+  const current = request.capture()
   saving.value = true
   error.value = ''
   success.value = ''
@@ -192,13 +157,13 @@ async function save() {
       detail_field_ids: selected.value
     })
     props.onPreferencesSaved?.(settings)
-    if (disposed || request !== sequence) return
+    if (!current()) return
     preferences.value = settings
     success.value = 'Detail fields saved for this component.'
   } catch (reason) {
-    if (!disposed && request === sequence) error.value = formatApiError(reason)
+    if (current()) error.value = formatApiError(reason)
   } finally {
-    if (!disposed && request === sequence) saving.value = false
+    if (current()) saving.value = false
   }
 }
 onMounted(initialize)

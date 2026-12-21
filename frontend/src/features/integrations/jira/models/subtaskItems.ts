@@ -1,4 +1,4 @@
-import { jiraInputToken } from '@/shared/utils/jiraFieldInput'
+import { jiraInputToken } from './jiraFieldInput'
 import type { ISubtaskItem } from './jira'
 import type { JiraSubtaskItem } from '@/features/integrations/jira/api/jiraSubtasks'
 

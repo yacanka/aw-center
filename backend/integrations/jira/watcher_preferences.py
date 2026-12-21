@@ -6,19 +6,17 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from django.shortcuts import get_object_or_404
 
-from orgs.models import Project
+from orgs.access_policy import enabled_for_module
 from users.models import get_user_preferences
 from .access_policy import VIEWER, require_projects_role, project_records_for_user
-from .record_serializers import JIRA_PROJECT_SLUGS
 from .watcher_fields import MAX_DETAIL_FIELDS, is_detail_field_id
 from .preferences import normalize_jira_preferences, update_jira_preferences
-
-
+from .serializers import validate_jira_project_slug
 
 
 class WatcherPreferencesSerializer(serializers.Serializer):
     outstanding_only = serializers.BooleanField(required=False)
-    project_slug = serializers.ChoiceField(choices=JIRA_PROJECT_SLUGS, required=False)
+    project_slug = serializers.SlugField(max_length=50, validators=[validate_jira_project_slug], required=False)
     component_name = serializers.CharField(max_length=255, allow_null=True, required=False)
     record_id = serializers.UUIDField(required=False)
     detail_field_ids = serializers.ListField(
@@ -43,7 +41,9 @@ class WatcherPreferencesSerializer(serializers.Serializer):
 @permission_classes([IsAuthenticated])
 def watcher_preferences(request):
     if request.method == "GET":
-        return Response(normalize_jira_preferences(get_user_preferences(request.user).extra_settings))
+        return Response(normalize_jira_preferences(
+            get_user_preferences(request.user).extra_settings, user=request.user,
+        ))
     serializer = WatcherPreferencesSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     values = serializer.validated_data
@@ -54,6 +54,6 @@ def watcher_preferences(request):
         if not matches:
             raise serializers.ValidationError("No tracked issue has the selected component. Reload components.")
     if "project_slug" in values:
-        projects = list(Project.objects.filter(slug=values["project_slug"], enabled=True))
+        projects = list(enabled_for_module("jira").filter(slug=values["project_slug"]))
         require_projects_role(request.user, projects, VIEWER)
     return Response(update_jira_preferences(request.user, values))

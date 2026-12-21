@@ -3,21 +3,15 @@
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
-from orgs.models import Project
-from projects.registry import get_project_definitions_by_capability
-
 from .workflow_models import JiraTrackedIssue
+from .serializers import JiraProjectSlugs, validate_jira_project_slug
 from .services.jira_links import build_jira_issue_url
-
-JIRA_PROJECT_SLUGS = tuple(
-    definition.slug for definition in get_project_definitions_by_capability("jira")
-)
 
 
 class JiraTrackedIssueFilterSerializer(serializers.Serializer):
     issue = serializers.CharField(required=False, max_length=64)
     title = serializers.CharField(required=False, max_length=255)
-    project_slug = serializers.ChoiceField(choices=JIRA_PROJECT_SLUGS, required=False)
+    project_slug = serializers.SlugField(max_length=50, validators=[validate_jira_project_slug], required=False)
 
 
 class JiraTrackedIssueSerializer(serializers.ModelSerializer):
@@ -62,16 +56,7 @@ class JiraTrackedIssueMutationSerializer(serializers.Serializer):
         required=False,
         default=list,
     )
-    project_slugs = serializers.SlugRelatedField(
-        source="projects",
-        queryset=Project.objects.filter(enabled=True, slug__in=JIRA_PROJECT_SLUGS),
-        slug_field="slug",
-        many=True,
-        allow_empty=False,
-    )
-
-    def validate_project_slugs(self, value):
-        return unique_projects(value)
+    project_slugs = JiraProjectSlugs()
 
 
 class JiraTrackedIssueUpdateSerializer(serializers.Serializer):
@@ -85,14 +70,7 @@ class JiraTrackedIssueUpdateSerializer(serializers.Serializer):
         many=True,
         required=False,
     )
-    project_slugs = serializers.SlugRelatedField(
-        source="projects",
-        queryset=Project.objects.filter(enabled=True, slug__in=JIRA_PROJECT_SLUGS),
-        slug_field="slug",
-        many=True,
-        allow_empty=False,
-        required=False,
-    )
+    project_slugs = JiraProjectSlugs(required=False)
     version = serializers.IntegerField(min_value=1)
 
     def validate(self, values):
@@ -100,15 +78,6 @@ class JiraTrackedIssueUpdateSerializer(serializers.Serializer):
             raise serializers.ValidationError("The title is supplied by JIRA; tracking is always enabled.")
         return values
 
-    def validate_project_slugs(self, value):
-        return unique_projects(value)
-
 
 class JiraTrackedIssueDeleteSerializer(serializers.Serializer):
     version = serializers.IntegerField(min_value=1)
-
-
-def unique_projects(projects):
-    if len({project.pk for project in projects}) != len(projects):
-        raise serializers.ValidationError("Project slugs must be unique.")
-    return projects

@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from orgs.access_policy import enabled_for_module
+
 from .client import validated_personal_access_token
 
 
@@ -36,3 +38,26 @@ class JiraSessionConnectSerializer(serializers.Serializer):
         if any(character.isspace() for character in value):
             raise serializers.ValidationError("Enter a valid JIRA session credential.")
         return value
+
+
+def validate_jira_project_slug(value):
+    if not enabled_for_module("jira").filter(slug=value).exists():
+        raise serializers.ValidationError("Select an enabled project supporting JIRA.")
+
+
+class JiraProjectSlugs(serializers.ListField):
+    """Resolve a set of project slugs in one query, preserving the submitted order."""
+
+    child = serializers.SlugField(max_length=50)
+
+    def __init__(self, *, required=True):
+        super().__init__(source="projects", allow_empty=False, required=required)
+
+    def to_internal_value(self, data):
+        slugs = super().to_internal_value(data)
+        if len(set(slugs)) != len(slugs):
+            raise serializers.ValidationError("Project slugs must be unique.")
+        projects = enabled_for_module("jira").in_bulk(slugs, field_name="slug")
+        if len(projects) != len(slugs):
+            raise serializers.ValidationError("Select only enabled projects supporting JIRA.")
+        return [projects[slug] for slug in slugs]

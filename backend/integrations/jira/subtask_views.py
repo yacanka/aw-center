@@ -11,11 +11,11 @@ from rest_framework.response import Response
 
 from awcenter.api_errors import error_response
 from awcenter.file_security import EXCEL_POLICY, validate_request_upload
-from integrations.jira.sessions import JiraSessionError, has_legacy_jira_credential
+from integrations.jira.sessions import JiraSessionError
 from jobs.api import job_creation_response
 
+from .session_http import jira_session_error_response, reject_jira_credentials
 from .document_snapshot import DccSnapshotError
-from .issue_draft_views import jira_session_error_response
 from .subtask_contracts import inspect_subtask_target, validate_item_field_contract
 from .subtask_jobs import enqueue_subtask_batch, enqueue_subtask_resume
 from .subtask_serializers import (
@@ -31,12 +31,10 @@ MAX_WORKBOOK_COLUMNS = 100
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@reject_jira_credentials
 def inspect_subtask_fields(request):
     """Return the live, sanitized subtask create contract for one parent issue."""
 
-    legacy_error = reject_legacy_session(request)
-    if legacy_error:
-        return legacy_error
     serializer = SubtaskFieldInspectionSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     try:
@@ -61,12 +59,10 @@ def inspect_subtask_fields(request):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@reject_jira_credentials
 def inspect_subtask_workbook(request):
     """Return bounded first-sheet column names without retaining the workbook."""
 
-    legacy_error = reject_legacy_session(request)
-    if legacy_error:
-        return legacy_error
     workbook = validate_request_upload(request, "file", EXCEL_POLICY)
     columns = workbook_columns(workbook)
     return Response({"columns": columns})
@@ -74,12 +70,10 @@ def inspect_subtask_workbook(request):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@reject_jira_credentials
 def create_subtask_job(request):
     """Validate a manual or workbook batch and enqueue one external-write job."""
 
-    legacy_error = reject_legacy_session(request)
-    if legacy_error:
-        return legacy_error
     try:
         target = SubtaskTargetSerializer(data=request.data)
         target.is_valid(raise_exception=True)
@@ -112,12 +106,10 @@ def create_subtask_job(request):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@reject_jira_credentials
 def resume_subtask_job(request, job_id):
     """Explicitly reconcile markers and continue an interrupted subtask batch."""
 
-    legacy_error = reject_legacy_session(request)
-    if legacy_error:
-        return legacy_error
     try:
         job, created = enqueue_subtask_resume(
             request.user,
@@ -306,13 +298,3 @@ def workbook_value(value):
     if isinstance(value, (int, float)):
         return value
     return str(value).strip()
-
-
-def reject_legacy_session(request):
-    if not has_legacy_jira_credential((request.data, request.query_params)):
-        return None
-    return error_response(
-        "Connect JIRA through the integrations session endpoint.",
-        "JIRA_SESSION_CANONICAL_REQUIRED",
-        response_status=400,
-    )

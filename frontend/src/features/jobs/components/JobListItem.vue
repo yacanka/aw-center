@@ -17,14 +17,6 @@
           {{ job.recovery_hint }}
         </n-alert>
         <n-alert
-          v-if="job.result_summary.type === 'document_analysis'"
-          type="info"
-          :bordered="false"
-        >
-          {{ job.result_summary.passed }}/{{ job.result_summary.total }} strong checks · overall
-          {{ scorePercentage(job.result_summary.overall_score) }}%
-        </n-alert>
-        <n-alert
           v-if="job.result_summary.type === 'dcc_preview' && job.status === 'awaiting_confirmation'"
           type="warning"
           :bordered="false"
@@ -99,9 +91,5 @@ function progressStatus(status: JobStatus): 'default' | 'success' | 'error' | 'w
   if (status === 'succeeded') return 'success'
   if (isFailedJobStatus(status)) return 'error'
   return status.includes('cancel') ? 'warning' : 'default'
-}
-
-function scorePercentage(score: number | undefined): number {
-  return Math.round((score || 0) * 100)
 }
 </script>

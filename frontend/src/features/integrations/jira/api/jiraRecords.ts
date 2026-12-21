@@ -46,13 +46,14 @@ export async function fetchJiraTrackedIssues(
 export async function createDccReminder(
   record: IJiraTrackedIssue,
   ccbNo: number,
-  dueDate: string
+  dueDate: string,
+  idempotencyKey: string
 ): Promise<JiraReminderDelivery> {
   return (
     await apiClient.post<JiraReminderDelivery>(
       `integrations/jira/records/${record.id}/reminders/`,
       { version: record.version, ccb_no: ccbNo, due_date: dueDate },
-      { headers: { 'Idempotency-Key': crypto.randomUUID() } }
+      { headers: { 'Idempotency-Key': idempotencyKey } }
     )
   ).data
 }

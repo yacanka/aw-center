@@ -6,17 +6,13 @@ from rest_framework import serializers
 
 from integrations.jira.contracts import normalize_project_key, validate_extra_fields
 from jobs.models import JobStatus
-from orgs.models import Project
-from projects.registry import get_project_definitions_by_capability
+from orgs.access_policy import enabled_for_module
 
-from .ecr_access import OPERATOR, PUBLISHER, has_ecr_role
+from .ecr_access import OPERATOR, PUBLISHER, ecr_roles
 from .models import EcrWorkflow, EcrWorkflowEvent, EcrWorkflowStatus
 
 MAX_ECR_PROJECTS = 9
 MAX_ECR_SUBTASKS = 20
-JIRA_PROJECT_SLUGS = frozenset(
-    definition.slug for definition in get_project_definitions_by_capability("jira")
-)
 
 
 class EcrCreateSerializer(serializers.Serializer):
@@ -29,13 +25,11 @@ class EcrCreateSerializer(serializers.Serializer):
     def validate_project_slugs(self, values):
         if len(set(values)) != len(values):
             raise serializers.ValidationError("Project slugs must be unique.")
-        if any(value not in JIRA_PROJECT_SLUGS for value in values):
-            raise serializers.ValidationError("Select only projects with DCC capability.")
         projects = list(
-            Project.objects.filter(enabled=True, slug__in=values).order_by("slug")
+            enabled_for_module("jira").filter(slug__in=values).order_by("slug")
         )
         if {project.slug for project in projects} != set(values):
-            raise serializers.ValidationError("Select only enabled projects.")
+            raise serializers.ValidationError("Select only enabled projects supporting JIRA.")
         return projects
 
 
@@ -163,8 +157,9 @@ class EcrWorkflowSerializer(serializers.ModelSerializer):
     def get_allowed_actions(self, workflow):
         request = self.context.get("request")
         actor = getattr(request, "user", None)
-        operator = has_ecr_role(actor, workflow, OPERATOR)
-        publisher = has_ecr_role(actor, workflow, PUBLISHER)
+        roles = ecr_roles(actor, workflow, grants=self.context.get("project_grants"))
+        operator = OPERATOR in roles
+        publisher = PUBLISHER in roles
         job = workflow.publication_job
         can_cancel = bool(
             publisher

@@ -19,6 +19,8 @@ from integrations.jira.sessions import (
     jira_connector_for,
 )
 
+from orgs.access_policy import catalog_roles
+
 from .ecr_effectivity import add_effectivity_suggestion
 from .ecr_access import OPERATOR, readable_ecr_workflows, require_ecr_role
 from .ecr_contracts import EcrStateConflict, ecr_parent_description, validate_ecr_version
@@ -69,10 +71,11 @@ def ecr_workflow_collection(request):
         return create_ecr_response(request)
     paginator = StandardResultsSetPagination()
     page = paginator.paginate_queryset(owned_ecr_workflows(request), request)
+    projects = {project for workflow in page for project in workflow.projects.all()}
     serializer = EcrWorkflowSerializer(
         page,
         many=True,
-        context={"request": request},
+        context={"request": request, "project_grants": catalog_roles(request.user, projects)},
     )
     return paginator.get_paginated_response(serializer.data)
 

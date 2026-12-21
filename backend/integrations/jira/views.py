@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 from awcenter.api_errors import error_response
 
 from .serializers import JiraSessionConnectSerializer
+from .session_http import jira_session_error_response
 from .sessions import (
     JiraSessionError,
     disconnect_jira_session,
@@ -40,8 +41,8 @@ class JiraSessionView(APIView):
             return invalid
         record = get_jira_session(request.user)
         if record is None:
-            return no_store_response(disconnected_payload())
-        return no_store_response(record.public_payload())
+            return Response(disconnected_payload())
+        return Response(record.public_payload())
 
     def post(self, request):
         invalid = reject_query_credentials(request)
@@ -57,7 +58,7 @@ class JiraSessionView(APIView):
                 auth_method="personal_access_token" if token is not None else "session_id",
             )
         except JiraSessionError as error:
-            return session_error_response(error)
+            return jira_session_error_response(error)
         except Exception as error:
             logger.warning(
                 "JIRA session connection failed failure_type=%s",
@@ -68,7 +69,7 @@ class JiraSessionView(APIView):
                 code="JIRA_SESSION_UNAVAILABLE",
                 response_status=502,
             )
-        return no_store_response(record.public_payload())
+        return Response(record.public_payload())
 
     def put(self, request):
         """Restore the authenticated owner's connection without a browser credential."""
@@ -81,15 +82,15 @@ class JiraSessionView(APIView):
         try:
             record = restore_jira_session(request.user)
         except JiraSessionError as error:
-            return session_error_response(error)
-        return no_store_response(record.public_payload() if record else disconnected_payload())
+            return jira_session_error_response(error)
+        return Response(record.public_payload() if record else disconnected_payload())
 
     def delete(self, request):
         invalid = reject_query_credentials(request)
         if invalid:
             return invalid
         disconnect_jira_session(request.user)
-        return no_store_response(status=204)
+        return Response(status=204)
 
 
 def reject_query_credentials(request):
@@ -102,22 +103,5 @@ def reject_query_credentials(request):
     )
 
 
-def session_error_response(error):
-    return error_response(
-        error.detail,
-        code=error.code,
-        response_status=error.response_status,
-    )
-
-
 def disconnected_payload():
     return {"state": "disconnected", "user": None, "expires_at": None}
-
-
-def no_store_response(data=None, *, status=200):
-    """Prevent browsers and intermediaries from caching session lifecycle responses."""
-
-    response = Response(data, status=status)
-    response["Cache-Control"] = "no-store"
-    response["Pragma"] = "no-cache"
-    return response

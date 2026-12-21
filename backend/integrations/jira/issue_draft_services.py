@@ -52,7 +52,7 @@ def verify_create_replay(draft, project_key, projects, assigned_users):
         or set(draft.assigned_users.values_list("pk", flat=True)) != expected_assignees
     ):
         raise ValidationError(
-            {"source_job_id": "This analysis job already has a different JIRA draft."}
+            {"source_job_id": "This meeting-minutes job already has a different JIRA draft."}
         )
 
 

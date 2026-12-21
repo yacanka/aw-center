@@ -54,11 +54,13 @@
 </template>
 
 <script setup lang="ts">
+import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { ref } from 'vue'
 import type { IJiraTrackedIssue } from '@/features/integrations/jira/models/records'
 import { createDccReminder } from '@/features/integrations/jira/api/jiraRecords'
 import { formatApiError } from '@/shared/api/apiError'
 
+const reminder = useIdempotentAction()
 const visible = ref(false)
 const record = ref<IJiraTrackedIssue | null>(null)
 const ccbNo = ref<number | null>(null)
@@ -79,7 +81,11 @@ async function submit(): Promise<void> {
   submitting.value = true
   errorMessage.value = ''
   try {
-    await createDccReminder(record.value, ccbNo.value, dueDate.value)
+    const row = record.value
+    const number = ccbNo.value
+    const date = dueDate.value
+    const input = JSON.stringify([row.id, row.version, number, date])
+    await reminder.run(input, (key) => createDccReminder(row, number, date, key))
     window.$message.success(`Reminder queued for ${record.value.issue}.`, {
       duration: 3000,
       closable: true

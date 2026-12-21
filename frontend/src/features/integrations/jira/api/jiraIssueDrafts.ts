@@ -70,7 +70,7 @@ export interface JiraIssueDraftPreflight {
   warnings: string[]
 }
 
-/** Create or replay the single owned JIRA draft for an analysis job. */
+/** Create or replay the single owned JIRA draft for a meeting-minutes job. */
 export async function createJiraIssueDraft(
   sourceJobId: string,
   projectSlugs: string[]

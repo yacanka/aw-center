@@ -1,5 +1,7 @@
+import { useWorkflowActionKeys } from './workflows/useWorkflowActionKeys'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import type { JiraFieldValue } from '@/features/integrations/jira/models/jira'
+import { supportsJiraIssueDraft } from '../models/meetingMinutes'
 import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
 import type { Job } from '@/features/jobs/api/jobs'
 import {
@@ -36,19 +38,14 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
   let selectionRevision = 0
   const editingVersion = ref(0)
   let disposed = false
-  let publicationAttempt: { fingerprint: string; key: string } | null = null
+  const publication = useWorkflowActionKeys<JiraIssueDraft['status']>()
   const form = reactive({
     project_key: '',
     summary: '',
     description: '',
     extra_fields: {} as Record<string, JiraFieldValue>
   })
-  const eligible = computed(() => {
-    const job = selectedJob()
-    return (
-      ['word.analyze', 'jira.read_meeting_minutes'].includes(job.kind) && job.status === 'succeeded'
-    )
-  })
+  const eligible = computed(() => supportsJiraIssueDraft(selectedJob()))
   const locked = computed(() => ['publishing', 'published'].includes(draft.value?.status || ''))
   const publishable = computed(() =>
     ['approved', 'failed', 'reconciliation_required'].includes(draft.value?.status || '')
@@ -82,7 +79,6 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
     disposed = true
     selectionRevision++
   })
-  void jiraStore.fetchJiraConnection().catch(() => undefined)
 
   function captureSelection(): () => boolean {
     const revision = selectionRevision
@@ -101,6 +97,8 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
     const isCurrent = captureSelection()
     resetPanel()
     if (!eligible.value) return
+    // The store reports connection failures independently of local draft review.
+    void jiraStore.fetchJiraConnection().catch(() => undefined)
     const reference = selectedJob().jira_draft
     busy.value = true
     try {
@@ -199,11 +197,8 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
       return
     await run(
       async (isCurrent) => {
-        const fingerprint = `${current.id}:${current.version}:${current.status}`
-        if (publicationAttempt?.fingerprint !== fingerprint) {
-          publicationAttempt = { fingerprint, key: crypto.randomUUID() }
-        }
-        const job = await publishJiraIssueDraft(current, publicationAttempt.key)
+        const key = publication.idempotencyKeyFor(current, current.status)
+        const job = await publishJiraIssueDraft(current, key)
         if (!isCurrent()) return { job, draft: current }
         try {
           return { job, draft: await fetchJiraIssueDraft(current.id) }
@@ -245,10 +240,7 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
       window.$message.success(successMessage)
     } catch (error) {
       if (!isCurrent()) return
-      const code = getApiErrorCode(error)
-      if (code === 'JIRA_SESSION_REQUIRED' || code === 'JIRA_SESSION_INVALID') {
-        jiraStore.invalidateJiraConnection()
-      }
+      jiraStore.invalidateIfSessionError(error)
       if (lostDraftAccess(error)) resetPanel()
       else await recoverDraft(isCurrent)
       if (isCurrent()) window.$message.error(formatApiError(error))
@@ -306,7 +298,7 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
     editingVersion.value = 0
     preflight.value = null
     publicationJob.value = null
-    publicationAttempt = null
+    publication.reset()
     selectedProjectSlugs.value = []
     projectOptions.value = []
     form.project_key = ''

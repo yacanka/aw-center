@@ -8,10 +8,10 @@ from rest_framework.response import Response
 
 from awcenter.api_errors import error_response
 from integrations.jira.client import JiraSubtaskLimitExceeded
-from integrations.jira.sessions import JiraSessionError, has_legacy_jira_credential
+from integrations.jira.sessions import JiraSessionError
 
+from .session_http import jira_session_error_response, reject_jira_credentials
 from .document_snapshot import DccSnapshotError
-from .issue_draft_views import jira_session_error_response
 from .access_policy import project_records_for_user
 from .reminder_serializers import DccReminderCreateSerializer, JiraReminderDeliverySerializer
 from .reminder_service import enqueue_dcc_reminder
@@ -19,15 +19,10 @@ from .reminder_service import enqueue_dcc_reminder
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@reject_jira_credentials
 def create_dcc_reminder(request, record_id):
     """Queue a reminder; the web process never receives SMTP credentials."""
 
-    if has_legacy_jira_credential((request.data, request.query_params)):
-        return error_response(
-            "Connect JIRA through the integrations session endpoint.",
-            "JIRA_SESSION_CANONICAL_REQUIRED",
-            response_status=400,
-        )
     get_object_or_404(project_records_for_user(request.user), pk=record_id)
     serializer = DccReminderCreateSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)

@@ -54,13 +54,14 @@ defineEmits<{ cancel: []; download: []; open: [] }>()
 
 const active = computed(() => isActiveJobStatus(props.job?.status))
 const statusLabel = computed(() => props.job?.status.replaceAll('_', ' ') || '')
-const statusType = computed(() => statusValue('success', 'error', 'warning', 'info'))
-const progressStatus = computed(() => statusValue('success', 'error', 'warning', 'default'))
-
-function statusValue<T>(success: T, failure: T, cancelled: T, fallback: T): T {
-  if (props.job?.status === 'succeeded') return success
-  if (props.job && isFailedJobStatus(props.job.status)) return failure
-  if (props.job?.status === 'cancelled') return cancelled
-  return fallback
-}
+const progressStatus = computed(() => {
+  const status = props.job?.status
+  if (status === 'succeeded') return 'success'
+  if (status && isFailedJobStatus(status)) return 'error'
+  if (status === 'cancelled') return 'warning'
+  return 'default'
+})
+const statusType = computed(() =>
+  progressStatus.value === 'default' ? 'info' : progressStatus.value
+)
 </script>

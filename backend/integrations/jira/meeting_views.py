@@ -15,13 +15,12 @@ from jobs.api import job_creation_response
 from jobs.models import Job, JobStatus
 from jobs.services import calculate_upload_sha256, create_job, find_idempotent_job
 from orgs.access_policy import authorized_project_ids
-from orgs.models import Person, Project
+from orgs.models import Person
 
+from .session_http import jira_session_error_response, reject_jira_credentials
 from .access_policy import JIRA_DOMAIN, OPERATOR, require_resource_role
 from .issue_draft_builder import load_draft_report
 from .issue_draft_models import JiraIssueDraft, JiraIssueDraftStatus
-from .issue_draft_serializers import JIRA_PROJECT_SLUGS
-from .issue_draft_views import jira_session_error_response, reject_legacy_session_payload
 from .meeting_jobs import MEETING_JOB_KIND
 from .sessions import JiraSessionError, jira_connector_for
 from .subtask_contracts import sanitize_subtask_fields, validate_item_field_contract
@@ -30,12 +29,10 @@ from .subtask_serializers import SubtaskBatchSerializer
 
 
 @api_view(["POST"])
+@reject_jira_credentials
 def read_minutes(request):
-    error = reject_legacy_session_payload(request)
-    if error:
-        return error
     allowed = authorized_project_ids(request.user, JIRA_DOMAIN, OPERATOR)
-    if not Project.objects.filter(pk__in=allowed, slug__in=JIRA_PROJECT_SLUGS).exists():
+    if not allowed.exists():
         raise PermissionDenied("A JIRA operator role is required.")
     file = validate_request_upload(request, "file", WORD_DOCUMENT_POLICY)
     digest = calculate_upload_sha256(file)
@@ -54,10 +51,8 @@ def read_minutes(request):
 
 
 @api_view(["GET", "POST"])
+@reject_jira_credentials
 def meeting_actions(request, draft_id):
-    error = reject_legacy_session_payload(request)
-    if error:
-        return error
     draft = get_object_or_404(
         JiraIssueDraft, pk=draft_id, owner=request.user, source_job__kind=MEETING_JOB_KIND,
     )

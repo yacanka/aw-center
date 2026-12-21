@@ -340,6 +340,87 @@ sistemi kilidi bırakır; payload süresi ve temizliği Django cache tarafından
 - `features/session/stores/session.ts`, `features/projects/stores/projectCatalog.ts` ve credential içermeyen JIRA connection store'u: yalnız uygulama ömürlü state.
 - `features/assistant/stores/assistant.ts`: session-scoped, yalnız bellekte bounded sohbet ve yetkili katalog; protected shell paneli ilk açılışta lazy yükler.
 
+`shared` içinden `app` veya `features` modülleri içe aktarılmaz. Kişi araması
+`features/organization`, JIRA alan türü seçimi `features/integrations/jira`,
+rota tipleri `app/router` altında tutulur. Bu bağımlılık yönünü
+`frontend/tests/contracts/test-store-boundaries.mjs` denetler.
+
+### JIRA iş akışlarında composable seçimi
+
+Yeni ekranın ihtiyaç duyduğu parçaları doğrudan içe aktar. Aşağıdaki
+`useWorkflow*` fonksiyonları `frontend/src/features/integrations/jira/composables/workflows/`
+altındadır. Ortak araçların yolları `frontend/src/` dizinine göredir.
+Her çağrı kendi ekranına ait durumu oluşturur.
+
+| İhtiyaç | Kullanılacak parça | Ekranın sağladığı bilgi |
+| --- | --- | --- |
+| Sayfalı liste | `useWorkflowList` | Sayfa ve boyut alıp `results` ve `count` döndüren API fonksiyonu, hata alanı |
+| Kayıt seçimi ve otomatik yenileme | `useWorkflowDetail` | Detay isteği, yenileme koşulu, formu dolduran fonksiyon ve isteğe bağlı rota güncellemesi |
+| Seçili kayıt üzerinde işlem | `useWorkflowDetail().runAction` | İşlem, başarı ve hata fonksiyonları. Ek bir isteği bekledikten sonra `current()` ile seçimin hâlâ geçerli olduğunu denetle. |
+| Aynı sürümde güvenli tekrar | `useWorkflowActionKeys` | Kaydın `id` ve `version` alanları ile eylem adı. Aynı anahtarı yalnız aynı isteğin tekrarında kullan. |
+| Birbirinden bağımsız hatalar | `useWorkflowErrors` | Listeye `errors.list`, detay ve eylem seçeneklerine `errors.detail` ve `errors.action` ver. Yeni kayıt hatasını `errors.creation` içinde tut. |
+| Formu yeniden gönderme | `shared/composables/useIdempotentAction` | Form başına bir örnek oluştur. `run(input, send, file?)` çağrısına gönderilen alanlardan üretilen kararlı metni ve istek fonksiyonunu ver. Dosya yüklerken üçüncü parametreye seçilen `File` nesnesini geçir. |
+| Aralıklı durum sorgusu | `shared/composables/usePolling` | Sonuç geldikten sonra `schedule(active)` ile bir sonraki okumayı planla. Kapsam kapanınca zamanlayıcı temizlenir. |
+| Sayfaya bağlı arka plan işi | `features/jobs/composables/usePageJob` | İş kimliğini saklayan sorgu parametresini ver. Yenileme, iptal, indirme ve Job Center geçişi bu parçada yer alır. DCC önizleme ve onayı gibi ayrı adımları `runAction` ile başlat. |
+| Geciken yanıtı geçersiz kılma | `shared/composables/useLatestRequest` | Her bağımsız istek dizisi için ayrı örnek. Filtre değişiminde bekleme süresi başlamadan `invalidate()` çağır. |
+
+Örnek olarak `useEcrWorkflow` bu parçaları birleştirir, yalnız `publishing`
+durumunda yeniden sorgular ve yayınlama ile sürdürme işlemlerine ayrı anahtarlar
+verir. `useEcrApproval` formu ve ön kontrolün hangi taslağa ait olduğunu yönetir.
+Yeni akışın alanları, sunucunun izin verdiği eylemler ve hata kodları ilgili
+özelliğin API ve composable dosyalarında kalır. Sunucudaki yetki, sürüm ve
+tekrarlı işlem denetimleri her istekte geçerlidir.
+
+Örneğin ECR oluşturmada proje kodları küme olarak karşılaştırılır. PDF aynı
+kaldığında proje sırasını değiştirmek yeni bir gönderim oluşturmaz. Dosya
+değiştiğinde, girdiler değiştiğinde veya sunucu önceki gönderimi onayladığında
+yeni anahtar gerekir. `shared/utils/uuid.ts` içindeki `createUuid()` yerel HTTP
+profillerinde de tarayıcının kriptografik rastgele sayı üreticisini kullanır.
+
+`refreshSelectedWorkflow()` yalnızca güncel seçim için detay okuması başarılı
+olduğunda `true` döndürür. Sürüm çakışmasında bu sonucu kontrol ederek kullanıcıya
+yenileme sonucunu bildir. Liste yenilemesi diğer işlemlerin hatalarını temizlemez.
+
+Watcher kayıtları ve sayfalama `useWatcherRecords`, kayıt sürümü ve eşitleme
+`useWatcherStatus`, görünüm tercihleri `useWatcherPreferences` içindedir.
+Önce `record_version`, eşitlik halinde `checked_at` karşılaştırılır. Daha yeni
+bir liste kaydı geldiğinde eski detayın önbelleği geçersiz olur.
+
+ECR listesinde yalnızca sayfadaki projelerin etkin rolleri `catalog_roles` ile
+toplu okunur. `common_project_roles` tüm projelerde geçerli rolleri belirler.
+Yazma ve yayınlama kontrolleri yetkileri yeniden okur.
+
+### Liste, arama ve form yönetimi
+
+| İhtiyaç | Ortak araç | Kullanım |
+| --- | --- | --- |
+| Tek sayfalık tablo | `shared/composables/usePaginatedList` | DDF ve `useWorkflowList` sayfa bilgisini ve sonuçları birlikte yeniler. Yalnız son istek geçerlidir. Silme sonrası geçersiz sayfa için en fazla bir kez yeniden okur. |
+| Tüm seçenekleri yükleme | `shared/services/pagination.fetchAllPages` | Her sayfayı aynı API ve filtrelerle oku. `next` yalnız devam işaretidir. Eksik veya döngüsel yanıtta kısmi liste yayımlama. İşlem kapsamı değişebiliyorsa geçerlilik fonksiyonu ver. |
+| Yazarken arama | `shared/composables/useDebouncedSearch` | İzlenecek alanları ve aramayı ver. Bekleyen okumayı hemen geçersiz kılmak için `invalidate`, elle gönderimde bekleyen aramayı durdurmak için dönen iptal fonksiyonunu kullan. |
+| Sınırlı paralel okuma | `shared/utils/concurrency.mapWithConcurrencyLimit` | Kaynak sırası korunur. Servise uygun eşzamanlı istek sınırını çağıran modül belirler. |
+| Bugünün takvim tarihi | `shared/utils/time.todayInIstanbulIso` | API ve tarih seçimi için İstanbul gününü `yyyy-MM-dd` biçiminde al. Ekranda `formatTurkishDate` kullan. |
+
+Alan kuralları ilgili özelliğin `composables/` dizininde kalır.
+
+- Compliance panelleri proje, belge veya sürüm değişiminde `useDocumentPanel`
+  ile önceki işlemleri geçersiz kılar. Her bekleme sonrası sonuç yazmadan önce
+  `isCurrent()` denetlenir. Takip taslağı aynı belgede sekme değiştirirken korunur.
+  `useDocumentOptions` kullanıcı ve grup seçeneklerini yalnız açık çalışma alanı,
+  proje ve geçerli yetki kapsamında paylaşır. `useAllocationMonitor` tekli ve
+  toplu numara tahsislerini izler. Okuma hatasında kullanıcı yeniden deneyebilir.
+- DDF'de `useDdfEditor` yalnız değişen alanları gönderir. Yorum satırları en az
+  üç metin hücresinden oluşur ve ek sütunlar korunur. Yorum değişikliğinde
+  `comments_revision` form açıldığındaki içeriği doğrular. Eski istemciler bu
+  alanı göndermezse formun açıldığı andan itibaren çakışma denetlenemez.
+  Sunucu `comment_types` alanını yalnız analizden üretir ve yorumlar değiştiğinde
+  temizler. `useDdfAssessment` sonuç penceresini son seçilen analize bağlar.
+- JIRA'da `useWatcherComponentDiscovery` bileşen bilgisi bilinmeyen kayıtları
+  aynı anda en fazla üç istekle sorgular. Açık ayarlarda aynı kaydın durum
+  yanıtı paylaşılır. Yeniden yükleme bu önbelleği temizler. Başarısız okuma
+  bileşen listesinin boş olduğu anlamına gelmez.
+
+### Diğer ekranların durumu
+
 Asistanın konuşması route değişimi ve panel kapatma/açmada korunur. Yeni sohbet,
 logout, kimlik değişimi ve session expiry abort/generation fence ile bekleyen
 sonucun yeni oturuma yazılmasını engeller; local/session storage veya database
@@ -404,8 +485,13 @@ bu kontroller bugünkü Windows env dosyasının yerine geçmez. Ayrıntılı g�
 
 ## JIRA application ve kullanıcı içeriği
 
-JIRA client/session ve business akışları `integrations/jira/` içindedir; model discovery `integrations/models.py`, signal wiring `IntegrationsConfig.ready` üzerinden yapılır. Proje capability ve erişim domain'i `jira` değeridir. 15.10.2026 fresh-only baseline’ında eski `dcc` migration-only app’i yoktur. JIRA tabloları ve M2M ilişkileri doğrudan `integrations` başlangıç migration’larıyla oluşturulur; mevcut fiziksel tablo adları korunur. DCC doküman formatı ve persist edilmiş job-kind kimlikleri bu uygulama adından bağımsızdır.
+JIRA uç noktaları ortak oturum kontrolleri için `integrations.jira.session_http`
+modülünü kullanır. `@reject_jira_credentials` dekoratörü, DRF kimlik doğrulamasının
+ardından ve iş akışı başlamadan önce gövde ve sorgu parametrelerini denetler.
+JIRA destekleyen projeler `orgs.ProjectCapability` üzerinden sorgulanır. Etkin proje ve kullanıcı rolü kontrolleri ayrıca uygulanır.
+
+JIRA client/session ve business akışları `integrations/jira/` içindedir; model discovery `integrations/models.py`, signal wiring `IntegrationsConfig.ready` üzerinden yapılır. Proje capability ve erişim domain'i `jira` değeridir. 18.12.2026 fresh-only baseline’ında eski `dcc` migration-only app’i yoktur. JIRA tabloları ve M2M ilişkileri doğrudan `integrations/0001_baseline` ile oluşturulur; mevcut fiziksel tablo adları korunur. DCC doküman formatı ve persist edilmiş job-kind kimlikleri bu uygulama adından bağımsızdır.
 
 JIRA bağlantısı `/api/integrations/jira/session/` kaynağında yönetilir. POST gövdesi yalnız bir credential içerir: `JSESSIONID` veya `personal_access_token`. Data Center PAT, Bearer authentication ile doğrulanır; Jira kullanıcı adı AW Center kullanıcı adıyla büyük/küçük harf duyarsız eşleşmelidir. Session ID yöntemi farklı Jira hesabına bağlanabilir. GET/POST yalnız bağlantı durumu, süre sonu ve doğrulanmış `user: { username, display_name }` bilgisini döner; bağlantı yokken `user` null olur. Aktif bağlantı kullanıcıya özel şifreli cache içinde `JIRA_SESSION_TTL_SECONDS` boyunca yaşar. Başarılı PAT girişinde veritabanına ayrıca kullanıcıya ve JIRA adresine bağlı şifreli bir kayıt yazılır. JIRA bağlantısı ve PAT için kullanılan Fernet anahtarı, `INTEGRATION_CREDENTIAL_ENCRYPTION_KEY` üzerinden JIRA ve ortam için türetilir. JIRA ekranı açıldığında gövdesiz, CSRF korumalı PUT bu tokenı JIRA üzerinden tekrar doğrular. AW Center logout yalnız aktif bağlantıyı temizler. JIRA bağlantısını kesmek veya Session ID ile başarılı giriş yapmak kayıtlı PAT’ı siler. Anahtar değişirse kullanıcı yeni token girebilir. Credential URL/query, browser storage, kayıtlı içerik veya job payload'ına yazılmaz. Cache kaydında yöntem bulunmuyorsa mevcut Session ID bağlantısı olarak okunur.
 
-Görünüm tercihleri UserPreferences, kullanıcı tarafından oluşturulan JIRA listeleri JiraUserContent ve özel analiz soruları DocumentAnalysisUserContent sorumluluğundadır. Görünüm reseti kullanıcı içeriğini silmez. JIRA listeleri session store yerine feature API'siyle yüklenir; stale writes version CAS ile reddedilir, başarısız yükleme boş içerik olarak persist edilmez.
+Görünüm tercihleri UserPreferences, kullanıcı tarafından oluşturulan JIRA listeleri JiraUserContent sorumluluğundadır. Görünüm reseti kullanıcı içeriğini silmez. JIRA listeleri session store yerine feature API'siyle yüklenir; stale writes version CAS ile reddedilir, başarısız yükleme boş içerik olarak persist edilmez.

@@ -8,10 +8,11 @@ from jobs.models import JobStatus
 from jobs.serializers import JobSerializer
 from jobs.services import record_event, set_job_state
 
+from .job_parameters import revisions_match
 from .readiness import validate_readiness_acknowledgement
 
 
-def confirm_dcc_preview(job, payload):
+def confirm_dcc_preview(job, payload, *, projects):
     """Queue an eligible preview after validating readiness acknowledgement."""
 
     active = {JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.SUCCEEDED}
@@ -22,6 +23,11 @@ def confirm_dcc_preview(job, payload):
     if preview_expired(job):
         job.delete()
         return expired_preview_response()
+    if not revisions_match(job.parameters, {str(p.pk): p.version for p in projects}):
+        return error_response(
+            "The project configuration changed. Capture the JIRA source again.",
+            code="DCC_PROJECT_CHANGED", response_status=409,
+        )
     warning_codes = validate_readiness_acknowledgement(job.result_summary, payload)
     record_acknowledgement(job, warning_codes)
     set_job_state(job, JobStatus.QUEUED, 0, "Preview confirmed; job queued.")

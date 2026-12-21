@@ -113,9 +113,11 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { useRoute } from 'vue-router'
+import { useLatestRequest } from '@/shared/composables/useLatestRequest'
+import { usePolling } from '@/shared/composables/usePolling'
 import JobListItem from '@/features/jobs/components/JobListItem.vue'
 import JobDetailDrawer from '@/features/jobs/components/JobDetailDrawer.vue'
 import { formatApiError } from '@/shared/api/apiError'
@@ -185,24 +187,18 @@ const totalJobs = ref(0)
 const selectedJob = ref<Job | null>(null)
 const detailsVisible = ref(false)
 const detailsLoading = ref(false)
-let refreshTimer: number | undefined
-let disposed = false
-let listRequest = 0
-let detailRequest = 0
+const listRequests = useLatestRequest()
+const detailRequests = useLatestRequest()
+const polling = usePolling(loadJobs, 3000)
+const { isDisposed } = listRequests
 
 onMounted(initializeJobs)
-onBeforeUnmount(() => {
-  disposed = true
-  listRequest++
-  detailRequest++
-  stopRefreshTimer()
-})
 watch(autoRefresh, scheduleRefresh)
 watch(
   detailsVisible,
   (open) => {
     if (!open) {
-      ++detailRequest
+      detailRequests.invalidate()
       selectedJob.value = null
       detailsLoading.value = false
     }
@@ -217,18 +213,18 @@ watch(
 )
 
 async function initializeJobs(): Promise<void> {
+  const selectionUnchanged = detailRequests.capture()
   await loadJobs()
-  if (disposed) return
+  if (!selectionUnchanged()) return
   const linkedJobId = route.query.job
   if (typeof linkedJobId === 'string') await showJobDetails(linkedJobId)
 }
 
 async function loadJobs(): Promise<void> {
-  if (disposed) return
-  const request = ++listRequest
-  const isCurrent = () => !disposed && request === listRequest
+  if (isDisposed()) return
+  const isCurrent = listRequests.begin()
   loading.value = true
-  stopRefreshTimer()
+  polling.stop()
   try {
     const [jobPage, currentSystemStatus] = await Promise.all([
       fetchJobs(currentPage.value, pageSize, filters.value),
@@ -262,11 +258,11 @@ async function cancel(job: Job): Promise<void> {
 }
 
 async function download(job: Job): Promise<void> {
-  if (disposed) return
+  if (isDisposed()) return
   try {
     await downloadJob(job)
   } catch (error) {
-    if (!disposed) window.$message.error(formatApiError(error))
+    if (!isDisposed()) window.$message.error(formatApiError(error))
   }
 }
 
@@ -275,9 +271,8 @@ async function showDetails(job: Job): Promise<void> {
 }
 
 async function showJobDetails(jobId: string, refreshing = false): Promise<void> {
-  if (disposed) return
-  const request = ++detailRequest
-  const isCurrent = () => !disposed && request === detailRequest
+  if (isDisposed()) return
+  const isCurrent = detailRequests.begin()
   detailsVisible.value = true
   if (!refreshing) {
     detailsLoading.value = true
@@ -298,27 +293,21 @@ async function runAction(
   action: () => Promise<Job>,
   successMessage: string
 ): Promise<void> {
-  if (disposed || activeJobId.value) return
+  if (isDisposed() || activeJobId.value) return
   activeJobId.value = job.id
   try {
     await action()
-    if (disposed) return
+    if (isDisposed()) return
     window.$message.success(successMessage)
     await loadJobs()
   } catch (error) {
-    if (!disposed) window.$message.error(formatApiError(error))
+    if (!isDisposed()) window.$message.error(formatApiError(error))
   } finally {
-    if (!disposed) activeJobId.value = ''
+    if (!isDisposed()) activeJobId.value = ''
   }
 }
 
 function scheduleRefresh(): void {
-  stopRefreshTimer()
-  if (!disposed && autoRefresh.value) refreshTimer = window.setTimeout(loadJobs, 3000)
-}
-
-function stopRefreshTimer(): void {
-  if (refreshTimer) window.clearTimeout(refreshTimer)
-  refreshTimer = undefined
+  polling.schedule(autoRefresh.value && !loading.value)
 }
 </script>

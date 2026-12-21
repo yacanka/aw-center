@@ -18,7 +18,7 @@ class JiraIssueDraftStatus(models.TextChoices):
 
 
 class JiraIssueDraft(models.Model):
-    """Store one owner-scoped JIRA draft derived from a verified analysis report."""
+    """Store one owner-scoped JIRA draft derived from verified meeting minutes."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     owner = models.ForeignKey(

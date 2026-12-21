@@ -15,6 +15,7 @@ from rest_framework.response import Response
 
 from awcenter.api_errors import error_response
 from awcenter.file_security import WORD_DOCUMENT_POLICY, validate_request_upload
+from .session_http import jira_session_error_response
 from .sessions import JiraSessionError
 from .template_catalog import PUBLIC_FIELDS, inspect_template, jira_server_id, read_source, save_template
 from .template_issue import read_template_issue
@@ -61,8 +62,7 @@ def template_api(methods):
             try:
                 return function(request, **kwargs)
             except JiraSessionError as error:
-                return error_response(error.detail, error.code,
-                                      response_status=error.response_status)
+                return jira_session_error_response(error)
         return api_view(methods)(handle)
     return decorate
 

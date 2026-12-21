@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from urllib.parse import urlparse
 
 from django.conf import settings
+from django.utils import timezone
 from jira import JIRA, JIRAError
 
 from integrations.tls import configure_session_tls
@@ -316,7 +317,7 @@ class JiraConnector:
     @staticmethod
     def format_due_date(duedate):
         if isinstance(duedate, int):
-            return (datetime.now() + timedelta(days=duedate)).date().isoformat()
+            return (timezone.localdate(timezone=timezone.get_default_timezone()) + timedelta(days=duedate)).isoformat()
         return duedate
 
     def get_open_subtask(self, max_items=200):

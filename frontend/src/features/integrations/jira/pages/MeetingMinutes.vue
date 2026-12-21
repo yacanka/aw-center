@@ -27,7 +27,7 @@
       <n-alert v-if="error || errorMessage" role="alert" type="error">{{
         error || errorMessage
       }}</n-alert>
-      <template v-if="job?.kind === 'jira.read_meeting_minutes'">
+      <template v-if="job && isMeetingMinutesJob(job)">
         <n-flex align="center">
           <n-text class="source-name"
             >{{ job.input_name }} · {{ job.message || job.status }}</n-text
@@ -43,7 +43,7 @@
           </router-link>
         </n-flex>
         <n-progress v-if="active" type="line" :percentage="job.progress" />
-        <JiraIssueDraftPanel v-if="job.status === 'succeeded'" :key="job.id" :job="job" />
+        <JiraIssueDraftPanel v-if="supportsJiraIssueDraft(job)" :key="job.id" :job="job" />
       </template>
     </n-space>
   </n-card>
@@ -53,7 +53,8 @@
 import { ref } from 'vue'
 import type { UploadFileInfo } from 'naive-ui'
 import { usePageJob } from '@/features/jobs/composables/usePageJob'
-import JiraIssueDraftPanel from '@/features/jobs/components/JiraIssueDraftPanel.vue'
+import JiraIssueDraftPanel from '../components/JiraIssueDraftPanel.vue'
+import { isMeetingMinutesJob, supportsJiraIssueDraft } from '../models/meetingMinutes'
 import { formatApiError } from '@/shared/api/apiError'
 import { readMeetingMinutes } from '../api/meetingMinutes'
 

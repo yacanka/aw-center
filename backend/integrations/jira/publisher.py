@@ -10,7 +10,7 @@ def find_existing_issue(draft, client):
     return validate_issue_key(issue.key) if issue else None
 
 
-def build_create_fields(draft, client, *, category_label="aw-center-document-analysis"):
+def build_create_fields(draft, client, *, category_label="aw-center-meeting-minutes"):
     preflight, metadata = inspect_create_contract(draft, client)
     ensure_contract_ready(preflight)
     fields = {
