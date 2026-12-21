@@ -21,6 +21,14 @@
       "@/*": ["src/*"]
     }
   },
-  "include": ["env.d.ts", "src/**/*", "src/**/*.vue", "src/**/*.ts", "src/**/*.js"],
+  "include": [
+    "env.d.ts",
+    "src/**/*",
+    "src/**/*.vue",
+    "src/**/*.ts",
+    "src/**/*.js",
+    "tests/unit/**/*.ts",
+    "tests/fixtures/**/*.ts"
+  ],
   "exclude": ["node_modules", "dist"]
 }

@@ -100,29 +100,25 @@ jobs:
         working-directory: backend
         run: python manage.py test
 
-      - name: Run namespace package regressions explicitly
-        working-directory: backend
-        run: python manage.py test pdf.tests excel.tests excel.test_compare_limits
-
       - name: Run launcher regression tests
-        run: python -m unittest scripts.test_launcher scripts.test_launcher_jobs scripts.test_release_metadata
+        run: python -m unittest scripts.tests.launcher.test_launcher scripts.tests.launcher.test_launcher_jobs scripts.tests.release.test_release_metadata
 
       - name: Exercise POSIX file permissions, fsync and symlink fixtures
         run: >-
           python -m unittest
-          scripts.test_launcher_backup.BackupTests.test_posix_parent_and_nested_media_are_synced_before_migration
-          scripts.test_launcher_bootstrap.ToolchainTests.test_inspection_rejects_symlinked_receipt
-          scripts.test_launcher_developer_validation.DeveloperDependencyTests.test_fast_check_rejects_symlinked_required_output_and_cache_location
-          scripts.test_launcher_developer_validation.DeveloperRuntimeTests.test_limited_toolchain_rejects_linked_executable_before_execution
-          scripts.test_launcher_features.FeatureTests.test_owner_catalog_rejects_world_readable_approval_file
-          scripts.test_launcher_local_package_repair.LocalPackageRepairTests.test_unsafe_link_does_not_authorize_replacement
-          scripts.test_launcher_local_package_repair.LocalPackageRepairTests.test_missing_receipt_does_not_allow_archiving_an_unsafe_partial_tree
-          scripts.test_launcher_permissions.PrivateStorageTests.test_unsafe_existing_intermediate_is_rejected_before_creating_descendants
-          scripts.test_launcher_permissions.PrivateStorageTests.test_preflight_never_repairs_persisted_environment_permissions
-          scripts.test_launcher_production_build.ProductionBuildTests.test_unsafe_output_path_is_preserved_without_invoking_npm
-          scripts.test_launcher_profiles.ProfileTests.test_rejects_unsafe_existing_permissions_without_repair
-          scripts.test_launcher_profiles.ProfileStateSeparationTests.test_linked_writable_directory_is_rejected_before_identity_comparison
-          scripts.test_launcher_venv_repair.VenvRepairTests.test_backup_parent_link_is_rejected_without_touching_environment
+          scripts.tests.launcher.test_launcher_backup.BackupTests.test_posix_parent_and_nested_media_are_synced_before_migration
+          scripts.tests.launcher.test_launcher_bootstrap.ToolchainTests.test_inspection_rejects_symlinked_receipt
+          scripts.tests.launcher.test_launcher_developer_validation.DeveloperDependencyTests.test_fast_check_rejects_symlinked_required_output_and_cache_location
+          scripts.tests.launcher.test_launcher_developer_validation.DeveloperRuntimeTests.test_limited_toolchain_rejects_linked_executable_before_execution
+          scripts.tests.launcher.test_launcher_features.FeatureTests.test_owner_catalog_rejects_world_readable_approval_file
+          scripts.tests.launcher.test_launcher_local_package_repair.LocalPackageRepairTests.test_unsafe_link_does_not_authorize_replacement
+          scripts.tests.launcher.test_launcher_local_package_repair.LocalPackageRepairTests.test_missing_receipt_does_not_allow_archiving_an_unsafe_partial_tree
+          scripts.tests.launcher.test_launcher_permissions.PrivateStorageTests.test_unsafe_existing_intermediate_is_rejected_before_creating_descendants
+          scripts.tests.launcher.test_launcher_permissions.PrivateStorageTests.test_preflight_never_repairs_persisted_environment_permissions
+          scripts.tests.launcher.test_launcher_production_build.ProductionBuildTests.test_unsafe_output_path_is_preserved_without_invoking_npm
+          scripts.tests.launcher.test_launcher_profiles.ProfileTests.test_rejects_unsafe_existing_permissions_without_repair
+          scripts.tests.launcher.test_launcher_profiles.ProfileStateSeparationTests.test_linked_writable_directory_is_rejected_before_identity_comparison
+          scripts.tests.launcher.test_launcher_venv_repair.VenvRepairTests.test_backup_parent_link_is_rejected_without_touching_environment
 
       - name: Scan Python dependencies
         run: python -m pip install pip-audit==2.9.0 && pip-audit -r requirements.txt
@@ -265,12 +261,12 @@ jobs:
           AWCENTER_RUN_WINDOWS_INSTALL_SMOKE: "1"
         run: >-
           python -m unittest
-          scripts.test_launcher_windows_smoke
-          scripts.test_launcher_bootstrap.NativeTrustChainSmokeTests
+          scripts.tests.launcher.test_launcher_windows_smoke
+          scripts.tests.launcher.test_launcher_bootstrap.NativeTrustChainSmokeTests
 
       - name: Verify initial administrator provisioning
         shell: cmd
-        run: python backend/manage.py test users.test_initial_admin
+        run: python backend/manage.py test tests.users.test_initial_admin
 
       - name: Setup Node.js for Windows frontend artifact
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
@@ -357,39 +353,39 @@ jobs:
         env:
           TEST_EXPECT_PYTHON_VERSION: "3.11.9"
           PYTHONUTF8: "1"
-        run: python -m unittest discover -s scripts -t . -p "test_launcher*.py"
+        run: python -m unittest discover -s scripts/tests/launcher -t . -p "test_launcher*.py"
 
       - name: Run Windows production-focused Django regressions
         working-directory: backend
         run: >-
           python manage.py test
-          awcenter.test_environment
-          awcenter.test_production_checks
-          awcenter.test_architecture
-          awcenter.test_database_settings
-          awcenter.test_runner_lifecycle
-          awcenter.test_spreadsheet_security
-          jobs.tests.test_isolated_worker
-          jobs.tests.test_artifact_deletion
-          compliance.test_imports
-          compliance.test_import_concurrency
-          compliance.test_reset_concurrency
-          compliance.test_doors_imports
-          compliance.tests_compdoc_import
-          ddf.test_upload
-          word.test_compare_api
-          excel.test_compare_limits
-          integrations.tests.test_doors_worker_tasks
-          integrations.tests.test_probes
-          integrations.tests.test_jira_sessions
-          outlook.tests
-          integrations.tests.test_mail
-          awcenter.test_mail_settings
-          users.test_password_reset_delivery
-          integrations.jira.test_reminder_notifications
-          compliance.test_notifications
-          releases.tests
-          awcenter.test_safe_logging
+          tests.deployment.test_environment
+          tests.deployment.test_production_checks
+          tests.architecture.test_awcenter
+          tests.awcenter.test_database_settings
+          tests.awcenter.test_runner_lifecycle
+          tests.awcenter.test_spreadsheet_security
+          tests.jobs.test_isolated_worker
+          tests.jobs.test_artifact_deletion
+          tests.compliance.test_imports
+          tests.compliance.test_import_concurrency
+          tests.compliance.test_reset_concurrency
+          tests.compliance.test_doors_imports
+          tests.compliance.test_compdoc_import
+          tests.ddf.test_upload
+          tests.word.test_compare_api
+          tests.excel.test_compare_limits
+          tests.integrations.doors.test_doors_worker_tasks
+          tests.integrations.test_probes
+          tests.integrations.jira.test_jira_sessions
+          tests.outlook.test_messages
+          tests.integrations.test_mail
+          tests.awcenter.test_mail_settings
+          tests.users.test_password_reset_delivery
+          tests.integrations.jira.test_reminder_notifications
+          tests.compliance.test_notifications
+          tests.releases.test_acknowledgements
+          tests.awcenter.test_safe_logging
 
       - name: Verify isolated Windows SQLite production profile
         shell: pwsh
@@ -403,7 +399,6 @@ jobs:
             (Join-Path $stateRoot "media"),
             (Join-Path $stateRoot "staticfiles"),
             (Join-Path $stateRoot "cache"),
-            (Join-Path $assetRoot "ai-models"),
             (Join-Path $assetRoot "document-templates")
           )
           New-Item -ItemType Directory -Force -Path $paths | Out-Null
@@ -416,7 +411,6 @@ jobs:
           $env:DATABASE_URL = "sqlite:///$databasePath"
           $env:CACHE_URL = ""
           $env:PRIVATE_MEDIA_ROOT = Join-Path $stateRoot "private-media"
-          $env:MODEL_RUNTIME_DIR = Join-Path $assetRoot "ai-models"
           $env:CUSTOM_TEMPLATE_DIR = Join-Path $assetRoot "document-templates"
           $env:JIRA_URL = ""
           $env:DOCPROOF_URL = ""
@@ -515,7 +509,6 @@ jobs:
           set -euo pipefail
           evidence_root="$(mktemp -d)"
           trap 'rm -rf "$evidence_root"' EXIT
-          mkdir "$evidence_root/ai-models"
           mkdir "$evidence_root/document-templates"
           printf '%s\n' 'CI certificate placeholder' > "$evidence_root/tls.crt"
           printf '%s\n' 'CI private key placeholder' > "$evidence_root/tls.key"
@@ -528,7 +521,6 @@ jobs:
           DATABASE_URL=postgres://awcenter:ci-database-password@database:5432/awcenter \
           POSTGRES_PASSWORD=ci-database-password \
           REDIS_PASSWORD=ci-url-safe-redis-password-123 \
-          AI_MODEL_DIRECTORY="$evidence_root/ai-models" \
           DOCUMENT_TEMPLATE_DIRECTORY="$evidence_root/document-templates" \
           TLS_CERTIFICATE_FILE="$evidence_root/tls.crt" \
           TLS_PRIVATE_KEY_FILE="$evidence_root/tls.key" \
@@ -569,7 +561,6 @@ jobs:
             -e AWCENTER_HOST=127.0.0.1
             -e DATABASE_URL=postgres://awcenter:ci-database-password@127.0.0.1:5432/awcenter
             -e CACHE_URL=redis://:${redis_password}@127.0.0.1:6380/1
-            -e MODEL_RUNTIME_DIR=/app/ai-models
             -e CUSTOM_TEMPLATE_DIR=/app/document-templates
             -e JIRA_URL=
             -e DOCPROOF_URL=
@@ -577,40 +568,33 @@ jobs:
             -e DOORS_DATABASE=
           )
           docker volume create awcenter-ci-private
-          docker volume create awcenter-ci-ai-models
           docker volume create awcenter-ci-document-templates
-          trap 'docker rm -f awcenter-web awcenter-worker awcenter-ci-auth-redis >/dev/null 2>&1 || true; docker volume rm awcenter-ci-private awcenter-ci-ai-models awcenter-ci-document-templates >/dev/null 2>&1 || true' EXIT
+          trap 'docker rm -f awcenter-web awcenter-worker awcenter-ci-auth-redis >/dev/null 2>&1 || true; docker volume rm awcenter-ci-private awcenter-ci-document-templates >/dev/null 2>&1 || true' EXIT
           docker run --rm -i --user 0:0 -v awcenter-ci-document-templates:/app/document-templates awcenter:ci python - <<'PY'
-          import json
-          import os
           from pathlib import Path
           from docx import Document
-          from projects.registry import PROJECT_DEFINITIONS
           root = Path('/app/document-templates')
           document = Document()
           document.add_paragraph('{{ Design_Change_Title }}')
-          document.save(root / 'hys_dcc_template.docx')
-          projects = {
-              slug: {
-                  'jira_component': slug.upper(), 'aliases': [], 'dcc_label': f'CI {slug}',
-                  'dcc_template_name': f'{slug}_dcc_template.docx', 'mail_template_name': f'ci_{slug}',
-              }
-              for slug, definition in PROJECT_DEFINITIONS.items() if 'jira' in definition.capabilities
-          }
-          configuration = root / 'project-configuration.json'
-          configuration.write_text(json.dumps({
-              'schema_version': 1, 'projects': projects,
-              'cover_pages': {'match_text': 'CI', 'match_label': 'CI Work Package', 'default_label': 'CI Project'},
-          }), encoding='utf-8')
-          configuration.chmod(0o600)
-          os.chown(configuration, 10001, 10001)
+          document.save(root / 'ci_probe_dcc_template.docx')
           PY
-          runtime_volumes=(-v awcenter-ci-private:/app/private_media -v awcenter-ci-ai-models:/app/ai-models:ro -v awcenter-ci-document-templates:/app/document-templates:ro)
+          runtime_volumes=(-v awcenter-ci-private:/app/private_media -v awcenter-ci-document-templates:/app/document-templates:ro)
           ci_operator_password="$(openssl rand -base64 32)"
           docker run --rm --network host "${runtime_env[@]}" "${runtime_volumes[@]}" awcenter:ci python manage.py migrate --noinput
           docker run --rm --network host "${runtime_env[@]}" "${runtime_volumes[@]}" awcenter:ci python manage.py check --deploy --fail-level WARNING
           docker run --rm --network host "${runtime_env[@]}" "${runtime_volumes[@]}" -e DJANGO_SUPERUSER_USERNAME=ci-release-operator -e DJANGO_SUPERUSER_EMAIL=ci-release-operator@example.invalid -e DJANGO_SUPERUSER_PASSWORD="$ci_operator_password" awcenter:ci python manage.py createsuperuser --noinput
-          docker run --rm --network host "${runtime_env[@]}" "${runtime_volumes[@]}" -e PROJECT_CONFIGURATION_FILE=/app/document-templates/project-configuration.json awcenter:ci python manage.py run_release_smoke --stage core --project hys --operator-username ci-release-operator --confirm-fresh-install
+          docker run --rm --network host "${runtime_env[@]}" "${runtime_volumes[@]}" -i awcenter:ci python manage.py shell <<'PY'
+          from django.contrib.auth import get_user_model
+          from orgs.models import Project
+          from projects.catalog import save_project, validate_data
+          assert not Project.objects.exists()
+          actor = get_user_model().objects.get(username='ci-release-operator')
+          save_project(validate_data({
+              'name': 'Release probe', 'slug': 'ci_probe', 'capabilities': ['jira', 'compliance', 'organization'],
+              'jira_component': 'CI', 'dcc_template_name': 'ci_probe_dcc_template.docx',
+          }), actor)
+          PY
+          docker run --rm --network host "${runtime_env[@]}" "${runtime_volumes[@]}" awcenter:ci python manage.py run_release_smoke --stage core --project ci_probe --operator-username ci-release-operator --confirm-fresh-install
           docker run --rm --network host "${runtime_env[@]}" "${runtime_volumes[@]}" -e AWCENTER_MAIL_TRANSPORT=django -e EMAIL_BACKEND=django.core.mail.backends.locmem.EmailBackend -e DEFAULT_FROM_EMAIL=no-reply@example.invalid awcenter:ci python manage.py run_release_smoke --stage notification --operator-username ci-release-operator --notification-recipient ci-release-canary@example.invalid --confirm-fresh-install
           docker run -d --name awcenter-web --network host "${runtime_env[@]}" "${runtime_volumes[@]}" awcenter:ci
           for attempt in {1..30}; do

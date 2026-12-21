@@ -9,8 +9,7 @@ on:
       - scripts/launcher/**
       - scripts/build_manager.py
       - scripts/manager_windows_acceptance.py
-      - scripts/test_manager*.py
-      - scripts/test_launcher*.py
+      - scripts/tests/**
       - packaging/**
       - .github/workflows/manager-windows.yml
       - scripts/*certification*.py
@@ -23,7 +22,6 @@ on:
       - frontend/package-lock.json
       - frontend/package.json
       - frontend/scripts/*mermaid-renderer*.mjs
-      - scripts/test_startup_metrics.py
       - requirements.txt
   pull_request:
     paths:
@@ -32,8 +30,7 @@ on:
       - scripts/launcher/**
       - scripts/build_manager.py
       - scripts/manager_windows_acceptance.py
-      - scripts/test_manager*.py
-      - scripts/test_launcher*.py
+      - scripts/tests/**
       - packaging/**
       - .github/workflows/manager-windows.yml
       - scripts/*certification*.py
@@ -46,7 +43,6 @@ on:
       - frontend/package-lock.json
       - frontend/package.json
       - frontend/scripts/*mermaid-renderer*.mjs
-      - scripts/test_startup_metrics.py
       - requirements.txt
 
 permissions:
@@ -79,7 +75,7 @@ jobs:
           sc start MpsSvc
           netsh advfirewall set allprofiles state on
           if errorlevel 1 exit /b 1
-          python -m unittest -f -v scripts.test_manager_windows_acceptance.NativeSourceAcceptance
+          python -m unittest -f -v scripts.tests.manager.test_manager_windows_acceptance.NativeSourceAcceptance
       - name: Upload source lifecycle evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -122,20 +118,20 @@ jobs:
       - name: Verify system tools, bundle prerequisites and permission diagnostics
         env:
           TEST_EXPECT_PYTHON_VERSION: '3.11.9'
-        run: python -m unittest scripts.test_launcher_system_python scripts.test_launcher_system_node scripts.test_launcher_runtime_validation scripts.test_launcher_install_dependencies scripts.test_launcher_package_network scripts.test_launcher_package_sources scripts.test_launcher_package_cache scripts.test_launcher_certificates scripts.test_manager_system_tools scripts.test_manager_tool_paths scripts.test_launcher_bundle scripts.test_launcher_bundle_patch_compat scripts.test_launcher_env_selection scripts.test_launcher_permissions scripts.test_launcher_restricted scripts.test_launcher_resource_locks scripts.test_launcher_health scripts.test_launcher_installation scripts.test_launcher_preflight scripts.test_launcher_resume scripts.test_launcher_venv_repair scripts.test_launcher_windows_python_identity
+        run: python -m unittest scripts.tests.launcher.test_launcher_system_python scripts.tests.launcher.test_launcher_system_node scripts.tests.launcher.test_launcher_runtime_validation scripts.tests.launcher.test_launcher_install_dependencies scripts.tests.launcher.test_launcher_package_network scripts.tests.launcher.test_launcher_package_sources scripts.tests.launcher.test_launcher_package_cache scripts.tests.launcher.test_launcher_certificates scripts.tests.manager.test_manager_system_tools scripts.tests.manager.test_manager_tool_paths scripts.tests.launcher.test_launcher_bundle scripts.tests.launcher.test_launcher_bundle_patch_compat scripts.tests.launcher.test_launcher_env_selection scripts.tests.launcher.test_launcher_permissions scripts.tests.launcher.test_launcher_restricted scripts.tests.launcher.test_launcher_resource_locks scripts.tests.launcher.test_launcher_health scripts.tests.launcher.test_launcher_installation scripts.tests.launcher.test_launcher_preflight scripts.tests.launcher.test_launcher_resume scripts.tests.launcher.test_launcher_venv_repair scripts.tests.launcher.test_launcher_windows_python_identity
       - name: Verify issue 131 with real Node 26 and npm archives
         env:
           AWCENTER_RUN_RUNTIME_PROBE_SMOKE: '1'
-        run: python -m unittest scripts.test_launcher_runtime_validation
+        run: python -m unittest scripts.tests.launcher.test_launcher_runtime_validation
       - name: Verify source payload, package and manager contracts
-        run: python -m unittest discover -s scripts -p "test_manager*.py"
+        run: python -m unittest discover -s scripts/tests/manager -t .
       - name: Verify real TLS handshakes with the Windows native trust provider
         run: |
           python -m venv "%RUNNER_TEMP%\manager-tls-tests"
           if errorlevel 1 exit /b 1
           "%RUNNER_TEMP%\manager-tls-tests\Scripts\python.exe" -c "from pathlib import Path; import subprocess, sys; requirement = next(line for line in Path('requirements.txt').read_text().splitlines() if line.startswith('cryptography==')); subprocess.run([sys.executable, '-m', 'pip', '--isolated', 'install', requirement], check=True)"
           if errorlevel 1 exit /b 1
-          "%RUNNER_TEMP%\manager-tls-tests\Scripts\python.exe" -m unittest scripts.test_launcher_local_tls scripts.test_manager_tls_recovery
+          "%RUNNER_TEMP%\manager-tls-tests\Scripts\python.exe" -m unittest scripts.tests.launcher.test_launcher_local_tls scripts.tests.manager.test_manager_tls_recovery
       - name: Build and exercise the dashboard download from this checkout
         run: |
           call npm ci --prefix frontend
@@ -179,21 +175,21 @@ jobs:
       matrix:
         include:
           - name: packaged lifecycle
-            suite: scripts.test_manager_package.NativeWindowsPackageTests
+            suite: scripts.tests.manager.test_manager_package.NativeWindowsPackageTests
           - name: offline dev system
-            suite: scripts.test_manager_windows_acceptance.NativeOfflineAcceptance
+            suite: scripts.tests.manager.test_manager_windows_acceptance.NativeOfflineAcceptance
             profile: dev
             tools: system
           - name: offline dev managed
-            suite: scripts.test_manager_windows_acceptance.NativeOfflineAcceptance
+            suite: scripts.tests.manager.test_manager_windows_acceptance.NativeOfflineAcceptance
             profile: dev
             tools: managed
           - name: offline prod system
-            suite: scripts.test_manager_windows_acceptance.NativeOfflineAcceptance
+            suite: scripts.tests.manager.test_manager_windows_acceptance.NativeOfflineAcceptance
             profile: prod
             tools: system
           - name: offline prod managed
-            suite: scripts.test_manager_windows_acceptance.NativeOfflineAcceptance
+            suite: scripts.tests.manager.test_manager_windows_acceptance.NativeOfflineAcceptance
             profile: prod
             tools: managed
     env:

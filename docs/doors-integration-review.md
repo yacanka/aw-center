@@ -42,7 +42,7 @@ IBM DXL derleyicisi veya gerçek Windows COM kabul testi yerine geçmez.
   `job_executor.py`, `exceptions.py`: input doğrulama ve güvenli hata sınıflandırması.
 - `backend/awcenter/job_executors.py`, `error_guidance.py`: toplam timeout ve kurtarma mesajları.
 - `backend/integrations/doors/views.py`: bağımsız Excel → DXL script üretimi.
-- `backend/integrations/tests/test_doors_api.py`, `test_doors_worker_tasks.py`,
+- `backend/tests/integrations/doors/test_doors_api.py`, `test_doors_worker_tasks.py`,
   `test_doors_result_transport.py`, `test_doors_lifecycle.py`, `test_doors_execution.py`:
   regression ve API → artifact testleri.
 - `docs/doors-worker.md`: kurulum, hata kodları, güvenlik sınırı ve Windows canary adımları.
@@ -58,7 +58,7 @@ için değiştirilmedi. Test veritabanları disposable SQLite'tı.
 
 | Kontrol | Sonuç |
 | --- | --- |
-| Python 3.11: `integrations`, production/environment/database/error-guidance checks, `compliance.test_doors_imports` | **176 test geçti** |
+| Python 3.11: `integrations`, production/environment/database/error-guidance checks, `tests.compliance.test_doors_imports` | **176 test geçti** |
 | Python 3.11: launcher/job launcher/release metadata | **38 test geçti** |
 | Bağımsız dosya SQLite + gerçek spawned executor + sahte DOORS masaüstü | **Geçti**; kuyruktan başarılı terminal duruma, owner artifact ve SHA-256 doğrulamasına ulaştı |
 | Frontend `test:ci` | **173 test geçti** (108 Vitest, 65 Node test) |
@@ -66,16 +66,16 @@ için değiştirilmedi. Test veritabanları disposable SQLite'tı.
 | Django `collectstatic --clear --noinput`, `verify_frontend_artifact` | **Geçti**; 37 frontend asset doğrulandı |
 | Django `check`, `makemigrations --check --dry-run`, Python 3.11 compile, `git diff --check`, `launcher.py prod --help` | **Geçti**; migration değişikliği yok |
 | Geniş backend grubu: integrations/automations/worker/isolated worker/production/SQLite/compliance | 217 testte 4 mevcut failure, 1 FFmpeg eksikliği nedeniyle skip; aşağıda açıklanmıştır |
-| `format:check`, dolayısıyla `launcher.py check` tamamı | Mevcut `frontend/src/features/organization/api/organizationProjects.test.ts` biçim hatasında durdu; dosyaya dokunulmadı |
+| `format:check`, dolayısıyla `launcher.py check` tamamı | Mevcut `frontend/tests/unit/organization/api/organizationProjects.test.ts` biçim hatasında durdu; dosyaya dokunulmadı |
 
 Geniş gruptaki dört failure, değişiklik öncesi `HEAD` içeriği `/tmp` altında ayrı
 bir kopyaya çıkarılarak Python 3.11 ile yeniden üretildi:
 
-1. `automations.test_architecture...test_jobs_internal_import_graph_is_acyclic`:
+1. `tests.architecture.test_automations...test_jobs_internal_import_graph_is_acyclic`:
    mevcut `process_bootstrap → worker → process_bootstrap` import döngüsü.
-2. `jobs.tests.test_isolated_worker...test_isolated_executor_publishes_only_through_parent_fencing`.
-3. `jobs.tests.test_isolated_worker...test_parent_terminates_non_write_executor_on_timeout`.
-4. `jobs.tests.test_isolated_worker...test_external_write_success_wins_cancellation_race`.
+2. `tests.jobs.test_isolated_worker...test_isolated_executor_publishes_only_through_parent_fencing`.
+3. `tests.jobs.test_isolated_worker...test_parent_terminates_non_write_executor_on_timeout`.
+4. `tests.jobs.test_isolated_worker...test_external_write_success_wins_cancellation_race`.
 
 Son üç test, macOS spawn'ın Django test runner'ın process-local test veritabanı
 ayarını miras almamasıyla ilişkili mevcut test ortamı sorununu gösteriyor.

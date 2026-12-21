@@ -32,17 +32,16 @@ def measure(root, documents, repetitions):
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
     from django.contrib.auth import get_user_model
-    from orgs.models import Project
+    from orgs.models import Project, ProjectCapability
     from compliance.models import ComplianceDocument, CoverPage, WorkflowEvent
     from management_reports.services import build_report
     from jobs.models import Job
     from jobs.worker import claim_next_job
-    from projects.registry import get_project_definitions_by_capability
 
     call_command("migrate", verbosity=0)
-    available = [item.slug for item in get_project_definitions_by_capability("compliance")]
-    projects = list(Project.objects.filter(slug__in=available).order_by("slug")[:3])
+    projects = [Project.objects.create(slug=f"sample-{i}", name=f"Sample {i}") for i in range(3)]
     for project in projects:
+        ProjectCapability.objects.create(project=project, domain="compliance")
         cover = CoverPage.objects.create(project=project, number="TEST-001")
         for index in range(documents):
             due = date.today() + timedelta(days=index % 28 - 14)

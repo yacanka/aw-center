@@ -6,15 +6,17 @@ Test stratejisinin amacı yalnız assertion sayısı değil; architecture, secur
 
 | Katman | Araç/konum | Korunan sözleşme |
 |---|---|---|
-| Backend unit/domain | Django `SimpleTestCase`, `TestCase`; app yanındaki `test*.py`/`tests/` | Service, serializer, permission, transaction, error yolları |
+| Backend unit/domain | Django `SimpleTestCase`, `TestCase`; `backend/tests/<app>/test_*.py` | Service, serializer, permission, transaction, error yolları |
 | Backend API/contract | DRF `APIClient` | Session/CSRF, status/body/error, project scope, idempotency |
-| Architecture fitness | `backend/awcenter/test_architecture.py`, `backend/automations/tests.py` | Import DAG, removed packages, canonical URLs, queue/catalog boundaries |
-| Deployment contract | `backend/awcenter/test_deployment_contract.py`, `test_environment.py`, `test_production_checks.py` | Windows launcher/SQLite/TLS sözleşmesi ve gelecekteki container profili |
-| Frontend unit | Vitest, `frontend/src/**/*.test.ts` | Session/project/API normalization ve typed services |
-| Frontend contract | `frontend/scripts/test-*.mjs` | Route/access/menu, store boundaries, upload/jobs/UI registration |
-| Browser smoke | Playwright Chromium, `frontend/e2e/` | Login+CSRF, protected deep-link ve explicit ECR reconciliation resume |
-| Launcher/release | Python unittest `scripts/test_*.py` | CLI, worker lifecycle, safe packaging, manifest/SBOM |
+| Architecture fitness | `backend/tests/architecture/` | Import DAG, removed packages, canonical URLs, queue/catalog boundaries |
+| Deployment contract | `backend/tests/deployment/` | Windows launcher/SQLite/TLS sözleşmesi ve gelecekteki container profili |
+| Frontend unit | Vitest, `frontend/tests/unit/**/*.test.ts` | Session/project/API normalization ve typed services |
+| Frontend contract | `frontend/tests/contracts/*.mjs` | Route/access/menu, store boundaries, upload/jobs/UI registration |
+| Browser smoke | Playwright Chromium, `frontend/tests/e2e/`, `frontend/tests/viewer-e2e/` | Login+CSRF, protected deep-link ve explicit ECR reconciliation resume |
+| Launcher/release | Python unittest `scripts/tests/<alan>/test_*.py` | CLI, worker lifecycle, safe packaging, manifest/SBOM |
 | Container smoke | GitHub Actions | Gelecekteki profil için fresh PostgreSQL/Redis, release smoke ve immutable image sözleşmesi |
+
+Testleri tam kaynak kopyasında çalıştırın. Kaynak kodu ve Git değişiklikleri dışa aktarılırken testler korunur. Kurulum paketlerinde, bağımlılıkları içeren çevrimdışı paketlerde ve Docker imajında test dizinleri bulunmaz.
 
 ## Ana local kapılar
 
@@ -54,16 +56,16 @@ Backend, `backend/` dizininden:
 Dar backend örnekleri:
 
 ```bash
-../.venv/bin/python manage.py test users.test_auth_csrf
-../.venv/bin/python manage.py test compliance
-../.venv/bin/python manage.py test pdf.tests
-../.venv/bin/python manage.py test jobs
-../.venv/bin/python manage.py test automations integrations.tests.test_doors_api \
-  integrations.tests.test_doors_worker_tasks
-../.venv/bin/python manage.py test awcenter.test_architecture awcenter.test_deployment_contract
+../.venv/bin/python manage.py test tests.users.test_auth_csrf
+../.venv/bin/python manage.py test tests.compliance
+../.venv/bin/python manage.py test tests.pdf tests.excel
+../.venv/bin/python manage.py test tests.jobs
+../.venv/bin/python manage.py test tests.automations tests.integrations.doors.test_doors_api \
+  tests.integrations.doors.test_doors_worker_tasks
+../.venv/bin/python manage.py test tests.architecture.test_awcenter tests.deployment.test_deployment_contract
 ```
 
-PDF ve Excel dizinleri namespace package olduğu için varsayılan test keşfine dahil olmaz. CI ve `python launcher.py test` CPython 3.11 backend kapısında ayrıca `python manage.py test pdf.tests excel.tests excel.test_compare_limits` çalıştırır.
+PDF ve Excel dahil tüm Django testleri `backend/tests/` altında keşfedilir. Depo kökünde `python backend/manage.py test`, `backend/` içinde `python manage.py test` aynı testleri çalıştırır. Yeni alt dizinlere `__init__.py` ekleyin. Testler üretim modüllerini uygulama adıyla, ortak yardımcıları `tests.fixtures` üzerinden içe aktarır. Kapsamı daraltmak için `tests.<uygulama>` veya `tests.<uygulama>.test_<konu>` kullanın.
 
 Frontend, repository kökünden:
 
@@ -88,13 +90,17 @@ CI, `frontend/` çalışma dizininde `npx playwright install --with-deps chromiu
 
 E2E gate'i her çalıştırmada production frontend build'ini üretir ve Vite preview ile sunar; açık bir geliştirme sunucusunu yeniden kullanmaz. Böylece test süreleri, her navigasyonda kaynak modüllerini dönüştüren development/HMR sunucusuna bağlı kalmaz. Preview, Django'nun `/app/` SPA/PWA ve `/core/` derlenmiş asset URL sınırlarını korur. API fixture'ları aynı-origin `/api/` isteklerini karşılar. Paylaşılan geliştirme/CI makinelerinde tarayıcı ve trace belleğini sınırlamak için tek worker kullanılır; tüm testler çalışır, test beklentileri, timeout ve retry politikaları değiştirilmez.
 
-Launcher/release:
+`test:ci` önce `test:contracts`, ardından `test:unit` çalıştırır. Node testleri `tests/contracts/test-*.mjs`, Vitest sözleşmeleri `tests/contracts/*.test.mjs` kalıbını kullanır. Paylaşılan örnek veriler `frontend/tests/fixtures/` içindedir. Viewer için `npm --prefix frontend run test:viewer` kullanın.
+
+Tüm araç testleri için depo kökünden `.venv/bin/python -m unittest discover -s scripts/tests -t .` çalıştırın. Yalnız Manager için başlangıç dizinini `scripts/tests/manager` olarak seçin.
+
+Launcher ve sürüm kontrolü
 
 ```bash
 .venv/bin/python -m unittest \
-  scripts.test_launcher \
-  scripts.test_launcher_jobs \
-  scripts.test_release_metadata
+  scripts.tests.launcher.test_launcher \
+  scripts.tests.launcher.test_launcher_jobs \
+  scripts.tests.release.test_release_metadata
 ```
 
 Frontend artifact-serving değişikliğinde build sonrasında, `backend/` içinden:
@@ -109,7 +115,7 @@ Frontend artifact-serving değişikliğinde build sonrasında, `backend/` içind
 | Değişiklik | Minimum ek kontroller |
 |---|---|
 | Model/migration | Target app tests, `makemigrations --check --dry-run`, fresh Windows-production SQLite `migrate`, `migrate --check`; gelecekteki profil için ayrıca fresh PostgreSQL |
-| Project registry/roles | `projects`, `orgs`, `check_project_registry`, frontend project registry tests |
+| Proje kataloğu ve roller | Boş kurulum, seçili aktarım, sürüm çakışması, `projects`, `orgs`, `check_project_registry`, web ve Windows EXE proje seçimi |
 | Compliance lifecycle/import | Compliance unit/API, optimistic version/confirmation, audit/history ve concurrency testleri |
 | Session/authorization | Backend auth/CSRF/permission + password-reset outbox/lease; frontend session, route access, menu/command tests |
 | Upload/private artifact | File security, path traversal/signature/size, authorization, SHA ve cleanup testleri |
@@ -186,26 +192,26 @@ Frontend lock dosyasının canonical üreticisi `frontend/package.json` içindek
 
 ## SQLite ve izole worker testleri
 
-Varsayılan Django test çalıştırıcısı `awcenter.test_runner.ProcessSafeDiscoverRunner`'dır. SQLite için otomatik seçilen test veritabanı sistemin geçici dizininde dosya olarak oluşturulur ve çalışma sonunda temizlenir. Böylece Windows/macOS `spawn` alt process'leri test kayıtlarına erişebilir. Açıkça verilen `TEST.NAME` ve PostgreSQL davranışı korunur; otomatik geçici SQLite dosyası `--keepdb` ile kalıcı hale gelmez. Geliştirme/production veritabanı yolu değiştirilmez. SQLite testleri seri çalışır: `--parallel` istenirse çalıştırıcı uyarı verir ve tüm testleri tek test sürecinde yürütür. Bu sınır, Django'nun daemon test havuzunun gerçek executor alt process'lerini başlatamaması ve SQLite spawn clone'larını belleğe taşıması nedeniyle gereklidir; PostgreSQL paralellik ayarı değiştirilmez.
+Varsayılan Django test çalıştırıcısı `tests.runner.ProcessSafeDiscoverRunner`'dır. SQLite için otomatik seçilen test veritabanı sistemin geçici dizininde dosya olarak oluşturulur ve çalışma sonunda temizlenir. Böylece Windows/macOS `spawn` alt process'leri test kayıtlarına erişebilir. Açıkça verilen `TEST.NAME` ve PostgreSQL davranışı korunur; otomatik geçici SQLite dosyası `--keepdb` ile kalıcı hale gelmez. Geliştirme/production veritabanı yolu değiştirilmez. SQLite testleri seri çalışır: `--parallel` istenirse çalıştırıcı uyarı verir ve tüm testleri tek test sürecinde yürütür. Bu sınır, Django'nun daemon test havuzunun gerçek executor alt process'lerini başlatamaması ve SQLite spawn clone'larını belleğe taşıması nedeniyle gereklidir; PostgreSQL paralellik ayarı değiştirilmez.
 
-`jobs.tests.test_isolated_worker` gerçek alt process testleri, aktif test veritabanının yolunu ve geçici private-artifact dizinini yalnız test süresince alt process environment'ına aktarır. Parent terminal CAS/fencing, timeout, cancellation ve dış sisteme yazma belirsizliği senaryoları bu sınır üzerinden çalışır. Bootstrap Django'yu hazırladıktan sonra `jobs.child_execution` modülünü yükler; ana `jobs.worker` modülüne geri bağımlılık yoktur.
+`tests.jobs.test_isolated_worker` gerçek alt process testleri, aktif test veritabanının yolunu ve geçici private-artifact dizinini yalnız test süresince alt process environment'ına aktarır. Parent terminal CAS/fencing, timeout, cancellation ve dış sisteme yazma belirsizliği senaryoları bu sınır üzerinden çalışır. Bootstrap Django'yu hazırladıktan sonra `jobs.child_execution` modülünü yükler; ana `jobs.worker` modülüne geri bağımlılık yoktur.
 
 Python 3.11 ortamında hedefli doğrulama:
 
 ```bash
-python backend/manage.py test awcenter.test_architecture awcenter.test_database_settings jobs.tests.test_isolated_worker compliance.test_imports compliance.test_import_concurrency compliance.test_doors_imports
+python backend/manage.py test tests.architecture.test_awcenter tests.awcenter.test_database_settings tests.jobs.test_isolated_worker tests.compliance.test_imports tests.compliance.test_import_concurrency tests.compliance.test_doors_imports
 ```
 
 ## Reset kilidi ve gerçek FFmpeg doğrulaması
 
-`compliance.test_reset_concurrency`, reset hazırlığının devam eden HTTP yazmasını
+`tests.compliance.test_reset_concurrency`, reset hazırlığının devam eden HTTP yazmasını
 beklediğini, bu yazmanın sonucunu gördüğünü ve sonradan gelen yazmayı 409 ile
 engellediğini gerçek ayrı bağlantılarla doğrular. Test hem PostgreSQL row lock'ı
 hem dosya tabanlı SQLite write fence'i için çalışır; `select_for_update` desteğine
 göre atlanmaz. SQLite için varsayılan dosya tabanlı test çalıştırıcısını kullanın.
 Windows CI bu senaryoyu SQLite test listesinde ayrıca çalıştırır.
 
-`jobs.tests.test_worker.JobWorkerTests.test_real_ffmpeg_executor_completes_when_available`,
+`tests.jobs.test_worker.JobWorkerTests.test_real_ffmpeg_executor_completes_when_available`,
 gerçek worker üzerinden JPEG'i PNG'ye dönüştürür ve çıktının okunabilir PNG,
 16 × 16 piksel olduğunu doğrular. Test `FFMPEG_EXECUTABLE` ayarına uyar; ikili PATH
 üzerinde veya açık bir dosya yolunda bulunabilir. İkili yoksa local test açık bir
@@ -217,9 +223,9 @@ Repository kökünden, Python 3.11 ortamı ve doğrulanmış bir FFmpeg kurulumu
 ```bash
 # FFMPEG_EXECUTABLE varsayılan olarak PATH üzerindeki ffmpeg'dir.
 # Gerekirse process environment'ta kurulu ikilinin tam yolunu belirtin.
-python backend/manage.py test compliance.test_reset_concurrency \
-  awcenter.test_database_settings \
-  jobs.tests.test_worker.JobWorkerTests.test_real_ffmpeg_executor_completes_when_available \
+python backend/manage.py test tests.compliance.test_reset_concurrency \
+  tests.awcenter.test_database_settings \
+  tests.jobs.test_worker.JobWorkerTests.test_real_ffmpeg_executor_completes_when_available \
   --verbosity 2
 ```
 

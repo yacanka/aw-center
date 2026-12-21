@@ -61,7 +61,7 @@ def run(channel=None):
             book.active.append([1, cell])
             book.save(root / (filename + ".xlsx"))
             book.close()
-        subprocess.run(["node", str(ROOT / "frontend/scripts/accept-compare.mjs"),
+        subprocess.run(["node", str(ROOT / "frontend/tests/e2e/accept-compare.mjs"),
                         origin, str(root), channel or ""], env=env, check=True, timeout=180)
         book = load_workbook(root / "download.xlsx", read_only=True)
         try:

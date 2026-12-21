@@ -1,5 +1,7 @@
 # AW Center inceleme sonuçları
 
+> Bu rapor geçmişteki pilot çalışmayı belgeler. Yerel model, çeviri ve belge analizi adımları güncel üründen kaldırıldı.
+
 24.11.2026 tarihli ürün ve mimari incelemesinin 80 maddesi, 02.12.2026 tarihinde çalışma kopyasında değerlendirildi. Madde numaraları ve başlıkları incelemedeki sırayı izler.
 
 Pilotlarda sentetik hesaplar, belgeler, yerel model ağırlıkları ve yalıtılmış hizmetler kullanıldı. Süreler bu Windows makinesinde ölçüldü. Gerçek kullanıcı süresi, kurum modelinin doğruluğu ve canlı entegrasyon gecikmesi için saha verisi yoktu.
@@ -166,4 +168,4 @@ Kabul ve ölçüm komutları proje kökünden çalıştırılabilir.
 - Sürüm geçişi için `npm --prefix frontend run test:pwa-upgrade`.
 - Rol pilotu için `npm --prefix frontend run test:e2e -- first-task-pilot.spec.ts --repeat-each=3`.
 - SQLite ve portföy ölçümü için `python scripts/measure_portfolio.py`.
-- Yapılandırılmış DDF hizmetini sentetik yorumlarla ölçmek için `python backend/manage.py benchmark_ddf_assessment --runs 7`. Kurulu yerel model setini örnek DOCX ile sınamak için `python backend/manage.py queue_model_smoke --owner-id <kullanıcı-kimliği>`. İkinci komutun iki adımı Job Center üzerinden izlenir.
+- Yapılandırılmış DDF hizmetini sentetik yorumlarla ölçmek için `python backend/manage.py benchmark_ddf_assessment --runs 7`.

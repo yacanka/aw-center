@@ -10,6 +10,12 @@
 **/dist
 **/build
 .runtime/
+backend/tests/
+frontend/tests/
+frontend/.cache/
+scripts/tests/
+tools/demo-video/
+artifacts/aw-center-video/
 .env
 .env.*
 backend/.env*

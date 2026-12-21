@@ -6,6 +6,9 @@ on:
     paths:
       - 'backend/compliance/**'
       - 'backend/projects/**'
+      - 'backend/tests/compliance/**'
+      - 'backend/tests/projects/**'
+      - 'scripts/tests/packaging/test_certification_viewer.py'
       - 'frontend/**'
       - 'packaging/manager-requirements.txt'
       - 'scripts/*certification*.py'
@@ -16,6 +19,9 @@ on:
     paths:
       - 'backend/compliance/**'
       - 'backend/projects/**'
+      - 'backend/tests/compliance/**'
+      - 'backend/tests/projects/**'
+      - 'scripts/tests/packaging/test_certification_viewer.py'
       - 'frontend/**'
       - 'packaging/manager-requirements.txt'
       - 'scripts/*certification*.py'
@@ -42,7 +48,7 @@ jobs:
       - run: npm --prefix frontend run build:viewer
       - run: python -m pip install -r packaging/manager-requirements.txt
       - run: python scripts/build_certification_viewer.py
-      - run: python -m unittest scripts.test_certification_viewer
+      - run: python -m unittest scripts.tests.packaging.test_certification_viewer
       - run: python scripts/verify_certification_exe.py
       - name: Refresh a published backup over SMB
         shell: pwsh

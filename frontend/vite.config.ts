@@ -9,7 +9,10 @@ import { certificatePdfAssets } from './scripts/certificate-pdf-assets'
 export default defineConfig(({ mode }) => {
   return {
     // Let jsdom supply per-window storage even when Node exposes its own storage globals.
-    test: { execArgv: ['--no-experimental-webstorage'] },
+    test: {
+      include: ['tests/unit/**/*.test.ts', 'tests/contracts/**/*.test.mjs'],
+      execArgv: ['--no-experimental-webstorage']
+    },
     plugins: [
       vue(),
       certificatePdfAssets(),

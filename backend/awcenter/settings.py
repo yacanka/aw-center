@@ -315,7 +315,7 @@ CORS_ALLOW_METHODS = list(default_methods)
 CORS_ALLOW_CREDENTIALS = True
 CORS_EXPOSE_HEADERS = ["X-Request-ID"]
 ROOT_URLCONF = 'awcenter.urls'
-TEST_RUNNER = 'awcenter.test_runner.ProcessSafeDiscoverRunner'
+TEST_RUNNER = 'tests.runner.ProcessSafeDiscoverRunner'
 
 TEMPLATES = [
     {

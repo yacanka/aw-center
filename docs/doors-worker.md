@@ -253,13 +253,13 @@ Platformdan bağımsız contract testleri:
 
 ```bash
 cd backend
-../.venv/bin/python manage.py test automations \
-  integrations.tests.test_doors_api \
-  integrations.tests.test_doors_worker_tasks \
-  integrations.tests.test_doors_lifecycle \
-  integrations.tests.test_doors_result_transport \
-  integrations.tests.test_doors_execution \
-  jobs.tests.test_isolated_worker
+../.venv/bin/python manage.py test tests.automations \
+  tests.integrations.doors.test_doors_api \
+  tests.integrations.doors.test_doors_worker_tasks \
+  tests.integrations.doors.test_doors_lifecycle \
+  tests.integrations.doors.test_doors_result_transport \
+  tests.integrations.doors.test_doors_execution \
+  tests.jobs.test_isolated_worker
 ```
 
 Gerçek OLE canary'si Windows kullanıcı oturumunda ve test DOORS modülü üzerinde

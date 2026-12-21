@@ -68,9 +68,11 @@ EXCLUDED_SUFFIXES = {
     ".zip",
 }
 EXCLUDED_SOURCE_PATHS = tuple(Path(name) for name in (
+    "tools/demo-video", "artifacts/aw-center-video",
     "backend/static", "frontend/test-results", "frontend/playwright-report",
     "frontend/.cache/mermaid", "frontend/dist-viewer", ".playwright-cli", "output",
 ))
+TEST_ROOTS = tuple(Path(layer, "tests") for layer in ("backend", "frontend", "scripts"))
 SQLITE_SIDECARS = tuple(extension + suffix for extension in ('.sqlite', '.sqlite3', '.db')
                         for suffix in ('-wal', '-shm', '-journal'))
 
@@ -90,6 +92,8 @@ def package_offline(
         verify_offline_manifest(project, scope, offline_dir)
     dependencies = offline_dependency_entries(scope, offline_dir, include_packages)
     entries = [(path, path.relative_to(project.root)) for path in source_files]
+    if include_packages:
+        entries = [(source, name) for source, name in entries if not is_test_source(name)]
     write_zip(output, entries + dependencies, allowed_roots=(project.root, offline_dir))
     print(f"[ok] offline package created: {output}")
     print(f"[ok] packaged {len(source_files)} source files and {len(dependencies)} dependency files")
@@ -179,6 +183,11 @@ def packageable(path: Path, *, root: Path | None = None) -> bool:
     """Reject generated artifacts and common secret-bearing file types."""
     return path.is_file() and source_path_allowed(path.relative_to(root) if root is not None else path,
                                                   check_project_paths=root is not None)
+
+
+def is_test_source(relative: Path) -> bool:
+    """Installation packages omit test trees. Source and Git exports retain them."""
+    return any(relative.is_relative_to(root) for root in TEST_ROOTS)
 
 
 def source_path_allowed(path: Path, *, check_project_paths: bool = True) -> bool:

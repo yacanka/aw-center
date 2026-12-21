@@ -47,15 +47,14 @@ def test(project: Project, scope: Scope) -> None:
     if scope.backend:
         ensure_virtual_environment(project, create=False)
         django(project, ["test"])
-        django(project, ["test", "pdf.tests", "excel.tests", "excel.test_compare_limits"])
         run(
             [
                 project.python,
                 "-m",
                 "unittest",
-                "scripts.test_launcher",
-                "scripts.test_launcher_jobs",
-                "scripts.test_release_metadata",
+                "scripts.tests.launcher.test_launcher",
+                "scripts.tests.launcher.test_launcher_jobs",
+                "scripts.tests.release.test_release_metadata",
             ],
             project.root,
         )
