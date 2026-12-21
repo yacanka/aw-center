@@ -1,8 +1,8 @@
 import path from 'node:path'
 import {execFileSync} from 'node:child_process'
-import {root} from './driver.mjs'
+import {demoPython, root} from './driver.mjs'
 const prepare=task=>async d=>{
-  execFileSync(path.join(root,'.venv/bin/python'),[path.join(root,'tools/demo-video/support_fixtures.py'),task],{env:{...process.env,AW_VIDEO_DEMO:'1'}})
+  execFileSync(demoPython,[path.join(root,'tools/demo-video/support_fixtures.py'),task],{env:{...process.env,AW_VIDEO_DEMO:'1'}})
   await d.go(new URL(d.page.url()).pathname)
 }
 const button=(d,name)=>d.page.getByRole('button',{name,exact:true}).first()
@@ -19,9 +19,6 @@ step('Hatalı adres yönlendirmesi','Geçersiz bir sayfa adresinde geri sayım a
 step('Uyarıyı erteleme','Bugün ele almayacağımız bir kaydı bir gün erteliyoruz. Kayıt kişisel dikkat listesinden çıkıyor.','Seçilen uyarı kaldırıldı',async d=>{const c=d.page.locator('.action-center .n-list-item').first();const name=await c.locator('.n-thing-header__title').innerText();await d.click(c.getByRole('button',{name:'Snooze 24h'}));await d.page.locator('.action-center .n-list-item').filter({hasText:name}).first().waitFor({state:'hidden'})}),
 step('Uyarıyı kapatma onayı','Başka bir uyarıyı kapatırken uygulama onay istiyor. Burada verilen karar kişinin dikkat listesini etkiliyor.','Kapatma onay penceresi',async d=>{await click(d,'Dismiss');await see(d,d.page.getByRole('dialog').first())}),
 step('Karardan kaynağa dönüş','Uyarıyı listede tutup kaynak kaydına geçiyoruz. Böylece özetten doğrudan ilgilenilmesi gereken işleme ulaşıyoruz.','İlgili kaydın sayfası',async d=>{await click(d,'Keep');const item=d.page.locator('.action-center .n-list-item').first();await d.click(item.getByRole('button').first());await d.page.waitForURL(u=>u.pathname!='/app/home');await d.pause(400)})]},
-{id:'failure',title:'Başarısız işi inceleme',route:'/app/accelerator',ready:prepare('revision'),simulated:true,beats:[
-step('Hata dönen çeviri isteği','Bu kez deneme sözlüğünde bulunmayan bir taslak yüklüyoruz. İşin nasıl sonuçlandığını kendi ekranından izliyoruz.','Taslak için başlatılan iş',async d=>{await upload(d,'taslak.docx');await d.click(d.page.locator('.n-base-selection').nth(1));await d.click(txt(d,'Turkish → English'));await click(d,'Start workflow');await see(d,button(d,'Show in Job Center'))},{during:true}),
-step('Hata nedeni ve geçmiş','Çeviri tamamlanamadı. Ayrıntılarda işin durumunu ve kaydedilen açıklamayı görebiliyoruz.','Terminal durum ve olaylar',async d=>{await see(d,txt(d,'failed'));await click(d,'Show in Job Center');await see(d,d.page.locator('.n-drawer').first())})]},
 {id:'compare-pdf',title:'PDF metnini karşılaştırma',route:'/app/compare',beats:[
 step('PDF metni ve eşleştirme eşiği','PDF sürümlerini yükleyip özel eşleştirme ayarını açıyoruz. Kullanıcı güçlü ve olası metin eşleşmeleri için ayrı eşikler belirleyebiliyor.','Özel karşılaştırma eşikleri',async d=>{await upload(d,'atlas.pdf');await upload(d,'atlas-v2.pdf',1);await d.click(d.page.locator('.n-base-selection').first());await d.click(txt(d,'Custom'));await see(d,d.page.locator('.custom-thresholds').first())}),
 step('PDF karşılaştırma raporu','Raporu indirerek metin farklarını inceleyebiliriz. Bu araç PDF içindeki seçilebilir metni kullanıyor.','İndirilen rapor',async d=>{await click(d,'Compare and download');await see(d,button(d,'Download report'));await d.download(()=>click(d,'Download report'))})]},

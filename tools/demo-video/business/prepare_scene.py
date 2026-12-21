@@ -16,7 +16,6 @@ def main(scene):
     from integrations.jira.user_content_models import JiraUserContent
     from integrations.jira.workflow_models import JiraTrackedIssue
     from orgs.models import Project
-    from word.models import DocumentAnalysisUserContent
 
     if Path(settings.DATABASES["default"]["NAME"]).resolve() != generation / "demo.sqlite3":
         raise RuntimeError("A recording scene may only reset its isolated generation.")
@@ -65,8 +64,6 @@ def main(scene):
             JiraTrackedIssue.objects.filter(projects=project, owner=owner, issue="DEMO-102").delete()
         elif scene in ("jira-subtasks", "jira-lists"):
             JiraUserContent.objects.filter(user=owner).delete()
-        elif scene == "document-analysis":
-            DocumentAnalysisUserContent.objects.filter(user=owner).delete()
         else:
             raise ValueError("Unknown scene fixture.")
 

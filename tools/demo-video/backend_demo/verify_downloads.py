@@ -38,7 +38,8 @@ def private_value_detector():
         known.add(hmac.new(password.encode(), b'aw-center-video/member-password', hashlib.sha256).hexdigest() + 'aA')
     for keys in DEMO_STATE.glob('state-*/keys.json'):
         record = json.loads(keys.read_text())
-        known.update(record[key] for key in ('secret', 'jira'))
+        known.add(record['secret'])
+        known.add(record['integrations'] if 'integrations' in record else record['jira'])
     for database in DEMO_STATE.glob('state-*/demo.sqlite3'):
         connection = sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)
         try:
@@ -122,6 +123,15 @@ def decode(name, content):
     raise ValueError(f'Unverified download format {ext}')
 
 
+def verify_word_report(data):
+    document = Document(BytesIO(data))
+    assert document.paragraphs[0].text == 'Comparison report'
+    assert any(p.text == 'Format: word' for p in document.paragraphs)
+    runs = [run for p in document.paragraphs for run in p.runs]
+    assert any(run.font.strike and run.text.strip() for run in runs)
+    assert any(run.font.underline and run.text.strip() for run in runs)
+
+
 def validate():
     root=WORK/'downloads'
     output={}
@@ -136,14 +146,11 @@ def validate():
         if file.parent.name=='outlook':
             original = (DEMO_STATE/'examples/atlas.docx').read_bytes()
             assert package_contents(data) == package_contents(original), 'Outlook document contents differ'
-        if file.parent.name=='pilot':
-            assert Document(BytesIO(data)).paragraphs[0].text=='Atlas document management plan'
+        if file.parent.name=='compare':
+            verify_word_report(data)
         if file.parent.name=='baglama':
             receipt=json.loads(data)
             assert receipt['mode']=='link' and receipt['summary']['matched_targets']==4
-        if file.parent.name=='document-analysis':
-            report=json.loads(data)
-            assert report['checks'] and any(check['evidence'] for check in report['checks'])
         output[key]=detail
     assert output
     (WORK/'verified-downloads.json').write_text(json.dumps(output,ensure_ascii=False,indent=2),encoding='utf-8')

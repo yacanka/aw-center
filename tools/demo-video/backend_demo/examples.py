@@ -9,20 +9,20 @@ from openpyxl.styles import Font, PatternFill
 from PIL import Image, ImageDraw, ImageFont
 
 REFERENCE = date(2026, 11, 8)
-TEXT = {
-    'Atlas belge yönetim planı': 'Atlas document management plan',
-    'Amaç ve kapsam': 'Purpose and scope',
-    'Bu plan, Atlas Demo Projesi kapsamında belge incelemesini tanımlar.': 'This plan describes document review for the Atlas Demo Project.',
-    'Belge listesi': 'Document register',
-    'ATL-DOK-001, gözden geçirme ve yayın onayı için izlenir.': 'ATL-DOK-001 is tracked for review and release approval.',
-    'Revizyon geçmişi': 'Revision history',
-    'A revizyonu 02.11.2026 tarihinde kayıt altına alındı.': 'Revision A was registered on 2 November 2026.',
-    'B revizyonu 06.11.2026 tarihinde ikinci incelemeye sunuldu.': 'Revision B was submitted for a second review on 6 November 2026.',
-    'Onay': 'Approval',
-    'Son sürümü belge sorumlusu ve bağımsız gözden geçiren kişi onaylar.': 'The document owner and the independent reviewer approve the final version.',
-    'Ekler': 'Attachments',
-    'Ek A, açık maddelerin listesini içerir.': 'Appendix A contains a list of outstanding items.',
-}
+TEXT = (
+    'Atlas belge yönetim planı',
+    'Amaç ve kapsam',
+    'Bu plan, Atlas Demo Projesi kapsamında belge incelemesini tanımlar.',
+    'Belge listesi',
+    'ATL-DOK-001, gözden geçirme ve yayın onayı için izlenir.',
+    'Revizyon geçmişi',
+    'A revizyonu 02.11.2026 tarihinde kayıt altına alındı.',
+    'B revizyonu 06.11.2026 tarihinde ikinci incelemeye sunuldu.',
+    'Onay',
+    'Son sürümü belge sorumlusu ve bağımsız gözden geçiren kişi onaylar.',
+    'Ekler',
+    'Ek A, açık maddelerin listesini içerir.',
+)
 TITLES = ['Belge yönetim planı', 'Kayıt kabul ölçütleri', 'Gözden geçirme yönergesi', 'Değişiklik bildirim formu', 'Dosya teslim tutanağı', 'Revizyon izleme çizelgesi']
 TOPICS = ['Ortak kayıtlar', 'Belge kontrolü', 'Süreç tasarımı', 'Yayın yönetimi', 'Kalite kontrolü', 'Saha geri bildirimi']
 

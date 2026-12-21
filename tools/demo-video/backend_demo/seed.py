@@ -14,13 +14,35 @@ from compliance.services import request_review, set_archive_state, transition_do
 from ddf.models import DDF
 from integrations.connections.models import PersonalIntegrationConnection
 from integrations.connections.service import seal_credential
-from orgs.models import Project, ProjectRoleAssignment, Panel, Person, ResponsibleAssignment
+from orgs.models import CatalogSettings, ProjectRoleAssignment, Panel, Person, ResponsibleAssignment
+from projects.catalog import save_project, validate_data
 from releases.models import ReleaseNote, ReleaseNoteItem, ReleaseNoteSeen
 from examples import REFERENCE, source_title, write_examples
 
 
 def identifier(key):
     return uuid5(NAMESPACE_DNS, f'aw-center-video.example.invalid/{key}')
+
+
+def seed_catalog(admin):
+    """Retain the recording's route codes while keeping its data in the isolated database."""
+    from number_demo import FORMAT
+
+    modules = ['jira', 'compliance', 'organization']
+    main = save_project(validate_data({
+        'slug': 'gokbey', 'name': 'Atlas Demo Projesi', 'capabilities': modules,
+        'jira_component': 'Atlas Demo', 'dcc_controller': 'gokbey_dcc', 'dcc_label': 'Atlas',
+        'dcc_template_name': 'Atlas-DCC.docx', 'mail_template_name': 'atlas',
+        'numarator_formats': [FORMAT],
+    }), admin)
+    save_project(validate_data({
+        'slug': 'ozgur', 'name': 'Deniz Demo Projesi', 'capabilities': modules, 'order': 1,
+        'jira_component': 'Demo ozgur', 'dcc_controller': 'flight_manuals_dcc',
+    }), admin)
+    CatalogSettings.objects.create(
+        pk=1, version=1, match_text='ATL', match_label='Atlas Demo Projesi', default_label='Demo Projesi',
+    )
+    return main
 
 
 def seed(state):
@@ -39,17 +61,7 @@ def seed(state):
             user.preferences.save()
             users.append(user)
         admin, viewer, editor = users[:3]
-        projects = list(Project.objects.order_by('id'))
-        for project in projects:
-            if project.slug == 'gokbey':
-                project.name = 'Atlas Demo Projesi'
-            elif project.slug == 'ozgur':
-                project.name = 'Deniz Demo Projesi'
-            else:
-                project.name = f'Örnek Çalışma {project.id:02}'
-                project.enabled = False
-            project.save()
-        main = Project.objects.get(slug='gokbey')
+        main = seed_catalog(admin)
         group = Group.objects.create(name='Belge Kontrol Ekibi')
         editor.groups.add(group)
         for domain, role in [('compliance','editor'),('organization','manager'),('jira','operator')]:
@@ -108,19 +120,32 @@ def make_docs(project, panels, admin, editor):
 
 
 def seed_jobs(owner, samples):
-    from jobs.services import create_job, request_cancellation, set_job_state
-    from jobs.models import JobStatus
-    from jobs.worker import claim_next_job, execute_claimed_job
-    from worker import executor
+    """Use the real cover-page executor for the success and missing-column examples."""
+    from awcenter.job_executors import resolve_worker_executor
     from jobs.execution import remove_worker
-    def create(kind, title, filename, parameters):
-        upload = ContentFile((samples/filename).read_bytes(), name=filename)
-        return create_job(owner=owner, kind=kind, title=title, parameters=parameters,uploaded_file=upload,idempotency_key=f'sample-{kind}')[0]
-    job = create('excel.cover_pages','Atlas kapak sayfaları','cover.xlsx',{})
-    claim = claim_next_job('seed:atlas', (job.kind,))
-    execute_claimed_job(claim,executor)
-    job.refresh_from_db()
-    assert job.status == 'succeeded', (job.kind, job.error_code)
-    remove_worker('seed:atlas')
-    job = create('word.translate','Önceki çeviri isteği','atlas.docx',{'translate_type':'tr2en'})
-    request_cancellation(job)
+    from jobs.models import JobStatus
+    from jobs.services import create_job, request_cancellation
+    from jobs.worker import claim_specific_job, execute_claimed_job
+
+    def create(title, filename):
+        upload = ContentFile((samples / filename).read_bytes(), name=filename)
+        return create_job(owner=owner, kind='excel.cover_pages', title=title, parameters={},
+                          uploaded_file=upload, idempotency_key=f'sample-cover-{filename}')[0]
+
+    def run(job):
+        claim = claim_specific_job('seed:atlas', job.id, job.kind)
+        execute_claimed_job(claim, resolve_worker_executor)
+        job.refresh_from_db()
+
+    try:
+        success = create('Atlas kapak sayfaları', 'cover.xlsx')
+        run(success)
+        assert success.status == JobStatus.SUCCEEDED, success.error_code
+        failure = create('Atlas eksik sütun örneği', 'atlas.xlsx')
+        run(failure)
+        assert failure.status == JobStatus.FAILED and failure.error_code == 'COVER_PAGE_COLUMNS_MISSING'
+        cancelled = create('Atlas iptal örneği', 'atlas-v2.xlsx')
+        cancelled = request_cancellation(cancelled)
+        assert cancelled.status == JobStatus.CANCELLED
+    finally:
+        remove_worker('seed:atlas')

@@ -4,13 +4,13 @@ Videoda PatientDesk AI’nin **Antalia-2 Mini 1.0.1** motoru ve modelin hazır s
 
 Ses kaynağının atfı **Antalia-2 Mini, Copyright 2026 PatientDesk AI**. Modelin resmî NOTICE dosyası, eğitim sesini OpenBMB VoxCPM2’ye ve İngilizce özel ad sözlüğünü CMU Pronouncing Dictionary’ye atfeder. Telaffuz sözlüğünün Python sarmalayıcısı ve sözlük verisi bağımsız lisanslara sahiptir. Motor, bağımlılıklar ve ağırlıklar yeniden dağıtılan MP4 içine paketlenmez. [CMU sözlüğü](https://github.com/cmusphinx/cmudict) · [Python paketi](https://pypi.org/project/cmudict/)
 
-AW Center’ın mevcut Python 3.11 sanal ortamı, kayıtlı `torch`, `numpy`, `safetensors` sürümleri, `uv`, `curl`, `node` ve FFmpeg gerekir. İlk kurulum, yalnız video aracına ait bağımlılıkları `.work/audio/packages` ve 30,5 MB ağırlığı `.work/audio/models` içine alır. Üç model dosyasında SHA-256 denetimi uygulanır. Sentez ve tekrar kullanım için internet gerekmez. Bu araç AW Center'ın `requirements.txt` dosyasını veya sanal ortamını değiştirmez.
+Önce [demo kurulumundaki](../delivery-readme.md#yeniden-üretim) ayrı CPython 3.11 ortamını oluşturun ve `tools/demo-video/requirements.in` bağımlılıklarını bu ortama kurun. Ses araçları `curl`, `node` ve FFmpeg kullanır. İlk kurulum 30,5 MB ağırlığı `.work/audio/models` içine alır. Üç model dosyasında SHA-256 denetimi uygulanır. Sentez ve tekrar kullanım için internet gerekmez. Ses kurulumu paket yüklemez ve AW Center'ın sanal ortamını değiştirmez.
 
 ```bash
-.venv/bin/python tools/demo-video/audio/setup.py
-.venv/bin/python tools/demo-video/audio/tour_audio.py
-.venv/bin/python tools/demo-video/audio/tour_audio.py pilot
-.venv/bin/python tools/demo-video/audio/synthesize.py --sample
+.runtime/aw-center-video/venv/bin/python tools/demo-video/audio/setup.py
+.runtime/aw-center-video/venv/bin/python tools/demo-video/audio/tour_audio.py
+.runtime/aw-center-video/venv/bin/python tools/demo-video/audio/tour_audio.py compare
+.runtime/aw-center-video/venv/bin/python tools/demo-video/audio/synthesize.py --sample
 ```
 
 `tour_audio.py` sahneleri kayıt motorunun güncel `list` çıktısından alır. `synthesize.py --batch FILE.json` ayrıca `text`, isteğe bağlı `pronunciation` ve `output` alanlarını taşıyan JSON listesi kabul eder. Sözlük konumu `synthesize.py` içindeki `WORDS` değeridir. Alt yazı metninin özgün yazımı korunur. Model sürümü, hız, sabit rastgelelik tohumu ve telaffuz metni klip anahtarını belirler. Aynı klip yeniden kullanılabilir. WAV uzunluğu, gerçek örnek sayısı ve örnekleme hızından hesaplanır. Çıktı 48.000 Hz, mono, 16 bit PCM’dir. Motor hızı `0.94`, tohum `11`, CPU iş parçacığı sayısı `2` olarak kaydedilmiştir.
@@ -32,6 +32,6 @@ Chatterbox denemesi için geçici kuruluma 109 paket çözümlendi. Ana uygulama
 Son AAC ve sahne planının SHA-256 özetleri, her parçanın korelasyonu ve seçili kesitlerin tanıma metinleri kaydedilir. İnsan tarafından okunabilen özet `artifacts/aw-center-video/audio-qa.md`, makine çıktısı `.work/audio/final-mix-qa.json` dosyasındadır. Araç düşük eşleşme, 100 ms sınırını aşan mutlak kayma, son klibin erken kesilmesi veya sayısal doygunluk tespit ettiğinde hata koduyla çıkar. Kısaltılmış bir kurguyu doğrulamak için MP4, `scenes.json` ve `--json` hedefi komuta verilebilir.
 
 ```bash
-.venv/bin/python tools/demo-video/audio/setup.py --with-asr
-.venv/bin/python tools/demo-video/audio/verify_mix.py --with-asr
+.runtime/aw-center-video/venv/bin/python tools/demo-video/audio/setup.py --with-asr
+.runtime/aw-center-video/venv/bin/python tools/demo-video/audio/verify_mix.py --with-asr
 ```

@@ -1,19 +1,17 @@
 import {execFileSync} from 'node:child_process'
 import path from 'node:path'
-import {root} from '../driver.mjs'
+import {demoPython, root} from '../driver.mjs'
 import {beat,ensureJira,clickButton,btn,seen,gone,project,modal,txt,input,clickText,jiraTab,search,enterRow,drawer} from './helpers.mjs'
 
-const python = path.join(root, process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
-
 function pauseProvider(system,state){
-  return execFileSync(python,[path.join(root,'tools/demo-video/business/provider_pause.py'),system,state],
+  return execFileSync(demoPython,[path.join(root,'tools/demo-video/business/provider_pause.py'),system,state],
     {env:{...process.env,AW_VIDEO_DEMO:'1'},encoding:'utf8'}).trim()
 }
 
 function fixture(action,job) {
   const script=path.join(root,'tools/demo-video/business/ecr_recovery.py')
   const args=job?[script,action,job]:[script,action]
-  const data=execFileSync(python,args,{env:{...process.env,AW_VIDEO_DEMO:'1'},encoding:'utf8'})
+  const data=execFileSync(demoPython,args,{env:{...process.env,AW_VIDEO_DEMO:'1'},encoding:'utf8'})
   return JSON.parse(data.trim().split('\n').at(-1))
 }
 
@@ -47,7 +45,7 @@ export const ecrRecovery={
 export const interrupted={
   id:'provider-retry',title:'Kesintiye uğrayan alt görev ve numara ataması',route:'/app/jira',simulated:true,
   async ready(d){
-    execFileSync(python,[path.join(root,'tools/demo-video/business/prepare_scene.py'),'jira-subtasks'],
+    execFileSync(demoPython,[path.join(root,'tools/demo-video/business/prepare_scene.py'),'jira-subtasks'],
       {env:{...process.env,AW_VIDEO_DEMO:'1'}})
     await jiraTab(d,'Subtasks','List')
     await d.fill(d.page.getByRole('textbox',{name:'Parent issue key or URL'}),'DEMO-101')

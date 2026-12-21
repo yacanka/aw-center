@@ -5,7 +5,6 @@ import os
 import re
 import sqlite3
 import threading
-import time
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -149,36 +148,6 @@ def docproof(value, *, owner):
     return (1 + int(row.document_issue == 'B'),None) if row else (None,'missing')
 
 
-def analyze(job):
-    from docx import Document
-    from jobs.artifacts import materialize_job_input,temporary_output
-    from jobs.contracts import JobExecutionResult
-    from jobs.execution import update_progress
-    from word.analysis_contracts import resolve_analysis_checks
-    source = materialize_job_input(job)
-    try:
-        pars = [p.text.strip() for p in Document(source).paragraphs]
-    finally:
-        source.unlink(missing_ok=True)
-    terms = {'compliance_documents':'belge listesi','abbreviations':'kısaltma','attachments':'ekler','revision_history':'revizyon geçmişi','approvals':'onay'}
-    checks = resolve_analysis_checks(job.parameters.get('check_ids'),job.parameters.get('custom_checks'))
-    results = []
-    for i,check in enumerate(checks,1):
-        term = terms.get(check['id'],check['title'].strip('?').casefold())
-        index = next((j for j,t in enumerate(pars) if term in t.casefold()),None)
-        found = index is not None
-        text = pars[min(index+1,len(pars)-1)] if found else ''
-        evidence = [{'text':text,'score':1.0,'source_type':'paragraph','heading':pars[index],'paragraph_index':min(index+1,len(pars)-1),'table_index':None,'row_index':None}] if found else []
-        results.append({**check,'score':float(found),'status':'success' if found else 'error','explanation':('Örnek belgede ilgili bölüm başlığı ve kaynak paragrafı eşleşti.' if found else 'Örnek belgede ilgili başlık bulunamadı.'),'evidence':evidence})
-        update_progress(job.id,10+int(78*i/len(checks)),f'Belge kontrolü {i}/{len(checks)}')
-        time.sleep(.35)
-    passed = sum(r['status']=='success' for r in results)
-    summary = {'type':'document_analysis','overall_score':round(passed/len(results),6),'passed':passed,'total':len(results),'checks':[{k:r[k] for k in ('id','title','status','score')} for r in results]}
-    out = temporary_output('.json')
-    out.write_text(json.dumps({'document':job.input_name,'checks':results},ensure_ascii=False),encoding='utf-8')
-    return JobExecutionResult(out,'atlas-analiz.json','Belge kontrolü tamamlandı.',summary)
-
-
 def slides(source,directory):
     from examples import slide_image
     with ZipFile(source) as zipfile:
@@ -232,7 +201,3 @@ def install():
     chat.complete_text = assistant
     ddf.request_assessment = lambda prompt, *, owner: ', '.join('Editöryel Görüş' if 'tarih' in line.casefold() else 'Teknik Görüş' for line in ast.literal_eval(prompt.split('\n',1)[1]))
     pptx.render_pptx_to_images = slides
-
-
-def resolve(kind):
-    return analyze if kind == 'word.analyze' else None

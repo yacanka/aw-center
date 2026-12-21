@@ -19,7 +19,6 @@ def install():
         raise RuntimeError("The numbering adapter requires the isolated database.")
     database = generation / "numarator.sqlite3"
     settings.NUMARATOR_BASE_URL = "https://numarator.example.invalid"
-    settings.NUMARATOR_PROJECT_FORMATS = {"gokbey": [FORMAT]}
     with closing(sqlite3.connect(database)) as connection, connection:
         connection.execute("""CREATE TABLE IF NOT EXISTS numbers(
             id INTEGER PRIMARY KEY, external_reference TEXT UNIQUE NOT NULL,

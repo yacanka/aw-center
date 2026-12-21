@@ -7,6 +7,20 @@ const see=async(d,name)=>{const l=t(d,name);await wait(l);await d.scroll(l);awai
 const click=async(d,name)=>d.click(btn(d,name))
 const choose=async(d,index,value)=>{await d.click(d.page.locator('.n-base-selection').nth(index));await d.click(t(d,value))}
 const file=async(d,name,i=0)=>d.file(d.page.locator('input[type=file]').nth(i),path.join(d.samples,name))
+const seededJob=(d,title)=>d.page.locator('.n-list-item').filter({hasText:title}).first()
+async function showJob(d,status,title) {
+  await d.click(d.page.locator('.n-base-selection').first())
+  await d.click(d.page.locator('.n-base-select-option').getByText(status,{exact:true}).first())
+  await click(d,'Apply filters')
+  const row=seededJob(d,title)
+  await wait(row)
+  await d.scroll(row)
+  await d.hover(row)
+}
+async function showHistory(d,title) {
+  await d.click(seededJob(d,title).getByRole('button',{name:'Details'}))
+  await wait(d.page.locator('.n-drawer').first())
+}
 const b=(feature,text,action,expected,extra={})=>({feature,text,action,expected,...extra})
 export const scenes=[
 {id:'intro',title:'AW Center ile bir çalışma günü',route:'/app/home',beats:[
@@ -17,13 +31,15 @@ b('İş özeti','Bir yönetici, ekibin gündemini gözden geçirirken kendi hesa
 b('Hesap kurtarma','Giriş ekranındaki parola kurtarma formu, kayıtlı e-posta adresiyle başvuru yapmayı sağlar.',async d=>{await click(d,'Forgot Password?');await wait(ph(d,'Enter your email'));await d.hover(ph(d,'Enter your email'))},'Kurtarma formu görünür'),
 b('Oturum açma','Örnek yönetici hesabıyla oturum açıyoruz. Menü, hesabın erişebildiği uygulamaları gösteriyor.',async d=>{await d.go('/app/login');await d.fill(d.page.getByRole('textbox',{name:'Username'}),d.credentials().username);await d.fill(d.page.getByLabel('Password',{exact:true}),d.credentials().password);await click(d,'Login');await wait(d.page.getByRole('button',{name:'Quick command'}))},'Ana çalışma alanı ve yetkili menü'),
 b('Komut arama','Hızlı aramaya aracın adını yazınca ilgili çalışma alanına doğrudan geçebiliyoruz.',async d=>{await click(d,'Quick command');await d.fill(d.page.getByPlaceholder('Search a tool, process, or integration…'),'Compare');await d.click(d.page.locator('.command-modal button').filter({hasText:'Compare'}).first());await wait(t(d,'Old file'))},'Karşılaştırma ekranı açılır')]},
-{id:'pilot',title:'Word belgesini çevirme',route:'/app/accelerator',simulated:true,beats:[
-b('Çeviri girdisi ve yönü','Atlas belgesini seçip çeviri yönünü Türkçeden İngilizceye ayarlıyoruz.',async d=>{await file(d,'atlas.docx');await choose(d,1,'Turkish → English')},'Belge adı ve çeviri yönü', {during:true}),
-b('Çeviri işi ve ilerleme','Çeviriyi başlatıyoruz. İlerleme çubuğu, belgenin hangi aşamada olduğunu gösteriyor.',async d=>{await click(d,'Start workflow');await wait(btn(d,'Show in Job Center'));await d.scroll(btn(d,'Show in Job Center'))},'İş kartı ve ilerleme',{during:true}),
-b('Çeviri sonucunu indirme','İş tamamlandı. İngilizce örnek belgeyi sonuç düğmesinden indiriyoruz.',async d=>{await wait(btn(d,'Download result'));await d.download(()=>click(d,'Download result'))},'Başarılı iş ve indirilebilir DOCX')]},
 {id:'jobs',title:'İş geçmişi ve sonuçlar',route:'/app/jobs',beats:[
 b('İş listesi','İş Merkezi, bu hesaba ait işlemleri bir arada tutuyor. Liste, sayfadan ayrıldıktan sonra da erişilebilir.',async d=>{await wait(btn(d,'Refresh'));await click(d,'Refresh');await wait(btn(d,'Details'))},'İş listesi yenilendi'),
 b('İş ayrıntıları ve olay geçmişi','Bir işlemin ayrıntılarını açınca deneme sayısını, durumunu ve kaydedilmiş olayları aynı yerde inceleyebiliyoruz.',async d=>{await click(d,'Details');await wait(d.page.locator('.n-drawer'));await d.hover(d.page.locator('.n-drawer').first())},'İş ayrıntı çekmecesi')]},
+{id:'failure',title:'Başarısız işi inceleme',route:'/app/jobs',beats:[
+b('Eksik sütunlar','Başarısız işleri süzüyoruz. Kapak sayfası için seçilen tabloda zorunlu sütunlar eksik.',async d=>{await showJob(d,'failed','Atlas eksik sütun örneği')},'Eksik sütun uyarısı'),
+b('İş geçmişi','İşin ayrıntılarında hata kodunu ve hangi dosyanın kontrol edildiğini görebiliyoruz.',async d=>{await showHistory(d,'Atlas eksik sütun örneği')},'İş ayrıntıları')]},
+{id:'cancel',title:'İptal edilen işi bulma',route:'/app/jobs',beats:[
+b('İptal edilen işler','İptal edilmiş işleri seçiyoruz. Bu istek, kapak sayfaları hazırlanmadan önce durdurulmuş.',async d=>{await showJob(d,'cancelled','Atlas iptal örneği')},'İptal kaydı'),
+b('İptal geçmişi','İşin kaydı ve iptal bilgisi geçmişte kalıyor. Bu istek için indirilecek bir çıktı yok.',async d=>{await showHistory(d,'Atlas iptal örneği')},'İptal olayları')]},
 {id:'compare',title:'İki belge sürümünü karşılaştırma',route:'/app/compare',beats:[
 b('Sürüm ve belge ailesi','Aynı planın eski ve yeni sürümünü yüklüyoruz. Uygulama dosya türünü tanıyor ve metin karşılaştırmasını seçiyor.',async d=>{await file(d,'atlas.docx');await file(d,'atlas-v2.docx',1);await wait(t(d,'Word text'))},'Word metni olarak tanındı'),
 b('Karşılaştırma ve rapor','Karşılaştırmayı başlatıyoruz. Tamamlanan işin değişiklik raporu bu ekrandan indirilebiliyor.',async d=>{await click(d,'Compare and download');await wait(btn(d,'Download report'));await d.download(()=>click(d,'Download report'))},'İndirilen karşılaştırma raporu')]},

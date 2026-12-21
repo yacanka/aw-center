@@ -17,7 +17,6 @@
   "compliance-register.3": "Ad alanındaki ikinci sürüm ifadesi, bu değişikliği arama sonuçlarında tanımamızı kolaylaştırıyor.",
   "document-covers.1": "Bu örnekte üç satırın her biri için ayrı Word kapağı hazırlanıyor.",
   "compliance-inspection.1": "Numarası olan kayıtlarda DocProof üzerindeki sürüm bilgisi kontrol edilebiliyor.",
-  "document-analysis.1": "Raporda sorularla birlikte kaynak belgeden alınan metin örnekleri bulunuyor.",
   "compliance-workflow.5": "Takip sekmesinde kaynağın bildirdiği son sürümü de görebiliyoruz.",
   "compliance-dashboard.0": "Proje seçimi, aşağıdaki kartların hangi belge grubunu özetlediğini belirliyor.",
   "jira-dcc.0": "Örneğimizde Atlas belge diziniyle ilgili işi kullanıyoruz. Kaynak anahtarı, Word belgesinde hangi değişikliğin anlatılacağını belirliyor.",
@@ -26,8 +25,5 @@
   "compliance-conflict.2": "Düzenleme ekranı açıldıktan sonra yazdığımız ad halen alanda duruyor.",
   "provider-retry.0": "Paketin ilk satırı karar listesinin doğrulanmasını istiyor. Gönderimi bu satır üzerinden izliyoruz.",
   "provider-retry.2": "Bu kez Atlas serisini kullanan bir yayın kontrol listesi oluşturuyoruz. Belge adıyla seri bilgisi aynı ekranda yer alıyor.",
-  "provider-retry.3": "Tamamlanan kayda kapak numarasıyla ulaşıp belgenin adını açıyoruz.",
-  "job-jira-draft.0": "İş ayrıntısı denetimlerin puanlarını gösteriyor. Buradan incelenmesi gereken konu için görev açabiliriz.",
-  "job-jira-draft.2": "Onaylanan sürümü panelin üstündeki etiket ve sürüm numarasından tanıyabiliyoruz.",
-  "job-jira-draft.3": "Yayın işlemi kendi iş kaydını oluşturuyor. Tamamlandığında kaynak raporun ayrıntısına dönüp ilgili görevi ve kararların sırasını kontrol edebiliriz."
+  "provider-retry.3": "Tamamlanan kayda kapak numarasıyla ulaşıp belgenin adını açıyoruz."
 }

@@ -3,8 +3,8 @@ ORDER = """
 intro compliance-dashboard login notice attention compliance-register compliance-workflow
 compliance-decisions compliance-conflict compliance-archive compliance-import compliance-doors
 compliance-numbering compliance-inspection compliance-settings compliance-export compliance-viewer
-document-covers document-analysis job-jira-draft jira-watcher jira-assess jira-lists jira-subtasks jira-dcc jira-ecr jira-recovery provider-retry
-outlook workflow pilot jobs failure cancel compare excel compare-pdf pdf media gallery galeri-bakim
+document-covers jira-watcher jira-assess jira-lists jira-subtasks jira-dcc jira-ecr jira-recovery provider-retry
+outlook compare jobs failure cancel excel compare-pdf pdf media gallery galeri-bakim
 ddf ddf-detail hub doors scripter eslesme doorsdev nesne poc baglama teamcenter assistant
 people panels assignments accounts invites invitation-audit settings member-password public-recovery viewer reset reset-apply closing
 """.split()

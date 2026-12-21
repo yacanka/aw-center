@@ -3,6 +3,7 @@ import hashlib
 import json
 import socket
 from io import BytesIO
+from pathlib import Path
 from zipfile import ZipFile
 
 from django.conf import settings
@@ -11,15 +12,16 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from docx import Document
 from rest_framework.test import APIClient
 
+from awcenter.job_executors import resolve_worker_executor
 from jobs.execution import touch_worker
 from jobs.models import Job
 from jobs.worker import claim_next_job, execute_claimed_job
-from worker import executor
+from verify_downloads import verify_word_report
 
 
 def verify(state,generation):
-    assert str(generation) in str(settings.DATABASES['default']['NAME'])
-    assert str(generation) in str(settings.PRIVATE_MEDIA_ROOT)
+    assert Path(settings.DATABASES['default']['NAME']).resolve() == generation / 'demo.sqlite3'
+    assert Path(settings.PRIVATE_MEDIA_ROOT).resolve() == generation / 'private'
     assert settings.AWCENTER_MAIL_TRANSPORT == 'disabled' and 'locmem' in settings.EMAIL_BACKEND
     try:
         socket.create_connection(('192.0.2.1',443),timeout=.1)
@@ -27,7 +29,7 @@ def verify(state,generation):
         pass
     else:
         raise AssertionError('Egress must fail before DNS or connection.')
-    client = APIClient(enforce_csrf_checks=True)
+    client = APIClient(enforce_csrf_checks=True, HTTP_HOST='127.0.0.1')
     login = json.loads((state/'access.json').read_text())
     client.get('/api/session/')
     csrf = client.cookies['csrftoken'].value
@@ -50,7 +52,7 @@ def verify(state,generation):
         assert client.get(f"/api/jobs/{job['id']}/download/").status_code != 200
         claim = claim_next_job('doors-worker:atlas-demo',(job['kind'],))
         assert str(claim.id) == job['id']
-        execute_claimed_job(claim,executor)
+        execute_claimed_job(claim,resolve_worker_executor)
         claim.refresh_from_db()
         assert claim.status=='succeeded',(claim.kind,claim.error_code)
         down = client.get(f'/api/jobs/{claim.id}/download/')
@@ -70,17 +72,18 @@ def verify(state,generation):
     doors = json.loads(completed(post('integrations/doors/module-export-jobs/',{'module_path':'/Atlas/Belgeler','limit':25},201)))
     assert doors['results'][0]['attributes']['Name']=='Dosya kabulü'
     assert json.loads(completed(post('integrations/doors/module-quality-jobs/',{'module_path':'/Atlas/Belgeler'},201)))['operation_result']['outcome']=='success'
-    analysis = json.loads(completed(post('tools/word/jobs/analyze/',{},201,file='atlas.docx')))
-    assert len(analysis['checks'])==5 and any(c['evidence'] for c in analysis['checks'])
-    assert len([c for c in analysis['checks'] if c['status']=='error'])==1
-    translated = completed(post('tools/word/jobs/translate/',{'translate_type':'tr2en'},201,file='atlas.docx'))
-    assert Document(BytesIO(translated)).paragraphs[0].text=='Atlas document management plan'
+    files = {field: SimpleUploadedFile(name, (samples/name).read_bytes(), content_type='application/octet-stream')
+             for field, name in [('first', 'atlas.docx'), ('second', 'atlas-v2.docx')]}
+    comparison = client.post('/api/tools/compare/jobs/', files, format='multipart',
+                             HTTP_X_CSRFTOKEN=csrf, HTTP_IDEMPOTENCY_KEY='probe-comparison')
+    assert comparison.status_code == 201
+    verify_word_report(completed(comparison.json()))
     assert json.loads(completed(post('tools/presentations/presentations/upload/',{},201,file='atlas.pptx')))['slide_count']==2
     cover = next(job for job in Job.objects.filter(kind='excel.cover_pages', status='succeeded'))
     with cover.output_file.open('rb') as source, ZipFile(source) as archive:
         assert len(archive.namelist())==3
         assert all(Document(BytesIO(archive.read(name))).tables for name in archive.namelist())
-    other = APIClient()
+    other = APIClient(HTTP_HOST='127.0.0.1')
     other.force_authenticate(User.objects.get(username=login['viewer']))
     assert other.get(f'/api/jobs/{cover.id}/download/').status_code == 404
-    print('Verified isolated session/CSRF, external connection denial, owner isolation, cover archive, Word translation and analysis, DOORS export/quality, persistent Teamcenter writes, assistant, DocProof and presentation receipt.')
+    print('Verified isolated session/CSRF, external connection denial, owner isolation, cover archive, Word comparison, DOORS export/quality, persistent Teamcenter writes, assistant, DocProof and presentation receipt.')

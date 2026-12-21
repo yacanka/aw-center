@@ -1,10 +1,9 @@
 import path from 'node:path'
 import {execFileSync} from 'node:child_process'
-import {fileURLToPath} from 'node:url'
+import {demoPython, root} from './driver.mjs'
 
 function resetProvider(scene) {
-  const repo=fileURLToPath(new URL('../../',import.meta.url))
-  execFileSync(path.join(repo,'.venv/bin/python'),[path.join(repo,'tools/demo-video/backend_demo/prepare_engineering.py'),scene],{env:{...process.env,AW_VIDEO_DEMO:'1'}})
+  execFileSync(demoPython,[path.join(root,'tools/demo-video/backend_demo/prepare_engineering.py'),scene],{env:{...process.env,AW_VIDEO_DEMO:'1'}})
 }
 
 const modulePath = '/Atlas/Belgeler'

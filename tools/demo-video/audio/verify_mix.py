@@ -5,12 +5,11 @@ import json
 from pathlib import Path
 import re
 import subprocess
-import sys
 import wave
 
 import numpy as np
 
-from synthesize import WORK
+from synthesize import WORK, require_demo_environment
 from setup import ASR_MODEL, ASR_SHA256
 
 RATE = 16000
@@ -82,7 +81,7 @@ def select_tests(segments):
 
 
 def transcribe(model_path, segments, audio):
-    sys.path.insert(0, str(WORK / 'packages'))
+    require_demo_environment()
     from pywhispercpp.model import Model
     from importlib.metadata import version
 

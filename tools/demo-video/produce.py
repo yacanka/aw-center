@@ -10,6 +10,8 @@ import time
 from urllib.request import urlopen
 from urllib.error import URLError
 
+from audio.synthesize import require_demo_environment
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 WORK = ROOT / 'artifacts/aw-center-video/.work'
@@ -43,6 +45,7 @@ def frontend():
     stamp.write_text(build_key.hexdigest())
 
 def main():
+    require_demo_environment()
     WORK.mkdir(parents=True,exist_ok=True)
     shutil.copyfile(HERE/'delivery-readme.md',WORK.parent/'README.md')
     for binary in ['ffprobe','ffmpeg','node']:
@@ -62,7 +65,7 @@ def main():
                 if ready():break
                 time.sleep(.25)
             else:raise TimeoutError('Demo server readiness timed out')
-            run('node',HERE/'record.mjs','record','pilot')
+            run('node',HERE/'record.mjs','record','compare')
             run(PYTHON,HERE/'render.py','--pilot')
             run('node',HERE/'playback.mjs','--pilot')
             run('node',HERE/'record.mjs','record')

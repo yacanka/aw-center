@@ -10,10 +10,9 @@ import subprocess as sp
 import tempfile
 from io import BytesIO
 from pathlib import Path
-from docx import Document
 from PIL import Image, ImageDraw, ImageFont
 from render import OUT, WORK, TITLE, probe, clock, caption
-from backend_demo.verify_downloads import DEMO_STATE, decode, package_contents, private_output_check, private_value_detector
+from backend_demo.verify_downloads import DEMO_STATE, decode, package_contents, private_output_check, private_value_detector, verify_word_report
 
 def verify_downloads(scenes):
     files=[]
@@ -24,8 +23,8 @@ def verify_downloads(scenes):
                 path=WORK/'downloads'/scene['id']/event['file']
                 data=path.read_bytes()
                 detail=decode(path.name,data)
-                if scene['id']=='pilot':
-                    assert Document(BytesIO(data)).paragraphs[0].text=='Atlas document management plan'
+                if scene['id']=='compare':
+                    verify_word_report(data)
                 if scene['id']=='outlook':
                     reference=(DEMO_STATE/'examples/atlas.docx').read_bytes()
                     assert package_contents(data)==package_contents(reference), 'Outlook attachment differs from its fixture'
@@ -346,7 +345,7 @@ def write_report(result):
         f"- Yayımlanan metinler, sahne kayıt bilgileri ve özel tanılama kayıtlarından {result['privateTextFiles']} dosya bilinen demo kimlik bilgileri ve erişim bağlantısı kalıplarıyla tarandı. Eşleşme bulunmadı.",'',
         '## İşlem ve dosya kanıtı','',
         f"- Kayda bağlanan {len(result['downloads'])} indirme olayı açıldı ve dosya içeriği denetlendi. DOCX, XLSX, PDF, ZIP, JSON ve görsel kontrolleri dosya türüne göre uygulandı. ZIP içindeki Office ve PDF üyeleri de denetlendi.",
-        '- Atlas çevirisinin ilk başlığı İngilizce karşılığıyla eşleşti. Outlook ekindeki bütün OOXML üyeleri, örnek Word belgesinin karşılık gelen üyeleriyle SHA-256 düzeyinde eşleşti. Dönüştürülen görselin genişliği 640 piksel.',
+        '- Word karşılaştırma raporunda eklenen ve çıkarılan metinlerin işaretleri doğrulandı. Outlook ekindeki bütün OOXML üyeleri, örnek Word belgesinin karşılık gelen üyeleriyle SHA-256 düzeyinde eşleşti. Dönüştürülen görselin genişliği 640 piksel.',
         '', '| Sahne | İndirilen dosya | Biçim | Bayt |', '|---|---|---|---:|', *file_rows, '',
         '- Sunucu denetimleri oturum ve CSRF, kullanıcıya ait çıktı erişimi, kapalı e-posta taşıması ve dış bağlantının engellenmesini içeriyor. Tarayıcının beklenmeyen origin isteği sahneyi başarısız kılar.',
         '- Kontroller, izole üretim hattını ve videoda kullanılan ürün akışlarını kapsıyor.','',

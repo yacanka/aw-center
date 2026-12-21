@@ -20,9 +20,9 @@ HERE = Path(__file__).resolve().parent
 TITLE = 'AW_Center_Tanitim_TR'
 MODULES = {
     'home':'Çalışma alanı', 'login':'Oturum ve hesap erişimi', 'compdocs':'Uygunluk belgeleri',
-    'jira':'JIRA', 'translator':'Çeviri', 'jobs':'İş geçmişi', 'compare':'Belge karşılaştırma',
+    'jira':'JIRA', 'jobs':'İş geçmişi', 'compare':'Belge karşılaştırma',
     'pdf':'PDF araçları', 'media-converter':'Medya dönüştürücü', 'integrations':'Entegrasyon kataloğu',
-    'accelerator':'İş akışları', 'pptxGallery':'Sunum galerisi', 'ddfAssistant':'Doküman yorumları',
+    'accelerator':'Outlook', 'pptxGallery':'Sunum galerisi', 'ddfAssistant':'Doküman yorumları',
     'doors':'DOORS', 'teamcenter':'Teamcenter', 'developer':'Geliştirici araçları', 'users':'Kullanıcı yönetimi',
     'settings':'Hesap ayarları', 'organization':'Organizasyon'
 }
@@ -147,7 +147,7 @@ def main():
     parser.add_argument('--available',action='store_true',help='Export recorded scenes only and list open gaps')
     args=parser.parse_args()
     scenes=json.loads(sp.check_output(['node',HERE/'record.mjs','list']))
-    if args.pilot:scenes=[s for s in scenes if s['id']=='pilot']
+    if args.pilot:scenes=[s for s in scenes if s['id']=='compare']
     if args.only:scenes=[s for s in scenes if s['id'] in args.only]
     scenes.sort(key=position)
     missing=[s for s in scenes if not (WORK/'takes'/s['id']/'take.json').exists()]

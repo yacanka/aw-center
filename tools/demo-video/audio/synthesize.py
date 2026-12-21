@@ -56,10 +56,15 @@ def atomic_copy(src, dst):
         tmp_path.unlink(missing_ok=True)
 
 
+def require_demo_environment():
+    if Path(sys.prefix).resolve() != (ROOT / '.runtime/aw-center-video/venv').resolve():
+        raise SystemExit('Use the isolated demo environment described in tools/demo-video/audio/README.md.')
+
+
 def render(requests):
+    require_demo_environment()
     cache = WORK / 'clips'
     cache.mkdir(parents=True, exist_ok=True)
-    sys.path.insert(0, str(WORK / 'packages'))
     model = None
     manifest = []
     for request in requests:

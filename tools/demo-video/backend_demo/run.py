@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
+from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -67,16 +68,16 @@ def prepare(reset):
     profile.touch()
     config = Path(keys['policy'])
     os.environ.update({
-        'AW_VIDEO_PPTX_PYTHON': pptx_python, 'HOME': str(generation / 'home'), 'TMPDIR': str(generation / 'tmp'), 'AW_VIDEO_DEMO': '1',
+        'AW_VIDEO_PPTX_PYTHON': pptx_python, 'HOME': str(generation / 'home'), 'AW_VIDEO_DEMO': '1',
+        **{key: str(generation / 'tmp') for key in ('TMPDIR', 'TEMP', 'TMP')},
         'DJANGO_SETTINGS_MODULE': 'awcenter.settings', 'AWCENTER_ENV_FILE': str(profile),
-        'DEBUG': 'true', 'ALLOW_ALL_DEBUG_HOSTS': 'false', 'ALLOWED_HOSTS': '127.0.0.1,localhost,testserver',
-        'SECRET_KEY': keys['secret'], 'DATABASE_URL': f"sqlite:///{generation / 'demo.sqlite3'}", 'DATABASE_CONN_MAX_AGE': '0',
+        'AWCENTER_DEPLOYMENT_MODE': 'development',
+        'SECRET_KEY': keys['secret'], 'DATABASE_URL': 'sqlite:///' + quote((generation / 'demo.sqlite3').as_posix(), safe=':/'), 'DATABASE_CONN_MAX_AGE': '0',
         'PRIVATE_MEDIA_ROOT': str(generation / 'private'), 'MEDIA_ROOT': str(generation / 'media'),
         'STATIC_ROOT': str(generation / 'static'), 'CACHE_DIRECTORY': str(generation / 'cache'),
-        'MODEL_RUNTIME_DIR': str(generation / 'assets'), 'CUSTOM_TEMPLATE_DIR': str(generation / 'assets'),
+        'CUSTOM_TEMPLATE_DIR': str(generation / 'assets'),
         'FRONTEND_DIST_DIR': str(DIST), 'DEV_FRONTEND_PORT': str(PORT), 'PORT': str(PORT),
-        'EMAIL_BACKEND': 'django.core.mail.backends.locmem.EmailBackend', 'AWCENTER_MAIL_TRANSPORT': 'disabled',
-        'FRONTEND_INVITATION_URL': f'http://127.0.0.1:{PORT}/app/invite', 'FRONTEND_RESET_URL': f'http://127.0.0.1:{PORT}/app/login',
+        'AWCENTER_MAIL_TRANSPORT': 'disabled',
         'JIRA_URL': 'https://jira.example.invalid', 'JIRA_DEFAULT_PROJECT_KEY': 'DEMO',
         'DOORS_DATABASE': 'Atlas Demo',
         'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY': keys['integrations'],
@@ -84,19 +85,19 @@ def prepare(reset):
         'DOCPROOF_URL': 'https://docproof.example.invalid',
         'AI_API_URL': 'https://assistant.example.invalid/chat', 'AI_API_MODEL_ID': 'atlas-demo',
         'AI_API_ALLOWED_HOSTS': 'assistant.example.invalid',
-        'PROJECT_CONFIGURATION_FILE': str(config / 'projects.json'), 'DDF_ASSESSMENT_POLICY_FILE': str(config / 'ddf.json'),
+        'DDF_ASSESSMENT_POLICY_FILE': str(config / 'ddf.json'),
         'GOKBEY_DCC_POLICY_FILE': str(config / 'dcc.json'), 'AW_DEMO_GENERATION': str(generation),
-        'HF_HUB_OFFLINE': '1', 'TRANSFORMERS_OFFLINE': '1', 'TOKENIZERS_PARALLELISM': 'false',
     })
     tempfile.tempdir = str(generation / 'tmp')
     sys.path.insert(0, str(REPO / 'backend'))
     sys.addaudithook(deny_connections)
     import django
     django.setup()
-    from projects.registry import get_project_definitions_by_capability
+    from django.conf import settings
+    if not settings.DEBUG or Path(settings.DATABASES['default']['NAME']).resolve() != generation / 'demo.sqlite3':
+        raise RuntimeError('A demo requires its own development profile and isolated SQLite database.')
+    settings.EMAIL_BACKEND = 'django.core.mail.backends.locmem.EmailBackend'
     if reset:
-        projects = {p.slug: {'jira_component': 'Atlas Demo' if p.slug == 'gokbey' else f'Demo {p.slug}', 'aliases': [], 'dcc_label': 'Atlas', 'dcc_template_name': 'Atlas-DCC.docx', 'mail_template_name': 'atlas'} for p in get_project_definitions_by_capability('jira')}
-        private_json(config / 'projects.json', {'schema_version': 1, 'projects': projects, 'cover_pages': {'match_text': 'ATL', 'match_label': 'Atlas Demo Projesi', 'default_label': 'Demo Projesi'}})
         private_json(config / 'ddf.json', {'schema_version': 1, 'prompt_prefix': 'Örnek yorum sınıflandırması.\n'})
     return generation
 

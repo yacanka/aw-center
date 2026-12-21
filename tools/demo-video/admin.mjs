@@ -1,6 +1,6 @@
 import path from 'node:path'
 import {spawnSync} from 'node:child_process'
-import {fileURLToPath} from 'node:url'
+import {demoPython, root} from './driver.mjs'
 import {createHmac,randomBytes} from 'node:crypto'
 
 const step = (feature, text, expected, action, during=false) => ({feature, text, expected, action, during})
@@ -174,8 +174,7 @@ async function prepareInvitationAudit(d){
 const recoveryUser='D10005'
 const recoveredPassword=d=>createHmac('sha256',d.credentials().password).update('aw-center-video/recovered-member').digest('hex')+'rA'
 async function openRecoveryMessage(d){
-  const root=fileURLToPath(new URL('../../',import.meta.url));const python=path.join(root,'.venv/bin/python')
-  const delivery=spawnSync(python,[path.join(root,'tools/demo-video/audio/recovery_mail.py')],{
+  const delivery=spawnSync(demoPython,[path.join(root,'tools/demo-video/audio/recovery_mail.py')],{
     cwd:root,env:{...process.env,AW_VIDEO_DEMO:'1'},stdio:['ignore','ignore','ignore','pipe'],timeout:60000
   })
   if(delivery.status!==0 || !delivery.output[3]?.length)throw Error('Private demo mail delivery failed')

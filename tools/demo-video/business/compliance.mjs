@@ -194,18 +194,6 @@ export const viewer = {id:'compliance-viewer',title:'Görüntüleyici rolüyle b
     await seen(txt(drawer(d),'No recorded activity.').or(drawer(d).locator('.n-timeline')).first())
   })
 ]}
-export const analysis = {id:'document-analysis',title:'Word belgesinde kontrol listesi',route:'/app/compdocs/docAnalyzer',simulated:true,beats:[
-  beat('Kişisel analiz sorusu ve belge yükleme','Word belgesini seçip denetim listesine kendi sorumuzu ekliyoruz. Bu soru sonraki belgelerde de kullanılabiliyor.',async d=>{
-    await file(d,'atlas.docx')
-    await d.fill(D(d).getByPlaceholder('Ask a question to search in the document'),'Belgenin güncel sürümü belirtilmiş mi?')
-    await clickButton(d,'Save and select')
-    await seen(D(d).locator('.n-list-item').filter({hasText:'Belgenin güncel sürümü'}))
-  }),
-  beat('Analiz ve özel sonuç dosyası','Seçilen kontrollerle analiz işini başlatıyoruz. Örnek sonuç dosyasını tamamlanan işten indiriyoruz.',async d=>{
-    await clickButton(d,'Queue private analysis')
-    await resultDownload(d)
-  })
-]}
 export const covers = {id:'document-covers',title:'Excel listesinden kapak oluşturma',route:'/app/compdocs/coverpagecreator',beats:[
   beat('Çalışma kitabı ön kontrolü','Kapak oluşturma ekranı yüklenen dosyada gerekli sütunları arıyor. Yeşil etiketler bulunan başlıkları gösteriyor.',async d=>{
     await file(d,'cover.xlsx')

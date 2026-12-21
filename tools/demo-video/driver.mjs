@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from '../../frontend/node_modules/playwright/index.mjs'
 
 export const root = fileURLToPath(new URL('../../', import.meta.url))
+export const demoPython = path.join(root, '.runtime/aw-center-video/venv',
+  process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
 export const output = path.join(root, 'artifacts/aw-center-video')
 export const work = path.join(output, '.work')
 export const origin = 'http://127.0.0.1:18765'
