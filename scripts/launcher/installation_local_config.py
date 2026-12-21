@@ -23,16 +23,9 @@ from .model import LauncherError
 
 
 IDENTITY_KEYS = ('SECRET_KEY', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY')
-ASSET_PATH_KEYS = frozenset({
-    'MODEL_RUNTIME_DIR', 'CUSTOM_TEMPLATE_DIR', 'WORD_TRANSLATION_TR_EN_MODEL',
-    'WORD_TRANSLATION_EN_TR_MODEL', 'WORD_ANALYZER_BI_MODEL',
-    'WORD_ANALYZER_CROSS_MODEL', 'COVER_PAGE_TEMPLATE_PATH',
-})
-DIRECTORY_KEYS = frozenset({'PRIVATE_MEDIA_ROOT', 'CACHE_DIRECTORY', 'MODEL_RUNTIME_DIR',
-                            'CUSTOM_TEMPLATE_DIR', 'STATIC_ROOT', 'MEDIA_ROOT',
-                            'WORD_TRANSLATION_TR_EN_MODEL', 'WORD_TRANSLATION_EN_TR_MODEL',
-                            'WORD_ANALYZER_BI_MODEL', 'WORD_ANALYZER_CROSS_MODEL'})
-PATH_KEYS = DIRECTORY_KEYS | ASSET_PATH_KEYS
+DIRECTORY_KEYS = frozenset({'PRIVATE_MEDIA_ROOT', 'CACHE_DIRECTORY', 'CUSTOM_TEMPLATE_DIR',
+                            'STATIC_ROOT', 'MEDIA_ROOT'})
+PATH_KEYS = DIRECTORY_KEYS | {'COVER_PAGE_TEMPLATE_PATH'}
 
 
 def _invalid(*keys):
@@ -94,9 +87,7 @@ def validate_marker(profile):
             or type(marker['version']) is not int or marker['version'] != 1
             or not isinstance(marker['database_identity'], str)
             or not re.fullmatch(r'[0-9a-f]{64}', marker['database_identity'])
-            or not isinstance(marker['asset_path_keys'], list)
-            or any(not isinstance(key, str) or key not in ASSET_PATH_KEYS for key in marker['asset_path_keys'])
-            or len(set(marker['asset_path_keys'])) != len(marker['asset_path_keys'])
+            or marker['asset_path_keys'] not in ([], ['CUSTOM_TEMPLATE_DIR'])
             or not isinstance(marker['overrides'], dict)
             or set(marker['overrides']) - {'host', *PORT_FIELDS}):
         raise LauncherError('Invalid local configuration metadata')
@@ -308,7 +299,7 @@ def _bind_values(profile, values):
     values.update(IPV4_ADDRESS=profile['host'], PORT=str(profile['backend_port']),
                   AWCENTER_DEPLOYMENT_MODE='development', DEV_FRONTEND_PORT=str(profile['frontend_port']))
     for key in ('DEBUG', 'DEV_BACKEND_PORT', 'CSRF_TRUSTED_ORIGINS', 'DEV_SERVER_ORIGINS', 'ALLOWED_HOSTS',
-                'FRONTEND_RESET_URL', 'FRONTEND_INVITATION_URL', 'CACHE_URL', 'AWCENTER_USERNAME', 'AWCENTER_PASSWORD'):
+                *profiles.DERIVED_ACCOUNT_URLS, 'CACHE_URL', 'AWCENTER_USERNAME', 'AWCENTER_PASSWORD'):
         values.pop(key, None)
 
 
@@ -380,10 +371,9 @@ def _resolve_configuration(project, args, profile, selected):
     values['DATABASE_URL'] = 'sqlite:///' + database.as_posix()
     identity = _keys(project, profile, values, database, home)
     candidate['local_configuration'] = {'version': 1, 'database_identity': identity,
-        'asset_path_keys': sorted({'MODEL_RUNTIME_DIR', 'CUSTOM_TEMPLATE_DIR'}.intersection(selected)),
+        'asset_path_keys': ['CUSTOM_TEMPLATE_DIR'] if 'CUSTOM_TEMPLATE_DIR' in selected else [],
         'overrides': overrides}
-    # Protect historical source paths during package replacement, even when a
-    # legacy file supplied individual model paths that Django no longer reads.
+    # Protect historical source paths during package replacement.
     candidate['local_configuration']['state_paths'] = _state_paths(project, args, profile, values)
     values = profiles._asset_values(candidate, values)
     _bind_values(candidate, values)
@@ -403,9 +393,6 @@ def configuration_changed(project, args, profile):
         candidate.pop('local_configuration')
         if 'port_modes' not in profile:
             candidate.pop('port_modes')
-        for key in ASSET_PATH_KEYS - {'MODEL_RUNTIME_DIR', 'CUSTOM_TEMPLATE_DIR'}:
-            if key not in current:
-                values.pop(key, None)
     return candidate != profile or values != current
 
 

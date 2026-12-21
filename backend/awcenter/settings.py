@@ -224,9 +224,8 @@ DEV_BACKEND_PORT = PORT
 if DEBUG:
     _local_host = IPV4_ADDRESS if IPV4_ADDRESS != "0.0.0.0" else "127.0.0.1"
     ALLOWED_HOSTS = unique_items(["localhost", "127.0.0.1", _local_host])
-    _frontend_origin = origin_url(
-        "http", "localhost" if _local_host == "127.0.0.1" else _local_host, DEV_FRONTEND_PORT
-    )
+    # Keep the exact Vite API hostname so browser cookies and CSRF stay on the same host.
+    _frontend_origin = origin_url("http", _local_host, DEV_FRONTEND_PORT)
 elif _container:
     _host = os.environ.get("AWCENTER_HOST", "localhost").strip()
     if not _host or "*" in _host:
@@ -236,6 +235,8 @@ elif _container:
 else:
     ALLOWED_HOSTS = [IPV4_ADDRESS]
     _frontend_origin = origin_url("https", IPV4_ADDRESS, PORT)
+# Account links are derived settings for notification workers and deployment checks.
+# Neither request headers nor separate dotenv URLs select the destination.
 FRONTEND_RESET_URL = f"{_frontend_origin}/app/login"
 FRONTEND_INVITATION_URL = f"{_frontend_origin}/app/invite"
 

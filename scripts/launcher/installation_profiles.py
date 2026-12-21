@@ -103,10 +103,14 @@ INSTALLER_ENVIRONMENT_KEYS = {
     'AWCENTER_PACKAGE_REPOSITORY', 'AWCENTER_OFFLINE_DIR',
 }
 RETIRED_JIRA_KEY = 'JIRA_SESSION_ENCRYPTION_KEY'
+# Django derives both links from the deployment's browser address. Older
+# profiles may still contain these names, but neither is a bind override.
+DERIVED_ACCOUNT_URLS = frozenset({'FRONTEND_RESET_URL', 'FRONTEND_INVITATION_URL'})
+IGNORED_RUNTIME_KEYS = DERIVED_ACCOUNT_URLS | {RETIRED_JIRA_KEY}
 RELEVANT_PREFIXES = (
     'AWCENTER_', 'DATABASE_', 'SQLITE_', 'PRIVATE_', 'CACHE_', 'JIRA_',
-    'DOORS_', 'DOCPROOF_', 'NUMARATOR_', 'TEAMCENTER_', 'AI_API_', 'WORD_',
-    'EMAIL_', 'SESSION_COOKIE_', 'CSRF_', 'SECURE_', 'DEV_', 'MODEL_',
+    'DOORS_', 'DOCPROOF_', 'NUMARATOR_', 'TEAMCENTER_', 'AI_API_',
+    'EMAIL_', 'SESSION_COOKIE_', 'CSRF_', 'SECURE_', 'DEV_',
     'CUSTOM_TEMPLATE_', 'COVER_PAGE_', 'FRONTEND_', 'TRUST_',
 )
 RELEVANT_KEYS = {
@@ -693,7 +697,7 @@ def update_asset_set(project, profile, asset_set) -> dict:
 
 def _check_inherited(values, env_file):
     for key, value in os.environ.items():
-        if key in INSTALLER_ENVIRONMENT_KEYS or key == RETIRED_JIRA_KEY:
+        if key in INSTALLER_ENVIRONMENT_KEYS or key in IGNORED_RUNTIME_KEYS:
             continue
         if key == 'AWCENTER_ENV_FILE':
             expected = env_file
@@ -713,7 +717,8 @@ def profile_environment(profile) -> dict[str, str]:
     _validate_environment(profile, values)
     _require_separate(Path(profile['installation_home']), profile['name'], values, profile['source_root'])
     _check_inherited(values, profile['env_file'])
-    values.pop(RETIRED_JIRA_KEY, None)
+    for key in IGNORED_RUNTIME_KEYS:
+        values.pop(key, None)
     return {**values, 'AWCENTER_ENV_FILE': profile['env_file'], 'DJANGO_SETTINGS_MODULE': 'awcenter.settings'}
 
 

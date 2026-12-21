@@ -15,7 +15,7 @@ from django.test import SimpleTestCase
 from awcenter.settings import load_environment_files
 
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 
 
 def read_env_values(path):
@@ -111,7 +111,7 @@ print(json.dumps({
     'integration_key_digest': hashlib.sha256(settings.INTEGRATION_CREDENTIAL_ENCRYPTION_KEY.encode()).hexdigest(),
     'docproof_ca': str(settings.DOCPROOF_CERTIFICATE_FILE) if settings.DOCPROOF_CERTIFICATE_FILE else None,
     'dcc_policy': settings.GOKBEY_DCC_POLICY_FILE,
-    'project_configuration': settings.PROJECT_CONFIGURATION_FILE,
+     'project_configuration': hasattr(settings, "PROJECT_CONFIGURATION_FILE"),
     'ddf_policy': settings.DDF_ASSESSMENT_POLICY_FILE,
     'database': settings.DATABASES['default']['NAME'],
     'artifacts': str(settings.PRIVATE_MEDIA_ROOT),
@@ -157,7 +157,7 @@ print(json.dumps({
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(json.loads(first.stdout), json.loads(second.stdout))
-        self.assertEqual(json.loads(first.stdout)["project_configuration"], overrides["PROJECT_CONFIGURATION_FILE"])
+        self.assertFalse(json.loads(first.stdout)["project_configuration"])
         self.assertEqual(json.loads(first.stdout)["ddf_policy"], overrides["DDF_ASSESSMENT_POLICY_FILE"])
 
     def test_missing_or_blank_secret_stops_startup_even_in_debug(self):
@@ -227,7 +227,7 @@ def template_settings(name, **overrides):
         **overrides,
     }
     with patch.dict(os.environ, environment, clear=True):
-        return runpy.run_path(str(Path(__file__).with_name("settings.py")))
+        return runpy.run_path(str(Path(__file__).resolve().parents[2] / "awcenter/settings.py"))
 
 
 class DevelopmentEnvironmentTemplateTests(SimpleTestCase):
@@ -271,8 +271,32 @@ class DevelopmentEnvironmentTemplateTests(SimpleTestCase):
         ]
         self.assertCountEqual(resolved["CSRF_TRUSTED_ORIGINS"], origins)
         self.assertCountEqual(resolved["CORS_ALLOWED_ORIGINS"], origins)
-        self.assertEqual(resolved["FRONTEND_RESET_URL"], "http://localhost:5180/app/login")
-        self.assertEqual(resolved["FRONTEND_INVITATION_URL"], "http://localhost:5180/app/invite")
+        self.assertEqual(resolved["FRONTEND_RESET_URL"], "http://127.0.0.1:5180/app/login")
+        self.assertEqual(resolved["FRONTEND_INVITATION_URL"], "http://127.0.0.1:5180/app/invite")
+
+    def test_rebound_profile_uses_current_ports_even_with_legacy_account_urls(self):
+        resolved = template_settings(
+            ".env.example", IPV4_ADDRESS="127.0.0.1", PORT="18000", DEV_FRONTEND_PORT="15173",
+            FRONTEND_RESET_URL="https://old.example.invalid/app/login",
+            FRONTEND_INVITATION_URL="https://old.example.invalid/app/invite",
+            CSRF_TRUSTED_ORIGINS="https://old.example.invalid",
+        )
+        self.assertEqual(resolved["FRONTEND_RESET_URL"], "http://127.0.0.1:15173/app/login")
+        self.assertEqual(resolved["FRONTEND_INVITATION_URL"], "http://127.0.0.1:15173/app/invite")
+        self.assertCountEqual(resolved["CSRF_TRUSTED_ORIGINS"], [
+            f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (18000, 15173)
+        ])
+
+    def test_account_links_keep_the_host_used_by_the_local_vite_api(self):
+        for bind, browser in (
+            ("localhost", "localhost"), ("0.0.0.0", "127.0.0.1"), ("192.0.2.22", "192.0.2.22")
+        ):
+            with self.subTest(bind=bind):
+                resolved = template_settings(".env.example", IPV4_ADDRESS=bind, DEV_FRONTEND_PORT="15173")
+                origin = f"http://{browser}:15173"
+                self.assertEqual(resolved["FRONTEND_RESET_URL"], origin + "/app/login")
+                self.assertEqual(resolved["FRONTEND_INVITATION_URL"], origin + "/app/invite")
+                self.assertIn(origin, resolved["CSRF_TRUSTED_ORIGINS"])
 
     def test_postgres_keeps_its_own_connection_lifetime(self):
         resolved = template_settings(".env.example", DATABASE_URL="postgres://localhost/awcenter")
@@ -316,7 +340,7 @@ class WindowsProductionEnvironmentTemplateTests(SimpleTestCase):
         for key in ("DEBUG", "AWCENTER_DEPLOYMENT_MODE", "CACHE_DIRECTORY", "MEDIA_ROOT", "STATIC_ROOT"):
             self.assertNotIn(key, values)
         self.assertTrue(values["DATABASE_URL"].startswith("sqlite:///C:/Users/"))
-        self.assertIn("/assets/sets/", values["MODEL_RUNTIME_DIR"])
+        self.assertNotIn("MODEL_RUNTIME_DIR", values)
         self.assertIn("/assets/sets/", values["CUSTOM_TEMPLATE_DIR"])
         resolved = template_settings(".env.production")
         database = resolved["DATABASES"]["default"]
@@ -383,15 +407,12 @@ class WindowsProductionEnvironmentTemplateTests(SimpleTestCase):
         with self.assertRaisesRegex(ImproperlyConfigured, "STATIC_ROOT"):
             template_settings(".env.production", STATIC_ROOT="unrelated")
 
-    def test_asset_paths_follow_the_selected_directories(self):
+    def test_cover_path_uses_template_directory_and_ignores_old_model_paths(self):
         resolved = template_settings(
             ".env.production", MODEL_RUNTIME_DIR="models", CUSTOM_TEMPLATE_DIR="templates"
         )
-        models = resolved["MODEL_RUNTIME_DIR"]
-        self.assertEqual(resolved["WORD_TRANSLATION_TR_EN_MODEL"], models / "opus-mt-tr-en")
-        self.assertEqual(resolved["WORD_TRANSLATION_EN_TR_MODEL"], models / "opus-mt-en-tr")
-        self.assertEqual(resolved["WORD_ANALYZER_BI_MODEL"], models / "paraphrase-multilingual")
-        self.assertEqual(resolved["WORD_ANALYZER_CROSS_MODEL"], models / "ms-marco-cross-encoder")
+        self.assertNotIn("MODEL_RUNTIME_DIR", resolved)
+        self.assertFalse(any(key.startswith(("WORD_TRANSLATION_", "WORD_ANALYZER_")) for key in resolved))
         self.assertEqual(
             resolved["COVER_PAGE_TEMPLATE_PATH"], resolved["CUSTOM_TEMPLATE_DIR"] / "cover_page_template.docx"
         )
@@ -417,7 +438,7 @@ class ProfileBoundaryTests(SimpleTestCase):
                 "DB_OLD_URL=sqlite:///legacy.sqlite3\n", encoding="utf-8"
             )
             with patch.dict(os.environ, {"SECRET_KEY": "test", "AWCENTER_ENV_FILE": str(profile)}, clear=True):
-                result = runpy.run_path(str(Path(__file__).with_name("settings.py")))
+                result = runpy.run_path(str(Path(__file__).resolve().parents[2] / "awcenter/settings.py"))
                 self.assertFalse(result["DEBUG"])
                 self.assertEqual(result["AWCENTER_DEPLOYMENT_MODE"], "windows-native")
                 self.assertFalse(result["_PROCESS_ONLY"].intersection(os.environ))
@@ -439,32 +460,3 @@ class ProfileBoundaryTests(SimpleTestCase):
         self.assertIn("http://192.0.2.22:8021", result["CORS_ALLOWED_ORIGINS"])
         self.assertNotIn("http://192.0.2.22:9000", result["CSRF_TRUSTED_ORIGINS"])
         self.assertEqual(result["FRONTEND_INVITATION_URL"], "http://192.0.2.22:5199/app/invite")
-
-    def test_private_project_fields_are_validated_and_not_exposed(self):
-        from projects.configuration import dashboard_shares, load_project_configuration, numarator_project_formats
-
-        data = {
-            "schema_version": 1,
-            "cover_pages": {"match_text": "A", "match_label": "B", "default_label": "C"},
-            "projects": {
-                "hys": {"jira_component": "Sample", "numarator_formats": ["CP", "CP", "CP_2"]},
-                "ozgur": {"numarator_formats": "COVER_PAGE"},
-                "bad": {"numarator_formats": ["OK", "invalid code"]},
-            },
-            "dashboard_shares": [r"\\server\approved"],
-        }
-        with tempfile.TemporaryDirectory() as root:
-            path = Path(root) / "private.json"
-            path.write_text(json.dumps(data), encoding="utf-8")
-            path.chmod(0o600)
-            with self.settings(PROJECT_CONFIGURATION_FILE=str(path)):
-                self.assertEqual(numarator_project_formats(), {"hys": ["CP", "CP_2"], "ozgur": ["COVER_PAGE"]})
-                self.assertEqual(dashboard_shares(), (r"\\server\approved",))
-                catalog = load_project_configuration({"hys", "ozgur"})
-                self.assertNotIn("dashboard_shares", catalog)
-                self.assertEqual(catalog["projects"], {"hys": {"jira_component": "Sample"}})
-                data["dashboard_shares"] = ["invalid"]
-                path.write_text(json.dumps(data), encoding="utf-8")
-                self.assertEqual(dashboard_shares(), ())
-                path.write_text("{}", encoding="utf-8")
-                self.assertEqual(numarator_project_formats(), {})

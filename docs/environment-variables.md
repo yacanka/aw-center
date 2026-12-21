@@ -1,17 +1,17 @@
 # AW Center ortam değişkenleri
 
-Windows için **35 kurulum ayarı**, **15 isteğe bağlı ayar** ve **10 gizli değer** desteklenir. Yalnızca kullandığınız özelliklerin alanlarını doldurun. Manager seçtiğiniz dosyayı değiştirmez. Mevcut veritabanının anahtarlarını ve özel dosya yollarını koruyun.
+Windows için **33 kurulum ayarı**, **15 isteğe bağlı ayar** ve **11 gizli değer** desteklenir. Yalnızca kullandığınız özelliklerin alanlarını doldurun. Manager seçtiğiniz dosyayı değiştirmez. Mevcut veritabanının anahtarlarını ve özel dosya yollarını koruyun.
 
 | Bölüm | Adet | Nerede yönetilir? |
 | --- | ---: | --- |
-| [Kurulum](#kurulum) | 35 | [Local](../backend/.env.example) veya [Prod](../backend/.env.production) ve Manager |
+| [Kurulum](#kurulum) | 33 | [Local](../backend/.env.example) veya [Prod](../backend/.env.production) ve Manager |
 | [İsteğe bağlı ayarlar](#isteğe-bağlı-ayarlar) | 15 | Varsayılan yeterliyse satırı eklemeyin |
-| [Gizli değerler](#gizli-değerler) | 10 | Özel profil veya yetkili süreç |
-| [Compose](#compose) | 11 | Yalnız [kök şablon](../.env.example) için ek girdiler |
-| [Taşınan ayarlar](#taşınan-ayarlar) | 6 | Özel JSON, servis hesabı veya tek seferlik komut |
-| [Otomatik değerler](#otomatik-değerler) | 37 | Profil, başlatıcı, derleme veya diğer girdiler |
-| [Kod sabitleri](#kod-sabitleri) | 61 | Uygulama kodu |
-| **Toplam** | **175** | Her ad yalnızca bir satırda yer alır |
+| [Gizli değerler](#gizli-değerler) | 11 | Özel profil veya yetkili süreç |
+| [Compose](#compose) | 10 | Yalnız [kök şablon](../.env.example) için ek girdiler |
+| [Taşınan ayarlar](#taşınan-ayarlar) | 6 | Proje yönetimi, özel JSON, servis hesabı veya tek seferlik komut |
+| [Otomatik değerler](#otomatik-değerler) | 33 | Profil, başlatıcı, derleme veya diğer girdiler |
+| [Kod sabitleri](#kod-sabitleri) | 60 | Uygulama kodu |
+| **Toplam** | **168** | Her ad yalnızca bir satırda yer alır |
 
 **Varsayılan**, alan verilmediğinde geçerli olan değerdir. **Boş** boş metin, **tanımsız** ise değişkenin hiç verilmemesi anlamına gelir. Sayısal değerler birim eki olmadan yazılır. 1 MiB = 1.048.576 bayt. `<backend>` kaynak ağacındaki backend klasörünün mutlak yoludur.
 
@@ -23,7 +23,7 @@ Windows için **35 kurulum ayarı**, **15 isteğe bağlı ayar** ve **10 gizli d
 | --- | --- | --- | --- |
 | `IPV4_ADDRESS` | Uygulamanın ağ adresi. Windows üretiminde sabit IP gerekir. Başlatıcının `--host` değeri önceliklidir. | IPv4 | `127.0.0.1` |
 | `PORT` | Backend portu. Windows Prod şablonu ve Manager Prod 443 kullanır. `--port` verilirse önceliklidir. | TCP portu | `8000` |
-| `DEV_FRONTEND_PORT` | Vite portunu, yerel tarayıcı adreslerini ve davet bağlantılarını belirler. | TCP portu | `5173` |
+| `DEV_FRONTEND_PORT` | Vite portunu, yerel tarayıcı adreslerini, davet ve parola sıfırlama bağlantılarını belirler. | TCP portu | `5173` |
 | `DATABASE_URL` | Ana veritabanını seçer. Windows üretiminde kaynak klasörü dışında mutlak SQLite yolu gerekir. | Bağlantı URL’si | `sqlite:///<backend>/db.sqlite3` |
 | `PRIVATE_MEDIA_ROOT` | Yetkiyle indirilen iş dosyalarını saklar. Üretimde ayrı ve özel dizin gerekir. | Klasör yolu | `backend/private_media` |
 | `JIRA_URL` | JIRA bağlantısını etkinleştirir. Geçerli entegrasyon anahtarı gerekir. | URL | Boş |
@@ -43,9 +43,7 @@ Windows için **35 kurulum ayarı**, **15 isteğe bağlı ayar** ve **10 gizli d
 | `AI_API_URL` | Sohbet ve belge değerlendirme servisi. AI kapalıyken hiçbir `AI_API_` değişkeni tanımlamayın. | HTTPS URL’si | Tanımsız |
 | `AI_API_MODEL_ID` | AI hizmetinde kullanılacak modeli seçer. Hizmet etkinse zorunludur. | Model kimliği | Tanımsız |
 | `AI_API_ALLOWED_HOSTS` | İzin verilen AI sunucu adları. Hizmetin alan adı listede olmalıdır. | Virgüllü liste | Tanımsız |
-| `MODEL_RUNTIME_DIR` | Yerel model dosyalarının kökü. Manager seçili varlık kümesini kullanır. | Klasör yolu | `.runtime/ai-models` |
 | `CUSTOM_TEMPLATE_DIR` | Özel belge şablonlarının kökü. Üretimde kaynak ağacı dışında olmalıdır. | Klasör yolu | `.runtime/document-templates` |
-| `PROJECT_CONFIGURATION_FILE` | Proje alanlarını, Numarator biçimlerini ve güvenilen ağ dizinlerini okur. | JSON yolu | Boş |
 | `DDF_ASSESSMENT_POLICY_FILE` | DDF değerlendirmesinde kullanılacak onaylı açıklama ve kuralları yükler. | JSON yolu | Boş |
 | `GOKBEY_DCC_POLICY_FILE` | Gökbey imzacı kurallarını ve isteğe bağlı yazılım imzacısını okur. | JSON yolu | Boş |
 | `AWCENTER_MAIL_TRANSPORT` | `disabled` gönderimi kapatır. `django` seçildiğinde bildirim worker’ı e-posta gönderir. | Seçenek | `disabled` |
@@ -110,7 +108,6 @@ Teamcenter, DOORS ve SMTP kullanıcı adlarını ve parolalarını UTF-8 metnini
 | `POSTGRES_USER` | PostgreSQL kullanıcı adı. `DATABASE_URL` ile eşleşmelidir. | Hesap adı | `awcenter` |
 | `POSTGRES_PASSWORD` | PostgreSQL parolası. `DATABASE_URL` içindeki çözümlenmiş parola ile eşleşmelidir. | Gizli metin | Zorunlu |
 | `REDIS_PASSWORD` | Redis kimlik doğrulama parolası. 24 ile 128 URL uyumlu karakter gerekir. | Gizli metin | Zorunlu |
-| `AI_MODEL_DIRECTORY` | Salt okunur bağlanan model klasörünü sunucuda seçer. | Klasör yolu | Zorunlu |
 | `DOCUMENT_TEMPLATE_DIRECTORY` | Şablon ve özel politika dosyalarının sunucudaki klasörü. | Klasör yolu | Zorunlu |
 | `TLS_CERTIFICATE_FILE` | Nginx’in HTTPS bağlantıları için okuyacağı sertifika. | Dosya yolu | Zorunlu |
 | `TLS_PRIVATE_KEY_FILE` | Nginx’in sertifikayla eşleşen özel anahtarı. Yalnız sahibine okuma izni verin. | Dosya yolu | Zorunlu |
@@ -120,17 +117,24 @@ Teamcenter, DOORS ve SMTP kullanıcı adlarını ve parolalarını UTF-8 metnini
 | Eski ad | Yeni yer | Geçiş |
 | --- | --- | --- |
 | `DB_OLD_URL` | `copy_users` | Yalnız komutu çalıştıran sürecin ortamına verin. |
-| `AWCENTER_DASHBOARD_SHARES` | `PROJECT_CONFIGURATION_FILE` | `dashboard_shares` alanına UNC köklerini JSON listesi olarak yazın. |
+| `AWCENTER_DASHBOARD_SHARES` | Projeler → Ortak ayarlar | Güvenilen UNC paylaşım köklerini ekleyin. |
 | `AWCENTER_USERNAME` | Servis hesapları | `DOORS_USERNAME`, `TEAMCENTER_USERNAME`, `EMAIL_HOST_USER` kullanın. |
 | `AWCENTER_PASSWORD` | Servis hesapları | Her servisin kendi parola alanını kullanın. Ortak hesaptan devralma kaldırıldı. |
-| `NUMARATOR_PROJECT_FORMATS` | `PROJECT_CONFIGURATION_FILE` | Her proje kaydına `numarator_formats` alanını tek kod veya kod listesi olarak ekleyin. |
+| `NUMARATOR_PROJECT_FORMATS` | Projeler | Her etkin proje için izinli Numarator format kodlarını kaydedin. |
 | `GOKBEY_SOFTWARE_AS_NAME` | `GOKBEY_DCC_POLICY_FILE` | İsteğe bağlı `software_as_name` alanına taşıyın. |
 
-[Proje dosyası](private-workflow-configuration.md) ve [Gökbey politikası](dcc-private-policy.md) kaynak ağacı dışında saklanır.
+[Proje ayarları](private-workflow-configuration.md) veritabanında saklanır. [Gökbey politika dosyasını](dcc-private-policy.md) kaynak ağacı dışında tutun.
 
 ## Otomatik değerler
 
 Aşağıdaki adları profil dosyasına eklemeyin. Süreçler arası aktarımlar korunur. `AWCENTER_ENV_FILE` yalnızca süreçte veya yerel yönlendirme dosyasında kullanılabilir. Eski Windows Prod dizinleri hesaplanan yollarla çakışıyorsa başlatma durur. Statik dizini doğrulamadan eski yol ayarını kaldırmayın.
+
+Django, parola sıfırlama ve davet bağlantılarını uygulamanın tarayıcı adresinden üretir.
+Local profilde `IPV4_ADDRESS` ve `DEV_FRONTEND_PORT`, Windows Prod profilinde HTTPS ile
+`IPV4_ADDRESS` ve `PORT`, Compose ortamında ise HTTPS ile `AWCENTER_HOST` kullanılır.
+Local profilde bağlantılar Vite API adresiyle aynı ana bilgisayar adını kullanır.
+`0.0.0.0` için tarayıcı adresi `127.0.0.1` olur. Açıkça seçilen `localhost` ve `127.0.0.1` korunur.
+Eski dosyalardaki `FRONTEND_RESET_URL` ve `FRONTEND_INVITATION_URL` değerleri hedefi değiştirmez.
 
 | Değişken | İşlev | Birim / biçim | Kaynak / değer |
 | --- | --- | --- | --- |
@@ -147,8 +151,8 @@ Aşağıdaki adları profil dosyasına eklemeyin. Süreçler arası aktarımlar 
 | `DEV_SERVER_ORIGINS` | Geliştirme ortamında izin verilen tarayıcı kaynakları. | Virgüllü URL’ler | Local izinli hostlar ve iki port |
 | `CORS_ALLOWED_ORIGINS` | İzinli tarayıcı kaynakları. | Virgüllü URL’ler | Local geliştirme adresleri, üretimde `[]` |
 | `CSRF_TRUSTED_ORIGINS` | CSRF denetimi için güvenilen kaynaklar. Windows TLS adresi izinli hostlar arasında olmalıdır. | Virgüllü URL’ler | Local geliştirme adresleri, üretimde dış HTTPS adresi |
-| `FRONTEND_RESET_URL` | Parola sıfırlama bağlantısının hedefi. Üretimde izin verilen HTTPS adresinde olmalıdır. | URL | Yerel Vite veya HTTPS adresi + `/app/login` |
-| `FRONTEND_INVITATION_URL` | Hesap davet bağlantısının hedefi. Üretimde izin verilen HTTPS adresinde olmalıdır. | URL | Yerel Vite veya HTTPS adresi + `/app/invite` |
+| `FRONTEND_RESET_URL` | Django’nun bildirim işçisi için hesapladığı parola sıfırlama hedefi. | URL | Uygulama adresi + `/app/login` |
+| `FRONTEND_INVITATION_URL` | Django’nun hesapladığı hesap davet hedefi. | URL | Uygulama adresi + `/app/invite` |
 | `SESSION_COOKIE_SECURE` | Oturum çerezini yalnız HTTPS üzerinden gönderir. | True / False | `DEBUG` açıkken `False`, kapalıyken `True` |
 | `CSRF_COOKIE_SECURE` | CSRF çerezini yalnız HTTPS üzerinden gönderir. | True / False | `DEBUG` açıkken `False`, kapalıyken `True` |
 | `SECURE_SSL_REDIRECT` | HTTP isteklerini HTTPS adresine yönlendirir. | True / False | `DEBUG` açıkken `False`, kapalıyken `True` |
@@ -158,10 +162,6 @@ Aşağıdaki adları profil dosyasına eklemeyin. Süreçler arası aktarımlar 
 | `TRUST_PROXY_HEADERS` | Proxy üzerinden gelen protokol ve host bilgilerine güvenir. Windows’ta kapalı kalır. | True / False | Yalnız container `True` |
 | `TRUSTED_PROXY_COUNT` | İstemci IP’sini belirlerken güvenilen proxy sayısı. Windows’ta sıfır kalır. | Proxy sayısı | Container `1`, diğerleri `0` |
 | `DOORS_WORKER_LOCK_FILE` | Aynı Windows oturumunda ikinci DOORS worker’ını önleyen kilit dosyası. | Dosya yolu | `%LOCALAPPDATA%/AWCenter/state/doors-worker.lock` |
-| `WORD_TRANSLATION_TR_EN_MODEL` | Türkçeden İngilizceye çeviri modeli. | Klasör yolu | `MODEL_RUNTIME_DIR/opus-mt-tr-en` |
-| `WORD_TRANSLATION_EN_TR_MODEL` | İngilizceden Türkçeye çeviri modeli. | Klasör yolu | `MODEL_RUNTIME_DIR/opus-mt-en-tr` |
-| `WORD_ANALYZER_BI_MODEL` | Benzer metinleri bulmak için çok dilli karşılaştırma modeli. | Klasör yolu | `MODEL_RUNTIME_DIR/paraphrase-multilingual` |
-| `WORD_ANALYZER_CROSS_MODEL` | Aday metin çiftlerini yeniden puanlayan model. | Klasör yolu | `MODEL_RUNTIME_DIR/ms-marco-cross-encoder` |
 | `COVER_PAGE_TEMPLATE_PATH` | Kapak sayfası oluşturulurken kullanılacak dosya. | DOCX yolu | `CUSTOM_TEMPLATE_DIR/cover_page_template.docx` |
 | `AWCENTER_ENV_FILE` | Özel profili süreçten veya `backend/.env` içinden seçer. Manager’a aktarılan dosyaya eklemeyin. | Dosya yolu | `backend/.env` |
 | `AWCENTER_TLS_CERT_FILE` | Bağımsız başlatıcı, üretim denetimine sertifika yolunu iletir. `--tls-cert-file` ile seçilir. | Dosya yolu | Boş |
@@ -199,7 +199,6 @@ Eski adlar geçişte arama yapabilmeniz için listelenir. Bunları dosyaya yazma
 | `DOORS_MAX_RESULT_BYTES` | Alınabilecek en büyük DOORS betik çıktısı. Varsayılan 10 MiB. | Bayt | `10485760` |
 | `AI_API_CONNECT_TIMEOUT_SECONDS` | AI sunucusuna bağlantı süresi. | Saniye | `5` |
 | `AI_API_MAX_RESPONSE_BYTES` | AI yanıtının üst sınırı (1 MiB). | Bayt | `1048576` |
-| `WORD_ANALYZER_MAX_UNITS` | Word analizine alınabilecek en fazla metin birimi. | Metin birimi | `10000` |
 | `COVER_PAGE_MAX_ROWS` | Kapak sayfası işleminin kabul edeceği satır sayısını sınırlar. | Satır | `1000` |
 | `PPTX_CONVERSION_TIMEOUT_SECONDS` | Sunum dönüştürme komutu için zaman aşımı. | Saniye | `180` |
 | `EMAIL_BACKEND` | Django’nun kullanacağı e-posta gönderim sınıfı. | Python sınıfı | `django.core.mail.backends.smtp.EmailBackend` |
