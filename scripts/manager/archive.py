@@ -14,11 +14,11 @@ from zipfile import BadZipFile, ZipFile
 from scripts.launcher.installation_bundle import SOURCE_EXCLUSIONS, _relative_path
 from scripts.launcher.installation_permissions import require_unlinked
 from scripts.launcher.model import LauncherError, Project, Scope
-from scripts.launcher.packaging import offline_dependency_entries, source_path_allowed, write_zip
+from scripts.launcher.packaging import is_test_source, offline_dependency_entries, source_path_allowed, write_zip
 from scripts.launcher.process import OperationCancelled, check_cancelled, controlled_run, frontend_environment
 from .view_model import safe_text
 
-ARCHIVE_ACTIONS = {'archive-project', 'archive-history', 'archive-commits'}
+ARCHIVE_ACTIONS = {'archive-project', 'archive-history', 'archive-commits', 'archive-packages'}
 PAGE_SIZE = 25
 ISTANBUL = timezone(timedelta(hours=3))
 COMMIT_ID = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})\Z')
@@ -254,13 +254,24 @@ def _prepare_packages(project: Project, cache: Path, values: dict, notify):
     from scripts.launcher.installation_sources import SourceSettings
     from scripts.launcher.installation_state import process_environment
     from scripts.launcher.system_python import discover_python
-    from .profile_resources import _resource_source, node_environment
+    from .profile_resources import _resource_source, node_environment, selected_project
 
     _require_windows_target()
     mode = values.get('source_mode', 'online')
+    installed = values.get('installed', False)
+    current = selected_project(values) if installed else None
+    tools = node_environment(verify=True)
     # Validate fields using the same rules as the profile's package installation.
     local = None
     if mode == 'offline':
+        if current:
+            from scripts.launcher.installation_bundle import _npm_cache_directory
+            values = dict(values)
+            if not values.get('wheels_dir'):
+                values['wheels_dir'] = str(current.venv / 'manager-wheels')
+            if not values.get('npm_cache_dir'):
+                with process_environment(tools), frontend_environment(True):
+                    values['npm_cache_dir'] = _npm_cache_directory(project, tools)
         for key in ('wheels_dir', 'npm_cache_dir'):
             if values.get(key):
                 require_unlinked(Path(values[key]))
@@ -272,22 +283,47 @@ def _prepare_packages(project: Project, cache: Path, values: dict, notify):
         python_index_url=values.get('python_index_url') if mode == 'corporate' else None,
         npm_registry_url=values.get('npm_registry_url') if mode == 'corporate' else None,
         progress=lambda message: notify('status', message))
-    python = discover_python(values.get('python_command') or None)
-    tools = node_environment(verify=True)
-    venv = cache.parent / 'package-python'
-    with frontend_environment(True):
-        notify('status', 'Paket hazırlığı için geçici Python ortamı oluşturuluyor…')
-        _require_success(_capture([str(python), '-I', '-B', '-m', 'venv', str(venv)], project, {}),
-                         'Geçici Python ortamı')
-    with process_environment({**tools, 'AWCENTER_MANAGED_PYTHON': str(venv / 'Scripts/python.exe')}), \
+    if current:
+        python = current.python
+        if not python.is_file() or not (current.frontend / 'node_modules').is_dir():
+            raise LauncherError('Kurulu ortam bulunamadı. Doğrudan kaynaktan hazırlayabilirsiniz.')
+        notify('status', 'Kurulu ortam ve paket önbellekleri kullanılıyor…')
+    else:
+        base = discover_python(values.get('python_command') or None)
+        venv = cache.parent / 'package-python'
+        with frontend_environment(True):
+            notify('status', 'Paket hazırlığı için geçici Python ortamı oluşturuluyor…')
+            _require_success(_capture([str(base), '-I', '-B', '-m', 'venv', str(venv)], project, {}),
+                             'Geçici Python ortamı')
+        python = venv / 'Scripts/python.exe'
+    with process_environment({**tools, 'AWCENTER_MANAGED_PYTHON': str(python)}), \
          frontend_environment(True):
-        _prepare_dependencies(project, cache, settings, local_sources=local, project_archive=True)
+        _prepare_dependencies(project, cache, settings, local_sources=local, project_archive=True,
+                              npm_command='ci' if values.get('npm_ci') else 'install',
+                              reuse_cache=installed, build=values.get('include_packages', False))
+
+
+def _package_entries(root: Path, stage: Path, values: dict, notify):
+    # Only package inputs are needed. An extracted Manager may have neither Git nor a full source tree.
+    source = stage / 'source'
+    (source / 'frontend').mkdir(parents=True)
+    for name in ('requirements.txt', 'frontend/package.json', 'frontend/package-lock.json'):
+        require_unlinked(root / name)
+        if not (root / name).is_file():
+            raise LauncherError(f'Offline paket için {name} gerekli.')
+        shutil.copyfile(root / name, source / name)
+    project = Project(source, source / 'backend/manage.py', source / 'frontend/package.json',
+                      source / 'requirements.txt')
+    cache = stage / 'dependencies'
+    _prepare_packages(project, cache, dict(values, source_root=str(root)), notify)
+    return offline_dependency_entries(Scope(), cache, True)
 
 
 def _project_entries(root: Path, stage: Path, values: dict, notify) -> list[tuple[Path, Path]]:
     paths = _working_sources(root)
     if not values.get('include_packages'):
         return [(root / path, path) for path in paths]
+    paths = [path for path in paths if not is_test_source(path)]
     source = stage / 'source'
     for path in paths:
         check_cancelled()
@@ -328,7 +364,7 @@ def _publish(output: Path, entries: list[tuple[Path, Path]], roots: tuple[Path, 
 
 
 def execute(action: str, root: Path, values: dict, notify) -> dict:
-    if not git_available(root):
+    if action != 'archive-packages' and not git_available(root):
         raise LauncherError(GIT_ERROR)
     if action == 'archive-history':
         return _history_page(root, values)
@@ -346,8 +382,12 @@ def execute(action: str, root: Path, values: dict, notify) -> dict:
     with tempfile.TemporaryDirectory(prefix='awcenter-archive-') as directory:
         stage = Path(directory)
         notify('status', 'Arşive eklenecek dosyalar belirleniyor…')
-        entries = (_project_entries(root, stage, values, notify) if action == 'archive-project'
-                   else _commit_entries(root, stage, values))
+        if action == 'archive-packages':
+            entries = _package_entries(root, stage, values, notify)
+        elif action == 'archive-project':
+            entries = _project_entries(root, stage, values, notify)
+        else:
+            entries = _commit_entries(root, stage, values)
         if not entries:
             return {'path': '', 'message': 'Seçilen aralıkta paketlenecek net dosya değişikliği bulunamadı.'}
         notify('status', 'ZIP yazılıyor ve doğrulanıyor…')

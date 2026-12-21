@@ -6,7 +6,7 @@ ZIP’in tamamını aynı klasöre çıkarın ve `AWCenterManager.exe` dosyasın
 
 ## Profil ayarları
 
-İlk kurulumda her iki profil için de **Kaynaklar → Eksik paketleri kur** adımından sonra **Sunucu → Çalıştır** yeterlidir. `.env` seçmeniz gerekmez. Manager yeni SQLite veritabanı için uygulama anahtarlarını üretir ve ilk yönetici hesabını sorar. Sonradan yalnız değiştireceğiniz ayarları içeren bir `.env` seçebilirsiniz.
+İlk kurulumda her iki profil için de **Kaynaklar → Paketleri kur** adımından sonra **Sunucu → Çalıştır** yeterlidir. `.env` seçmeniz gerekmez. Manager yeni SQLite veritabanı için uygulama anahtarlarını üretir ve ilk yönetici hesabını sorar. Sonradan yalnız değiştireceğiniz ayarları içeren bir `.env` seçebilirsiniz.
 
 Local, `127.0.0.1` üzerinde Django için `8000`, Vite için `5173` portunu kullanır. Varsayılan veritabanı `backend/db.sqlite3` dosyasıdır. **Canlı yenileme** Django ve Vite’ın kaynak değişikliklerine tepkisini yönetir.
 
@@ -36,7 +36,9 @@ SQLite dosyası silindiyse **Çalıştır**, ilk yönetici hesabını sorarak ye
 
 Proje klasöründe hazır bir `.venv` varsa varsayılan ortam odur. Listeden kurulu bir CPython da seçebilirsiniz. Manager listeyi ilk açılışta sessizce tarar ve sonraki açılışlarda kaydedilen sonucu gösterir. Python kurduğunuzda veya kaldırdığınızda listenin yanındaki **↻** düğmesiyle yeniden tarayın. Hazır ortamdan farklı bir yorumlayıcı seçildiğinde paket kurulumu o profil için ayrı bir sanal ortam hazırlar. Projenin CI’da sınanan Python sürümü 3.11.x’tir.
 
-**Kaynaklar** bölümünde önce kurulu Python ve frontend paketlerini kontrol edebilir, sonra gerekirse kurulum başlatabilirsiniz. Manager bir Git checkout’undan açıldığında bu bölümün adı **Paketler ve Arşivler** olur. Çalıştır günlük kullanımda paket taraması veya kurulumu yapmaz.
+**Kaynaklar → Paketleri kur** doğrudan kurulumu başlatır. **Eksik paketleri listele** isteğe bağlıdır. Manager bir Git checkout’undan açıldığında bölümün adı **Paketler ve Arşivler** olur. **Çalıştır** günlük kullanımda paket taraması veya kurulumu yapmaz.
+
+Local ve Prod varsayılan olarak `npm i --no-save` kullanır. npm mevcut paketleri kullanabilir ve proje dosyalarını değiştirmez. **Temiz kurulum (npm ci)** seçeneği `package-lock.json` gerektirir. Manager bu seçimi profil için hatırlar. Temiz kurulum ve özel registry yolları içeren kurumsal kurulumlar geçici klasörde hazırlanır. Başarılı kurulumda eski ağaç `.runtime/npm-backups` altında korunur.
 
 | Mod | Gerekli bilgiler |
 | --- | --- |
@@ -45,6 +47,13 @@ Proje klasöründe hazır bir `.venv` varsa varsayılan ortam odur. Listeden kur
 | Offline | Wheels klasörünü ve npm cache klasörünü ayrı ayrı seçin. Tam pakette bunlar `dependencies/wheels` ve `dependencies/npm-cache` altındadır. |
 
 ## ZIP arşivleri
+
+**Offline paket hazırla** Git olmadan da çalışır. İki seçenek aynı biçimde bir bağımlılık ZIP’i üretir.
+
+- **Doğrudan kaynaktan hazırla** seçili kaynağı kullanır. Projeye paket kurmadan ve frontend derlemeden ZIP hazırlar.
+- **Kurulu paketleri kullan** proje sürümleriyle eşleşen özgün kurulum dosyalarını alır. Manager çevrimiçi kurulumda Python wheel dosyalarını seçili sanal ortamın `manager-wheels` klasöründe tutar. npm kendi önbelleğini kullanır. Önceki sürümlerde yapılan kurulumlarda veya önbellek temizlendiğinde eksik dosyalar için Online ya da Kurumsal modu seçin. Offline modunda ağdan paket indirilmez.
+
+Hedef Windows x64 bilgisayarda aynı proje sürümü, CPython 3.11.x ve uyumlu Node.js/npm gerekir. ZIP’i proje köküne çıkarın. **Offline** moduna geçince boş alanlar `offline/wheels` ve `offline/npm-cache` ile doldurulur. Önceden seçilmiş klasörler varsa yolları kontrol edip **Paketleri kur** düğmesine basın. ZIP kaynakları, sanal ortamı, veritabanını ve kullanıcı ayarlarını içermez.
 
 **Proje ZIP’i oluştur** Git’in takip ettiği kaynak dosyalarının diskteki hâlini alır. Takip edilmeyen yeni bir dosyayı dahil etmek için önce Git takibine alın. **Bağımlılıkları ekle** seçiliyse Manager, sekmedeki paket kaynaklarından kilitli Python wheel dosyalarını ve npm önbelleğini hazırlar ve doğrular. Hedef Windows x64 bilgisayarda CPython 3.11.x ve proje ile uyumlu Node.js/npm kurulu olmalıdır. ZIP’i çıkarıp proje kökünde `python launcher.py setup --mode offline --offline-dir offline` komutunu çalıştırın. Seçeneği kaldırırsanız ZIP kaynak ve lock dosyalarını içerir. Bu durumda bağımlılıkları hedef bilgisayarda ayrıca sağlayın.
 

@@ -118,12 +118,9 @@ AWCenter.cmd provision --profile dev --assets "D:\approved-assets"
 
 Asset dizininde `asset-manifest.json` bulunmalıdır: `format_version: 1`, basit bir
 `asset_set` kimliği ve her dosyanın `path`, `size`, `sha256` kaydını içeren
-`artifacts` listesi. Yalnız `ai-models/` ve `document-templates/` içeriği kabul
-edilir; template dosyaları DOCX olmalıdır. Dört model dizini `opus-mt-tr-en`,
-`opus-mt-en-tr`, `paraphrase-multilingual`, `ms-marco-cross-encoder` adlarını kullanır.
-Model ağırlığı otomatik tahmin edilip farklı bir modele bağlanmaz. Asset setleri
-değişmezdir; farklı içerik için yeni kimlik kullanın. Sonradan onaylı set seçimi,
-yalnız model/template yollarını değiştirir; anahtarlar ve iş verisi korunur.
+`artifacts` listesi. Yalnız `document-templates/` altındaki DOCX şablonları
+kabul edilir. Farklı içerik için yeni bir varlık kümesi kimliği kullanın.
+Onaylı küme seçimi yalnızca şablon yolunu değiştirir. Anahtarlar ve iş verisi korunur.
 
 Lisanslı DOORS/Office, kurum JSON eşleştirmeleri, SMTP ve diğer entegrasyonların
 endpoint/credential/trust bilgileri yetkili kanaldan sağlanır ve gösterilen özel

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+from ctypes import wintypes
 from contextlib import contextmanager
 from contextvars import ContextVar
 import os
@@ -10,6 +11,7 @@ from pathlib import Path
 import stat
 
 from .model import LauncherError
+from .windows_security import AccessAce, AclSize, FileInformation, dword, permission_apis, pointer, volume_api
 
 
 _maintenance_scope = ContextVar('maintenance_acl_scope', default=None)
@@ -83,7 +85,6 @@ def require_local_ntfs(path: Path) -> None:
     require_unlinked(path)
     if os.name != 'nt':
         return
-    from ctypes import wintypes
     path = Path(path).absolute()
     for key in ('OneDrive', 'OneDriveCommercial', 'OneDriveConsumer'):
         if os.environ.get(key) and path.is_relative_to(Path(os.environ[key]).absolute()):
@@ -91,15 +92,7 @@ def require_local_ntfs(path: Path) -> None:
     existing = path
     while not existing.exists() and existing != existing.parent:
         existing = existing.parent
-    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-    kernel.GetVolumePathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
-    kernel.GetVolumePathNameW.restype = wintypes.BOOL
-    kernel.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
-    kernel.GetDriveTypeW.restype = wintypes.UINT
-    kernel.GetVolumeInformationW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD,
-        ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD),
-        wintypes.LPWSTR, wintypes.DWORD]
-    kernel.GetVolumeInformationW.restype = wintypes.BOOL
+    kernel = volume_api()
     volume, filesystem = ctypes.create_unicode_buffer(32768), ctypes.create_unicode_buffer(256)
     valid = kernel.GetVolumePathNameW(str(existing), volume, len(volume))
     valid = valid and kernel.GetDriveTypeW(volume.value) == 3
@@ -193,11 +186,6 @@ def prepare_private_configuration(path: Path) -> bool:
 
 def _require_windows_handle_path(kernel, handle, path: Path) -> None:
     """Reject ancestor-junction substitution, allowing normal DOS long names."""
-    from ctypes import wintypes
-    kernel.GetFinalPathNameByHandleW.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD]
-    kernel.GetFinalPathNameByHandleW.restype = wintypes.DWORD
-    kernel.GetLongPathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
-    kernel.GetLongPathNameW.restype = wintypes.DWORD
     actual, expected = ctypes.create_unicode_buffer(32768), ctypes.create_unicode_buffer(32768)
     actual_length = kernel.GetFinalPathNameByHandleW(handle, actual, len(actual), 0)
     expected_length = kernel.GetLongPathNameW(str(Path(os.path.abspath(path))), expected, len(expected))
@@ -217,183 +205,167 @@ def _require_windows_handle_path(kernel, handle, path: Path) -> None:
         raise PermissionCheckError('path_identity')
 
 
-def _windows_permissions(path: Path, *, apply: bool, repair_inheritance: bool = False,
-                         file_descriptor: int | None = None, configuration_file: bool = False,
-                         maintenance: bool = False) -> bool:
-    """Verify/secure the same non-reparse handle; recovery never changes owner."""
-    from ctypes import wintypes
+def _checked(value, code, *, api=True):
+    if not value:
+        raise PermissionCheckError(code, winerror=ctypes.get_last_error() if api else None)
 
-    advapi = ctypes.WinDLL('advapi32', use_last_error=True)
-    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-    pointer = ctypes.c_void_p
-    dword = wintypes.DWORD
-    advapi.OpenProcessToken.argtypes = [wintypes.HANDLE, dword, ctypes.POINTER(wintypes.HANDLE)]
-    advapi.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, pointer, dword, ctypes.POINTER(dword)]
-    advapi.ConvertSidToStringSidW.argtypes = [pointer, ctypes.POINTER(wintypes.LPWSTR)]
-    advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [wintypes.LPCWSTR, dword, ctypes.POINTER(pointer), ctypes.POINTER(dword)]
-    advapi.GetSecurityDescriptorDacl.argtypes = [pointer, ctypes.POINTER(wintypes.BOOL), ctypes.POINTER(pointer), ctypes.POINTER(wintypes.BOOL)]
-    advapi.GetSecurityInfo.argtypes = [wintypes.HANDLE, ctypes.c_int, dword, ctypes.POINTER(pointer), ctypes.POINTER(pointer), ctypes.POINTER(pointer), ctypes.POINTER(pointer), ctypes.POINTER(pointer)]
-    advapi.GetSecurityInfo.restype = dword
-    advapi.SetSecurityInfo.argtypes = [wintypes.HANDLE, ctypes.c_int, dword, pointer, pointer, pointer, pointer]
-    advapi.SetSecurityInfo.restype = dword
-    advapi.EqualSid.argtypes = [pointer, pointer]
-    if configuration_file or maintenance:
-        advapi.IsWellKnownSid.argtypes = [pointer, ctypes.c_int]
-        advapi.IsWellKnownSid.restype = wintypes.BOOL
-    advapi.GetSecurityDescriptorControl.argtypes = [pointer, ctypes.POINTER(wintypes.WORD), ctypes.POINTER(dword)]
-    advapi.GetAclInformation.argtypes = [pointer, pointer, dword, ctypes.c_int]
-    advapi.GetAce.argtypes = [pointer, dword, ctypes.POINTER(pointer)]
-    kernel.GetCurrentProcess.restype = wintypes.HANDLE
-    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, dword, dword, pointer, dword, dword, wintypes.HANDLE]
-    kernel.CreateFileW.restype = wintypes.HANDLE
-    kernel.GetFileInformationByHandle.argtypes = [wintypes.HANDLE, pointer]
-    kernel.GetFileInformationByHandle.restype = wintypes.BOOL
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    kernel.LocalFree.argtypes = [pointer]
-    kernel.LocalFree.restype = pointer
 
-    class AclSize(ctypes.Structure):
-        _fields_ = [('count', dword), ('used', dword), ('free', dword)]
+class _WindowsAcl:
+    """Own one token, one file handle and their native buffers for a single permission check."""
 
-    class AccessAce(ctypes.Structure):
-        _fields_ = [('kind', ctypes.c_ubyte), ('flags', ctypes.c_ubyte), ('size', wintypes.WORD), ('mask', dword), ('sid', dword)]
+    def __init__(self, *, configuration_file, maintenance):
+        self.advapi, self.kernel = permission_apis(check_well_known_sids=configuration_file or maintenance)
+        self.configuration_file = configuration_file
+        self.maintenance = maintenance
+        self.token = wintypes.HANDLE()
+        self.handle = None
+        self.owned = []
 
-    class FileInformation(ctypes.Structure):
-        _fields_ = [('attributes', dword), ('created', wintypes.FILETIME),
-                    ('accessed', wintypes.FILETIME), ('written', wintypes.FILETIME),
-                    ('volume', dword), ('size_high', dword), ('size_low', dword),
-                    ('links', dword), ('index_high', dword), ('index_low', dword)]
+    @contextmanager
+    def open(self, path, *, apply, repair_inheritance, file_descriptor):
+        try:
+            self._load_identity()
+            yield self._open_file(path, apply, repair_inheritance, file_descriptor)
+        finally:
+            for allocation in reversed(self.owned):
+                self.kernel.LocalFree(allocation)
+            if self.handle not in (None, pointer(-1).value):
+                self.kernel.CloseHandle(self.handle)
+            if self.token:
+                self.kernel.CloseHandle(self.token)
 
-    token = wintypes.HANDLE()
-    handle = None
-    owned = []
-
-    def checked(value, code, *, api=True):
-        if not value:
-            raise PermissionCheckError(code, winerror=ctypes.get_last_error() if api else None)
-        return value
-
-    def read_acl(*, initializing=False):
-        owner, dacl, descriptor = pointer(), pointer(), pointer()
-        status = advapi.GetSecurityInfo(handle, 1, 5, ctypes.byref(owner), None, ctypes.byref(dacl), None, ctypes.byref(descriptor))
-        if status:
-            raise PermissionCheckError('acl_read', winerror=status)
-        owned.append(descriptor)
-        checked(owner and dacl, 'owner_mismatch', api=False)
-        owner_matches = advapi.EqualSid(owner, user_sid)
-        if not owner_matches and initializing:
-            # An elevated token may default newly created objects to its owner
-            # group. Preserve initialization without authorizing foreign SIDs
-            # or accepting that group during recovery/read-only verification.
-            needed = dword()
-            advapi.GetTokenInformation(token, 4, None, 0, ctypes.byref(needed))
-            default_owner = ctypes.create_string_buffer(needed.value)
-            checked(advapi.GetTokenInformation(token, 4, default_owner, needed, ctypes.byref(needed)), 'token_read')
-            owner_matches = advapi.EqualSid(owner, ctypes.cast(default_owner, ctypes.POINTER(pointer))[0])
-        checked(owner_matches, 'owner_mismatch', api=False)
-        control, revision = wintypes.WORD(), dword()
-        checked(advapi.GetSecurityDescriptorControl(descriptor, ctypes.byref(control), ctypes.byref(revision)), 'acl_control')
-        return dacl, bool(control.value & 0x1000)
-
-    def set_acl(*, include_owner):
-        descriptor = pointer()
-        inheritance = 'OICI' if directory else ''
-        owner = f'O:{sid_text.value}' if include_owner else ''
-        sddl = f'{owner}D:P(A;{inheritance};FA;;;{sid_text.value})'
-        checked(advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, ctypes.byref(descriptor), None), 'acl_build')
-        owned.append(descriptor)
-        present, defaulted, dacl = wintypes.BOOL(), wintypes.BOOL(), pointer()
-        checked(advapi.GetSecurityDescriptorDacl(descriptor, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)), 'acl_build')
-        checked(present.value and dacl, 'acl_build', api=False)
-        status = advapi.SetSecurityInfo(handle, 1, 0x80000005 if include_owner else 0x80000004,
-                                       user_sid if include_owner else None, None, dacl, None)
-        if status:
-            raise PermissionCheckError('acl_apply', winerror=status)
-
-    def ace_count(dacl):
-        information = AclSize()
-        checked(advapi.GetAclInformation(dacl, ctypes.byref(information), ctypes.sizeof(information), 2), 'acl_information')
-        return information.count
-
-    def read_ace(dacl, index):
-        ace_pointer = pointer()
-        checked(advapi.GetAce(dacl, index, ctypes.byref(ace_pointer)), 'ace_read')
-        ace = ctypes.cast(ace_pointer, ctypes.POINTER(AccessAce)).contents
-        return ace, ace_pointer.value + AccessAce.sid.offset
-
-    def check_configuration_acl(dacl):
-        # A shared writer could have changed the configuration before recovery.
-        # Local System and built-in Administrators already control the host.
-        privileged_sid_types = (22, 26)  # WinLocalSystemSid, WinBuiltinAdministratorsSid
-        for index in range(ace_count(dacl)):
-            ace, sid = read_ace(dacl, index)
-            # Directories can inherit object/container propagation flags as well.
-            allowed_flags = 0x1f if maintenance and directory else 0x10
-            checked(ace.kind == 0 and not ace.flags & ~allowed_flags, 'acl_recovery_unsafe', api=False)
-            trusted = advapi.EqualSid(sid, user_sid) or any(
-                advapi.IsWellKnownSid(sid, sid_type) for sid_type in privileged_sid_types
-            )
-            # Read/execute grants cannot modify the stored data. Remove these
-            # along with inheritance during maintenance, while refusing other writers.
-            read_only = maintenance and not (ace.mask & ~0x1200a9)
-            checked(trusted or read_only, 'acl_recovery_unsafe', api=False)
-
-    try:
-        checked(advapi.OpenProcessToken(kernel.GetCurrentProcess(), 0x0008, ctypes.byref(token)), 'token_open')
+    def _load_identity(self):
+        # user_sid points into token_buffer and must remain valid until the final ACL read.
+        _checked(self.advapi.OpenProcessToken(self.kernel.GetCurrentProcess(), 0x0008, ctypes.byref(self.token)), 'token_open')
         size = dword()
-        advapi.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))
-        buffer = ctypes.create_string_buffer(size.value)
-        checked(advapi.GetTokenInformation(token, 1, buffer, size, ctypes.byref(size)), 'token_read')
-        user_sid = ctypes.cast(buffer, ctypes.POINTER(pointer))[0]
-        sid_text = wintypes.LPWSTR()
-        checked(advapi.ConvertSidToStringSidW(user_sid, ctypes.byref(sid_text)), 'sid_read')
-        owned.append(ctypes.cast(sid_text, pointer))
-        directory = path.is_dir()
+        self.advapi.GetTokenInformation(self.token, 1, None, 0, ctypes.byref(size))
+        self.token_buffer = ctypes.create_string_buffer(size.value)
+        _checked(self.advapi.GetTokenInformation(self.token, 1, self.token_buffer, size, ctypes.byref(size)), 'token_read')
+        self.user_sid = ctypes.cast(self.token_buffer, ctypes.POINTER(pointer))[0]
+        self.sid_text = wintypes.LPWSTR()
+        _checked(self.advapi.ConvertSidToStringSidW(self.user_sid, ctypes.byref(self.sid_text)), 'sid_read')
+        self.owned.append(ctypes.cast(self.sid_text, pointer))
+
+    def _open_file(self, path, apply, repair_inheritance, file_descriptor):
+        self.directory = path.is_dir()
         # MAXIMUM_ALLOWED on directories prevents SetSecurityInfo propagating
         # ACL changes to existing children. Files have no children and use exact
         # rights so open lock streams need not share DELETE access.
         # https://learn.microsoft.com/windows/win32/api/aclapi/nf-aclapi-setsecurityinfo
         access = 0x20000 | (0x40000 if apply or repair_inheritance else 0) | (0x80000 if apply else 0)
-        if directory and (apply or repair_inheritance):
+        if self.directory and (apply or repair_inheritance):
             access = 0x02000000
-        handle = kernel.CreateFileW(str(path), access, 7, None, 3, 0x02200000, None)
-        checked(handle not in (None, pointer(-1).value), 'path_open')
+        self.handle = self.kernel.CreateFileW(str(path), access, 7, None, 3, 0x02200000, None)
+        _checked(self.handle not in (None, pointer(-1).value), 'path_open')
         file_information = FileInformation()
-        checked(kernel.GetFileInformationByHandle(handle, ctypes.byref(file_information)), 'path_information')
-        checked(not file_information.attributes & 0x400, 'path_reparse', api=False)
-        checked(directory == bool(file_information.attributes & 0x10), 'path_type_changed', api=False)
-        checked(not configuration_file or not directory, 'configuration_file_type', api=False)
+        _checked(self.kernel.GetFileInformationByHandle(self.handle, ctypes.byref(file_information)), 'path_information')
+        _checked(not file_information.attributes & 0x400, 'path_reparse', api=False)
+        _checked(self.directory == bool(file_information.attributes & 0x10), 'path_type_changed', api=False)
+        _checked(not self.configuration_file or not self.directory, 'configuration_file_type', api=False)
         if file_descriptor is not None:
             import msvcrt
             original = FileInformation()
-            checked(kernel.GetFileInformationByHandle(msvcrt.get_osfhandle(file_descriptor), ctypes.byref(original)), 'path_information')
-            checked((original.volume, original.index_high, original.index_low) ==
+            _checked(self.kernel.GetFileInformationByHandle(msvcrt.get_osfhandle(file_descriptor), ctypes.byref(original)), 'path_information')
+            _checked((original.volume, original.index_high, original.index_low) ==
                     (file_information.volume, file_information.index_high, file_information.index_low),
                     'path_identity', api=False)
-        dacl, protected = read_acl(initializing=apply)
+        return file_information
+
+    def read_acl(self, *, initializing=False):
+        owner, dacl, descriptor = pointer(), pointer(), pointer()
+        status = self.advapi.GetSecurityInfo(self.handle, 1, 5, ctypes.byref(owner), None, ctypes.byref(dacl), None, ctypes.byref(descriptor))
+        if status:
+            raise PermissionCheckError('acl_read', winerror=status)
+        self.owned.append(descriptor)
+        _checked(owner and dacl, 'owner_mismatch', api=False)
+        owner_matches = self.advapi.EqualSid(owner, self.user_sid)
+        if not owner_matches and initializing:
+            # An elevated token may default newly created objects to its owner
+            # group. Preserve initialization without authorizing foreign SIDs
+            # or accepting that group during recovery/read-only verification.
+            needed = dword()
+            self.advapi.GetTokenInformation(self.token, 4, None, 0, ctypes.byref(needed))
+            default_owner = ctypes.create_string_buffer(needed.value)
+            _checked(self.advapi.GetTokenInformation(self.token, 4, default_owner, needed, ctypes.byref(needed)), 'token_read')
+            owner_matches = self.advapi.EqualSid(owner, ctypes.cast(default_owner, ctypes.POINTER(pointer))[0])
+        _checked(owner_matches, 'owner_mismatch', api=False)
+        control, revision = wintypes.WORD(), dword()
+        _checked(self.advapi.GetSecurityDescriptorControl(descriptor, ctypes.byref(control), ctypes.byref(revision)), 'acl_control')
+        return dacl, bool(control.value & 0x1000)
+
+    def set_acl(self, *, include_owner):
+        descriptor = pointer()
+        inheritance = 'OICI' if self.directory else ''
+        owner = f'O:{self.sid_text.value}' if include_owner else ''
+        sddl = f'{owner}D:P(A;{inheritance};FA;;;{self.sid_text.value})'
+        _checked(self.advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, ctypes.byref(descriptor), None), 'acl_build')
+        self.owned.append(descriptor)
+        present, defaulted, dacl = wintypes.BOOL(), wintypes.BOOL(), pointer()
+        _checked(self.advapi.GetSecurityDescriptorDacl(descriptor, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)), 'acl_build')
+        _checked(present.value and dacl, 'acl_build', api=False)
+        status = self.advapi.SetSecurityInfo(self.handle, 1, 0x80000005 if include_owner else 0x80000004,
+                                       self.user_sid if include_owner else None, None, dacl, None)
+        if status:
+            raise PermissionCheckError('acl_apply', winerror=status)
+
+    def ace_count(self, dacl):
+        information = AclSize()
+        _checked(self.advapi.GetAclInformation(dacl, ctypes.byref(information), ctypes.sizeof(information), 2), 'acl_information')
+        return information.count
+
+    def read_ace(self, dacl, index):
+        ace_pointer = pointer()
+        _checked(self.advapi.GetAce(dacl, index, ctypes.byref(ace_pointer)), 'ace_read')
+        ace = ctypes.cast(ace_pointer, ctypes.POINTER(AccessAce)).contents
+        return ace, ace_pointer.value + AccessAce.sid.offset
+
+    def check_configuration_acl(self, dacl):
+        # A shared writer could have changed the configuration before recovery.
+        # Local System and built-in Administrators already control the host.
+        privileged_sid_types = (22, 26)  # WinLocalSystemSid, WinBuiltinAdministratorsSid
+        for index in range(self.ace_count(dacl)):
+            ace, sid = self.read_ace(dacl, index)
+            # Directories can inherit object/container propagation flags as well.
+            allowed_flags = 0x1f if self.maintenance and self.directory else 0x10
+            _checked(ace.kind == 0 and not ace.flags & ~allowed_flags, 'acl_recovery_unsafe', api=False)
+            trusted = self.advapi.EqualSid(sid, self.user_sid) or any(
+                self.advapi.IsWellKnownSid(sid, sid_type) for sid_type in privileged_sid_types
+            )
+            # Read/execute grants cannot modify the stored data. Remove these
+            # along with inheritance during maintenance, while refusing other writers.
+            read_only = self.maintenance and not (ace.mask & ~0x1200a9)
+            _checked(trusted or read_only, 'acl_recovery_unsafe', api=False)
+
+    def require_write_target(self, path, information):
+        _checked(self.directory or information.links == 1, 'path_links', api=False)
+        _require_windows_handle_path(self.kernel, self.handle, path)
+
+    def verify_private(self, dacl, protected):
+        _checked(protected, 'acl_inheritance', api=False)
+        _checked(self.ace_count(dacl) == 1, 'acl_entries', api=False)
+        ace, sid = self.read_ace(dacl, 0)
+        _checked(ace.kind == 0 and ace.flags == (3 if self.directory else 0) and ace.mask == 0x1f01ff, 'ace_permissions', api=False)
+        _checked(self.advapi.EqualSid(sid, self.user_sid), 'ace_owner', api=False)
+
+
+def _windows_permissions(path: Path, *, apply: bool, repair_inheritance: bool = False,
+                         file_descriptor: int | None = None, configuration_file: bool = False,
+                         maintenance: bool = False) -> bool:
+    """Verify/secure the same non-reparse handle; recovery never changes owner."""
+    acl = _WindowsAcl(configuration_file=configuration_file, maintenance=maintenance)
+    with acl.open(path, apply=apply, repair_inheritance=repair_inheritance,
+                  file_descriptor=file_descriptor) as information:
+        dacl, protected = acl.read_acl(initializing=apply)
         if apply:
-            checked(directory or file_information.links == 1, 'path_links', api=False)
-            _require_windows_handle_path(kernel, handle, path)
-            set_acl(include_owner=True)
-            dacl, protected = read_acl()
+            acl.require_write_target(path, information)
+            acl.set_acl(include_owner=True)
+            dacl, protected = acl.read_acl()
         repaired = repair_inheritance and not protected
         if repaired:
-            checked(directory or file_information.links == 1, 'path_links', api=False)
-            _require_windows_handle_path(kernel, handle, path)
+            acl.require_write_target(path, information)
             if configuration_file or maintenance:
-                check_configuration_acl(dacl)
-            set_acl(include_owner=False)
-            dacl, protected = read_acl()
-        checked(protected, 'acl_inheritance', api=False)
-        checked(ace_count(dacl) == 1, 'acl_entries', api=False)
-        ace, sid = read_ace(dacl, 0)
-        checked(ace.kind == 0 and ace.flags == (3 if directory else 0) and ace.mask == 0x1f01ff, 'ace_permissions', api=False)
-        checked(advapi.EqualSid(sid, user_sid), 'ace_owner', api=False)
+                acl.check_configuration_acl(dacl)
+            acl.set_acl(include_owner=False)
+            dacl, protected = acl.read_acl()
+        acl.verify_private(dacl, protected)
         return repaired
-    finally:
-        for allocation in reversed(owned):
-            kernel.LocalFree(allocation)
-        if handle not in (None, pointer(-1).value):
-            kernel.CloseHandle(handle)
-        if token:
-            kernel.CloseHandle(token)

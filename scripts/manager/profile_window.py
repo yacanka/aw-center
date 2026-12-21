@@ -14,6 +14,7 @@ from scripts.launcher.installation_profiles import installation_home
 from scripts.launcher.model import LauncherError
 from .tk_callbacks import WindowCallbacks
 from . import preferences
+from .profile_forms import action_button, build_resources_form, build_server_form
 from .profile_resources import python_choices
 from .profile_runtime import env_fields
 from .profile_tasks import start_task
@@ -22,13 +23,7 @@ from .view_model import FormError, _ready_url, safe_text, validate_admin
 
 PROFILES = {'dev': 'Local', 'prod': 'Prod'}
 PACKAGE_FIELDS = ('source_mode', 'python_command', 'python_index_url', 'npm_registry_url',
-                  'wheels_dir', 'npm_cache_dir')
-CHECKS = (
-    ('deploy_check', 'Django dağıtım kontrolü (check --deploy)'),
-    ('migration_check', 'Bekleyen migration kontrolü'),
-    ('collectstatic', 'Statik dosyaları topla (collectstatic)'),
-    ('verify_frontend', 'Frontend build çıktısını doğrula'),
-)
+                  'wheels_dir', 'npm_cache_dir', 'npm_ci')
 
 
 def _profile_drafts(saved):
@@ -230,36 +225,20 @@ class ProfileWindow:
         self.resources_tab = resources = ttk.Frame(tabs, padding=(12, 10))
         resources.columnconfigure(1, weight=1)
         tabs.add(resources, text='Kaynaklar')
-        self._server(server)
-        self._resources(resources)
+        build_server_form(self, server)
+        build_resources_form(self, resources)
         self._show_archive_tools()
         controls = ttk.Frame(self.body)
         controls.grid(row=2, column=0, sticky='ew', pady=(10, 0))
-        self._button(controls, 'run', 'Çalıştır', 0)
+        action_button(self, controls, 'run', 'Çalıştır', 0)
         self.buttons['stop'] = ttk.Button(controls, text='Durdur', command=self.stop)
         self.buttons['stop'].grid(row=0, column=1, padx=(6, 0))
         self.buttons['browser'] = ttk.Button(controls, text='Tarayıcıda aç', command=self._browser)
         self.buttons['browser'].grid(row=0, column=2, padx=(6, 0))
-        self._button(controls, 'repair', 'Veritabanını denetle ve onar', 3)
+        action_button(self, controls, 'repair', 'Veritabanını denetle ve onar', 3)
         self._show_python()
         self.set_env(self.variables['env_file'].get())
         self._update_buttons()
-
-    def _button(self, parent, key, title, column):
-        button = ttk.Button(parent, text=title, command=lambda: self.action(key))
-        button.grid(row=0, column=column, padx=(6 if column else 0, 0), sticky='w')
-        self.buttons[key] = button
-
-    def _field(self, parent, row, key, title, picker=None):
-        ttk.Label(parent, text=title).grid(row=row, column=0, sticky='w', padx=(0, 12), pady=3)
-        entry = ttk.Entry(parent, textvariable=self.variables[key], width=20)
-        entry.grid(row=row, column=1, sticky='ew', pady=3)
-        self.fields[key] = entry
-        if picker:
-            button = ttk.Button(parent, text='Seç…', command=lambda: self._pick(key, picker))
-            button.grid(row=row, column=2, sticky='e', padx=(6, 0))
-            self.pickers[key] = button
-        return entry
 
     def _pick(self, key, kind):
         if kind == 'directory':
@@ -274,112 +253,6 @@ class ProfileWindow:
                 if key == 'python_command':
                     self._show_python()
 
-    def _server(self, frame):
-        ttk.Label(frame, text='Kaynak klasörü').grid(row=0, column=0, sticky='w', padx=(0, 12), pady=3)
-        source = ttk.Entry(frame, width=20)
-        source.insert(0, str(self.source))
-        source.state(['readonly'])
-        source.grid(row=0, column=1, columnspan=2, sticky='ew')
-        required = ttk.LabelFrame(frame, text='Gerekli ayarlar', padding=(8, 4))
-        required.grid(row=1, column=0, columnspan=4, sticky='ew', pady=(6, 4))
-        required.columnconfigure(1, weight=1)
-        optional = ttk.LabelFrame(frame, text='İsteğe bağlı ayarlar', padding=(8, 4))
-        optional.grid(row=2, column=0, columnspan=4, sticky='ew', pady=4)
-        optional.columnconfigure(1, weight=1)
-        env = self._field(optional, 0, 'env_file', '.env dosyası', 'file')
-        for event in ('<FocusOut>', '<Return>'):
-            env.bind(event, lambda _: self.set_env(self.variables['env_file'].get()))
-        ttk.Button(optional, text='Temizle', command=lambda: self.set_env('')).grid(row=0, column=3, padx=(4, 0))
-        self.env_note = tk.StringVar(self.root)
-        ttk.Label(optional, textvariable=self.env_note, wraplength=490).grid(
-            row=1, column=0, columnspan=4, sticky='w')
-        ttk.Checkbutton(optional, text='Bekleyen migration’ları uygula',
-                        variable=self.variables['migrate_on_start']).grid(
-            row=2, column=0, columnspan=4, sticky='w', pady=3)
-        self._field(required, 0, 'host', 'Sunucu adresi' if self.profile == 'dev' else 'Sabit IPv4')
-        self._field(required, 1, 'backend_port', 'Backend portu' if self.profile == 'dev' else 'HTTPS portu')
-        ttk.Label(required, text='Python').grid(row=3, column=0, sticky='w')
-        self.python_label = tk.StringVar(self.root)
-        self.python = ttk.Combobox(required, state='readonly', textvariable=self.python_label, width=22)
-        self.python.grid(row=3, column=1, sticky='ew', pady=4)
-        self.python.bind('<<ComboboxSelected>>', self._python_selected)
-        ttk.Button(required, text='Seç…', command=lambda: self._pick('python_command', 'file')).grid(row=3, column=2)
-        refresh = ttk.Button(required, text='↻', width=3, command=lambda: self._start_python_scan(refresh=True))
-        refresh.grid(row=3, column=3, padx=(4, 0))
-        self.buttons['python-refresh'] = refresh
-        for event in ('<Enter>', '<FocusIn>'):
-            refresh.bind(event, lambda _: self._python_refresh_hint(True))
-        for event in ('<Leave>', '<FocusOut>'):
-            refresh.bind(event, lambda _: self._python_refresh_hint(False))
-        ttk.Label(required, textvariable=self.python_feedback, wraplength=425).grid(
-            row=7, column=1, columnspan=3, sticky='w')
-        if self.profile == 'dev':
-            self._field(required, 2, 'frontend_port', 'Frontend portu')
-            ttk.Checkbutton(optional, text='Canlı yenileme (Django ve Vite)',
-                            variable=self.variables['live_reload']).grid(row=3, column=0, columnspan=3, sticky='w', pady=3)
-            return
-        self._field(required, 4, 'tls_cert_file', 'TLS sertifikası', 'file')
-        self._field(required, 5, 'tls_key_file', 'TLS özel anahtarı', 'file')
-        operations = ttk.Frame(frame)
-        operations.grid(row=3, column=0, columnspan=4, sticky='w', pady=(5, 0))
-        self._button(operations, 'tls', 'Bu IP için sertifika oluştur', 0)
-        self._button(operations, 'build', 'Frontend’i derle', 1)
-        ttk.Label(required, text='Sertifika oluşturduğunuzda seçili sertifika ve özel anahtar dosyaları yenilenir.',
-                  wraplength=450).grid(row=6, column=0, columnspan=3, sticky='w')
-        self.advanced_open = tk.BooleanVar(self.root, value=False)
-        checks = ttk.Frame(optional)
-        checks.grid(row=4, column=0, columnspan=4, sticky='w', padx=10)
-        for row, (key, title) in enumerate(CHECKS):
-            ttk.Checkbutton(checks, text=title, variable=self.variables[key]).grid(row=row, column=0, sticky='w')
-        checks.grid_remove()
-        ttk.Checkbutton(optional, text='Gelişmiş ayarlar', variable=self.advanced_open,
-                        command=lambda: checks.grid() if self.advanced_open.get() else checks.grid_remove()
-                        ).grid(row=3, column=0, columnspan=4, sticky='w')
-
-    def _resources(self, frame):
-        modes = ttk.Frame(frame)
-        modes.grid(row=0, column=0, columnspan=3, sticky='w', pady=(0, 8))
-        for column, (mode, title) in enumerate((('online', 'Online'), ('corporate', 'Kurumsal'), ('offline', 'Offline'))):
-            ttk.Radiobutton(modes, text=title, value=mode, variable=self.variables['source_mode'],
-                            command=self._resource_mode).grid(row=0, column=column, padx=(0, 12))
-        self.resource_groups = {}
-        for mode, entries in (
-            ('corporate', (('python_index_url', 'Python indeks URL’si'), ('npm_registry_url', 'npm registry URL’si'))),
-            ('offline', (('wheels_dir', 'Python wheel klasörü'), ('npm_cache_dir', 'npm cache klasörü'))),
-        ):
-            group = ttk.Frame(frame)
-            group.grid(row=1, column=0, columnspan=3, sticky='ew')
-            group.columnconfigure(1, weight=1)
-            self.resource_groups[mode] = group
-            for row, (key, title) in enumerate(entries):
-                self._field(group, row, key, title, 'directory' if mode == 'offline' else None)
-        online = ttk.Label(frame, text='Python paketleri PyPI, frontend paketleri npm üzerinden alınır.')
-        online.grid(row=1, column=0, columnspan=3, sticky='w')
-        self.resource_groups['online'] = online
-        actions = ttk.Frame(frame)
-        actions.grid(row=2, column=0, columnspan=3, sticky='w', pady=(14, 4))
-        self._button(actions, 'check', 'Eksik paketleri listele', 0)
-        self._button(actions, 'install', 'Eksik paketleri kur', 1)
-        self.archive_actions = ttk.Frame(frame)
-        self.archive_actions.grid(row=3, column=0, columnspan=3, sticky='w', pady=(5, 0))
-        for column, (key, label) in enumerate((('project', 'Proje ZIP’i oluştur…'),
-                                              ('commits', 'Git değişikliklerini paketle…'))):
-            button = ttk.Button(self.archive_actions, text=label, command=lambda kind=key: self._open_archive(kind))
-            button.grid(row=0, column=column, padx=(6 if column else 0, 0), sticky='w')
-            self.buttons['archive-' + key] = button
-        ttk.Label(frame, text='İşlem çıktısı').grid(row=4, column=0, sticky='w', pady=(10, 4))
-        result = ttk.Frame(frame)
-        result.grid(row=5, column=0, columnspan=3, sticky='nsew')
-        frame.rowconfigure(5, weight=1)
-        result.rowconfigure(0, weight=1)
-        result.columnconfigure(0, weight=1)
-        self.log = tk.Text(result, height=6, width=30, wrap='word', state='disabled')
-        scrollbar = ttk.Scrollbar(result, orient='vertical', command=self.log.yview)
-        self.log.configure(yscrollcommand=scrollbar.set)
-        self.log.grid(row=0, column=0, sticky='nsew')
-        scrollbar.grid(row=0, column=1, sticky='ns')
-        self._resource_mode()
-
     def _show_archive_tools(self):
         if self.archive_available:
             self.tabs.tab(self.resources_tab, text='Paketler ve Arşivler')
@@ -389,11 +262,13 @@ class ProfileWindow:
             self.archive_actions.grid_remove()
 
     def _open_archive(self, kind):
-        if self.task or self.closing or not self.archive_available:
+        if self.task or self.closing or (kind != 'packages' and not self.archive_available):
             return
-        from .archive_window import CommitArchiveDialog, show_project_options
+        from .archive_window import CommitArchiveDialog, show_package_options, show_project_options
 
-        if kind == 'project':
+        if kind == 'packages':
+            show_package_options(self.root, self._archive_task)
+        elif kind == 'project':
             show_project_options(self.root, self._archive_task)
         else:
             self.archive_dialog = CommitArchiveDialog(self.root, self._archive_task, self.stop,
@@ -404,10 +279,10 @@ class ProfileWindow:
         self.archive_dialog = None
 
     def _archive_task(self, action, options):
-        if self.task or not self.profile or self.closing or not self.archive_available:
+        if self.task or not self.profile or self.closing or (action != 'archive-packages' and not self.archive_available):
             return False
         values = {'profile': self.profile, **options}
-        if action == 'archive-project' and options.get('include_packages'):
+        if action == 'archive-packages' or action == 'archive-project' and options.get('include_packages'):
             values.update({key: self.variables[key].get() for key in PACKAGE_FIELDS})
         return self._start_task(action, values)
 
@@ -417,6 +292,12 @@ class ProfileWindow:
                 group.grid()
             else:
                 group.grid_remove()
+        if self.variables['source_mode'].get() == 'offline':
+            for key, folder in (('wheels_dir', 'wheels'), ('npm_cache_dir', 'npm-cache')):
+                option = self.variables[key]
+                default = self.source / 'offline' / folder
+                if not option.get() and default.is_dir():
+                    option.set(str(default))
 
     def _show_python(self):
         current = self.variables['python_command'].get()

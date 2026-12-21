@@ -115,14 +115,14 @@ def _settings(project, values, connection, selected):
     # source is authoritative and never inherits old optional integrations.
     fallback = stored if not values.get('env_file') else {
         key: stored[key] for key in ('DATABASE_URL', 'PRIVATE_MEDIA_ROOT', 'CACHE_DIRECTORY',
-                                    'STATIC_ROOT', 'MEDIA_ROOT', 'MODEL_RUNTIME_DIR',
+                                    'STATIC_ROOT', 'MEDIA_ROOT',
                                     'CUSTOM_TEMPLATE_DIR') if key in stored}
     settings = {**base, **fallback, **selected}
     host, port = connection['host'], connection['backend_port']
     # File values cannot turn a production launch into a development process.
     settings.update(AWCENTER_DEPLOYMENT_MODE=base['AWCENTER_DEPLOYMENT_MODE'],
                     IPV4_ADDRESS=host, PORT=str(port), DEV_FRONTEND_PORT=str(connection['frontend_port']))
-    for key in ('DEBUG', 'DEV_BACKEND_PORT', 'AWCENTER_USERNAME', 'AWCENTER_PASSWORD',
+    for key in (*profiles.IGNORED_RUNTIME_KEYS, 'DEBUG', 'DEV_BACKEND_PORT', 'AWCENTER_USERNAME', 'AWCENTER_PASSWORD',
                 'CACHE_URL', 'AWCENTER_HOST', 'DB_OLD_URL', 'AWCENTER_NOTIFICATION_READY_FILE',
                 'AWCENTER_TLS_CERT_FILE', 'AWCENTER_TLS_KEY_FILE', 'AWCENTER_VITE_DEV_SERVER'):
         settings.pop(key, None)

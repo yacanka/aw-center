@@ -15,7 +15,7 @@ import tempfile
 
 from scripts.launcher import toolchain
 from scripts.launcher.certificates import package_trust_environment
-from scripts.launcher.installation_dependencies import PackageCommandError, capture, _pip_proxy_environment, _succeeded
+from scripts.launcher.installation_dependencies import PackageCommandError, capture, _succeeded
 from scripts.launcher.installation_permissions import require_unlinked
 from scripts.launcher.installation_profiles import installation_home
 from scripts.launcher.installation_sources import (
@@ -420,9 +420,16 @@ def _python_resources(project, values, settings, notify):
     if missing:
         trust = nullcontext({}) if settings.mode == 'offline' else package_trust_environment({}, python=project.python)
         with trust as env:
-            if settings.mode != 'offline':
-                env.update(_pip_proxy_environment(project.python, project, env))
             pins = [item.required for item in missing]
+            if settings.mode != 'offline':
+                # Keep the original wheels for offline export. Never copy an absolute-path venv.
+                wheels = project.venv / 'manager-wheels'
+                require_unlinked(wheels)
+                wheels.mkdir(parents=True, exist_ok=True)
+                _succeeded(capture([project.python, '-m', 'pip', 'wheel', '--no-deps', '--wheel-dir', wheels,
+                                    *source, *pins], project, env, progress=settings.progress),
+                           'Python paketlerini alma', requirements=project.requirements)
+                source = ['--no-index', '--only-binary=:all:', '--find-links', str(wheels)]
             _succeeded(capture([project.python, '-m', 'pip', 'install', '--no-deps', *source, *pins],
                                project, env, progress=settings.progress), 'Python paket kurulumu', requirements=project.requirements)
         if _missing_python(project, project.python):
@@ -431,19 +438,21 @@ def _python_resources(project, values, settings, notify):
 
 
 def _frontend_resources(project, values, settings, notify):
-    missing = _missing_frontend(project)
-    _report(notify, 'Frontend', missing)
-    source = _resource_source(values, 'npm') if settings and missing else []
-    tools = node_environment(settings, verify=True)
     if not settings:
+        _report(notify, 'Frontend', _missing_frontend(project))
+        node_environment(settings, verify=True)
         return
+    if not project.package_json.is_file():
+        raise LauncherError('Frontend kurulumu için frontend/package.json gerekli.')
+    source = _resource_source(values, 'npm')
+    tools = node_environment(settings, verify=True)
     from scripts.launcher.developer_readiness import _publish
     selection = {'node': tools['AWCENTER_MANAGED_NODE'], 'npm': tools['AWCENTER_MANAGED_NPM_CLI']}
     if selection != _saved_node(project.root):
         _publish(project.root / '.runtime/manager-node.json', selection)
-    if missing:
-        notify('status', 'npm ci, eksik frontend paketleri için kilitli paket ağacını hazırlıyor.')
-        _install_frontend(project, values, settings, tools, source)
+    notify('status', 'npm ci ile temiz kurulum yapılıyor…' if values.get('npm_ci') else
+           'npm i ile frontend paketleri kuruluyor…')
+    _install_frontend(project, values, settings, tools, source)
     if values['profile'] == 'dev':
         _prepare_renderer(project, tools, notify)
 
@@ -469,7 +478,9 @@ def _prepare_renderer(project, tools, notify):
 def _install_frontend(project, values, settings, tools, source):
     node, npm = tools['AWCENTER_MANAGED_NODE'], tools['AWCENTER_MANAGED_NPM_CLI']
     trust = nullcontext(tools) if settings.mode == 'offline' else package_trust_environment(tools, node=node)
-    # npm ci replaces its target. Complete the installation before replacing any working tree.
+    # ci removes its target. Corporate URLs also need a private copy of the lock.
+    clean = values.get('npm_ci', False)
+    isolated = clean or settings.mode == 'corporate'
     runtime_dir = project.root / '.runtime'
     require_unlinked(runtime_dir)
     runtime_dir.mkdir(exist_ok=True)
@@ -477,9 +488,14 @@ def _install_frontend(project, values, settings, tools, source):
     require_unlinked(output)
     with tempfile.TemporaryDirectory(prefix='npm-setup-', dir=runtime_dir) as staging, trust as env:
         stage = Path(staging)
-        shutil.copyfile(project.package_json, stage / 'package.json')
-        _stage_npm_lock(project.frontend / 'package-lock.json', stage / 'package-lock.json',
-                        values.get('npm_registry_url') if settings.mode == 'corporate' else None)
+        if isolated:
+            shutil.copyfile(project.package_json, stage / 'package.json')
+            lock = project.frontend / 'package-lock.json'
+            if clean and not lock.is_file():
+                raise LauncherError('npm ci için frontend/package-lock.json gerekli. npm i ile kurabilirsiniz.')
+            if lock.is_file():
+                _stage_npm_lock(lock, stage / lock.name,
+                                values.get('npm_registry_url') if settings.mode == 'corporate' else None)
         if settings.mode == 'offline':
             # npm writes indexes and diagnostics even in offline mode. Keep the supplied media read-only.
             contents = Path(values['npm_cache_dir']).resolve() / '_cacache'
@@ -488,12 +504,14 @@ def _install_frontend(project, values, settings, tools, source):
             cache = stage / 'npm-cache'
             shutil.copytree(contents, cache / '_cacache')
             source = ['--offline', '--cache', cache]
+        command = ['ci'] if clean else ['install', '--no-save']
         with frontend_environment(True):
-            _succeeded(capture([node, npm, 'ci', '--prefix', stage, '--include=dev', '--include=optional',
+            _succeeded(capture([node, npm, *command, '--prefix', stage if isolated else project.frontend,
+                                '--include=dev', '--include=optional',
                                 '--no-audit', '--no-fund', *source],
                                project, env), 'Frontend paket kurulumu')
-        if _missing_frontend(project, directory=stage):
-            raise LauncherError('Hazırlanan frontend paketlerinin sürümleri package-lock.json ile uyuşmuyor.')
+        if not isolated:
+            return
         saved = None
         if output.exists():
             # Keep the original outside the temporary tree until the replacement is published.

@@ -11,6 +11,10 @@ import struct
 import tkinter as tk
 from tkinter import font, ttk
 import zlib
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .view import ManagerWindow
 
 
 _element_ids = count()
@@ -259,3 +263,104 @@ def apply_control_styles(root, style: ttk.Style, palette: dict, *,
     style.map("Manager.Footer.TButton", foreground=[("active", foreground)],
               background=[("pressed", soft), ("active", surface)], bordercolor=[("focus", accent)])
     return images
+
+
+def configure_manager_styles(window: ManagerWindow):
+    """Apply the approved mockup palette, following the native appearance."""
+    style = ttk.Style(window.root)
+    native_surface = style.lookup("TEntry", "fieldbackground") or window.root.cget("background")
+    dark_surface = sum(window.root.winfo_rgb(native_surface)) < 3 * 32768
+    background, surface, foreground, muted, border = (
+        ("#17191c", "#212428", "#edf0f2", "#aab2ba", "#363b40") if dark_surface else
+        ("#f5f6f7", "#ffffff", "#20262c", "#626c76", "#e3e7e9"))
+    accent = "#63d8a7" if dark_surface else "#147d53"
+    soft = "#1d382c" if dark_surface else "#eaf6f0"
+    window._palette = {"background": background, "surface": surface, "foreground": foreground,
+                     "muted": muted, "border": border, "accent": accent, "soft": soft,
+                     "primary": "#2aa675" if dark_surface else "#147d53",
+                     "on_primary": "#071e14" if dark_surface else "#ffffff"}
+    chrome = "#1c1f22" if dark_surface else "#fafbfc"
+    default_font = font.nametofont("TkDefaultFont")
+    # A peer system font is a stable baseline across Tk builds. Assuming a
+    # platform-specific point size shrinks the reference on some runtimes.
+    baseline = max(1, abs(font.nametofont("TkTextFont").cget("size")))
+    scale = max(1, abs(default_font.cget("size")) / baseline) * float(window.root.tk.call("tk", "scaling")) * .75
+    window._text_scale = max(.75, scale)
+
+    def role_font(pixels, *, weight="normal", fixed=False):
+        result = font.nametofont("TkFixedFont" if fixed else "TkDefaultFont").copy()
+        result.configure(size=-round(pixels * window._text_scale), weight=weight)
+        return result
+
+    window._body_font = role_font(13)
+    window._small_font = role_font(12)
+    window._eyebrow_font = role_font(11)
+    window._mono_font = role_font(12, fixed=True)
+    window._heading_font = role_font(25, weight="bold")
+    window._section_font = role_font(16, weight="bold")
+    # Clam provides paintable ttk elements on Windows too; native Vista
+    # elements otherwise ignore the mockup's surfaces and control colors.
+    style.theme_use("clam")
+    style.configure("TFrame", background=background)
+    style.configure("TLabel", background=background, foreground=foreground, font=window._body_font)
+    for name, color in (("Manager.TFrame", background), ("Manager.Panel.TFrame", surface)):
+        style.configure(name, background=color)
+    style.configure("Manager.Chrome.TFrame", background=chrome)
+    style.configure("Manager.Divider.TSeparator", background=border)
+    style.configure("Manager.Card.TFrame", background=surface, bordercolor=border)
+    style.configure("Manager.TLabel", background=background, foreground=foreground)
+    style.configure("Manager.Title.TLabel", background=background, foreground=foreground, font=window._heading_font)
+    style.configure("Manager.Panel.TLabel", background=surface, foreground=foreground)
+    style.configure("Manager.Muted.TLabel", background=background, foreground=muted)
+    style.configure("Manager.PanelMuted.TLabel", background=surface, foreground=muted)
+    style.configure("Manager.Eyebrow.TLabel", background=background, foreground=muted, font=window._eyebrow_font)
+    style.configure("Manager.Badge.TLabel", background=surface, foreground=muted, font=window._eyebrow_font, padding=(8, 4))
+    style.configure("Manager.Endpoint.TLabel", background=surface, foreground=muted, font=window._mono_font)
+    style.configure("Manager.Brand.TLabel", background=chrome, foreground=foreground, font=window._body_font)
+    style.configure("Manager.Section.TLabel", background=surface, foreground=foreground, font=window._section_font)
+    style.configure("Manager.TCheckbutton", background=surface, padding=(0, 4), font=window._body_font)
+    style.map("Manager.TCheckbutton", background=[("active", surface)])
+    style.configure("Manager.Source.TRadiobutton", background=surface, foreground=foreground,
+                    font=window._body_font, padding=(0, 5))
+    style.map("Manager.Source.TRadiobutton", background=[("active", surface)], foreground=[("disabled", muted)])
+    style.configure("Manager.Treeview", rowheight=max(32, window._body_font.metrics("linespace") + 14), font=window._body_font)
+    style.configure("Manager.Treeview.Heading", font=window._small_font)
+    style.configure("Manager.Treeview", background=surface, fieldbackground=surface,
+                    foreground=foreground, borderwidth=0)
+    style.configure("Manager.Treeview.Heading", background=surface, foreground=muted,
+                    relief="flat", padding=(10, 8))
+    style.map("Manager.Treeview", background=[("selected", soft)], foreground=[("selected", foreground)])
+    style.configure("Manager.Vertical.TScrollbar", background=border, troughcolor=background,
+                    bordercolor=background, lightcolor=border, darkcolor=border,
+                    arrowsize=max(8, round(8 * window._text_scale)), borderwidth=0)
+    style.layout("Manager.Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
+        ("Vertical.Scrollbar.thumb", {"expand": 1, "sticky": "nswe"})]})])
+    style.configure("Manager.TNotebook", background=background, borderwidth=0,
+                    tabmargins=(30, 0, 0, 0))
+    window._tab_images = []
+    for selected in (False, True):
+        image = tk.PhotoImage(master=window.root, width=256, height=48)
+        image.put(background, to=(0, 0, 256, 48))
+        if selected:
+            image.put(accent, to=(0, 46, 256, 48))
+        window._tab_images.append(image)
+    tab_element = f"Manager.tab.{id(window)}"
+    style.element_create(tab_element, "image", window._tab_images[0],
+                         ("selected", window._tab_images[1]), border=(0, 0, 0, 2),
+                         width=0, height=0, sticky="nsew")
+    spacer = tk.PhotoImage(master=window.root, width=1, height=1)
+    window._tab_images.append(spacer)
+    spacer_element = f"Manager.tabgap.{id(window)}"
+    # ttk tiles image elements; stretching this transparent 1px spacer
+    # produced thousands of native redraws for every tab repaint.
+    style.element_create(spacer_element, "image", spacer, sticky="",
+                         padding=(0, 0, round(25 * window._text_scale), 0))
+    style.layout("Manager.TNotebook.Tab", [(spacer_element, {"sticky": "nsew", "children": [
+        (tab_element, {"sticky": "nsew", "children": [
+            ("Notebook.padding", {"sticky": "nsew", "children": [
+                ("Notebook.focus", {"sticky": "nsew", "children": [("Notebook.label", {"sticky": "nsew"})]})]})]})]})])
+    style.configure("Manager.TNotebook.Tab", padding=(0, 13, 0, 12), font=window._body_font,
+                    foreground=muted, background=background, focuscolor=accent, focusthickness=1)
+    style.map("Manager.TNotebook.Tab", foreground=[("selected", accent)])
+    window._control_images = apply_control_styles(
+        window.root, style, window._palette, body_font=window._body_font, medium_font=window._body_font)

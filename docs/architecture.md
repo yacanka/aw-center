@@ -65,23 +65,42 @@ owner scope, TTL ve logout temizliği her iki profilde de korunur.
 Container profilinde secret ve volume
 capability'leri process başına daha dar biçimde ayrılmaya devam edecektir.
 
+### Windows Manager ve dosya izinleri
+
+Manager giriş noktası `ProfileWindow` sınıfını açar. Local ve Prod form
+alanlarını `scripts/manager/profile_forms.py` oluşturur. Pencere, profil
+seçimini ve görev olaylarını yönetir. Ayrı `ManagerWindow` sınıfının yerleşimi
+`view_layout.py`, Tk bileşenleri `view_widgets.py`, görsel ayarları
+`view_theme.py` içindedir. Yeni Manager modüllerini kaynak paketine dahil
+etmek için `payload.MANAGER_SOURCE_FILES` listesini de güncelle.
+
+`scripts/launcher/windows_security.py` yalnız Win32 türlerini ve çağrı
+imzalarını tanımlar. `installation_permissions.py` dosya kimliğini ve sahibini
+doğrular, izin politikasını uygular ve işlem sonunda kaynakları serbest
+bırakır. İzin değişikliği ve son doğrulama aynı açık dosya üzerinden yapılır.
+
 ## Backend sınırları
 
 | Modül | Sorumluluk | Bağımlılık kuralı |
 |---|---|---|
 | `awcenter` | Composition root, settings, root URLs, health, logging, API/file security | Feature business logic'i barındırmaz |
 | `compliance` | Canonical Compliance Document aggregate, import, lifecycle, review, audit, notification | Project'e FK ile scope edilir; project app'i yoktur |
-| `projects` | Read-only teknik project registry ve küçük policy strategy'leri | Business project satırı veya role sahibi değildir |
-| `orgs` | `Project`, organizasyon verisi ve project-scoped role assignment | Registry slug'ıyla hizalanır |
-| `jobs` | Durable job/workflow state, leases, fencing, private artifact lifecycle | Feature package import etmez |
-| `automations` | Executor metadata catalog ve workflow use-case'leri | Generic workflow/event framework değildir |
+| `projects` | Katalog sorguları, doğrulama, sürüm denetimi ve dosya aktarımı | Desteklenen iş akışları kodda tanımlıdır |
+| `orgs` | Proje, grup, modül, entegrasyon, sertifika ve rol kayıtları | `Project` tüm proje ilişkilerinin ortak kimliğidir |
+| `jobs` | Durable job state, leases, fencing, private artifact lifecycle | Feature package import etmez |
+| `automations` | Executor metadata catalog ve ECR workflow use-case'leri | Generic workflow/event framework değildir |
 | `management_reports` | Owner-private immutable portfolio snapshots, weekly comparisons and authenticated PDF output; canonical compliance reads and project-role checks | Does not own compliance models or bypass project scope |
 | `attention` | Kullanıcının action/decision görünümü | Domain aggregate'lerini sahiplenmez |
 | `integrations` | Vendor transport/session adapterları ile DOORS, Teamcenter ve DocProof HTTP/use-case yüzeyleri | Credential response/log üretmez; vendor başına kök Django app oluşturmaz |
 | `integrations.jira`, tools | Domain HTTP adapterı, validation ve executor | Kernel'e ters bağımlılık oluşturmaz |
 | `users` | Browser session, users, invitations, preferences ve password-reset outbox | SMTP web process'ine verilmez |
 
-`backend/awcenter/test_architecture.py`, production import graph'ini, jobs kernel bağımsızlığını, kaldırılmış runtime package'larını, browser auth sınırını ve canonical URL yüzeyini fitness function olarak kilitler.
+`backend/tests/architecture/test_awcenter.py`, production import graph'ini, jobs kernel bağımsızlığını, kaldırılmış runtime package'larını, browser auth sınırını ve canonical URL yüzeyini fitness function olarak kilitler.
+
+Yüklenen dosyanın SHA-256 özeti için `awcenter.file_security.calculate_upload_sha256`
+kullanılır. Yardımcı, dosyayı baştan itibaren parçalar halinde okur ve okuma
+konumunu sıfırlar. Saklanmış özel dosyaları açarken beklenen özetle doğrulama
+sorumluluğu `awcenter.private_files.open_verified_private_file` içinde kalır.
 
 ### Merkezi AI ve asistan sınırı
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 import tkinter as tk
-from tkinter import filedialog, font, messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 from threading import Thread
 from typing import Callable
 import webbrowser
@@ -13,115 +13,13 @@ import webbrowser
 from .tk_callbacks import WindowCallbacks
 from .view_model import (DEFAULT_VALUES, PROFILE_OVERRIDE_FIELDS, FormError, ManagerTaskStates,
                          normalize_values, safe_text, validate_admin)
-from .task_policy import ACTION_LABELS
-from .view_theme import apply_control_styles, icon_image
+from .view_layout import DISPLAY_ACTION_LABELS, build_manager_layout
 
 
-_ACTION_LABELS = {**ACTION_LABELS,
-                  "test-sources": "Kaynakları dene", "bundle": "Çevrimdışı paket hazırla"}
 _TASK_STATUSES = {"running": "Çalışıyor", "ready": "Hazır / çalışıyor", "stopping": "Durduruluyor",
                   "degraded": "Sağlık sorunu",
                   "finishing": "Tamamlanıyor", "done": "Tamamlandı", "failed": "Başarısız",
                   "cancelled": "Durduruldu"}
-
-
-class _Progressbar(ttk.Progressbar):
-    def destroy(self):
-        # ttk schedules its own recurring Tcl timer outside WindowCallbacks.
-        self.stop()
-        super().destroy()
-
-
-class _Card(ttk.Frame):
-    """Rounded presentation surface; children remain native accessible widgets."""
-
-    def __init__(self, parent, *, padding=16):
-        super().__init__(parent, padding=padding, style="Manager.TFrame")
-        style = ttk.Style(self)
-        self._fill = style.lookup("Manager.Panel.TFrame", "background")
-        self._border = style.lookup("Manager.Card.TFrame", "bordercolor")
-        self._backdrop = tk.Canvas(self, borderwidth=0, highlightthickness=0, takefocus=False,
-                                  background=style.lookup("Manager.TFrame", "background"))
-        self._backdrop.place(x=0, y=0, relwidth=1, relheight=1)
-        tk.Misc.lower(self._backdrop)
-        self.bind("<Configure>", self._draw, add=True)
-
-    def _draw(self, event):
-        width, height, radius = event.width - 1, event.height - 1, 10
-        self._backdrop.delete("surface")
-        self._backdrop.create_polygon(
-            radius, 1, width-radius, 1, width, 1, width, radius,
-            width, height-radius, width, height, width-radius, height,
-            radius, height, 1, height, 1, height-radius, 1, radius, 1, 1,
-            smooth=True, splinesteps=24, fill=self._fill, outline=self._border, tags="surface")
-
-
-class _ScrollPanel(ttk.Frame):
-    """Keep form fields reachable with system text scaling and smaller displays."""
-
-    def __init__(self, parent):
-        super().__init__(parent, style="Manager.TFrame")
-        self.columnconfigure(0, weight=1)
-        self.rowconfigure(0, weight=1)
-        background = ttk.Style(self).lookup("Manager.TFrame", "background")
-        self.canvas = tk.Canvas(self, highlightthickness=0, borderwidth=0, background=background)
-        self.canvas.configure(yscrollincrement=12)
-        self._wheel_remainder = 0.0
-        self._windowing_system = self.tk.call("tk", "windowingsystem")
-        scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview, style="Manager.Vertical.TScrollbar")
-        self.canvas.configure(yscrollcommand=scrollbar.set)
-        self.canvas.grid(row=0, column=0, sticky="nsew")
-        # The quiet scrollbar lives in the content gutter, so it does not shift
-        # every card off the reference's symmetric 30px alignment.
-        scrollbar.place(relx=1, x=-5, y=0, anchor="ne", relheight=1,
-                        width=int(ttk.Style(self).lookup("Manager.Vertical.TScrollbar", "arrowsize")))
-        self.body = ttk.Frame(self.canvas, padding=(28, 27), style="Manager.TFrame")
-        self._window = self.canvas.create_window(0, 0, anchor="nw", window=self.body)
-        self.body.bind("<Configure>", self._content_changed)
-        self.canvas.bind("<Configure>", self._resized)
-        top = self.winfo_toplevel()
-        top.bind("<MouseWheel>", self._wheel, add=True)
-        top.bind("<Button-4>", self._wheel, add=True)
-        top.bind("<Button-5>", self._wheel, add=True)
-        top.bind("<FocusIn>", self._focus_changed, add=True)
-
-    def _content_changed(self, _event):
-        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
-
-    def _resized(self, event):
-        self.canvas.itemconfigure(self._window, width=event.width)
-
-    def _contains(self, widget):
-        return str(widget).startswith(str(self) + ".")
-
-    def _wheel(self, event):
-        if not self._contains(event.widget):
-            return None
-        number = getattr(event, "num", None)
-        if number in (4, 5):
-            movement = -3 if number == 4 else 3
-        else:
-            delta = getattr(event, "delta", 0)
-            movement = -delta if self._windowing_system == "aqua" else -delta / 120 * 3
-        self._wheel_remainder += movement
-        units = int(self._wheel_remainder)
-        self._wheel_remainder -= units
-        if units:
-            self.canvas.yview_scroll(units, "units")
-        return "break"
-
-    def _focus_changed(self, event):
-        if not self._contains(event.widget):
-            return
-        top = event.widget.winfo_rooty() - self.body.winfo_rooty()
-        bottom = top + event.widget.winfo_height()
-        visible_top = self.canvas.canvasy(0)
-        visible_bottom = visible_top + self.canvas.winfo_height()
-        height = max(self.body.winfo_height(), 1)
-        if top < visible_top:
-            self.canvas.yview_moveto(max(top - 8, 0) / height)
-        elif bottom > visible_bottom:
-            self.canvas.yview_moveto((bottom + 8 - self.canvas.winfo_height()) / height)
 
 
 class ManagerWindow:
@@ -185,7 +83,7 @@ class ManagerWindow:
         root.minsize(700, 560)
         root.geometry(f"{min(1000, root.winfo_screenwidth() - 60)}x{min(820, root.winfo_screenheight() - 100)}")
         root.protocol("WM_DELETE_WINDOW", on_close)
-        self._build()
+        build_manager_layout(self)
         self.variables["profile"].trace_add("write", lambda *_: self._profile_changed())
         self.variables['source_root'].trace_add('write', lambda *_: self._source_changed())
         self.variables['validation_policy'].trace_add('write', lambda *_: self._policy_changed())
@@ -276,211 +174,6 @@ class ManagerWindow:
                 return self.task_states.states[task['id']]
         return None
 
-    def _label(self, parent, text=None, **kwargs):
-        kwargs.setdefault("style", "Manager.Panel.TLabel")
-        # Grid supplies the width. Wrapping must not change the label's requested
-        # width and feed a resize loop back into the surrounding grid.
-        kwargs.setdefault("width", 1)
-        label = ttk.Label(parent, text=text, wraplength=780, **kwargs)
-        label.bind("<Configure>", self._wrap_changed, add=True)
-        self._wrapping.append(label)
-        return label
-
-    def _configure_styles(self):
-        """Apply the approved mockup palette, following the native appearance."""
-        style = ttk.Style(self.root)
-        native_surface = style.lookup("TEntry", "fieldbackground") or self.root.cget("background")
-        dark_surface = sum(self.root.winfo_rgb(native_surface)) < 3 * 32768
-        background, surface, foreground, muted, border = (
-            ("#17191c", "#212428", "#edf0f2", "#aab2ba", "#363b40") if dark_surface else
-            ("#f5f6f7", "#ffffff", "#20262c", "#626c76", "#e3e7e9"))
-        accent = "#63d8a7" if dark_surface else "#147d53"
-        soft = "#1d382c" if dark_surface else "#eaf6f0"
-        self._palette = {"background": background, "surface": surface, "foreground": foreground,
-                         "muted": muted, "border": border, "accent": accent, "soft": soft,
-                         "primary": "#2aa675" if dark_surface else "#147d53",
-                         "on_primary": "#071e14" if dark_surface else "#ffffff"}
-        chrome = "#1c1f22" if dark_surface else "#fafbfc"
-        default_font = font.nametofont("TkDefaultFont")
-        # A peer system font is a stable baseline across Tk builds. Assuming a
-        # platform-specific point size shrinks the reference on some runtimes.
-        baseline = max(1, abs(font.nametofont("TkTextFont").cget("size")))
-        scale = max(1, abs(default_font.cget("size")) / baseline) * float(self.root.tk.call("tk", "scaling")) * .75
-        self._text_scale = max(.75, scale)
-
-        def role_font(pixels, *, weight="normal", fixed=False):
-            result = font.nametofont("TkFixedFont" if fixed else "TkDefaultFont").copy()
-            result.configure(size=-round(pixels * self._text_scale), weight=weight)
-            return result
-
-        self._body_font = role_font(13)
-        self._small_font = role_font(12)
-        self._eyebrow_font = role_font(11)
-        self._mono_font = role_font(12, fixed=True)
-        self._heading_font = role_font(25, weight="bold")
-        self._section_font = role_font(16, weight="bold")
-        # Clam provides paintable ttk elements on Windows too; native Vista
-        # elements otherwise ignore the mockup's surfaces and control colors.
-        style.theme_use("clam")
-        style.configure("TFrame", background=background)
-        style.configure("TLabel", background=background, foreground=foreground, font=self._body_font)
-        for name, color in (("Manager.TFrame", background), ("Manager.Panel.TFrame", surface)):
-            style.configure(name, background=color)
-        style.configure("Manager.Chrome.TFrame", background=chrome)
-        style.configure("Manager.Divider.TSeparator", background=border)
-        style.configure("Manager.Card.TFrame", background=surface, bordercolor=border)
-        style.configure("Manager.TLabel", background=background, foreground=foreground)
-        style.configure("Manager.Title.TLabel", background=background, foreground=foreground, font=self._heading_font)
-        style.configure("Manager.Panel.TLabel", background=surface, foreground=foreground)
-        style.configure("Manager.Muted.TLabel", background=background, foreground=muted)
-        style.configure("Manager.PanelMuted.TLabel", background=surface, foreground=muted)
-        style.configure("Manager.Eyebrow.TLabel", background=background, foreground=muted, font=self._eyebrow_font)
-        style.configure("Manager.Badge.TLabel", background=surface, foreground=muted, font=self._eyebrow_font, padding=(8, 4))
-        style.configure("Manager.Endpoint.TLabel", background=surface, foreground=muted, font=self._mono_font)
-        style.configure("Manager.Brand.TLabel", background=chrome, foreground=foreground, font=self._body_font)
-        style.configure("Manager.Section.TLabel", background=surface, foreground=foreground, font=self._section_font)
-        style.configure("Manager.TCheckbutton", background=surface, padding=(0, 4), font=self._body_font)
-        style.map("Manager.TCheckbutton", background=[("active", surface)])
-        style.configure("Manager.Source.TRadiobutton", background=surface, foreground=foreground,
-                        font=self._body_font, padding=(0, 5))
-        style.map("Manager.Source.TRadiobutton", background=[("active", surface)], foreground=[("disabled", muted)])
-        style.configure("Manager.Treeview", rowheight=max(32, self._body_font.metrics("linespace") + 14), font=self._body_font)
-        style.configure("Manager.Treeview.Heading", font=self._small_font)
-        style.configure("Manager.Treeview", background=surface, fieldbackground=surface,
-                        foreground=foreground, borderwidth=0)
-        style.configure("Manager.Treeview.Heading", background=surface, foreground=muted,
-                        relief="flat", padding=(10, 8))
-        style.map("Manager.Treeview", background=[("selected", soft)], foreground=[("selected", foreground)])
-        style.configure("Manager.Vertical.TScrollbar", background=border, troughcolor=background,
-                        bordercolor=background, lightcolor=border, darkcolor=border,
-                        arrowsize=max(8, round(8 * self._text_scale)), borderwidth=0)
-        style.layout("Manager.Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
-            ("Vertical.Scrollbar.thumb", {"expand": 1, "sticky": "nswe"})]})])
-        style.configure("Manager.TNotebook", background=background, borderwidth=0,
-                        tabmargins=(30, 0, 0, 0))
-        self._tab_images = []
-        for selected in (False, True):
-            image = tk.PhotoImage(master=self.root, width=256, height=48)
-            image.put(background, to=(0, 0, 256, 48))
-            if selected:
-                image.put(accent, to=(0, 46, 256, 48))
-            self._tab_images.append(image)
-        tab_element = f"Manager.tab.{id(self)}"
-        style.element_create(tab_element, "image", self._tab_images[0],
-                             ("selected", self._tab_images[1]), border=(0, 0, 0, 2),
-                             width=0, height=0, sticky="nsew")
-        spacer = tk.PhotoImage(master=self.root, width=1, height=1)
-        self._tab_images.append(spacer)
-        spacer_element = f"Manager.tabgap.{id(self)}"
-        # ttk tiles image elements; stretching this transparent 1px spacer
-        # produced thousands of native redraws for every tab repaint.
-        style.element_create(spacer_element, "image", spacer, sticky="",
-                             padding=(0, 0, round(25 * self._text_scale), 0))
-        style.layout("Manager.TNotebook.Tab", [(spacer_element, {"sticky": "nsew", "children": [
-            (tab_element, {"sticky": "nsew", "children": [
-                ("Notebook.padding", {"sticky": "nsew", "children": [
-                    ("Notebook.focus", {"sticky": "nsew", "children": [("Notebook.label", {"sticky": "nsew"})]})]})]})]})])
-        style.configure("Manager.TNotebook.Tab", padding=(0, 13, 0, 12), font=self._body_font,
-                        foreground=muted, background=background, focuscolor=accent, focusthickness=1)
-        style.map("Manager.TNotebook.Tab", foreground=[("selected", accent)])
-        self._control_images = apply_control_styles(
-            self.root, style, self._palette, body_font=self._body_font, medium_font=self._body_font)
-
-    def _build(self):
-        self._configure_styles()
-        shell = ttk.Frame(self.root, style="Manager.TFrame")
-        shell.grid(sticky="nsew")
-        self.root.columnconfigure(0, weight=1)
-        self.root.rowconfigure(0, weight=1)
-        shell.columnconfigure(0, weight=1)
-        shell.rowconfigure(1, weight=1)
-        header = ttk.Frame(shell, padding=(18, 10), height=round(49*self._text_scale), style="Manager.Chrome.TFrame")
-        header.grid(row=0, column=0, sticky="ew")
-        header.grid_propagate(False)
-        header.columnconfigure(0, weight=0)
-        header.columnconfigure(1, weight=1)
-        mark_size = round(27 * self._text_scale)
-        mark = tk.Canvas(header, width=mark_size, height=mark_size,
-                         background=ttk.Style(self.root).lookup('Manager.Chrome.TFrame', 'background'),
-                         borderwidth=0, highlightthickness=0, takefocus=False)
-        mark.grid(row=0, column=0, sticky="w", padx=(0, 10))
-        radius = round(7 * self._text_scale)
-        mark.create_polygon(radius, 0, mark_size-radius, 0, mark_size, 0, mark_size, radius,
-                            mark_size, mark_size-radius, mark_size, mark_size, mark_size-radius, mark_size,
-                            radius, mark_size, 0, mark_size, 0, mark_size-radius, 0, radius, 0, 0,
-                            smooth=True, fill=self._palette['primary'], outline='')
-        mark.create_text(mark_size / 2, mark_size / 2, text="AW", fill=self._palette['on_primary'], font=self._eyebrow_font)
-        ttk.Label(header, text="Center Manager", style="Manager.Brand.TLabel").grid(row=0, column=1, sticky="w")
-        ttk.Separator(header, style="Manager.Divider.TSeparator").place(relx=0, rely=1, relwidth=1, anchor="sw", height=1)
-        style = ttk.Style(self.root)
-        style.layout('Manager.Single.TNotebook.Tab', [])
-        self.tabs = ttk.Notebook(shell, style="Manager.Single.TNotebook")
-        self.tabs.grid(row=1, column=0, sticky="nsew")
-        self.run_tab = _ScrollPanel(self.tabs)
-        self.source_tab = _ScrollPanel(self.tabs)
-        self.report_tab = ttk.Frame(self.tabs, padding=14, style="Manager.Panel.TFrame")
-        self._tab_icon_images = [
-            (icon_image(self.root, name, self._palette['muted'], size=round(16*self._text_scale)),
-             icon_image(self.root, name, self._palette['accent'], size=round(16*self._text_scale)))
-            for name in ('play', 'package', 'file-text')]
-        for panel, text in ((self.run_tab, "Çalışma"), (self.source_tab, "Paket kaynakları"),
-                            (self.report_tab, "Ayrıntılar")):
-            self.tabs.add(panel, text=text, compound="left")
-        self.tabs.bind('<<NotebookTabChanged>>', self._tab_changed)
-        self._tab_changed()
-        self._build_run(self.run_tab.body)
-        self._build_sources(self.source_tab.body)
-        self._build_report(self.report_tab)
-        self._build_actions()
-        self._build_error(shell)
-        self._navigation_buttons = []
-        for column, (label, panel) in enumerate((('Ana ekran', self.run_tab), ('Kaynaklar', self.source_tab), ('Ayrıntılar', self.report_tab)), 2):
-            button = ttk.Button(header, text=label, command=lambda target=panel: self.tabs.select(target),
-                                style='Manager.Footer.TButton')
-            button.grid(row=0, column=column, padx=(8, 0))
-            self._navigation_buttons.append(button)
-            if panel is self.report_tab:
-                self.details_button = button
-        footer = ttk.Frame(shell, padding=(30, 8, 30, 10), style="Manager.TFrame")
-        footer.grid(row=4, column=0, sticky="ew")
-        footer.columnconfigure(0, weight=1)
-        self.progress = _Progressbar(footer, mode="indeterminate", takefocus=False)
-        self.progress.grid(row=0, column=0, sticky="ew", pady=(0, 6))
-        self.progress.grid_remove()
-        controls = ttk.Frame(footer, style="Manager.TFrame")
-        controls.grid(row=1, column=0, sticky="ew")
-        controls.columnconfigure(0, weight=1)
-        self._label(controls, textvariable=self.status_var, style="Manager.Muted.TLabel").grid(row=0, column=0, sticky="ew", padx=(0, 12))
-        ttk.Button(controls, text='Çıkış', command=lambda: self.on_exit() if self.on_exit else None,
-                   style='Manager.Footer.TButton').grid(row=0, column=1, padx=(8, 0))
-
-    def _build_tasks(self, parent):
-        tasks = self.tasks_card = _Card(parent, padding=12)
-        tasks.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 8))
-        tasks.columnconfigure(0, weight=1)
-        bar = ttk.Frame(tasks, style="Manager.Panel.TFrame")
-        bar.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 10))
-        bar.columnconfigure(0, weight=1)
-        ttk.Label(bar, text="İşlemler", style="Manager.Section.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Label(bar, textvariable=self.task_count_var, style="Manager.Panel.TLabel").grid(row=0, column=1, padx=12)
-        self.task_tree = ttk.Treeview(tasks, columns=("id", "action", "profile", "status", "report"),
-                                      displaycolumns=("action", "profile", "status", "report"),
-                                      show="headings", height=1, selectmode="browse", style="Manager.Treeview")
-        for key, label, width in (("id", "İşlem no", 80), ("action", "İşlem", 320), ("profile", "Profil", 120), ("status", "Durum", 160), ("report", "Rapor", 85)):
-            self.task_tree.heading(key, text=label)
-            self.task_tree.column(key, width=width, minwidth=60)
-        self.task_tree.grid(row=1, column=0, sticky="ew")
-        self.task_scrollbar = ttk.Scrollbar(tasks, orient="vertical", command=self.task_tree.yview)
-        self.task_tree.configure(yscrollcommand=self.task_scrollbar.set)
-        self.task_scrollbar.grid(row=1, column=1, sticky="ns")
-        self.task_tree.bind("<<TreeviewSelect>>", self._select_task)
-        self.task_tree.bind("<Double-1>", lambda _event: self.tabs.select(self.report_tab))
-        self.task_tree.bind("<Return>", lambda _event: self.tabs.select(self.report_tab))
-        self.task_tree.bind("<ButtonRelease-1>", self._open_task_report)
-        self.stop_button = ttk.Button(bar, text="İşlemi durdur", command=self._stop_selected, state="disabled")
-        self.stop_button.grid(row=0, column=2)
-        tasks.grid_remove()
-
     def _tab_changed(self, _event=None):
         selected = self.tabs.select()
         for tab, (normal, active) in zip(self.tabs.tabs(), self._tab_icon_images):
@@ -501,126 +194,6 @@ class ManagerWindow:
             self._refresh()
             self.tabs.select(self.report_tab)
             self._render_report()
-
-    def _entry(self, parent, row, key, label, *, tab, picker=None, stacked=False):
-        title = ttk.Label(parent, text=label, style="Manager.Panel.TLabel")
-        title.grid(
-            row=row-1 if stacked else row, column=0, columnspan=3 if stacked else 1,
-            sticky="w", padx=(0, 12), pady=(0, 6) if stacked else 7)
-        entry = ttk.Entry(parent, textvariable=self.variables[key], width=32)
-        entry.grid(row=row, column=0 if stacked else 1, columnspan=2 if stacked else 1, sticky="ew", pady=7)
-        self._fields[key] = entry
-        self._field_titles[key] = label
-        self._field_rows[key] = [title, entry]
-        self._field_tabs[key] = tab
-        self._controls.append(entry)
-        if picker:
-            caption = "Çevrimdışı paket seç…" if key == "offline_dir" else "Seç…"
-            button = ttk.Button(parent, text=caption, command=lambda: self._pick(key, picker))
-            button.grid(row=row, column=2, sticky="ew", padx=(8, 0), pady=7)
-            self._pickers[key] = button
-            self._field_rows[key].append(button)
-            self._controls.append(button)
-        parent.columnconfigure(1, weight=1)
-        return entry
-
-    def _build_run(self, parent):
-        parent.columnconfigure(0, weight=1)
-        summary = _Card(parent)
-        summary.grid(row=0, column=0, sticky="ew", pady=(0, 18))
-        summary.columnconfigure(1, weight=1)
-        tile_size = round(42 * self._text_scale)
-        self.status_tile = tk.Canvas(summary, width=tile_size, height=tile_size,
-                                     borderwidth=0, highlightthickness=0, takefocus=False,
-                                     background=self._palette['surface'])
-        self.status_tile.grid(row=0, column=0, rowspan=2, sticky="w", padx=(0, 15))
-        self._label(summary, textvariable=self.summary_title_var, style="Manager.Section.TLabel").grid(row=0, column=1, sticky="ew")
-        self._label(summary, textvariable=self.summary_context_var, style="Manager.Endpoint.TLabel").grid(row=1, column=1, sticky="ew", pady=(5, 0))
-        self.banner_actions = ttk.Frame(summary, style="Manager.Panel.TFrame")
-        self.banner_actions.grid(row=2, column=1, sticky="w", pady=(14, 0))
-        self.banner_stop_button = ttk.Button(self.banner_actions, text="Durdur", command=self._stop_profile,
-                                             style="Manager.TButton", state="disabled")
-        self.banner_stop_button.grid(row=0, column=1, padx=(8, 0))
-        self.copy_address_button = ttk.Button(self.banner_actions, command=self._copy_ready_address)
-        self.copy_address_button.grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
-        profile = ttk.Frame(summary, style="Manager.Segment.TFrame", padding=3)
-        profile.grid(row=0, column=2, rowspan=2, sticky="ne")
-        for column, (value, label) in enumerate((("dev", "Geliştirme"), ("prod", "Üretim"))):
-            button = ttk.Radiobutton(profile, text=label, value=value, variable=self.variables["profile"], style="Manager.TRadiobutton")
-            button.grid(row=0, column=column)
-            self._controls.append(button)
-        paths = self.run_settings = _Card(parent, padding=20)
-        paths.grid(row=3, column=0, sticky="ew")
-        paths.columnconfigure(0, weight=1)
-        ttk.Label(paths, text="Çalışma ayarları", style="Manager.Section.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 6))
-        source = ttk.Frame(paths, style="Manager.Panel.TFrame")
-        source.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(8, 0))
-        source.columnconfigure(1, weight=1)
-        self.source_path_label = self._label(source, textvariable=self.source_path_var, style='Manager.Muted.TLabel')
-        self.source_path_label.grid(row=3, column=0, columnspan=3, sticky='ew')
-        self._entry(source, 1, "source_root", "Proje kaynak dizini", tab=self.run_tab, picker="directory", stacked=True)
-        self._label(source, "Kayıtlı kurulumu kullanmak için boş bırakın. Git deposunu seçmek depodaki sürümü seçer; kurulu prod'u otomatik güncellemez.",
-                    style="Manager.Muted.TLabel").grid(row=2, column=0, columnspan=3, sticky="ew")
-        connection = ttk.Frame(paths, style="Manager.Panel.TFrame")
-        connection.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(8, 0))
-        for column, (key, title) in enumerate((("host", "Sunucu adresi"), ("backend_port", "Sunucu portu"))):
-            connection.columnconfigure(column, weight=1, uniform="connection")
-            field = ttk.Frame(connection, style="Manager.Panel.TFrame")
-            field.grid(row=0, column=column, sticky="ew", padx=(0, 8) if column == 0 else (8, 0))
-            field.columnconfigure(0, weight=1)
-            label = ttk.Label(field, text=title, style="Manager.Panel.TLabel")
-            label.grid(row=0, column=0, sticky="w", pady=(0, 6))
-            if key == 'host':
-                self.host_label = label
-            entry = ttk.Entry(field, textvariable=self.variables[key], width=12)
-            entry.grid(row=1, column=0, sticky="ew")
-            self._fields[key], self._field_titles[key], self._field_tabs[key] = entry, title, self.run_tab
-            self._controls.append(entry)
-        connection_help = self._label(paths, "Boş alanlarda .env veya profil varsayılanları kullanılır. Geliştirme portu için auto girebilirsiniz.", style="Manager.PanelMuted.TLabel")
-        connection_help.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(6, 0))
-        self.tls_frame = ttk.Frame(paths, style='Manager.Panel.TFrame')
-        self.tls_frame.grid(row=4, column=0, columnspan=3, sticky='ew')
-        self._entry(self.tls_frame, 0, 'tls_cert_file', 'TLS sertifikası', tab=self.run_tab, picker='certificate')
-        self._entry(self.tls_frame, 1, 'tls_key_file', 'TLS özel anahtarı', tab=self.run_tab, picker='key')
-        self.advanced_button = ttk.Button(parent, text="Ayarlar", command=self._toggle_advanced,
-                                          style="Manager.Link.TButton")
-        self.advanced_button.grid(row=2, column=0, sticky="w", pady=(0, 12))
-        self.advanced_frame = ttk.Frame(paths, style="Manager.Panel.TFrame")
-        self.advanced_frame.grid(row=8, column=0, columnspan=3, sticky="ew", pady=(12, 0))
-        self._build_advanced(self.advanced_frame)
-        self._optional_rows = (profile, source, self._fields['backend_port'].master, connection_help, self.advanced_frame)
-
-    def _build_advanced(self, parent):
-        self.validation_selector = ttk.Checkbutton(
-            parent, text='Açılışta kapsamlı denetimleri çalıştır',
-            variable=self.variables['validation_policy'], onvalue='managed', offvalue='developer',
-            style='Manager.TCheckbutton')
-        self.validation_selector.grid(row=18, column=0, columnspan=3, sticky='w', pady=(8, 0))
-        self._controls.append(self.validation_selector)
-        self._fields['validation_policy'] = self.validation_selector
-        self._field_tabs['validation_policy'] = self.run_tab
-        self._entry(parent, 0, "frontend_port", "Frontend portu (dev)", tab=self.run_tab)
-        self.production_help = self._label(parent, "Yeni prod profili için makineye atanmış sabit IPv4 ve kaynak dizini dışındaki TLS dosyaları gerekir.")
-        self.production_help.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(4, 12))
-        python = ttk.Checkbutton(parent, text="Her durumda yönetilen Python kurulumunu kullan",
-                                 variable=self.variables['install_python'], style="Manager.TCheckbutton")
-        python.grid(row=5, column=0, columnspan=3, sticky="w", pady=(8, 0))
-        self._controls.append(python)
-        self._label(parent, "Varsayılan olarak önce sistemdeki CPython 3.11 x64 aranır; bulunamazsa yönetilen Python otomatik indirilir veya çevrimdışı paketten kurulur. Bu seçim yönetilen kurulumu zorlar. pip paketleri ayrı sanal ortama kurulur.").grid(row=6, column=0, columnspan=3, sticky="ew", pady=(4, 12))
-        self._entry(parent, 7, 'python_command', 'Python komutu / yolu (isteğe bağlı)', tab=self.run_tab, picker='python')
-        python_help = self._label(parent, 'Boşsa otomatik aranır. python, py -3.11, python.exe dosyasının tam yolu veya kurulum dizini girilebilir. Başlat ve durum kontrolü kayıtlı profilin Python seçimini kullanır.')
-        python_help.grid(row=8, column=0, columnspan=3, sticky='ew', pady=(4, 12))
-        self._field_rows['python_command'].append(python_help)
-        self._entry(parent, 9, 'node_command', 'Node.js komutu / yolu (isteğe bağlı)', tab=self.run_tab, picker='node')
-        managed_node = ttk.Checkbutton(parent, text='Her durumda yönetilen Node.js kurulumunu kullan',
-                                      variable=self.variables['install_node'], style='Manager.TCheckbutton')
-        managed_node.grid(row=14, column=0, columnspan=3, sticky='w', pady=(8, 0))
-        self._controls.append(managed_node)
-        node_help = self._label(parent, 'Boşsa önce uygun sistem Node.js aranır; bulunamazsa yönetilen Node.js kurulur. node, node.exe dosyasının tam yolu veya kurulum dizini girilebilir. Başlat ve durum kontrolü kayıtlı profilin Node.js seçimini kullanır.')
-        node_help.grid(row=10, column=0, columnspan=3, sticky='ew', pady=(4, 12))
-        self._field_rows['node_command'].append(node_help)
-        self._entry(parent, 11, 'env_file', '.env dosyası (isteğe bağlı)', tab=self.run_tab, picker='environment')
-        self._label(parent, 'AW Center’ı aç seçilen dosyadaki uygulama ayarlarını her açılışta okur; kaynak dosyayı değiştirmez. Manager’a girdiğiniz değerler .env değişse de geçerlidir. Alanı temizlemek .env değerini, orada da yoksa varsayılanı kullanır.').grid(row=12, column=0, columnspan=3, sticky='ew', pady=(4, 0))
 
     def _set_advanced(self, expanded: bool):
         self.advanced_var.set(expanded)
@@ -652,114 +225,6 @@ class ManagerWindow:
         self._refresh()
         self._schedule_inspection()
 
-    def _build_sources(self, parent):
-        parent.columnconfigure(0, weight=1)
-        modes = _Card(parent)
-        modes.grid(row=0, column=0, sticky="ew")
-        ttk.Label(modes, text="Paket kaynakları", style="Manager.Section.TLabel").grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 10))
-        for column, (value, label) in enumerate((('restricted', 'Otomatik (önerilen)'), ("online", "Önce internet"), ("corporate", "Yalnız kurumsal"), ("offline", "Çevrimdışı"))):
-            button = ttk.Radiobutton(modes, text=label, value=value, variable=self.variables["source_mode"], style="Manager.Source.TRadiobutton")
-            button.grid(row=1 + column // 2, column=column % 2, sticky="w", padx=(0, 12), pady=4)
-            self._controls.append(button)
-        self._label(modes, textvariable=self.source_help_var).grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
-        fields = _Card(parent)
-        fields.grid(row=1, column=0, sticky="ew", pady=(16, 0))
-        for row, (key, label, picker) in enumerate((
-            ("repository", "Arşiv deposu / yerel dizin", "directory"),
-            ("offline_dir", "Çevrimdışı paket klasörü", "directory"),
-            ("bundle_import", "Runtime arşivi · Dosyadan ekle", "archive"),
-            ("python_index_url", "Python paket indeksi (pip)", None),
-            ("npm_registry_url", "JavaScript paket deposu (npm)", None),
-            ("ca_file", "Kurumsal CA dosyası (PEM)", "certificate"),
-            ("assets", "Onaylı asset dizini (isteğe bağlı)", "directory"),
-            ("feature_catalog", "Native araç kataloğu (isteğe bağlı)", "catalog"),
-            ("output", "Paket çıktı klasörü (boşsa otomatik)", "directory"),
-            ('manager_distribution', 'Hazır Windows Manager paketi (isteğe bağlı)', 'directory'),
-        )):
-            self._entry(fields, row, key, label, tab=self.source_tab, picker=picker)
-        options = _Card(parent)
-        options.grid(row=2, column=0, sticky="ew", pady=(12, 0))
-        ttk.Label(options, text="Paket türü · Varsayılan tam offline paket").grid(row=0, column=0, sticky="w")
-        for row, (field, label) in enumerate((("bundle_host_python", "Hedefte kurulu Python’u kullan"),
-                                              ("bundle_host_node", "Hedefte kurulu Node.js ve npm’i kullan")), 1):
-            button = ttk.Checkbutton(options, text=label, variable=self.variables[field])
-            button.grid(row=row, column=0, sticky="w")
-            self._controls.append(button)
-
-
-    def _build_report(self, parent):
-        parent.columnconfigure(0, weight=1)
-        parent.rowconfigure(2, weight=1)
-        self._build_tasks(parent)
-        self.report_text = tk.Text(parent, wrap="word", width=60, height=12, state="disabled", font=self._body_font, takefocus=True, borderwidth=0, padx=12, pady=12)
-        scrollbar = ttk.Scrollbar(parent, command=self.report_text.yview)
-        self.report_text.configure(yscrollcommand=scrollbar.set)
-        self.report_text.grid(row=2, column=0, sticky="nsew")
-        scrollbar.grid(row=2, column=1, sticky="ns")
-        # A native Text is needed for selectable reports; derive its appearance from ttk.
-        style = ttk.Style(parent)
-        for option, style_option in (("background", "fieldbackground"), ("foreground", "foreground")):
-            color = style.lookup("TEntry", style_option)
-            if color:
-                self.report_text.configure(**{option: color})
-        bar = self.report_actions = ttk.Frame(parent, style="Manager.Panel.TFrame")
-        bar.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
-        ttk.Button(bar, text="Güvenli raporu kopyala", command=self._copy_report).grid(row=0, column=0, sticky="w")
-        self.report_open_button = ttk.Button(bar, text="Tarayıcıda aç", command=self._open_ready, state="disabled")
-        self.report_open_button.grid(row=0, column=1, sticky="w", padx=(12, 0))
-        ttk.Button(bar, text='Bildirimler', command=self._show_general).grid(row=0, column=2, padx=(12, 0))
-
-    def _build_actions(self):
-        """Place each operation with its inputs; stopping remains task-scoped."""
-        self.action_buttons = {"start": ttk.Button(self.banner_actions, text="Başlat", style="Manager.Primary.TButton",
-                                                   command=self._primary_action)}
-        self.action_buttons["start"].grid(row=0, column=0)
-        doctor = ttk.Button(self.report_actions, text=_ACTION_LABELS['doctor'], command=lambda: self._dispatch('doctor'))
-        doctor.grid(row=0, column=3, padx=(12, 0))
-        self.action_buttons['doctor'] = doctor
-        actions = ttk.Frame(self.source_tab.body, style="Manager.Panel.TFrame")
-        actions.grid(row=3, column=0, columnspan=3, sticky="e", pady=(16, 0))
-        for column, action in enumerate(("test-sources", "bundle")):
-            style = "Manager.Primary.TButton" if action == "test-sources" else "Manager.TButton"
-            button = ttk.Button(actions, text=_ACTION_LABELS[action], style=style,
-                                command=lambda selected=action: self._dispatch(selected))
-            button.grid(row=0, column=column, sticky="ew", padx=(0 if column == 0 else 8, 0))
-            actions.columnconfigure(column, weight=1)
-            self.action_buttons[action] = button
-
-    def _build_error(self, parent):
-        self.error_frame = ttk.LabelFrame(parent, text="İşlem tamamlanamadı", padding=10)
-        self.error_frame.grid(row=3, column=0, sticky="ew", pady=(10, 0))
-        self.error_frame.columnconfigure(0, weight=1)
-        # Keep the controls reachable at large system font sizes. The entire
-        # explanation remains selectable and scrollable even on a small screen.
-        description = ttk.Frame(self.error_frame)
-        description.grid(row=0, column=0, sticky='ew')
-        description.columnconfigure(0, weight=1)
-        self.error_text = tk.Text(description, height=3, width=1, wrap='word', state='disabled',
-                                  font=self._body_font, borderwidth=0, highlightthickness=0,
-                                  background=self._palette['background'], foreground=self._palette['foreground'])
-        self.error_text.grid(row=0, column=0, sticky='ew')
-        scroll = ttk.Scrollbar(description, command=self.error_text.yview, orient='vertical')
-        scroll.grid(row=0, column=1, sticky='ns')
-        self.error_text.configure(yscrollcommand=scroll.set)
-        self.error_field_frame = ttk.Frame(self.error_frame)
-        self.error_field_frame.grid(row=2, column=0, sticky='ew', pady=(8, 0))
-        self.error_field_frame.columnconfigure(1, weight=1)
-        self.error_field_label = ttk.Label(self.error_field_frame)
-        self.error_field_label.grid(row=0, column=0, sticky='w', padx=(0, 8))
-        self.error_entry = ttk.Entry(self.error_field_frame)
-        self.error_entry.grid(row=0, column=1, sticky='ew')
-        self.error_picker = ttk.Button(self.error_field_frame, text='Seç…')
-        self.error_picker.grid(row=0, column=2, padx=(8, 0))
-        self.error_field_frame.grid_remove()
-        bar = ttk.Frame(self.error_frame)
-        bar.grid(row=3, column=0, sticky="ew", pady=(8, 0))
-        self.retry_button = ttk.Button(bar, text="Yeniden dene", command=self._retry)
-        self.retry_button.grid(row=0, column=0, sticky="w")
-        self.support_button = ttk.Button(bar, text="Destek bilgisini kopyala", command=self._copy_support)
-        self.support_button.grid(row=0, column=1, padx=(8, 0))
-        self.error_frame.grid_remove()
 
     def _set_error_description(self, state):
         message, remedy = state.error_message, state.error_remedy
@@ -1143,7 +608,7 @@ class ManagerWindow:
         existing = set(self.task_tree.get_children())
         for task_id, task in self.task_states.tasks.items():
             values = (safe_text(task_id, limit=8),
-                      _ACTION_LABELS.get(task["action"], safe_text(task["action"], limit=80)),
+                      DISPLAY_ACTION_LABELS.get(task["action"], safe_text(task["action"], limit=80)),
                       safe_text(task["profile"], limit=30),
                       _TASK_STATUSES.get(task["status"], "Bilinmiyor"), "İncele →")
             if task_id in existing:
@@ -1206,7 +671,7 @@ class ManagerWindow:
             return
         dialog = tk.Toplevel(self.root)
         task = self.task_states.tasks.get(task_id, {})
-        context = f"{task.get('profile', '')} / {_ACTION_LABELS.get(task.get('action'), 'İşlem')}"
+        context = f"{task.get('profile', '')} / {DISPLAY_ACTION_LABELS.get(task.get('action'), 'İşlem')}"
         dialog.title("İlk yönetici hesabı — " + context)
         dialog.transient(self.root)
         dialog.resizable(True, False)

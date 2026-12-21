@@ -236,7 +236,7 @@ def _initial_admin(project: Project, profile: dict, args, tool_env: dict) -> Non
 
 
 def _select_assets(project: Project, profile: dict, source: Path | None, requested: str | None) -> dict:
-    """Import first, then explicitly rebind only model/template paths, preserving keys."""
+    """Import first, then explicitly rebind only template paths, preserving keys."""
     from .installation_bundle import verify_asset_source
     from .installation_features import import_asset_set
     from .installation_profiles import update_asset_set

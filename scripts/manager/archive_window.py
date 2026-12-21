@@ -13,6 +13,36 @@ def _save_zip(parent, name):
         filetypes=[('ZIP arşivi', '*.zip')], confirmoverwrite=False)
 
 
+def show_package_options(parent, start):
+    window = tk.Toplevel(parent)
+    window.title('Offline paket hazırla')
+    window.transient(parent)
+    window.resizable(False, False)
+    frame = ttk.Frame(window, padding=16)
+    frame.pack(fill='both', expand=True)
+    installed = tk.BooleanVar(window, value=False)
+    for value, label, detail in (
+        (False, 'Doğrudan kaynaktan hazırla', 'Projeye kurulum yapmadan seçili kaynaktan paketleri hazırlar.'),
+        (True, 'Kurulu paketleri kullan', 'Kurulumda saklanan wheel dosyalarını ve npm önbelleğini kullanır. '
+         'Eksik dosyaları Online veya Kurumsal modda indirebilir.'),
+    ):
+        ttk.Radiobutton(frame, text=label, variable=installed, value=value).pack(anchor='w')
+        ttk.Label(frame, text=detail, wraplength=400).pack(anchor='w', padx=22, pady=(2, 10))
+    ttk.Label(frame, text='ZIP’i hedefte proje klasörüne çıkarın. Offline modunu seçip Paketleri kur '
+              'düğmesine basın.', wraplength=420).pack(anchor='w')
+
+    def save():
+        output = _save_zip(window, 'AWCenter-offline')
+        if output:
+            options = {'output': output, 'installed': installed.get()}
+            window.destroy()
+            start('archive-packages', options)
+
+    ttk.Button(frame, text='ZIP oluştur…', command=save).pack(anchor='e', pady=(12, 0))
+    window.bind('<Escape>', lambda _: window.destroy())
+    window.grab_set()
+
+
 def show_project_options(parent, start):
     window = tk.Toplevel(parent)
     window.title('Proje ZIP’i oluştur')

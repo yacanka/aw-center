@@ -73,7 +73,7 @@ def rehearsal_environment(clone):
         "DEBUG": "True", "SECRET_KEY": secrets.token_urlsafe(48), "ALLOWED_HOSTS": "localhost",
         "DJANGO_SETTINGS_MODULE": "awcenter.settings", "DATABASE_URL": "sqlite:///" + quote((clone / "database.sqlite3").as_posix(), safe="/:"),
         "PRIVATE_MEDIA_ROOT": str(clone / "private_media"), "MEDIA_ROOT": str(clone / "public"),
-        "MODEL_RUNTIME_DIR": str(clone / "models"), "CUSTOM_TEMPLATE_DIR": str(clone / "templates"),
+        "CUSTOM_TEMPLATE_DIR": str(clone / "templates"),
         "STATIC_ROOT": str(clone / "static"), "AWCENTER_MAIL_TRANSPORT": "disabled",
         "EMAIL_BACKEND": "django.core.mail.backends.dummy.EmailBackend",
         "TEMP": str(clone), "TMP": str(clone), "TMPDIR": str(clone),
