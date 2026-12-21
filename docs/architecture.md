@@ -254,6 +254,12 @@ Watcher reminder endpoint'i owner/assignee scope'undaki DCC kaydını, optimisti
 
 Ortak mail adapter'ında `EMAIL_TIMEOUT` varsayılan 10 saniyelik socket bekleme sınırıdır; değer pozitif, en fazla 30 saniye ve notification lease'inden kısa olmalıdır. Bu sınır DNS çözümlemesi veya tüm SMTP konuşması için toplam süre garantisi değildir. Worker her kuyrukta mevcut batch sayısı sınırını koruyarak kayıtları gönderimden hemen önce tek tek claim eder; sırada bekleyen kayıtların lease'i tüketilmez. Her kayıt aynı turda en fazla bir kez denenir; lease/retry süresi tur içinde dolsa da yeniden seçilmez. Timeout `MAIL_DELIVERY_TIMEOUT` ile mevcut retry akışına girer; Message-ID ve password-reset link'i korunur. Süresi dolmuş veya değişmiş lease ile gönderim başlatılmaz ve terminal sonuç yazılmaz. SMTP kabulünden sonra bağlantı kaybolursa retry yineleme riski taşır; stable Message-ID tam olarak bir kez teslim garantisi vermez.
 
+Parola sıfırlama, JIRA hatırlatması ve Compliance bildirimleri için
+`backend/integrations/mail_delivery.py` sıradaki uygun kayıtları kilitler,
+süreli gönderim hakkı verir ve sonuç yazarken aynı hakkın hâlâ geçerli olduğunu
+denetler. Her modül kendi sorgusunu ve sırasını belirler. Alıcı denetimi, içerik,
+iptal gerekçeleri ve yeniden deneme kararı ilgili bildirim modülünde kalır.
+
 ## Authentication ve authorization
 
 Browser sözleşmesi:

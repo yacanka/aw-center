@@ -2,16 +2,18 @@
 
 import hashlib
 import logging
-import uuid
 from datetime import timedelta
 
 from django.conf import settings
-from django.db import connection, transaction
+from django.db import transaction
 from django.db.models import Q
 from django.template.loader import render_to_string
 from django.utils import timezone
 
 from integrations.mail import MailUnavailable, send_html_email
+from integrations.mail_delivery import (
+    claim_deliveries, delivery_batch_size, finish_delivery, owned_delivery,
+)
 
 from .reset_guard import lock_reset_state
 from .models import ComplianceDocument, NotificationLog, NotificationPolicy, TrackingProfile
@@ -32,7 +34,7 @@ def scan_notifications(*, project_slug=None):
 
     sent = failed = 0
     attempted = set()
-    for index in range(max(int(settings.COMPDOC_NOTIFICATION_BATCH_SIZE), 1)):
+    for index in range(delivery_batch_size()):
         if index:
             with lock_reset_state() as state:
                 if state and state.active:
@@ -166,69 +168,29 @@ def detect_events(profile, *, today=None):
     return events
 
 
-@transaction.atomic
 def claim_notifications(*, now=None, project_slug=None, limit=None, exclude_ids=()):
-    """Fence pending or expired claims and return opaque claim pairs."""
-
-    current_time = now or timezone.now()
     queryset = NotificationLog.objects.filter(
-        Q(status=NotificationLog.Status.PENDING)
-        | Q(status=NotificationLog.Status.FAILED, next_attempt_at__lte=current_time)
-        | Q(status=NotificationLog.Status.CLAIMED, claim_expires_at__lte=current_time)
-    ).filter(
         profile__notification_enabled=True,
         profile__document__is_archived=False,
         profile__document__project__enabled=True,
     )
     if project_slug:
         queryset = queryset.filter(profile__document__project__slug=project_slug)
-    queryset = queryset.order_by("created_at", "id")
-    queryset = queryset.exclude(pk__in=exclude_ids)
-    if connection.features.has_select_for_update_skip_locked:
-        queryset = queryset.select_for_update(skip_locked=True)
-    else:
-        queryset = queryset.select_for_update()
-    batch_size = max(int(settings.COMPDOC_NOTIFICATION_BATCH_SIZE), 1)
-    if limit is not None:
-        batch_size = min(batch_size, limit)
-    logs = list(queryset[:batch_size])
-    claimed = []
-    for log in logs:
-        token = uuid.uuid4()
-        log.status = NotificationLog.Status.CLAIMED
-        log.lease_token = token
-        log.claimed_at = current_time
-        log.claim_expires_at = current_time + timedelta(
-            seconds=max(int(settings.COMPDOC_NOTIFICATION_LOCK_SECONDS), 30)
-        )
-        log.attempt_count += 1
-        log.error_code = ""
-        log.save(
-            update_fields=(
-                "status",
-                "lease_token",
-                "claimed_at",
-                "claim_expires_at",
-                "attempt_count",
-                "error_code",
-                "updated_at",
-            )
-        )
-        claimed.append((log.pk, token))
-    return claimed
+    return claim_deliveries(
+        queryset.order_by("created_at", "id"),
+        lease_seconds=max(int(settings.COMPDOC_NOTIFICATION_LOCK_SECONDS), 30),
+        now=now, limit=limit, exclude_ids=exclude_ids,
+        clear_retry=False,  # Compliance retains the retry timestamp until completion.
+    )
 
 
 def deliver_notification(log_id, lease_token):
     """Send one claimed message and complete it only while its fence is owned."""
 
     try:
-        log = NotificationLog.objects.select_related(
-            "profile__document__project",
-            "profile__document__panel",
-        ).get(
-            pk=log_id, status=NotificationLog.Status.CLAIMED, lease_token=lease_token,
-            claim_expires_at__gt=timezone.now(),
-        )
+        log = owned_delivery(NotificationLog, log_id, lease_token).select_related(
+            "profile__document__project", "profile__document__panel",
+        ).get()
         if not notification_is_enabled(log.profile, log.event_type, log.event_key):
             return _finish_cancelled(log_id, lease_token)
         recipients = resolve_recipients(log.profile)
@@ -326,55 +288,26 @@ def send_notification_email(log, recipients):
     )
 
 
-@transaction.atomic
 def _finish_success(log_id, lease_token, recipient_count):
-    updated = NotificationLog.objects.filter(
-        pk=log_id,
-        status=NotificationLog.Status.CLAIMED,
-        lease_token=lease_token,
-        claim_expires_at__gt=timezone.now(),
-    ).update(
-        status=NotificationLog.Status.SENT,
-        recipient_count=recipient_count,
-        error_code="",
-        lease_token=None,
-        claim_expires_at=None,
-        next_attempt_at=None,
-        sent_at=timezone.now(),
+    return finish_delivery(
+        NotificationLog, log_id, lease_token,
+        status=NotificationLog.Status.SENT, recipient_count=recipient_count, sent_at=timezone.now(),
     )
-    return updated == 1
 
 
-@transaction.atomic
 def _finish_failure(log_id, lease_token, error_code):
-    NotificationLog.objects.filter(
-        pk=log_id,
-        status=NotificationLog.Status.CLAIMED,
-        lease_token=lease_token,
-        claim_expires_at__gt=timezone.now(),
-    ).update(
-        status=NotificationLog.Status.FAILED,
-        error_code=error_code,
-        lease_token=None,
-        claim_expires_at=None,
+    finish_delivery(
+        NotificationLog, log_id, lease_token,
+        status=NotificationLog.Status.FAILED, error_code=error_code,
         next_attempt_at=timezone.now()
         + timedelta(seconds=max(int(settings.COMPDOC_NOTIFICATION_RETRY_SECONDS), 30)),
     )
     return False
 
 
-@transaction.atomic
 def _finish_cancelled(log_id, lease_token):
-    NotificationLog.objects.filter(
-        pk=log_id,
-        status=NotificationLog.Status.CLAIMED,
-        lease_token=lease_token,
-        claim_expires_at__gt=timezone.now(),
-    ).update(
-        status=NotificationLog.Status.CANCELLED,
-        error_code="NOTIFICATION_DISABLED",
-        lease_token=None,
-        claim_expires_at=None,
-        next_attempt_at=None,
+    finish_delivery(
+        NotificationLog, log_id, lease_token,
+        status=NotificationLog.Status.CANCELLED, error_code="NOTIFICATION_DISABLED",
     )
     return False

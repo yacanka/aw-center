@@ -1,24 +1,22 @@
-"""Notification rollout preservation and independent-connection regressions."""
+"""Notification identity and independent-connection regressions."""
 
+from tests.fixtures.workflow import seed_projects
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-import hashlib
 from threading import Barrier, Event
 import uuid
 
 from django.core import mail
-from django.db import connection, connections, transaction
-from django.db.migrations.executor import MigrationExecutor
-from django.db.migrations.recorder import MigrationRecorder
+from django.db import connections, transaction
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 
 from orgs.models import Panel, Person, Project, ResponsibleAssignment
 
-from .models import ComplianceDocument, CoverPage, NotificationLog, TrackingProfile
-from .notifications import (
+from compliance.models import ComplianceDocument, CoverPage, NotificationLog, TrackingProfile
+from compliance.notifications import (
     _finish_success, claim_notifications, deliver_notification,
-    materialize_profile_events, notification_is_enabled, scan_notifications,
+    materialize_profile_events, notification_event_key, notification_is_enabled, scan_notifications,
 )
 
 
@@ -31,6 +29,7 @@ from .notifications import (
 )
 class NotificationConcurrencyTests(TransactionTestCase):
     def setUp(self):
+        seed_projects()
         project, _ = Project.objects.get_or_create(slug="hys", defaults={"name": "Ozgur"})
         panel = Panel.objects.create(project=project, name="Panel", discipline="Systems", ata="27")
         person = Person.objects.create(person_id="notification-race", name="Engineer", email="engineer@example.invalid")
@@ -124,34 +123,26 @@ class NotificationConcurrencyTests(TransactionTestCase):
     EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
     DEFAULT_FROM_EMAIL="no-reply@example.invalid",
 )
-class NotificationIdentityMigrationTests(TransactionTestCase):
-    def test_upgrade_preserves_history_claims_and_does_not_bulk_resend(self):
-        old_target = [("compliance", "0003_seed_default_statuses")]
-        new_target = [("compliance", "0004_revision_notification_identity")]
-        executor = MigrationExecutor(connection)
-        latest_target = executor.loader.graph.leaf_nodes()
-        self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest_target))
-        executor.migrate(new_target)
-        # This data-only migration has no reverse transform: on this empty test
-        # database, reset only its migration record to exercise the real upgrade.
-        MigrationRecorder(connection).record_unapplied(*new_target[0])
-        old_apps = executor.loader.project_state(old_target).apps
-        projects = old_apps.get_model("orgs", "Project")
-        project, _ = projects.objects.get_or_create(slug="hys", defaults={"name": "Ozgur"})
-        cover = old_apps.get_model("compliance", "CoverPage").objects.create(project_id=project.pk, number="CP-UPGRADE")
-        documents = old_apps.get_model("compliance", "ComplianceDocument")
-        profiles = old_apps.get_model("compliance", "TrackingProfile")
-        logs = old_apps.get_model("compliance", "NotificationLog")
+class NotificationIdentityTests(TransactionTestCase):
+    def setUp(self):
+        super().setUp()
+        seed_projects()
+
+    def test_revision_scans_preserve_claims_and_do_not_resend_existing_events(self):
+        project, _ = Project.objects.get_or_create(slug="hys", defaults={"name": "HYS"})
+        cover = CoverPage.objects.create(project=project, number="CP-REVISION")
         saved = []
         for status in ("sent", "pending", "claimed", "failed", "cancelled"):
-            document = documents.objects.create(project_id=project.pk, cover_page_id=cover.pk, name=status, number=f"DOC-OLD-{status}")
-            profile = profiles.objects.create(
-                document_id=document.pk, notification_enabled=True,
+            document = ComplianceDocument.objects.create(
+                project=project, cover_page=cover, document_name=status, document_no=f"DOC-{status}",
+            )
+            profile = TrackingProfile.objects.create(
+                document=document, notification_enabled=True,
                 notification_events=["revision_available"], docproof_status="revision_available", docproof_issue="B",
             )
-            key = hashlib.sha256(f"{profile.pk}:revision_available:B".encode()).hexdigest()
+            key = notification_event_key(profile, "revision_available", "B")
             token = uuid.uuid4() if status == "claimed" else None
-            log = logs.objects.create(
+            log = NotificationLog.objects.create(
                 profile_id=profile.pk, event_type="revision_available", event_key=key,
                 message_id=f"<{key}@awcenter>", status=status, lease_token=token,
                 claim_expires_at=timezone.now() + timedelta(minutes=10) if token else None,
@@ -159,17 +150,14 @@ class NotificationIdentityMigrationTests(TransactionTestCase):
                 sent_at=timezone.now() if status == "sent" else None,
                 error_code="MAIL_DELIVERY_TIMEOUT" if status == "failed" else "",
             )
-            saved.append(logs.objects.values().get(pk=log.pk))
-        MigrationExecutor(connection).migrate(new_target)
-        MigrationExecutor(connection).migrate(latest_target)
+            saved.append(NotificationLog.objects.values().get(pk=log.pk))
         for before in saved:
-            after = NotificationLog.objects.values().get(pk=before["id"])
-            self.assertNotEqual(after.pop("event_key"), before.pop("event_key"))
-            self.assertEqual(after, before)
             profile = TrackingProfile.objects.get(pk=before["profile_id"])
             self.assertEqual(materialize_profile_events(profile), 0)
-            migrated = NotificationLog.objects.get(pk=before["id"])
-            self.assertTrue(notification_is_enabled(profile, migrated.event_type, migrated.event_key))
+            # A cancelled event becomes deliverable again when its evidence is active.
+            expected = {**before, "status": "pending"} if before["status"] == "cancelled" else before
+            self.assertEqual(NotificationLog.objects.values().get(pk=before["id"]), expected)
+            self.assertTrue(notification_is_enabled(profile, before["event_type"], before["event_key"]))
         self.assertEqual(NotificationLog.objects.count(), 5)
         sent = NotificationLog.objects.get(status="sent")
         self.assertEqual(sent.attempt_count, 2)

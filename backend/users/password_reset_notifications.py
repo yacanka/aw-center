@@ -9,14 +9,16 @@ from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.db import connection, transaction
-from django.db.models import Q
+from django.db import transaction
 from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 
 from integrations.mail import MailUnavailable, send_html_email
+from integrations.mail_delivery import (
+    claim_deliveries, finish_delivery, iter_delivery_claims, owned_delivery,
+)
 
 from .models import PasswordResetDelivery
 from .email_policy import accounts_for_email
@@ -94,14 +96,7 @@ def process_password_reset_deliveries():
     """Claim and deliver one bounded password-reset batch."""
 
     processed = sent = failed = 0
-    attempted = set()
-    for _ in range(max(int(settings.COMPDOC_NOTIFICATION_BATCH_SIZE), 1)):
-        # Claim immediately before sending so queue wait does not consume a lease.
-        claims = claim_password_reset_deliveries(limit=1, exclude_ids=attempted)
-        if not claims:
-            break
-        delivery_id, lease_token = claims[0]
-        attempted.add(delivery_id)
+    for delivery_id, lease_token in iter_delivery_claims(claim_password_reset_deliveries):
         processed += 1
         outcome = deliver_password_reset(delivery_id, lease_token)
         if outcome == PasswordResetDelivery.Status.SENT:
@@ -111,67 +106,18 @@ def process_password_reset_deliveries():
     return {"processed": processed, "sent": sent, "failed": failed}
 
 
-@transaction.atomic
 def claim_password_reset_deliveries(*, now=None, limit=None, exclude_ids=()):
-    """Fence pending, retryable, or abandoned deliveries."""
-
-    current_time = now or timezone.now()
-    queryset = PasswordResetDelivery.objects.filter(
-        Q(status=PasswordResetDelivery.Status.PENDING)
-        | Q(
-            status=PasswordResetDelivery.Status.FAILED,
-            next_attempt_at__lte=current_time,
-        )
-        | Q(
-            status=PasswordResetDelivery.Status.CLAIMED,
-            claim_expires_at__lte=current_time,
-        )
-    ).order_by("requested_at", "id")
-    queryset = queryset.exclude(pk__in=exclude_ids)
-    if connection.features.has_select_for_update_skip_locked:
-        queryset = queryset.select_for_update(skip_locked=True)
-    else:
-        queryset = queryset.select_for_update()
-    batch_size = max(int(settings.COMPDOC_NOTIFICATION_BATCH_SIZE), 1)
-    if limit is not None:
-        batch_size = min(batch_size, limit)
-    deliveries = list(queryset[:batch_size])
-    claims = []
-    for delivery in deliveries:
-        token = uuid.uuid4()
-        delivery.status = PasswordResetDelivery.Status.CLAIMED
-        delivery.lease_token = token
-        delivery.claimed_at = current_time
-        delivery.claim_expires_at = current_time + timedelta(seconds=LEASE_SECONDS)
-        delivery.next_attempt_at = None
-        delivery.attempt_count += 1
-        delivery.error_code = ""
-        delivery.save(
-            update_fields=(
-                "status",
-                "lease_token",
-                "claimed_at",
-                "claim_expires_at",
-                "next_attempt_at",
-                "attempt_count",
-                "error_code",
-                "updated_at",
-            )
-        )
-        claims.append((delivery.pk, token))
-    return claims
+    return claim_deliveries(
+        PasswordResetDelivery.objects.order_by("requested_at", "id"),
+        lease_seconds=LEASE_SECONDS, now=now, limit=limit, exclude_ids=exclude_ids,
+    )
 
 
 def deliver_password_reset(delivery_id, lease_token):
     """Deliver only while the supplied lease owns the outbox row."""
 
     try:
-        delivery = PasswordResetDelivery.objects.select_related("user").get(
-            pk=delivery_id,
-            status=PasswordResetDelivery.Status.CLAIMED,
-            lease_token=lease_token,
-            claim_expires_at__gt=timezone.now(),
-        )
+        delivery = owned_delivery(PasswordResetDelivery, delivery_id, lease_token).select_related("user").get()
     except PasswordResetDelivery.DoesNotExist:
         return None
 
@@ -234,54 +180,26 @@ def _render_password_reset(delivery):
     )
 
 
-@transaction.atomic
 def _finish_success(delivery_id, lease_token):
-    updated = PasswordResetDelivery.objects.filter(
-        pk=delivery_id,
-        status=PasswordResetDelivery.Status.CLAIMED,
-        lease_token=lease_token,
-        claim_expires_at__gt=timezone.now(),
-    ).update(
-        status=PasswordResetDelivery.Status.SENT,
-        error_code="",
-        lease_token=None,
-        claim_expires_at=None,
-        next_attempt_at=None,
-        sent_at=timezone.now(),
+    updated = finish_delivery(
+        PasswordResetDelivery, delivery_id, lease_token,
+        status=PasswordResetDelivery.Status.SENT, sent_at=timezone.now(),
     )
-    return PasswordResetDelivery.Status.SENT if updated == 1 else None
+    return PasswordResetDelivery.Status.SENT if updated else None
 
 
-@transaction.atomic
 def _finish_failure(delivery_id, lease_token, error_code):
-    updated = PasswordResetDelivery.objects.filter(
-        pk=delivery_id,
-        status=PasswordResetDelivery.Status.CLAIMED,
-        lease_token=lease_token,
-        claim_expires_at__gt=timezone.now(),
-    ).update(
-        status=PasswordResetDelivery.Status.FAILED,
-        error_code=error_code,
-        lease_token=None,
-        claim_expires_at=None,
+    updated = finish_delivery(
+        PasswordResetDelivery, delivery_id, lease_token,
+        status=PasswordResetDelivery.Status.FAILED, error_code=error_code,
         next_attempt_at=timezone.now() + timedelta(seconds=RETRY_SECONDS),
     )
-    return PasswordResetDelivery.Status.FAILED if updated == 1 else None
+    return PasswordResetDelivery.Status.FAILED if updated else None
 
 
-@transaction.atomic
 def _finish_cancelled(delivery_id, lease_token, error_code):
-    updated = PasswordResetDelivery.objects.filter(
-        pk=delivery_id,
-        status=PasswordResetDelivery.Status.CLAIMED,
-        lease_token=lease_token,
-        claim_expires_at__gt=timezone.now(),
-    ).update(
-        status=PasswordResetDelivery.Status.CANCELLED,
-        error_code=error_code,
-        lease_token=None,
-        claim_expires_at=None,
-        next_attempt_at=None,
-        cancelled_at=timezone.now(),
+    updated = finish_delivery(
+        PasswordResetDelivery, delivery_id, lease_token,
+        status=PasswordResetDelivery.Status.CANCELLED, error_code=error_code, cancelled_at=timezone.now(),
     )
-    return PasswordResetDelivery.Status.CANCELLED if updated == 1 else None
+    return PasswordResetDelivery.Status.CANCELLED if updated else None

@@ -1,5 +1,6 @@
 """Notification idempotency, lease fencing, and delivery tests."""
 
+from tests.fixtures.workflow import CatalogTestMixin
 from datetime import timedelta
 from io import StringIO
 from pathlib import Path
@@ -17,8 +18,8 @@ from django.utils import timezone
 
 from orgs.models import Panel, Person, Project, ResponsibleAssignment
 
-from .models import ComplianceDocument, CoverPage, NotificationLog, TrackingProfile
-from .notifications import (
+from compliance.models import ComplianceDocument, CoverPage, NotificationLog, TrackingProfile
+from compliance.notifications import (
     claim_notifications,
     deliver_notification,
     materialize_profile_events,
@@ -31,7 +32,7 @@ from .notifications import (
     EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
     DEFAULT_FROM_EMAIL="no-reply@example.invalid",
 )
-class ComplianceNotificationTests(TestCase):
+class ComplianceNotificationTests(CatalogTestMixin, TestCase):
     def setUp(self):
         project = Project.objects.get(slug="hys")
         self.project = project

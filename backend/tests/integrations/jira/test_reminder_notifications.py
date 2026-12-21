@@ -12,14 +12,15 @@ from rest_framework.test import APIClient
 
 from orgs.models import Project, ProjectRoleAssignment
 
-from .workflow_models import JiraTrackedIssue, JiraReminderDelivery
-from .reminder_notifications import (
-    claim_dcc_reminders, deliver_dcc_reminder, process_dcc_reminder_deliveries,
+from integrations.jira.workflow_models import JiraTrackedIssue, JiraReminderDelivery
+from integrations.jira.reminder_notifications import (
+    claim_dcc_reminders, deliver_dcc_reminder, finish_failure, finish_success, process_dcc_reminder_deliveries,
 )
+from tests.fixtures.workflow import CatalogTestMixin
 
 
 @override_settings(JIRA_URL="https://jira.example.invalid")
-class DccReminderTests(TestCase):
+class DccReminderTests(CatalogTestMixin, TestCase):
     def setUp(self):
         from django.contrib.auth import get_user_model
 
@@ -46,7 +47,7 @@ class DccReminderTests(TestCase):
     def test_private_project_label_reaches_durable_reminder_and_mail_without_record_changes(self, factory):
         from datetime import date
         from types import SimpleNamespace as NS
-        from .reminder_service import enqueue_dcc_reminder
+        from integrations.jira.reminder_service import enqueue_dcc_reminder
         factory.return_value.get_issue.return_value = NS(fields=NS(
             issuetype=NS(subtask=False), subtasks=[], components=[NS(name="HYS")],
         ))
@@ -277,6 +278,38 @@ class DccReminderTests(TestCase):
             recipients=["recipient@example.invalid"],
         )
 
+    @override_settings(COMPDOC_NOTIFICATION_BATCH_SIZE=1)
+    def test_due_retry_and_expired_claim_obey_batch_exclusions_and_old_worker_fence(self):
+        now = timezone.now()
+        retry = self.create_delivery("retry")
+        expired = self.create_delivery("expired-claim")
+        future = self.create_delivery("future")
+        old_token = uuid.uuid4()
+        JiraReminderDelivery.objects.filter(pk=retry.pk).update(
+            status="failed", next_attempt_at=now, attempt_count=1, error_code="MAIL_DELIVERY_TIMEOUT",
+        )
+        JiraReminderDelivery.objects.filter(pk=expired.pk).update(
+            status="claimed", claim_expires_at=now, lease_token=old_token,
+        )
+        JiraReminderDelivery.objects.filter(pk=future.pk).update(
+            status="failed", next_attempt_at=now + timedelta(seconds=1),
+        )
+        claims = claim_dcc_reminders(now=now, limit=10, exclude_ids={expired.pk})
+        self.assertEqual([pk for pk, _ in claims], [retry.pk])
+        retry.refresh_from_db()
+        self.assertEqual(retry.attempt_count, 2)
+        self.assertEqual(retry.error_code, "")
+        self.assertIsNone(retry.next_attempt_at)
+        self.assertEqual(retry.claim_expires_at, now + timedelta(minutes=15))
+        [(pk, token)] = claim_dcc_reminders(now=now)
+        self.assertEqual(pk, expired.pk)
+        self.assertNotEqual(token, old_token)
+        self.assertEqual(claim_dcc_reminders(now=now), [])
+        self.assertFalse(finish_success(pk, old_token, 1))
+        self.assertFalse(finish_failure(pk, old_token, "STALE"))
+        self.assertTrue(finish_success(pk, token, 1))
+        self.assertFalse(finish_success(pk, token, 1))
+
     def test_timeout_after_lease_expiry_leaves_claim_recoverable(self):
         delivery = self.create_delivery("expired-timeout")
         delivery_id, token = claim_dcc_reminders()[0]
@@ -345,7 +378,7 @@ class ReminderRecipientRegressionTests(SimpleTestCase):
     def test_only_open_jira_assignees_receive_mail_with_no_fixed_extra_recipients(self):
         from types import SimpleNamespace as NS
         from integrations.jira.client import JiraConnector
-        from .reminder_service import reminder_recipients
+        from integrations.jira.reminder_service import reminder_recipients
         issues = {
             "ROOT-1": NS(fields=NS(subtasks=[NS(key=f"SUB-{n}") for n in range(1, 5)])),
             "SUB-1": NS(fields=NS(status=NS(name="Open", statusCategory=NS(key="new")), assignee=NS(emailAddress="first@example.invalid"))),

@@ -17,14 +17,14 @@ from rest_framework.test import APIClient
 
 from integrations.mail import MailUnavailable
 
-from .models import PasswordResetDelivery
-from .password_reset_notifications import (
+from users.models import PasswordResetDelivery
+from users.password_reset_notifications import (
     claim_password_reset_deliveries,
     deliver_password_reset,
     enqueue_password_reset,
     process_password_reset_deliveries,
 )
-from .password_reset_tokens import current_token_timestamp, make_token_at, token_generator
+from users.password_reset_tokens import current_token_timestamp, make_token_at, token_generator
 
 
 User = get_user_model()
@@ -112,7 +112,7 @@ class PasswordResetDeliveryTests(TestCase):
         self.assertEqual(delivery.status, PasswordResetDelivery.Status.SENT)
         self.assertEqual(mail.outbox[0].extra_headers["Message-ID"], delivery.message_id)
         body = html.unescape(mail.outbox[0].alternatives[0].content)
-        self.assertIn("/app/login#uid=", body)
+        self.assertIn("https://awcenter.invalid/app/login#uid=", body)
         self.assertNotIn("/app/login?uid=", body)
         match = re.search(r"#uid=([^&]+)&token=([^\"<]+)", body)
         self.assertIsNotNone(match)
