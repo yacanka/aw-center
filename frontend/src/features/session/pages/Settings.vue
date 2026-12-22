@@ -2,7 +2,7 @@
 import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { useThemeVars } from 'naive-ui'
+import { useThemeVars, darkTheme, lightTheme } from 'naive-ui'
 import ReleaseHistory from '@/app/components/ReleaseHistory.vue'
 import ProfileSettings from '@/features/session/components/settings/ProfileSettings.vue'
 import PasswordPopup from '@/features/session/components/settings/PasswordPopup.vue'
@@ -38,7 +38,7 @@ const themes = [
 ] as const
 const languages = [
   { label: 'English', value: 'en' },
-  { label: 'Türkçe', value: 'tr' }
+  { label: 'Türkçe', value: 'tr', disabled: true }
 ]
 
 async function updatePreference(preference: IPreferences) {
@@ -167,7 +167,6 @@ async function logoutAction() {
           </div>
         </section>
 
-        <ReleaseHistory />
         <section id="account-security" class="settings-section" aria-labelledby="security-heading">
           <header class="section-heading">
             <h2 id="security-heading">Account security</h2>
@@ -195,6 +194,7 @@ async function logoutAction() {
             >
           </div>
         </section>
+        <ReleaseHistory />
       </div>
     </div>
     <PasswordPopup ref="passwordPopup" />
@@ -205,7 +205,7 @@ async function logoutAction() {
 .settings-page {
   max-width: 1120px;
   margin: 24px auto 48px;
-  font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  font-family: v-bind('themeVars.fontFamily');
 }
 .settings-heading {
   padding-bottom: 32px;
@@ -243,15 +243,15 @@ dt {
   padding: 28px 24px;
   background: var(--settings-surface);
   border: 1px solid var(--settings-line);
-  border-top: 3px solid #002fa7;
+  border-top: 3px solid v-bind('themeVars.primaryColor');
 }
 .account-avatar {
   width: 64px;
   height: 64px;
   display: grid;
   place-items: center;
-  background: #002fa7;
-  color: #fff;
+  background: v-bind('themeVars.primaryColor');
+  color: v-bind('themeVars.baseColor');
   font-size: 23px;
   font-weight: 600;
   margin-bottom: 20px;
@@ -336,31 +336,31 @@ dd {
   border-radius: 6px;
 }
 .theme-option.selected {
-  border-color: #002fa7;
-  box-shadow: 0 0 0 1px #002fa7;
+  border-color: v-bind('themeVars.primaryColor');
+  box-shadow: 0 0 0 1px v-bind('themeVars.primaryColor');
 }
 .theme-option:focus-within {
-  outline: 2px solid #002fa7;
+  outline: 2px solid v-bind('themeVars.primaryColor');
   outline-offset: 4px;
 }
 .theme-option input {
   position: absolute;
   bottom: 14px;
   right: 10px;
-  accent-color: #002fa7;
+  accent-color: v-bind('themeVars.primaryColor');
 }
 .theme-preview {
   display: flex;
   gap: 8px;
   height: 76px;
   padding: 9px;
-  background: #f7f7f8;
-  border: 1px solid #ddd;
+  background: v-bind('lightTheme.common.bodyColor');
+  border: 1px solid v-bind('themeVars.dividerColor');
   border-radius: 3px;
 }
 .preview-sidebar {
   width: 24%;
-  background: #ddd;
+  background: v-bind('themeVars.dividerColor');
   border-radius: 2px;
 }
 .preview-content {
@@ -372,23 +372,27 @@ dd {
 }
 .preview-content i {
   height: 6px;
-  background: #ddd;
+  background: v-bind('themeVars.dividerColor');
   border-radius: 2px;
 }
 .preview-content i:first-child {
   width: 55%;
-  background: #002fa7;
+  background: v-bind('themeVars.primaryColor');
 }
 .preview-dark {
-  background: #202024;
-  border-color: #444;
+  background: v-bind('darkTheme.common.bodyColor');
+  border-color: v-bind('darkTheme.common.borderColor');
 }
 .preview-dark .preview-sidebar,
 .preview-dark i:not(:first-child) {
-  background: #45454b;
+  background: v-bind('darkTheme.common.actionColor');
 }
 .preview-system {
-  background: linear-gradient(90deg, #f7f7f8 50%, #202024 50%);
+  background: linear-gradient(
+    90deg,
+    v-bind('lightTheme.common.bodyColor') 50%,
+    v-bind('darkTheme.common.bodyColor') 50%
+  );
 }
 .theme-label {
   display: block;

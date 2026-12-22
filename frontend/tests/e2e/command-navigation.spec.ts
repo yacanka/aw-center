@@ -399,8 +399,24 @@ test('language preference, system theme and reduced motion update the active she
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await expect(page.locator('.particle-background')).toBeHidden()
+  const releaseHistory = page.getByRole('button', { name: 'Release note history' })
+  await expect(releaseHistory).toBeVisible()
+  expect(
+    await releaseHistory.evaluate((el) =>
+      Boolean(
+        document.getElementById('account-security')!.compareDocumentPosition(el) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+      )
+    )
+  ).toBe(true)
   await page.locator('.language-select').click()
-  await page.getByText('Türkçe', { exact: true }).click()
+  await expect(page.locator('.n-base-select-option').filter({ hasText: 'Türkçe' })).toHaveClass(
+    /disabled/
+  )
+  await page.keyboard.press('Escape')
+  expect(prefs.language).toBe('en')
+  prefs.language = 'tr'
+  await page.reload()
   await expect(page.getByRole('button', { name: 'Hızlı komut' })).toBeVisible()
   await page.goto('/app/compdocs/aesa')
   await expect(page.getByRole('link', { name: 'Proje grafikleri' })).toBeVisible()
