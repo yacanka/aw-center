@@ -94,7 +94,9 @@ void awc_validate_value(Module source, string attributeName, string value, strin
         awc_stop(context ": Date is outside the attribute's allowed range")
     }
 }
+'''.strip()
 
+MATCH_HELPER = r'''
 // Every read failure stops processing: it must never be treated as no match.
 bool awc_attribute_matches(Object candidate, string attributeName, string expected, string canonical, bool contains) {
     string actual = ""
@@ -149,7 +151,9 @@ bool awc_attribute_matches(Object candidate, string attributeName, string expect
     }
     return actual == expected
 }
+'''.strip()
 
+WRITE_HELPER = r'''
 // Return false on a failed write so the caller can halt before another row.
 bool SetObjectAttribute(Object target, string attributeName, string value, string canonical) {
     if (null target) {
@@ -229,19 +233,15 @@ def build_script(mappings, rows, excel_row_numbers, mode, date_rows):
     if mode not in {"update", "create"}:
         raise ValueError("Unsupported script generation mode.")
     unique_indexes = [index for index, item in enumerate(mappings, 1) if item["search"]]
-    conditions = "\n        && ".join(
-        f"awc_attribute_matches(candidate, {dxl_quote(mappings[index - 1]['doors'])}, "
-        f"awc_arr_{index}[row], awc_dates_{index}[row], "
-        f"{'true' if mappings[index - 1].get('match_mode') == 'contains' else 'false'})"
-        for index in unique_indexes
-    )
-    empty_keys = " || ".join(f'awc_arr_{index}[i] == ""' for index in unique_indexes)
+    if mode == "update" and not unique_indexes:
+        raise ValueError("Update requires at least one Unique Attribute.")
     preflight = "\n".join(
         f"awc_require_attribute(refModule, {dxl_quote(item['doors'])})" for item in mappings
     )
     assignments = build_assignments(mappings, mode)
-    operation = build_operation(assignments, mode)
+    operation = build_operation(assignments, mode, bool(unique_indexes))
     row_numbers = ",".join(str(number) for number in excel_row_numbers)
+    match_helper = MATCH_HELPER if unique_indexes else ""
     append_helper = APPEND_HELPER if mode == "create" else ""
     validations = "\n".join(
         f"    awc_validate_value(refModule, {dxl_quote(item['doors'])}, "
@@ -249,9 +249,12 @@ def build_script(mappings, rows, excel_row_numbers, mode, date_rows):
         for index, item in enumerate(mappings, 1)
         if not item["search"] or item.get("match_mode", "exact") == "exact" or mode == "create"
     )
-    validation_empty_keys = empty_keys.replace("[i]", "[awc_row]")
     return f'''// Run in the current module opened for edit. Review and save changes manually.
 {HELPERS}
+
+{match_helper}
+
+{WRITE_HELPER}
 
 Module refModule = current
 if (null refModule) {{
@@ -267,29 +270,52 @@ int awc_excel_rows[] = {{{row_numbers}}}
 
 int awc_row
 for (awc_row = 0; awc_row < {len(rows)}; awc_row++) {{
-    if ({validation_empty_keys}) {{
-        continue
-    }}
-{validations}
+{build_empty_key_guard(unique_indexes, "awc_row")}{validations}
 }}
 
-bool awc_matches(Object candidate, int row) {{
-    return {conditions}
-}}
+{build_matcher(mappings, unique_indexes)}
 
 {append_helper}
 
 Object o
 int i = 0
 for (i = 0; i < {len(rows)}; i++) {{
-    if ({empty_keys}) {{
-        awc_warn(awc_excel_rows[i], "Empty Unique Attribute; row skipped")
-        continue
-    }}
-{operation}
+{build_empty_key_guard(unique_indexes, "i", warn=True)}{operation}
 }}
 print "Script completed. Changes have not been saved automatically. Review the module before saving.\\n"
 '''
+
+
+def build_empty_key_guard(unique_indexes, row, *, warn=False):
+    """Skip incomplete keys in both loops, warning only during the write pass."""
+
+    if not unique_indexes:
+        return ""
+    empty_keys = " || ".join(f'awc_arr_{index}[{row}] == ""' for index in unique_indexes)
+    warning = (
+        f'        awc_warn(awc_excel_rows[{row}], "Empty Unique Attribute; row skipped")\n'
+        if warn else ""
+    )
+    return f'''    if ({empty_keys}) {{
+{warning}        continue
+    }}
+'''
+
+
+def build_matcher(mappings, unique_indexes):
+    """Only emit matching functions when the script will search for objects."""
+
+    if not unique_indexes:
+        return ""
+    conditions = "\n        && ".join(
+        f"awc_attribute_matches(candidate, {dxl_quote(mappings[index - 1]['doors'])}, "
+        f"awc_arr_{index}[row], awc_dates_{index}[row], "
+        f"{'true' if mappings[index - 1].get('match_mode') == 'contains' else 'false'})"
+        for index in unique_indexes
+    )
+    return f'''bool awc_matches(Object candidate, int row) {{
+    return {conditions}
+}}'''
 
 
 def build_arrays(mappings, rows, date_rows):
@@ -321,8 +347,8 @@ def build_assignments(mappings, mode):
     return "\n".join(assignments) or "        // No attribute updates were selected."
 
 
-def build_operation(assignments, mode):
-    """Search the live module for each row, including newly created objects."""
+def build_operation(assignments, mode, has_keys):
+    """Search the live module, including newly created objects, only for keyed rows."""
 
     if mode == "update":
         return f'''    bool awc_found = false
@@ -339,6 +365,10 @@ def build_operation(assignments, mode):
     if (!awc_found) {{
         awc_warn(awc_excel_rows[i], "Object not found; row skipped")
     }}'''
+    append = f'''    o = awc_append_object(refModule)
+{assignments}'''
+    if not has_keys:
+        return append
     return f'''    bool awc_found = false
     for o in entire(refModule) do {{
         if (isDeleted(o)) {{
@@ -353,5 +383,4 @@ def build_operation(assignments, mode):
         awc_warn(awc_excel_rows[i], "Object already exists; row skipped")
         continue
     }}
-    o = awc_append_object(refModule)
-{assignments}'''
+{append}'''

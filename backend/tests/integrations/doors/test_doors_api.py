@@ -738,6 +738,25 @@ class DoorsApiTests(TestCase):
         self.assertEqual(missing_header.data["code"], "DOORS_SCRIPT_MAPPING_INVALID")
         self.assertNotIn("Missing", missing_header.data["detail"])
 
+    def test_only_create_accepts_mappings_without_unique_attributes(self):
+        for mode, expected in (("create", 200), ("update", 400)):
+            with self.subTest(mode=mode):
+                response = self.client.post(
+                    reverse("script"),
+                    {
+                        "file": self.workbook_upload(["Text"], [["New text"]]),
+                        "json": json.dumps([{"excel": "Text", "doors": "Object Text"}]),
+                        "mode": mode,
+                    },
+                    format="multipart",
+                )
+                self.assertEqual(response.status_code, expected, response.data)
+                if mode == "create":
+                    self.assertIn("o = awc_append_object(refModule)", response.data["script"])
+                    self.assertNotIn("awc_matches", response.data["script"])
+                else:
+                    self.assertEqual(response.data["code"], "VALIDATION_ERROR")
+
     def test_script_generator_accepts_composite_keys_in_both_modes(self):
         """Both operation modes accept multiple unique attribute mappings."""
 

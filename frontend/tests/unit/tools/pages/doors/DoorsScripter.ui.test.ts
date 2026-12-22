@@ -198,7 +198,40 @@ describe('DOORS script mapping form', () => {
     expect(window.$message.error).toHaveBeenCalledWith(expect.stringContaining('read-only'))
   })
 
-  it('requires a unique attribute before generation', async () => {
+  it('explains matching as the mode and selected attributes change', async () => {
+    const mode = wrapper.get('select[aria-label="Script mode"]')
+    expect(wrapper.text()).toContain('Updates every matching object')
+    await mode.setValue('create')
+    expect(wrapper.text()).toContain('including duplicates')
+    await upload()
+    const key = wrapper.get('input[aria-label="Unique Attribute for Key"]')
+    await key.setValue(true)
+    expect(wrapper.text()).toContain('Skips rows that match all selected Unique Attributes')
+    await key.setValue(false)
+    expect(wrapper.text()).toContain('including duplicates')
+    await mode.setValue('update')
+    expect(wrapper.text()).toContain('Updates every matching object')
+  })
+
+  it('allows creation without a unique attribute but still requires a mapping', async () => {
+    await upload()
+    await wrapper.get('select[aria-label="Script mode"]').setValue('create')
+    await generate()
+    expect(api.createDoorsScript).not.toHaveBeenCalled()
+    expect(window.$message.error).toHaveBeenCalledWith(
+      'Map at least one Excel column to a DOORS attribute.'
+    )
+    await wrapper.get('input[aria-label="DOORS attribute for Text"]').setValue('Object Text')
+    await generate()
+    expect(api.createDoorsScript).toHaveBeenCalledOnce()
+    const request = api.createDoorsScript.mock.calls[0][0] as FormData
+    expect(request.get('mode')).toBe('create')
+    expect(JSON.parse(request.get('json') as string)).toEqual([
+      { excel: 'Text', doors: 'Object Text', search: false, match_mode: 'exact' }
+    ])
+  })
+
+  it('requires a unique attribute before generation in update mode', async () => {
     await upload()
     await mapAll()
     await generate()

@@ -4,8 +4,16 @@
       <n-grid responsive="self" item-responsive cols="12" x-gap="12" y-gap="18">
         <n-grid-item span="12">
           <n-form-item label="Mode">
-            <n-select v-model:value="mode" :options="modeOptions" aria-label="Script mode" />
+            <n-select
+              v-model:value="mode"
+              :options="modeOptions"
+              aria-label="Script mode"
+              :input-props="{ 'aria-describedby': 'script-mode-help' }"
+            />
           </n-form-item>
+          <n-alert type="info" :bordered="false">
+            <span id="script-mode-help" aria-live="polite">{{ modeHelp }}</span>
+          </n-alert>
         </n-grid-item>
         <n-grid-item span="12">
           <n-form-item label="DOORS Module Path (optional)">
@@ -147,7 +155,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   createDoorsScript,
   getExcelColumns,
@@ -170,6 +178,16 @@ type OptionItem = {
 const columns = ref<OptionItem[]>([])
 const fileList = ref<UploadFileInfo[]>([])
 const mode = ref<DoorsScriptMode>('update')
+const uniqueColumns = computed(() => columns.value.filter((column) => column.search))
+const modeHelp = computed(() => {
+  if (mode.value === 'update') {
+    return 'Select at least one Unique Attribute. Updates every matching object and skips rows with no match.'
+  }
+  if (uniqueColumns.value.length) {
+    return 'Creates objects for new rows. Skips rows that match all selected Unique Attributes or leave any of them blank.'
+  }
+  return 'Creates one object per non-empty mapped row, including duplicates. Select a Unique Attribute to skip duplicates.'
+})
 const generating = ref(false)
 const {
   modulePath,
@@ -239,18 +257,21 @@ function createScript() {
   if (generating.value || attributesLoading.value) return
   const selectedFile = selectedUploadFile(fileList.value)
   if (!selectedFile) return
-  const uniqueColumns = columns.value.filter((item) => item.search)
-  if (!uniqueColumns.length) {
+  if (mode.value === 'update' && !uniqueColumns.value.length) {
     window.$message.error('Select at least one Unique Attribute.')
     return
   }
-  if (uniqueColumns.some((item) => !item.doors?.trim())) {
+  if (uniqueColumns.value.some((item) => !item.doors?.trim())) {
     window.$message.error('Enter a DOORS attribute name for every selected Unique Attribute.')
     return
   }
   const filtered = columns.value
     .filter((item) => item.doors?.trim())
     .map((item) => ({ ...item, doors: item.doors!.trim() }))
+  if (!filtered.length) {
+    window.$message.error('Map at least one Excel column to a DOORS attribute.')
+    return
+  }
   if (
     filtered.some(
       (item) =>

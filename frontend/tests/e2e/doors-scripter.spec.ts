@@ -49,6 +49,8 @@ for (const theme of ['light', 'dark'] as const) {
         await page.goto('/app/doors/scripter')
       }
       await expect(page.locator('.n-card-header__main').first()).toHaveText('DXL Generator')
+      const modeHelp = page.locator('#script-mode-help')
+      await expect(modeHelp).toContainText('Updates every matching object')
       await expect(page.getByText('DXL Library', { exact: true })).toHaveCount(0)
       await expect(page.getByText('Click or drag an Excel file (.xlsx, .xlsm)')).toBeVisible()
       await page.locator('input[type=file]').setInputFiles({
@@ -102,6 +104,20 @@ for (const theme of ['light', 'dark'] as const) {
         fullPage: true,
         animations: 'disabled'
       })
+      await page.keyboard.press('Escape')
+      await expect(page.locator('.n-modal.app-modal')).toBeHidden()
+      await page.locator('.n-select[aria-label="Script mode"]').click()
+      await page.getByText('Create New Objects', { exact: true }).click()
+      await expect(modeHelp).toContainText('Skips rows that match all selected Unique Attributes')
+      await page.getByRole('switch', { name: 'Unique Attribute for Key', exact: true }).click()
+      await expect(modeHelp).toContainText('including duplicates')
+      await page
+        .getByRole('textbox', { name: 'DOORS attribute for Key', exact: true })
+        .fill('Identifier')
+      await page.getByRole('button', { name: 'Generate', exact: true }).click()
+      await expect(page.getByText('Generated DXL', { exact: true })).toBeVisible()
+      expect(submitted).toContain('"doors":"Identifier","search":false')
+      expect(submitted).not.toContain('"search":true')
       expect(errors).toEqual([])
     })
   }

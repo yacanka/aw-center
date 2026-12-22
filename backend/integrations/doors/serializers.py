@@ -137,6 +137,8 @@ class ScriptGenerationSerializer(serializers.Serializer):
     mode = serializers.ChoiceField(choices=("update", "create"), default="update")
 
     def validate(self, attributes):
+        if attributes["mode"] == "update" and not any(item["search"] for item in attributes["json"]):
+            raise serializers.ValidationError({"json": ["At least one Unique Attribute is required."]})
         for item in attributes["json"]:
             if item["doors"].casefold() in {"object number", "absolute number"}:
                 if attributes["mode"] != "update" or not item["search"]:
@@ -148,7 +150,7 @@ class ScriptGenerationSerializer(serializers.Serializer):
         return attributes
 
     def validate_json(self, mappings):
-        """Require at least one unique key and unambiguous mappings."""
+        """Require at least one mapping and reject ambiguous columns or targets."""
 
         if not isinstance(mappings, list):
             raise serializers.ValidationError("Column mappings must be a JSON array.")
@@ -159,8 +161,6 @@ class ScriptGenerationSerializer(serializers.Serializer):
         serializer = ScriptMappingSerializer(data=mappings, many=True)
         serializer.is_valid(raise_exception=True)
         values = list(serializer.validated_data)
-        if not any(item["search"] for item in values):
-            raise serializers.ValidationError("At least one Unique Attribute is required.")
         if has_duplicates(item["excel"] for item in values):
             raise serializers.ValidationError("Excel column mappings must be unique.")
         if has_duplicates(item["doors"] for item in values):

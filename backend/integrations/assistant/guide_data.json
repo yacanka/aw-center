@@ -207,13 +207,15 @@
     "path": "/doors/scripter",
     "purpose": "Generate DXL text from Excel column mappings.",
     "inputs": [
-      "Excel workbook, DOORS attribute mappings and at least one Unique Attribute"
+      "Excel workbook and DOORS attribute mappings"
     ],
     "outputs": [
       "Generated script text"
     ],
     "steps": [
-      "Upload a workbook, map its columns, select one or more Unique Attributes, then generate and copy the DXL."
+      "Choose a mode, upload a workbook and map its columns.",
+      "To update objects, select at least one Unique Attribute. To create objects, select Unique Attributes to skip duplicates or leave them unselected to create one object per non-empty mapped row.",
+      "Generate and copy the DXL."
     ],
     "limitations": [
       "Run the generated DXL in DOORS."

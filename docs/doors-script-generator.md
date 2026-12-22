@@ -36,18 +36,23 @@ Diğer attribute'ların yazma yetkisi DXL çalışırken kontrol edilir.
 
 ## Modlar ve unique alanlar
 
-- **Update Existing Objects** varsayılan moddur. Seçilen bütün **Unique Attribute**
-  değerleri aynı objede eşleştiğinde unique olmayan eşleştirilmiş alanları yazar.
+- **Update Existing Objects** varsayılan moddur. En az bir **Unique Attribute**
+  seçilmelidir. Seçilen bütün değerler aynı objede eşleştiğinde yalnızca
+  anahtar olarak seçilmeyen eşleştirilmiş alanları günceller.
   Aynı kombinasyon birden fazla objede varsa hepsini günceller. Eşleşmeyen satırı
   DXL output'ta uyarıyla atlar.
-- **Create New Objects**, eşleşen canlı obje yoksa modül sonuna en üst seviyede
-  yeni obje ekler. Unique alanlar dahil bütün eşleştirilmiş değerleri yazar.
-  Excel sırasını korur; filtreler ve mevcut alt objeler ekleme konumunu değiştirmez.
-  Kombinasyon mevcutsa uyarıyla satırı atlar. Aynı scriptin önceki satırlarında
-  oluşturulan objeler de mükerrerlik kontrolüne dahildir.
+- **Create New Objects** modunda **Unique Attribute** seçimi isteğe bağlıdır.
+  Script yeni objeleri Excel sırasıyla modül sonuna en üst seviyede ekler ve
+  eşleştirilmiş bütün değerleri yazar. Filtreler ve mevcut alt objeler ekleme
+  konumunu değiştirmez.
+  - Seçim yoksa eşleştirilmiş hücrelerinden en az biri dolu olan her satır için
+    yeni obje oluşturur. Tekrarlanan satırlar ayrı objeler oluşturur. Aynı
+    scripti yeniden çalıştırmak da bu objeleri tekrar ekler.
+  - Seçim varsa eşleşen canlı obje bulunduğunda satırı uyarıyla atlar.
+    Aynı scriptin önceki satırlarında oluşturulan objeler de kontrole dahildir.
 
-Her iki modda en az bir Unique Attribute gerekir. Birden fazla seçim **AND**
-koşuludur; alanlardan yalnız birinin eşleşmesi yeterli değildir. Silinmiş objeler
+Her iki modda da birden fazla Unique Attribute seçilirse tümünün aynı objede
+eşleşmesi gerekir (**AND**). Silinmiş objeler
 eşleştirmeye dahil edilmez. Excel hücreleri mevcut sözleşmeye göre string'e
 çevrilir ve baştaki/sondaki boşlukları temizlenir; değer eşleştirmesi büyük/küçük
 harfe duyarlıdır. Unique hücrelerinden biri boşsa satır, gerçek Excel satır
@@ -103,8 +108,10 @@ Authenticated, CSRF korumalı `POST /api/integrations/doors/script/` multipart a
 
 - `file`: `.xlsx` veya `.xlsm` çalışma kitabı; formül/makro çalıştırılmaz.
 - `json`: `[{"excel": "Column", "doors": "Attribute", "search": true, "match_mode": "exact"}]` mapping dizisi.
-  `search`, arayüzdeki Unique Attribute seçimini temsil eder. Excel kolonları ve
-  hedef attribute adları ayrı ayrı benzersiz olmalıdır.
+  `search`, arayüzdeki Unique Attribute seçimini temsil eder ve varsayılanı
+  `false` değeridir. Yalnızca `update` modunda en az bir eşleştirmede
+  `search: true` gerekir. Excel kolonları ve hedef attribute adları ayrı ayrı
+  benzersiz olmalıdır.
   `match_mode`, `exact` (varsayılan) veya `contains` olabilir; diğer değerler
   reddedilir. Arama olmayan alanlarda eşleşme yöntemi kullanılmaz.
 - `mode`: `update` veya `create`; verilmezse `update`. Diğer değerler reddedilir.
@@ -128,7 +135,9 @@ bu kurala göre denetler. Bu kontrol tam bir DXL derleyicisi değildir.
 
 Windows kabul kontrolünde disposable formal modülde üç sistem alanının keşfini,
 Object Number ile aramayı, karma Exact/Contains anahtarlarını ve create
-mükerrerliğini kontrol edin. Yazılabilir Date alanına gerçek Excel tarihi,
+mükerrerliğini kontrol edin. Create modunda Unique Attribute seçmeden aynı
+veriyi içeren iki satırın iki ayrı obje oluşturduğunu doğrulayın.
+Yazılabilir Date alanına gerçek Excel tarihi,
 TR/ISO metin, artık yıl ve boş hücre yazın; `29.02.2025` gibi geçersiz bir
 tarihin herhangi bir değişiklik yapılmadan satır/alan bilgisiyle durduğunu
 doğrulayın. Farklı DOORS locale ayarlarında günün aynı kaldığını ve scriptin

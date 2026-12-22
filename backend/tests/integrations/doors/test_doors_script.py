@@ -72,6 +72,25 @@ class DoorsScriptGenerationTests(SimpleTestCase):
             script.index("for (i ="), script.index("for o in entire(refModule)")
         )
 
+    def test_create_without_keys_appends_each_nonempty_mapped_row_including_duplicates(self):
+        result = self.generate(
+            "create",
+            rows=[["A", None, "Same"], ["B", None, None], ["C", None, "Same"]],
+            mappings=self.mappings[:1],
+        )
+        self.assertEqual(result["row_count"], 2)
+        script = result["script"]
+        self.assertIn("int awc_excel_rows[] = {2,4}", script)
+        self.assertIn('string awc_arr_1[] = {"Same","Same"}', script)
+        self.assertIn('awc_validate_value(refModule, "Object Text"', script)
+        self.assertRegex(
+            script,
+            r"for \(i = 0; i < 2; i\+\+\) \{\s*o = awc_append_object\(refModule\)",
+        )
+        self.assertIn('SetObjectAttribute(o, "Object Text", awc_arr_1[i], awc_dates_1[i])', script)
+        for fragment in ("awc_matches", "Object already exists", "Empty Unique Attribute", "if ()"):
+            self.assertNotIn(fragment, script)
+
     def test_empty_keys_warn_with_original_excel_row_numbers(self):
         for mode in ("update", "create"):
             with self.subTest(mode=mode):
