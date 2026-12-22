@@ -48,6 +48,7 @@ const dashboardFilterLabel = computed(() => {
     dashboard_quality: quality,
     dashboard_cat: cat,
     dashboard_delivery: delivery,
+    dashboard_cover_page_no: cover,
     dashboard_panel: panel,
     dashboard_panel_id: panelId,
     dashboard_ata: ata
@@ -71,6 +72,7 @@ const dashboardFilterLabel = computed(() => {
     labels.push(`${issued ? 'Issued' : 'Not issued'} · ${rows[0].label}`)
   }
   if (cat !== undefined) labels.push(cat ? `CAT ${cat}` : 'CAT unspecified')
+  if (cover) labels.push(`Cover Page · ${cover}`)
   if (panel) labels.push(panel)
   if (panelId === 'unassigned') labels.push('Unassigned')
   else if (panelId) {

@@ -34,6 +34,7 @@ class RiskPageQuery:
     panel: str | None = None
     panel_id: str | None = None
     ata: str | None = None
+    cover_page_no: str | None = None
 
 
 def parse_risk_page_query(params):
@@ -42,6 +43,7 @@ def parse_risk_page_query(params):
     panel = params.get("panel")
     panel_id = params.get("panel_id")
     ata = params.get("ata")
+    cover = params.get("cover_page_no")
     if not re.fullmatch(r"[1-9][0-9]{0,8}", raw_page):
         raise ValueError("Select a valid risk page.")
     if level is not None and level not in LEVEL_KEYS:
@@ -50,9 +52,11 @@ def parse_risk_page_query(params):
         raise ValueError("Select a valid panel group.")
     if panel_id not in (None, "unassigned") and not re.fullmatch(r"[1-9][0-9]{0,18}", panel_id):
         raise ValueError("Select a valid panel.")
-    if ata is not None and (panel_id in (None, "unassigned") or not 0 < len(ata) <= 128):
+    if ata is not None and (panel_id is None or not 0 < len(ata) <= 128):
         raise ValueError("Select a valid ATA chapter and panel.")
-    return RiskPageQuery(int(raw_page), level, panel, panel_id, ata)
+    if cover is not None and (not cover.strip() or len(cover) > 32 or panel is not None or panel_id is not None):
+        raise ValueError("Select a valid cover page number.")
+    return RiskPageQuery(int(raw_page), level, panel, panel_id, ata, cover.strip() if cover else None)
 
 
 def paginate_dashboard_risks(records, today, query):
@@ -62,7 +66,7 @@ def paginate_dashboard_risks(records, today, query):
     def matching():
         nonlocal count
         for document, entries in records:
-            if not _matches_risk_scope(document["panel_memberships"], query):
+            if not _matches_risk_scope(document, query):
                 continue
             item = assess_document_risk(document, entries, _chart_status(document, today), today)
             if item["score"] > 0 and (query.level is None or item["level"] == query.level):
@@ -75,8 +79,13 @@ def paginate_dashboard_risks(records, today, query):
     return {"page": page, "page_size": RISK_PAGE_SIZE, "count": count, "results": ranked[end - RISK_PAGE_SIZE:end]}
 
 
-def _matches_risk_scope(memberships, query):
+def _matches_risk_scope(document, query):
+    if query.cover_page_no is not None:
+        return document["cover_page_no"].strip() == query.cover_page_no
+    memberships = document["panel_memberships"]
     if query.panel_id == "unassigned":
+        if query.ata is not None:
+            return query.ata in document["unassigned_atas"]
         return not memberships
     if query.panel_id is not None:
         return any(
@@ -118,8 +127,17 @@ def aggregate_dashboard(slug, records, statuses, archived, current_day, generate
     overall = _empty_state()
     panels = {}
     panel_groups = {}
+    cover_pages = defaultdict(_empty_state)
+    unassigned_atas = defaultdict(_empty_state)
     for document, entries in records:
         scopes = [overall]
+        # These scopes belong to the document, independently of its panel links.
+        cover = document["cover_page_no"].strip()
+        if cover:
+            scopes.append(cover_pages[cover])
+        for ata in document["unassigned_atas"]:
+            if ata.strip():
+                scopes.append(unassigned_atas[ata])
         memberships = document["panel_memberships"] or [
             {"id": "unassigned", "panel": UNASSIGNED_PANEL_NAME, "atas": [""]}
         ]
@@ -149,6 +167,14 @@ def aggregate_dashboard(slug, records, statuses, archived, current_day, generate
         "statuses": statuses,
         **_serialize(overall, current_day),
         "archived": archived,
+        "cover_page_groups": [
+            {"cover_page_no": number, "analytics": _serialize(cover_pages[number], current_day)}
+            for number in sorted(cover_pages, key=str.casefold)
+        ],
+        "unassigned_ata_groups": [
+            {"ata": ata, "analytics": _serialize(unassigned_atas[ata], current_day)}
+            for ata in sorted(unassigned_atas)
+        ],
         "panels": [
             {
                 "id": panel["id"],

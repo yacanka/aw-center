@@ -12,10 +12,11 @@
       <n-flex justify="space-between" align="center" class="summary-meta">
         <n-flex align="center">
           <n-tag v-if="selectedPanel" closable type="info" @close="clearPanel">
+            <template v-if="breakdownMode === 'cover'">Cover Page · </template>
             {{ selectedPanel.panel
             }}<template v-if="selectedPanel.ata"> · {{ selectedPanel.ata }}</template>
           </n-tag>
-          <n-text v-else>All panels</n-text>
+          <n-text v-else>{{ breakdownMode === 'panel' ? 'All panels' : 'All documents' }}</n-text>
           <n-text depth="3" class="scope-caption"
             >Charts and risk priorities share this scope.</n-text
           >
@@ -101,6 +102,8 @@
       </div>
       <CompDocPanelDashboard
         v-model:mode="breakdownMode"
+        :has-ata="breakdowns.ata.length > 0"
+        :has-cover="breakdowns.cover.length > 0"
         :statuses="summary.statuses"
         class="panel-breakdown"
         :loading="loading"
@@ -159,6 +162,7 @@ const props = defineProps<{
 const {
   activeProject,
   breakdownMode,
+  breakdowns,
   displayedPanels,
   error,
   loading,
@@ -172,6 +176,7 @@ const {
 const riskScope = computed<DashboardRiskScope>(() => {
   const panel = selectedPanel.value
   if (!panel) return {}
+  if (breakdownMode.value === 'cover') return { cover_page_no: panel.panel }
   if (panel.panel_id) {
     return {
       panel_id: panel.panel_id,
@@ -256,7 +261,8 @@ function catSliceRoute(value: string) {
 }
 
 function sliceRoute(query: Record<string, string>): RouteLocationRaw {
-  const { panel_id, panel, ata } = riskScope.value
+  const { panel_id, panel, ata, cover_page_no } = riskScope.value
+  if (cover_page_no) query.dashboard_cover_page_no = cover_page_no
   if (panel_id) query.dashboard_panel_id = panel_id
   if (panel) query.dashboard_panel = panel
   if (ata) query.dashboard_ata = ata

@@ -36,10 +36,19 @@ Each ATA row includes a stable `id`, owning `panel_id`, display `panel`, `ata` a
 panel membership, and once for each resolved ATA scope. `unassigned` identifies
 documents without a panel. Archived documents contribute to the project archive count.
 
-Double-clicking a panel row, or selecting it with Enter/Space, focuses all charts,
+The web dashboard and Windows viewer always offer **Panel based**. **ATA based**
+appears when an active document has a saved chapter. Chapters with no resolved
+panel appear in `unassigned_ata_groups`. Selecting one matches that chapter
+even if the document has other panels. **Cover Page Number** appears when
+`cover_page_groups` contains at least one nonblank number. Each group counts
+each document once, regardless of its panel memberships. Numbers match exactly
+after trimming surrounding whitespace.
+
+Double-clicking a breakdown row, or selecting it with Enter/Space, focuses all charts,
 performance metrics, active counts, quality signals and risk priorities together.
-Repeating the selection or closing the scope tag restores project totals. The panel
-table always shows all project panels. Changing projects resets the selection.
+The risk list and document links retain the selected scope. Repeating the
+selection or closing the scope tag restores project totals. Changing projects
+or switching breakdowns resets the selection.
 All analytics views share one response from the dashboard API.
 
 Status, publication-status and CAT distributions show only positive categories in

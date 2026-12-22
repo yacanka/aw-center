@@ -71,6 +71,7 @@ const scopeLabels = computed(() => {
     f.dashboard_delivery &&
       humanizeCompdocStatus(f.dashboard_delivery.replace(/^issued:/, 'Issued · ')),
     f.dashboard_cat !== undefined && `CAT · ${f.dashboard_cat || 'Unspecified'}`,
+    f.dashboard_cover_page_no && `Cover Page · ${f.dashboard_cover_page_no}`,
     f.dashboard_panel && `Panel · ${f.dashboard_panel}`,
     f.dashboard_panel_id &&
       (documents.value

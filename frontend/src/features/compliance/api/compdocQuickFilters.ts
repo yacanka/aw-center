@@ -5,6 +5,7 @@ const QUICK_FILTERS: Record<string, Record<string, string>> = {
 export const DASHBOARD_FILTER_KEYS = [
   'dashboard_delivery',
   'dashboard_cat',
+  'dashboard_cover_page_no',
   'dashboard_panel',
   'dashboard_panel_id',
   'dashboard_risk',
@@ -16,7 +17,7 @@ export const DASHBOARD_FILTER_KEYS = [
 export function compdocDashboardFilters(query: Record<string, unknown>): Record<string, string> {
   const slice = readDashboardSlice(query)
   if (!Object.keys(slice).length) return slice
-  return { ...slice, ...readDashboardPanelScope(query) }
+  return { ...slice, ...readDashboardScope(query) }
 }
 
 function readDashboardSlice({
@@ -43,17 +44,20 @@ function readDashboardSlice({
   return slice
 }
 
-function readDashboardPanelScope({
+function readDashboardScope({
+  dashboard_cover_page_no: cover,
   dashboard_panel: name,
   dashboard_panel_id: panelId,
   dashboard_ata: ata
 }: Record<string, unknown>): Record<string, string> {
   const scope: Record<string, string> = {}
+  if (isBoundedText(cover, 32) && cover.trim()) return { dashboard_cover_page_no: cover.trim() }
   if (isBoundedText(name, 255)) scope.dashboard_panel = name
   if (typeof panelId !== 'string' || !/^(unassigned|[1-9][0-9]{0,18})$/.test(panelId)) return scope
 
   scope.dashboard_panel_id = panelId
-  if (panelId !== 'unassigned' && isBoundedText(ata, 128)) scope.dashboard_ata = ata
+  if ((panelId !== 'unassigned' || !scope.dashboard_panel) && isBoundedText(ata, 128))
+    scope.dashboard_ata = ata
   return scope
 }
 

@@ -93,6 +93,7 @@ for (const [width, theme] of [
     summary.timeline.actual = [{ x: '15.07.2026', y: 1 }, ...summary.timeline.today]
     summary.panels[0].panel_id = '21'
     summary.panels[1].panel_id = '21'
+    summary.cover_page_groups = [{ cover_page_no: 'C1', analytics: summary.panels[0].analytics }]
     summary.data_quality.issue_count = 1
     summary.data_quality.blank_cover_page = 1
     const riskRows = [
@@ -479,6 +480,13 @@ for (const [width, theme] of [
     await expect(page.getByText('Son okuma', { exact: false })).toContainText('12:20:00')
     await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
     await expect(labels).toHaveCount(10)
+    await page.getByRole('tab', { name: 'Cover Page Number' }).click()
+    await page.getByRole('row', { name: 'Focus C1', exact: true }).press('Enter')
+    await page.getByRole('link', { name: 'Delayed', exact: true }).click()
+    await expect(page).toHaveURL(/dashboard_cover_page_no=C1/)
+    await expect(firstDocument).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Other ATA' })).toHaveCount(0)
+    await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
     await page.getByRole('link', { name: 'A', exact: true }).click()
     await expect(firstDocument).toBeVisible()
     await expect(page.getByRole('button', { name: 'Other ATA' })).toHaveCount(0)

@@ -16,6 +16,7 @@ from compliance.models import ComplianceDocument, CoverPage, DocumentAtaChapter,
 
 
 TODAY = date(2026, 7, 22)
+DASHBOARD_QUERIES = 7  # Six document/status queries and one project-wide certification target lookup.
 
 
 class DashboardTests(CatalogTestMixin, TestCase):
@@ -171,7 +172,7 @@ class DashboardTests(CatalogTestMixin, TestCase):
             for index in range(205)
         ])
         # Prefetch workflow, panels and chapters in bounded queries, independent of document count.
-        with self.assertNumQueries(6):
+        with self.assertNumQueries(DASHBOARD_QUERIES):
             summary = build_dashboard(self.project, today=TODAY)
 
         self.assertEqual(summary["total"], 205)
@@ -250,7 +251,7 @@ class DashboardTests(CatalogTestMixin, TestCase):
         DocumentPanel.objects.create(document=approved, panel=self.panel)
         DocumentAtaChapter.objects.create(document=approved, ata=chapter.ata, panel_chapter=chapter)
         self.document("Archived", is_archived=True)
-        with self.assertNumQueries(6):
+        with self.assertNumQueries(DASHBOARD_QUERIES):
             summary = build_dashboard(self.project, today=TODAY)
 
         self.assertEqual(len(summary["panels"]), 2)
@@ -263,6 +264,28 @@ class DashboardTests(CatalogTestMixin, TestCase):
         })
         self.assertEqual(group["analytics"]["performance"]["approved"]["percentage"], 50)
         self.assertEqual(group["analytics"]["timeline"]["today"], [{"x": "22.07.2026", "y": 1}])
+
+    def test_cover_breakdown_uses_exact_nonblank_active_numbers_for_risks_and_documents(self):
+        ProjectRoleAssignment.objects.create(project=self.project, user=self.user, domain="compliance", role="viewer")
+        self.client.force_authenticate(self.user)
+        number = "CP.+1"
+        for name, value in (("First", " CP.+1\u00a0"), ("Second", number), ("Other", "CPx1"), ("Empty", "  ")):
+            cover = CoverPage.objects.create(project=self.project, number=value)
+            self.document(name, cover_page=cover, cat="X", status="to_be_issued", target_date=date(2020, 1, 1))
+        self.document("Archived", is_archived=True, cat="X")
+        summary = self.client.get(self.url).data
+        groups = {row["cover_page_no"]: row["analytics"]["total"] for row in summary["cover_page_groups"]}
+        self.assertEqual(groups, {number: 2, "CPx1": 1})
+        collection = self.url.removesuffix("dashboard/")
+        documents = self.client.get(collection, {"dashboard_cover_page_no": number, "dashboard_cat": "X"}).data
+        risks = self.client.get(self.url + "risks/", {"cover_page_no": number}).data
+        for data in (documents, risks):
+            self.assertEqual({row["document_name"] for row in data["results"]}, {"First", "Second"})
+            self.assertEqual(data["count"], 2)
+        for invalid in (" ", "C" * 33):
+            self.assertEqual(self.client.get(self.url + "risks/", {"cover_page_no": invalid}).status_code, 400)
+            query = {"dashboard_cover_page_no": invalid, "dashboard_cat": "X"}
+            self.assertEqual(self.client.get(collection, query).status_code, 400)
 
     def test_multi_panel_counts_and_same_panel_ata_drilldown(self):
         ProjectRoleAssignment.objects.create(project=self.project, user=self.user, domain="compliance", role="viewer")
@@ -284,6 +307,12 @@ class DashboardTests(CatalogTestMixin, TestCase):
         self.assertEqual(summary["total"], 3)
         self.assertEqual(assess.call_count, 3)
         self.assertEqual(summary["data_quality"]["missing_panel"], 1)
+        cover, = summary["cover_page_groups"]
+        self.assertEqual(cover["analytics"], {key: summary[key] for key in cover["analytics"]})
+        self.assertEqual([(row["ata"], row["analytics"]["total"]) for row in summary["unassigned_ata_groups"]],
+                         [("99-00", 2)])
+        risks = self.client.get(self.url + "risks/", {"panel_id": "unassigned", "ata": "99-00"}).data
+        self.assertEqual({row["document_name"] for row in risks["results"]}, {"Shared", "Chapter only"})
         self.assertEqual({r["panel"]: r["analytics"]["total"] for r in summary["panel_groups"]},
                          {"Systems": 2, "Avionics": 1, "Unassigned": 1})
         self.assertEqual({(r["panel"], r["ata"]): r["analytics"]["total"] for r in summary["panels"]},
@@ -292,6 +321,7 @@ class DashboardTests(CatalogTestMixin, TestCase):
         for panel, ata, expected in (
             (self.panel.pk, None, {"Shared", "Named panel only"}), (self.other_panel.pk, "28-00", {"Shared"}),
             (self.panel.pk, "28-00", set()), (self.panel.pk, "99-00", set()), ("unassigned", None, {"Chapter only"}),
+            ("unassigned", "99-00", {"Shared", "Chapter only"}), ("unassigned", "27-00", set()),
         ):
             with self.subTest(panel=panel, ata=ata):
                 query = {"dashboard_panel_id": panel, "dashboard_cat": "X"}
@@ -335,7 +365,7 @@ class DashboardTests(CatalogTestMixin, TestCase):
             project=self.other_project, cover_page=other_cover, document_name="Other CAT", cat="C",
         )
 
-        with self.assertNumQueries(6):
+        with self.assertNumQueries(DASHBOARD_QUERIES):
             summary = build_dashboard(self.project, today=TODAY)
 
         self.assertEqual(summary["cat_counts"], {"A": 2, "B": 1, "": 2})
@@ -393,7 +423,7 @@ class DashboardTests(CatalogTestMixin, TestCase):
         self.document("Delivered", status="custom_review", release_date=TODAY, moc="3")
         self.document("Future delivery", status="to_be_issued", release_date=date(2026, 8, 2))
         self.document("Archived", is_archived=True, moc="4")
-        with self.assertNumQueries(6):
+        with self.assertNumQueries(DASHBOARD_QUERIES):
             summary = build_dashboard(self.project, today=TODAY)
         self.assertEqual(summary["publication"], {
             "issued": {"total": 2, "status_counts": {"custom_review": 1, "to_be_issued": 1}},
@@ -430,7 +460,7 @@ class DashboardTests(CatalogTestMixin, TestCase):
         blank_cover = CoverPage.objects.create(project=self.project, number="")
         self.document("No cover", cover_page=blank_cover, status="authority_approved",
                       target_date=date(2026, 9, 1))
-        with self.assertNumQueries(6):
+        with self.assertNumQueries(DASHBOARD_QUERIES):
             summary = build_dashboard(self.project, today=TODAY)
         risk = summary["risk"]
         self.assertEqual(risk["counts"], {"very_high": 0, "high": 0, "medium": 1, "low": 3})

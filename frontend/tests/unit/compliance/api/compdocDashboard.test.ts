@@ -29,6 +29,14 @@ describe('dashboard response validation', () => {
 
   it.each([
     (value: ReturnType<typeof dashboardSummary>) => {
+      value.cover_page_groups = [{ cover_page_no: '   ', analytics: value.panels[0].analytics }]
+    },
+    (value: ReturnType<typeof dashboardSummary>) => {
+      value.unassigned_ata_groups = [
+        { ata: '99', analytics: { ...value.panels[0].analytics, total: -1 } }
+      ]
+    },
+    (value: ReturnType<typeof dashboardSummary>) => {
       value.publication.not_issued.total = -1
     },
     (value: ReturnType<typeof dashboardSummary>) => {

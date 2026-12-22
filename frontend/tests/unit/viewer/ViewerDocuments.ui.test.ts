@@ -25,7 +25,7 @@ const multiPanel: ViewerDocument = {
   delivery_bucket: 'missing_target',
   moc: null,
   document_issue: null,
-  cover_page_no: null,
+  cover_page_no: ' CP.+1 ',
   cover_page_issue: null,
   target_date: null,
   revised_target_date: null,
@@ -39,6 +39,7 @@ const unassigned: ViewerDocument = {
   panel: 'Unassigned',
   panel_id: 'unassigned',
   panel_memberships: [],
+  cover_page_no: null,
   unassigned_atas: [],
   ata: '',
   cat: null,
@@ -48,6 +49,22 @@ const unassigned: ViewerDocument = {
 const cases: Array<[string, LocationQueryRaw, string[]]> = [
   ['missing CAT', {}, [multiPanel.id, unassigned.id]],
   ['empty CAT', { dashboard_cat: '' }, [unassigned.id]],
+  [
+    'cover page',
+    { dashboard_delivery: 'missing_target', dashboard_cover_page_no: 'CP.+1' },
+    [multiPanel.id]
+  ],
+  ['exact cover page', { dashboard_delivery: 'missing_target', dashboard_cover_page_no: 'CP' }, []],
+  [
+    'unresolved ATA',
+    { dashboard_cat: 'A', dashboard_panel_id: 'unassigned', dashboard_ata: '99-00' },
+    [multiPanel.id]
+  ],
+  [
+    'resolved ATA',
+    { dashboard_cat: 'A', dashboard_panel_id: 'unassigned', dashboard_ata: '27-00' },
+    []
+  ],
   ['panel by name', { dashboard_cat: 'A', dashboard_panel: 'Systems' }, [multiPanel.id]],
   ['unmatched panel name within CAT', { dashboard_cat: 'A', dashboard_panel: 'Hydraulics' }, []],
   [

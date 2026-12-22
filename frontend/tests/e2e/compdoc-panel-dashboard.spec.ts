@@ -340,7 +340,11 @@ for (const theme of ['light', 'dark'] as const) {
       const tableBox = await card.locator('.n-data-table').boundingBox()
       expect(tabsBox!.y + tabsBox!.height).toBeLessThanOrEqual(tableBox!.y)
       const panelTab = tabs.getByRole('tab', { name: 'Panel based' })
-      expect(await tabs.getByRole('tab').allTextContents()).toEqual(['Panel based', 'ATA based'])
+      expect(await tabs.getByRole('tab').allTextContents()).toEqual([
+        'Panel based',
+        'ATA based',
+        'Cover Page Number'
+      ])
       await expect(panelTab).toHaveAttribute('aria-selected', 'true')
       await expect(panelTab).toHaveClass(/n-tabs-tab--active/)
       await expect(panelTab).toHaveCSS(
@@ -398,6 +402,15 @@ for (const theme of ['light', 'dark'] as const) {
       await page.screenshot({ path: `test-results/cat-${theme}-${width}.png` })
       await page.locator('.risk-card').scrollIntoViewIfNeeded()
       await page.screenshot({ path: `test-results/risk-${theme}-${width}.png` })
+      await tabs.getByRole('tab', { name: 'Cover Page Number' }).click()
+      await expect(rows).toHaveCount(1)
+      await rows.first().press('Enter')
+      await expect(page.locator('.summary-meta')).toContainText('Cover Page · CP-1')
+      await expect(page.locator('.metrics .n-statistic').first()).toContainText('2')
+      await expect(catCard.getByRole('link', { name: 'A', exact: true })).toHaveAttribute(
+        'href',
+        /dashboard_cover_page_no=CP-1/
+      )
       await tabs.getByRole('tab', { name: 'ATA based' }).click()
       await expect(rows).toHaveCount(3)
       await expect(page.locator('.metrics .n-statistic').first()).toContainText('7')

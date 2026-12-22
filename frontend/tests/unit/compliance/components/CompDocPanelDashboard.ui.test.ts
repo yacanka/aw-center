@@ -22,7 +22,7 @@ function dashboard(
   ]
 ) {
   const wrapper = mount(CompDocPanelDashboard, {
-    props: { loading: false, panels },
+    props: { loading: false, panels, hasAta: true, hasCover: false },
     global: { components: { NCard: ThemedCard, NDataTable, NTab, NTabs, NText } }
   })
   wrappers.push(wrapper)
@@ -48,6 +48,21 @@ it('defaults to panel rows and places the mode tabs immediately above the table'
   expect(wrapper.findComponent(NTabs).element.nextElementSibling).toBe(
     wrapper.findComponent(NDataTable).element
   )
+})
+
+it('only offers data-backed modes and removes the ATA column for cover numbers', async () => {
+  const wrapper = dashboard()
+  await wrapper.setProps({ hasAta: false })
+  expect(wrapper.findAll('[role="tab"]').map((tab) => tab.text())).toEqual(['Panel based'])
+  await wrapper.setProps({ hasCover: true })
+  const tabs = wrapper.findAll('[role="tab"]')
+  expect(tabs.map((tab) => tab.text())).toEqual(['Panel based', 'Cover Page Number'])
+  await tabs[1].trigger('keydown', { key: 'Enter' })
+  expect(wrapper.emitted('update:mode')?.at(-1)).toEqual(['cover'])
+  await wrapper.setProps({ mode: 'cover', hasAta: true })
+  const columns = wrapper.findComponent(NDataTable).props('columns')!
+  expect(columns[0]).toMatchObject({ title: 'Cover Page Number' })
+  expect(columns).not.toContainEqual(expect.objectContaining({ key: 'ata' }))
 })
 
 it('renders grouped analytics and updates rows on refresh', async () => {

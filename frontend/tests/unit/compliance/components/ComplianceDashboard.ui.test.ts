@@ -125,6 +125,47 @@ describe('compliance dashboard scope', () => {
     return wrapper
   }
 
+  it('scopes charts and risks to a cover number and resets unavailable modes on project change', async () => {
+    const summary = dashboardSummary()
+    summary.cover_page_groups = [{ cover_page_no: 'CP.+1', analytics: summary.panels[0].analytics }]
+    summary.panels = [{ ...summary.panels[0], ata: '   ' }]
+    mocks.fetch.mockResolvedValueOnce(summary)
+    const wrapper = await dashboard('cover')
+    const breakdown = wrapper.findComponent(CompDocPanelDashboard)
+    expect(breakdown.props('hasAta')).toBe(false)
+    expect(breakdown.props('hasCover')).toBe(true)
+    await wrapper.find('tr').trigger('dblclick')
+    await flushPromises()
+    expect(mocks.risks.mock.lastCall![1]).toMatchObject({ page: 1, cover_page_no: 'CP.+1' })
+    expect(wrapper.findComponent(CompDocTimelineDashboard).props('documentCount')).toBe(1)
+    const cat = wrapper.findAllComponents({ name: 'DoughnutChart' })[1]
+    cat.props('options').onClick({}, [{ datasetIndex: 0, index: 0 }])
+    expect(mocks.push).toHaveBeenLastCalledWith({
+      name: 'compdocs',
+      params: { project: 'ozgur' },
+      query: { dashboard_cat: 'A', dashboard_cover_page_no: 'CP.+1' }
+    })
+    await wrapper.setProps({ project: 'aesa' })
+    await flushPromises()
+    const next = wrapper.findComponent(CompDocPanelDashboard)
+    expect(next.props('mode')).toBe('panel')
+    expect(next.props('hasCover')).toBe(false)
+    expect(next.props('selectedPanel')).toBeUndefined()
+  })
+
+  it('shows ATA for saved unresolved chapters without blank placeholder rows', async () => {
+    const summary = dashboardSummary()
+    summary.unassigned_ata_groups = [{ ata: '99-00', analytics: summary.panels[0].analytics }]
+    summary.panels = [{ ...summary.panels[0], ata: '' }]
+    mocks.fetch.mockResolvedValueOnce(summary)
+    const wrapper = await dashboard()
+    expect(wrapper.findAll('tr')).toHaveLength(1)
+    expect(wrapper.find('tr').text()).toContain('99-00')
+    await wrapper.find('tr').trigger('dblclick')
+    await flushPromises()
+    expect(mocks.risks.mock.lastCall![1]).toMatchObject({ panel_id: 'unassigned', ata: '99-00' })
+  })
+
   it('opens the selected chart slice with its project and breakdown scope', async () => {
     const summary = dashboardSummary()
     summary.panels[0].panel_id = '21'

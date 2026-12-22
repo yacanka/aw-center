@@ -21,7 +21,7 @@ CAT_PADDING = "[\x09-\x0d\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\
 def build_dashboard(project, *, today=None):
     """Aggregate all active documents, independent of table pagination.
 
-    ATA and named-panel analytics share one snapshot so every chart and risk list
+    ATA, cover page and named-panel analytics share one snapshot so every chart and risk list
     can switch scope together without fetching document bodies in the browser.
     Related events are prefetched in bounded batches; priorities are capped at 25
     per scope. No workflow, history, tracking or document state is mutated.
@@ -47,7 +47,7 @@ def _active_dashboard_records(documents):
         .only(
             "id", "project_id", "document_name", "status", "cat", "moc", "target_date", "revised_target_date", "release_date",
             "next_action_due_date",
-            "panel__id", "panel__name", "panel__ata", "panel__project_id", "cover_page__number",
+            "panel__id", "panel__name", "panel__ata", "panel__project_id", "cover_page__number", "cover_page__project_id",
         )
         .prefetch_related(Prefetch(
             "workflow_events",
@@ -80,7 +80,7 @@ def _dashboard_record(document):
         "panel_id": legacy_panel.pk if legacy_panel else None,
         "panel": legacy_panel.name if legacy_panel else None,
         "ata": legacy_panel.ata if legacy_panel else None,
-        "cover_page_no": document.cover_page.number,
+        "cover_page_no": document.cover_page.number if document.cover_page.project_id == document.project_id else "",
         "target_date": document.target_date,
         "revised_target_date": document.revised_target_date,
         "release_date": document.release_date,
@@ -98,11 +98,16 @@ def _dashboard_record(document):
 
 
 def filter_dashboard_slice(queryset, *, delivery=None, cat=None, panel=None, panel_id=None, ata=None,
-                           risk=None, quality=None):
+                           cover_page_no=None, risk=None, quality=None):
     """Match an active dashboard slice within an already project-scoped queryset."""
     queryset = queryset.filter(is_archived=False)
     if panel is not None or panel_id is not None:
         queryset = _filter_panel_scope(queryset, panel, panel_id, ata)
+    if cover_page_no is not None:
+        queryset = queryset.filter(
+            cover_page__project_id=F("project_id"),
+            cover_page__number__regex=f"^{CAT_PADDING}{escape(cover_page_no)}{CAT_PADDING}$",
+        )
     if cat is not None:
         pattern = f"^{CAT_PADDING}{escape(cat)}{CAT_PADDING}$" if cat else f"^{CAT_PADDING}$"
         category = Q(cat__regex=pattern)
@@ -136,6 +141,16 @@ def _filter_panel_scope(queryset, name, panel_id, ata):
     legacy_panel = ~Exists(members) & ~Exists(chapters) & Q(panel__project_id=F("project_id"))
     unassigned = ~Exists(members) & ~legacy_panel
     if panel_id == "unassigned":
+        if ata is not None:
+            # A document may have both assigned panels and an unresolved ATA.
+            chapter = chapters.filter(ata=ata)
+            panel_ids = DocumentPanel.objects.filter(
+                document_id=OuterRef("document_id"), panel__project_id=OuterRef("document__project_id"),
+            ).values("panel_id")
+            resolved = chapter.filter(
+                panel_chapter__project_id=OuterRef("project_id"), panel_chapter__panel_id__in=panel_ids,
+            )
+            return queryset.filter(Exists(chapter), ~Exists(resolved))
         return queryset.filter(unassigned)
 
     matching = members

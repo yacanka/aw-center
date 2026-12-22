@@ -1,5 +1,8 @@
 <template>
-  <n-card title="Panel breakdown" class="dashboard-card">
+  <n-card
+    :title="mode === 'cover' ? 'Cover Page breakdown' : 'Panel breakdown'"
+    class="dashboard-card"
+  >
     <n-tabs
       v-model:value="mode"
       type="line"
@@ -18,6 +21,7 @@
         >Panel based</n-tab
       >
       <n-tab
+        v-if="hasAta"
         name="ata"
         role="tab"
         tabindex="0"
@@ -25,6 +29,16 @@
         @keydown.enter.prevent="mode = 'ata'"
         @keydown.space.prevent="mode = 'ata'"
         >ATA based</n-tab
+      >
+      <n-tab
+        v-if="hasCover"
+        name="cover"
+        role="tab"
+        tabindex="0"
+        :aria-selected="mode === 'cover'"
+        @keydown.enter.prevent="mode = 'cover'"
+        @keydown.space.prevent="mode = 'cover'"
+        >Cover Page Number</n-tab
       >
     </n-tabs>
     <n-data-table
@@ -40,7 +54,7 @@
     />
     <n-text depth="3" class="panel-hint">
       A document counts once in the project and once in each matching row. Double-click a row or
-      press Enter to focus all charts and risk priorities. Repeat to show all panels.
+      press Enter to focus all charts and risk priorities. Repeat to show all documents.
     </n-text>
   </n-card>
 </template>
@@ -50,17 +64,22 @@ import { computed } from 'vue'
 import { humanizeCompdocStatus } from '@/features/compliance/api/compdocWorkspace'
 import type { CompdocOption } from '@/features/compliance/api/compdocCatalog'
 import type { DataTableColumns } from 'naive-ui'
-import type { DashboardPanel } from '@/features/compliance/models/compdocDashboard'
+import type {
+  DashboardBreakdownMode,
+  DashboardPanel
+} from '@/features/compliance/models/compdocDashboard'
 
 const props = defineProps<{
   statuses?: CompdocOption[]
   loading: boolean
+  hasAta: boolean
+  hasCover: boolean
   panels: DashboardPanel[]
   selectedPanel?: string
 }>()
 const emit = defineEmits<{ select: [panel: DashboardPanel] }>()
 
-const mode = defineModel<'ata' | 'panel'>('mode', { default: 'panel' })
+const mode = defineModel<DashboardBreakdownMode>('mode', { default: 'panel' })
 
 const columns = computed<DataTableColumns<DashboardPanel>>(() => {
   const statuses = new Map((props.statuses || []).map((item) => [item.value, item.label]))
@@ -69,14 +88,24 @@ const columns = computed<DataTableColumns<DashboardPanel>>(() => {
       if (!statuses.has(value)) statuses.set(value, humanizeCompdocStatus(value))
     })
   )
-  return [
-    { title: 'Panel', key: 'panel', minWidth: 140, ellipsis: { tooltip: true } },
+  const identity: DataTableColumns<DashboardPanel> = [
     {
+      title: mode.value === 'cover' ? 'Cover Page Number' : 'Panel',
+      key: 'panel',
+      minWidth: 140,
+      ellipsis: { tooltip: true }
+    }
+  ]
+  if (props.hasAta && mode.value !== 'cover') {
+    identity.push({
       title: 'ATA',
       key: 'ata',
       width: mode.value === 'ata' ? 80 : 160,
       ellipsis: { tooltip: true }
-    },
+    })
+  }
+  return [
+    ...identity,
     ...[...statuses].map(([value, label]) => statusColumn(label, value)),
     {
       title: 'Total',

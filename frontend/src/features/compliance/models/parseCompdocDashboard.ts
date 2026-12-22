@@ -16,6 +16,8 @@ export function parseCompdocDashboard(value: unknown): CompDocDashboardSummary {
     !value.panels.every(isPanel) ||
     !Array.isArray(value.panel_groups) ||
     !value.panel_groups.every(isPanel) ||
+    !isOptionalBreakdown(value.cover_page_groups, 'cover_page_no', 32) ||
+    !isOptionalBreakdown(value.unassigned_ata_groups, 'ata', 128) ||
     !isAnalytics(value)
   ) {
     throw new Error('The compliance dashboard response is invalid.')
@@ -28,6 +30,18 @@ export function parseCompdocDashboard(value: unknown): CompDocDashboardSummary {
     panels: value.panels,
     panel_groups: value.panel_groups
   }
+}
+
+function isOptionalBreakdown(value: unknown, field: string, limit: number) {
+  if (value === undefined) return true
+  return (
+    Array.isArray(value) &&
+    value.every((row) => {
+      if (!isRecord(row)) return false
+      const label = row[field]
+      return isText(label) && Array.from(label).length <= limit && isAnalytics(row.analytics)
+    })
+  )
 }
 
 function isAnalytics(value: unknown): value is DashboardAnalytics {

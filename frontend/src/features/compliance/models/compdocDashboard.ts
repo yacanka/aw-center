@@ -9,6 +9,8 @@ export interface DashboardMetric {
   percentage: number
 }
 
+export type DashboardBreakdownMode = 'panel' | 'ata' | 'cover'
+
 export interface DashboardPanel {
   id: string
   panel_id?: string | null
@@ -79,6 +81,7 @@ export interface DashboardRiskSummary {
 }
 
 export interface DashboardRiskScope {
+  cover_page_no?: string
   panel?: string
   panel_id?: string
   ata?: string
@@ -146,4 +149,6 @@ export interface CompDocDashboardSummary extends DashboardAnalytics {
   generated_at: string
   panels: DashboardPanel[]
   panel_groups: DashboardPanel[]
+  cover_page_groups?: Array<{ cover_page_no: string; analytics: DashboardAnalytics }>
+  unassigned_ata_groups?: Array<{ ata: string; analytics: DashboardAnalytics }>
 }

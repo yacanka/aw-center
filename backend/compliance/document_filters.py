@@ -134,7 +134,7 @@ def _filter_dates(queryset, query_params):
 
 
 def _apply_dashboard_slice(queryset, query_params):
-    """Read a dashboard delivery or exact CAT slice and its optional panel scope.
+    """Read a dashboard slice and its optional panel, ATA or cover page scope.
 
     Delivery accepts issued:<status> or an unissued bucket. An empty CAT selects
     the unspecified category. The panel scope is a group name or a panel ID.
@@ -168,11 +168,17 @@ def _apply_dashboard_slice(queryset, query_params):
         panel_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1).run_validation(panel_id)
     ata = query_params.get("dashboard_ata")
     if ata is not None:
-        if panel_id in (None, "unassigned"):
+        if panel_id is None or (panel_id == "unassigned" and panel is not None):
             raise serializers.ValidationError({"dashboard_ata": "Select a panel for this ATA chapter."})
         ata = serializers.CharField(max_length=128, trim_whitespace=False).run_validation(ata)
+    cover_page_no = query_params.get("dashboard_cover_page_no")
+    if cover_page_no is not None:
+        if panel_id is not None or panel is not None:
+            raise serializers.ValidationError({"dashboard_cover_page_no": "Choose one dashboard breakdown."})
+        cover_page_no = serializers.CharField(max_length=32).run_validation(cover_page_no)
     return filter_dashboard_slice(
         queryset, delivery=delivery, cat=cat, panel=panel, panel_id=panel_id, ata=ata, risk=risk, quality=quality,
+        cover_page_no=cover_page_no,
     )
 
 

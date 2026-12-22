@@ -25,6 +25,19 @@ describe('dashboard route filters', () => {
     })
   })
 
+  it('bounds the cover scope and excludes other breakdowns', () => {
+    const slice = { dashboard_risk: 'high' }
+    expect(
+      compdocDashboardFilters({ ...slice, ...scope, dashboard_cover_page_no: ' CP+1 ' })
+    ).toEqual({
+      ...slice,
+      dashboard_cover_page_no: 'CP+1'
+    })
+    for (const value of ['', '  ', 'x'.repeat(33), ['CP']]) {
+      expect(compdocDashboardFilters({ ...slice, dashboard_cover_page_no: value })).toEqual(slice)
+    }
+  })
+
   it.each([
     [undefined, { dashboard_panel: 'Systems' }],
     ['021', { dashboard_panel: 'Systems' }],

@@ -1,6 +1,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type {
   CompDocDashboardSummary,
+  DashboardBreakdownMode,
   DashboardPanel
 } from '@/features/compliance/models/compdocDashboard'
 import { formatApiError } from '@/shared/api/apiError'
@@ -17,11 +18,32 @@ export function useCompdocDashboard(project: () => string, fetchDashboard: Dashb
   const summary = ref<CompDocDashboardSummary | null>(null)
   const loading = ref(false)
   const error = ref('')
-  const breakdownMode = ref<'panel' | 'ata'>('panel')
-  const displayedPanels = computed(
-    () =>
-      (breakdownMode.value === 'panel' ? summary.value?.panel_groups : summary.value?.panels) || []
-  )
+  const breakdownMode = ref<DashboardBreakdownMode>('panel')
+  const breakdowns = computed<Record<DashboardBreakdownMode, DashboardPanel[]>>(() => {
+    const data = summary.value
+    const unresolved = (data?.unassigned_ata_groups || []).map(({ ata, analytics }) => ({
+      id: `unassigned:${ata}`,
+      panel_id: 'unassigned',
+      panel: 'Unassigned',
+      ata,
+      analytics
+    }))
+    return {
+      panel: data?.panel_groups || [],
+      ata: [...(data?.panels || []), ...unresolved].filter(
+        (row) => row.ata.trim() && row.analytics.total
+      ),
+      cover: (data?.cover_page_groups || [])
+        .filter((row) => row.cover_page_no.trim() && row.analytics.total)
+        .map(({ cover_page_no, analytics }) => ({
+          id: `cover:${cover_page_no}`,
+          panel: cover_page_no,
+          ata: '',
+          analytics
+        }))
+    }
+  })
+  const displayedPanels = computed(() => breakdowns.value[breakdownMode.value])
   const selectedPanelId = ref<string | null>(null)
   const selectedPanel = computed(
     () => displayedPanels.value.find((panel) => panel.id === selectedPanelId.value) || null
@@ -46,6 +68,7 @@ export function useCompdocDashboard(project: () => string, fetchDashboard: Dashb
       const result = await fetchDashboard(projectSlug, controller.signal, refresh)
       if (sequence === requestSequence) {
         summary.value = result
+        if (!displayedPanels.value.length) breakdownMode.value = 'panel'
         if (!selectedPanel.value) selectedPanelId.value = null
       }
     } catch (requestError) {
@@ -70,6 +93,7 @@ export function useCompdocDashboard(project: () => string, fetchDashboard: Dashb
   return {
     activeProject,
     breakdownMode,
+    breakdowns,
     displayedPanels,
     error,
     loading,

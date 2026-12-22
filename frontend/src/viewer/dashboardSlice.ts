@@ -8,6 +8,7 @@ export function matchesViewerDashboardSlice(
   const {
     dashboard_delivery: delivery,
     dashboard_cat: cat,
+    dashboard_cover_page_no: cover,
     dashboard_panel: panel,
     dashboard_panel_id: panelId,
     dashboard_ata: ata,
@@ -20,18 +21,15 @@ export function matchesViewerDashboardSlice(
     (!risk || row.risk_level === risk) &&
     (!quality || row.quality_issues?.includes(quality)) &&
     (cat === undefined || row.trimmed_cat === cat) &&
-    matchesPanelScope(row.panel_memberships, panelId, panel, ata)
+    (cover === undefined || row.cover_page_no?.trim() === cover) &&
+    matchesPanelScope(row, panelId, panel, ata)
   )
 }
 
-function matchesPanelScope(
-  memberships: ViewerDocument['panel_memberships'],
-  id?: string,
-  name?: string,
-  ata?: string
-): boolean {
+function matchesPanelScope(row: ViewerDocument, id?: string, name?: string, ata?: string): boolean {
   // The backend gives the explicit unassigned ID precedence over the name.
-  if (id === 'unassigned') return memberships.length === 0
+  const memberships = row.panel_memberships
+  if (id === 'unassigned') return ata ? row.unassigned_atas.includes(ata) : memberships.length === 0
   if (id === undefined && name === undefined) return true
   if (id === undefined && name === 'Unassigned' && memberships.length === 0) return true
 
