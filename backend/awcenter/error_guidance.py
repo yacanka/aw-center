@@ -210,7 +210,7 @@ _EXACT_GUIDANCE = {
         False, "Capture the JIRA task again because retained lineage could not be verified."
     ),
     "TEAMCENTER_NOT_CONFIGURED": ErrorGuidance(False, "Ask an administrator to configure Teamcenter."),
-    "TEAMCENTER_AUTH_FAILED": ErrorGuidance(False, "Ask an administrator to verify Teamcenter credentials."),
+    "TEAMCENTER_AUTH_FAILED": ErrorGuidance(False, "Reconnect your Teamcenter session in Integration Hub."),
     "DOORS_UNAVAILABLE": ErrorGuidance(False, "Start or configure the DOORS client, then retry."),
     "DOORS_CONFIG_INVALID": ErrorGuidance(False, "Correct the DOORS client settings and restart AW Center."),
     "DOORS_EXECUTABLE_UNAVAILABLE": ErrorGuidance(False, "Check DOORS_EXECUTABLE and the DOORS_OLE_PROG_ID registration."),

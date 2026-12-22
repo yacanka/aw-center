@@ -183,7 +183,7 @@ def _com_row(label: str, progid: str) -> dict:
 def _remote_rows(values: dict) -> list[dict]:
     definitions = (
         ('JIRA', ('JIRA_URL', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY')),
-        ('Teamcenter', ('TEAMCENTER_BASE_URL',)),
+        ('Teamcenter', ('TEAMCENTER_BASE_URL', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY')),
         ('DocProof', ('DOCPROOF_URL', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY')),
         ('Numarator', ('NUMARATOR_BASE_URL', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY')),
         ('AI API', ('AI_API_URL', 'AI_API_MODEL_ID', 'AI_API_ALLOWED_HOSTS', 'INTEGRATION_CREDENTIAL_ENCRYPTION_KEY')),

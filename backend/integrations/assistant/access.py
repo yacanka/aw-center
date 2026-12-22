@@ -51,7 +51,7 @@ def _menu_access(user, path):
         return True
     if path == "/developer/test-data":
         return False
-    if path == "/developer/doors":
+    if path in {"/developer/doors", "/developer/teamcenter"}:
         return user.is_staff
     if path == "/users":
         return user.is_staff and any(user.has_perm(name) for name in ("auth.view_user", "auth.add_user"))

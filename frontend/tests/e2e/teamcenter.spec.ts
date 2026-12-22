@@ -28,7 +28,7 @@ for (const [theme, width] of [
           user: {
             id: 7,
             username: 'reader',
-            is_staff: false,
+            is_staff: true,
             is_superuser: false,
             permissions: [],
             preferences: { theme, has_particles: false }
@@ -36,6 +36,8 @@ for (const [theme, width] of [
         }
       if (path === '/api/users/preferences/') json = { theme, has_particles: false }
       if (path === '/api/projects/') json = []
+      if (path.endsWith('teamcenter/connection/'))
+        json = { configured: true, can_connect: true, state: 'connected', version: 1 }
       if (path.endsWith('teamcenter/status/'))
         json = {
           configured: true,
@@ -78,11 +80,11 @@ for (const [theme, width] of [
       }
       return route.fulfill({ json })
     })
-    await page.goto('/app/teamcenter/agent')
+    await page.goto('/app/developer/teamcenter')
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     await button('Verify connection').click()
     await expect(page.getByText('Teamcenter server version V2506.0.1')).toBeVisible()
-    await expect(button('Queue property update')).toHaveCount(0)
+    await expect(button('Queue property update')).toBeVisible()
     await page.getByLabel('Full-text search', { exact: true }).fill('Assembly')
     await button('Search Teamcenter').click()
     await button('R1').click()

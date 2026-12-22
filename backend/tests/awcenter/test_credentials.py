@@ -3,7 +3,7 @@ import base64
 import os
 import runpy
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase, override_settings
@@ -30,20 +30,21 @@ class CredentialSettingsTests(SimpleTestCase):
 
     def test_legacy_shared_account_is_not_inherited(self):
         values = self.load_settings({"AWCENTER_MAIL_TRANSPORT": "django"})
-        for name in ("DOORS_USERNAME", "TEAMCENTER_USERNAME", "EMAIL_HOST_USER"):
+        for name in ("DOORS_USERNAME", "EMAIL_HOST_USER"):
             self.assertEqual(values[name], "")
-        for name in ("DOORS_PASSWORD", "TEAMCENTER_PASSWORD", "EMAIL_HOST_PASSWORD"):
+        for name in ("DOORS_PASSWORD", "EMAIL_HOST_PASSWORD"):
             self.assertEqual(values[name], "")
 
     def test_explicit_overrides_and_empty_fallbacks(self):
-        for prefix in ("DOORS", "TEAMCENTER"):
-            with self.subTest(prefix=prefix):
-                values = self.load_settings({
-                    f"{prefix}_USERNAME": encode("override"),
-                    f"{prefix}_PASSWORD": "",
-                })
-                self.assertEqual(values[f"{prefix}_USERNAME"], "override")
-                self.assertEqual(values[f"{prefix}_PASSWORD"], "")
+        values = self.load_settings({"DOORS_USERNAME": encode("override"), "DOORS_PASSWORD": ""})
+        self.assertEqual(values["DOORS_USERNAME"], "override")
+        self.assertEqual(values["DOORS_PASSWORD"], "")
+
+    def test_teamcenter_ignores_retired_server_credentials(self):
+        retired = {f"TEAMCENTER_{key}": "ignored!" for key in (
+            "AUTH_MODE", "USERNAME", "PASSWORD", "JSESSIONID", "XSRF_TOKEN", "CSRF_TOKEN", "ROLE", "GROUP",
+        )}
+        self.assertFalse(retired.keys() & self.load_settings(retired).keys())
 
     def test_mail_overrides_are_decoded(self):
         values = self.load_settings({
@@ -81,8 +82,6 @@ class CredentialSettingsTests(SimpleTestCase):
         from django.core.mail.backends.smtp import EmailBackend
         from integrations.doors.transport import DoorsOleTransport
         from integrations.doors.services import build_client_config as doors_config
-        from integrations.teamcenter.services import build_client_config as teamcenter_config
-        from integrations.teamcenter.auth import PasswordAuthenticator
 
         # A password that itself looks like Base64 must survive without a second decode.
         username, password = "örnek-user", encode("example-password")
@@ -92,19 +91,17 @@ class CredentialSettingsTests(SimpleTestCase):
                     "AWCENTER_USERNAME": encode(username),
                     "AWCENTER_PASSWORD": encode(password),
                     "AWCENTER_MAIL_TRANSPORT": "django",
-                    "TEAMCENTER_BASE_URL": "https://teamcenter.example.test",
                 }
                 if use_overrides:
                     environment.update(AWCENTER_USERNAME="", AWCENTER_PASSWORD="")
-                for prefix in ("DOORS", "TEAMCENTER"):
-                    environment[f"{prefix}_USERNAME"] = encode(username)
-                    environment[f"{prefix}_PASSWORD"] = encode(password)
+                environment["DOORS_USERNAME"] = encode(username)
+                environment["DOORS_PASSWORD"] = encode(password)
                 environment["EMAIL_HOST_USER"] = encode(username)
                 environment["EMAIL_HOST_PASSWORD"] = encode(password)
                 values = self.load_settings(environment)
                 integration_settings = {
                     key: value for key, value in values.items()
-                    if key.startswith(("DOORS_", "TEAMCENTER_", "EMAIL_"))
+                    if key.startswith(("DOORS_", "EMAIL_"))
                 }
                 with override_settings(**integration_settings):
                     doors = doors_config()
@@ -112,20 +109,11 @@ class CredentialSettingsTests(SimpleTestCase):
                     with patch.object(DoorsOleTransport, "executable", Path("doors.exe")):
                         self.assertEqual(DoorsOleTransport(doors).start_command()[-4:],
                                          ["-u", username, "-P", password])
-                    transport = Mock()
-                    PasswordAuthenticator(teamcenter_config(), transport).login()
-                    sent = transport.call.call_args.args[1]["credentials"]
-                    self.assertEqual((sent["user"], sent["password"]), (username, password))
                     smtp = EmailBackend()
                     self.assertEqual((smtp.username, smtp.password), (username, password))
 
     def test_each_integration_rejects_invalid_encoded_credentials(self):
-        names = ["EMAIL_HOST_USER", "EMAIL_HOST_PASSWORD"]
-        names.extend(
-            f"{prefix}_{suffix}"
-            for prefix in ("DOORS", "TEAMCENTER")
-            for suffix in ("USERNAME", "PASSWORD")
-        )
+        names = ["EMAIL_HOST_USER", "EMAIL_HOST_PASSWORD", "DOORS_USERNAME", "DOORS_PASSWORD"]
         for name in names:
             with self.subTest(name=name), self.assertRaises(ImproperlyConfigured) as caught:
                 self.load_settings({name: "invalid-base64!"})

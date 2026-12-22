@@ -1,38 +1,23 @@
-"""Read-only check of the configured Teamcenter web tier."""
+"""Check Teamcenter availability without using personal sessions."""
 
 from django.core.management.base import BaseCommand, CommandError
 
-from integrations.teamcenter.exceptions import TeamcenterError
-from integrations.teamcenter.services import execute_with_client
+from integrations.probe_adapters import probe_teamcenter
+from integrations.teamcenter.config import integration_status
 
 
 class Command(BaseCommand):
-    help = "Read the Teamcenter build and optionally verify one bounded Active Workspace search."
+    help = "Check Teamcenter configuration and web tier availability without credentials."
 
     def add_arguments(self, parser):
-        parser.add_argument(
-            "--search", action="store_true",
-            help="Read a search term from standard input. Only the hit count is reported.",
-        )
+        parser.add_argument("--search", action="store_true", help="Search has moved to Developer > Teamcenter.")
 
     def handle(self, *args, **options):
-        term = ""
         if options["search"]:
-            try:
-                term = input().strip()
-            except EOFError:
-                term = ""
-            if not 1 <= len(term) <= 512:
-                raise CommandError("Supply 1 to 512 search characters on standard input.")
-
-        def check(client):
-            version = client.server_version()
-            self.stdout.write(f"Teamcenter server version {version}")
-            if term:
-                page = client.search(term, limit=5)
-                self.stdout.write(f"Active Workspace returned {len(page['results'])} hits on the first page.")
-
-        try:
-            execute_with_client(check)
-        except TeamcenterError as error:
-            raise CommandError(f"Teamcenter check failed ({type(error).__name__}).") from None
+            raise CommandError("Connect in Integration Hub and run Search in Developer > Teamcenter.")
+        if not integration_status()["configured"]:
+            raise CommandError("Teamcenter configuration is missing or invalid.")
+        result = probe_teamcenter()
+        if result.status != "available":
+            raise CommandError(result.detail)
+        self.stdout.write("Teamcenter web tier is reachable. Verify your session in Integration Hub.")

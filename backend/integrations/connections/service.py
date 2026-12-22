@@ -20,6 +20,7 @@ from .models import PersonalIntegrationConnection
 
 PROVIDERS = {
     "ai-chat": "AI_API_URL",
+    "teamcenter": "TEAMCENTER_BASE_URL",
     "docproof": "DOCPROOF_URL",
     "numarator": "NUMARATOR_BASE_URL",
 }
@@ -41,6 +42,10 @@ def provider_origin(provider):
 
 
 def provider_configured(provider):
+    if provider == "teamcenter":
+        from integrations.teamcenter.config import integration_status
+
+        return integration_status()["configured"]
     if provider == "ai-chat":
         from integrations.ai.config import configuration_status
 
@@ -54,7 +59,7 @@ def provider_configured(provider):
 def can_connect(owner, provider):
     if not owner.is_active or not provider_configured(provider):
         return False
-    if provider == "ai-chat":
+    if provider in {"ai-chat", "teamcenter"}:
         return True
     project_ids = authorized_project_ids(
         owner, ProjectRoleAssignment.Domain.COMPLIANCE, ProjectRoleAssignment.Role.EDITOR,
@@ -211,7 +216,8 @@ def invalidate_credential(owner, provider, credential, *, version=None):
 
 
 def clear_ephemeral_connection(owner):
-    _records(owner, "docproof").exclude(state=State.DISCONNECTED).update(
+    sessions = PersonalIntegrationConnection.objects.filter(owner=owner, provider__in=("docproof", "teamcenter"))
+    sessions.exclude(state=State.DISCONNECTED).update(
         state=State.DISCONNECTED, version=F("version") + 1, ciphertext="", expires_at=None,
     )
 
@@ -228,7 +234,7 @@ def finish_validation(owner, provider, version, valid):
     if valid:
         return bool(rows.filter(expires_at__gt=timezone.now()).update(
             state=State.CONNECTED,
-            expires_at=timezone.now() + timedelta(hours=1) if provider == "docproof" else None,
+            expires_at=timezone.now() + timedelta(hours=1) if provider in {"docproof", "teamcenter"} else None,
         ))
     return bool(rows.update(
         state=State.DISCONNECTED, version=F("version") + 1, ciphertext="", expires_at=None,

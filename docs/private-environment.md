@@ -41,8 +41,9 @@ E-posta gönderimi varsayılan olarak kapalıdır. SMTP kullanıyorsanız
 `AWCENTER_MAIL_TRANSPORT=django`, `EMAIL_HOST`, `EMAIL_PORT`, `DEFAULT_FROM_EMAIL`
 ve yalnız bir güvenli bağlantı türü (`EMAIL_USE_TLS=True` veya `EMAIL_USE_SSL=True`)
 belirtin. `EMAIL_HOST_USER` ve `EMAIL_HOST_PASSWORD` değerlerini yalnız bildirim
-worker'ına verin. Teamcenter ve DOORS hesapları için
-`TEAMCENTER_USERNAME` / `TEAMCENTER_PASSWORD` veya `DOORS_USERNAME` /
+worker'ına verin. Teamcenter kullanıcıları kendi oturum çerezlerini
+Integration Hub üzerinden bağlar. Ortak Teamcenter hesap ayarları kullanılmaz.
+DOORS hesabı için `DOORS_USERNAME` /
 `DOORS_PASSWORD` kullanın. Kullanıcı adı ve parola alanları UTF-8 metnin Base64
 karşılığını bekler. Base64 gizlilik sağlamaz.
 

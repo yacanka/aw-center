@@ -34,11 +34,13 @@ class AssistantAccessTests(CatalogTestMixin, TestCase):
         self.assertIn("/jira", paths)
         self.assertNotIn("/users", paths)
         self.assertNotIn("/developer/doors", paths)
+        self.assertNotIn("/developer/teamcenter", paths)
         self.assertNotIn("/developer/test-data", paths)
         self.assertNotIn("/ddfAssistant", paths)
         self.user.is_staff = True
         self.user.save()
         self.assertIn("/developer/doors", self.paths())
+        self.assertIn("/developer/teamcenter", self.paths())
         self.assertNotIn("/users", self.paths())
         self.user.user_permissions.add(Permission.objects.get(content_type__app_label="auth", codename="view_user"))
         self.user = get_user_model().objects.get(pk=self.user.pk)

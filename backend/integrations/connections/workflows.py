@@ -3,6 +3,7 @@
 from functools import partial
 
 from integrations import docproof
+from integrations.teamcenter import services as teamcenter
 from integrations.numarator import connection as numarator
 
 from . import ai_chat, service
@@ -14,7 +15,11 @@ def connect(owner, provider, credential):
     else:
         version = service.start_validation(owner, provider, credential)
         try:
-            validator = ai_chat.validate_connection if provider == "ai-chat" else docproof.validate_connection
+            validator = {
+                "ai-chat": ai_chat.validate_connection,
+                "docproof": docproof.validate_connection,
+                "teamcenter": teamcenter.validate_connection,
+            }[provider]
             validator(credential)
             if not service.finish_validation(owner, provider, version, True):
                 raise service.connection_changed()

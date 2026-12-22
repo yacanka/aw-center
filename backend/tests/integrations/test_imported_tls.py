@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 from django.test import SimpleTestCase, TestCase, override_settings
 from integrations.jira.client import JiraConnector, JiraConfigurationError, tls_verification
 from integrations.probe_adapters import probe_jira, probe_teamcenter, probe_docproof, probe_numarator
-from integrations.teamcenter.services import tls_verification as teamcenter_tls
+from integrations.teamcenter.config import tls_verification as teamcenter_tls
 
 
 class ImportedTlsTests(TestCase):

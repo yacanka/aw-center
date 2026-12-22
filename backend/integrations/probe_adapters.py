@@ -13,7 +13,7 @@ from integrations.tls import tls_head
 
 from integrations.numarator.client import tls_verification as numarator_tls_verification
 from integrations.doors.services import integration_status as doors_status
-from integrations.teamcenter.services import tls_verification as teamcenter_tls_verification
+from integrations.teamcenter.config import tls_verification as teamcenter_tls_verification
 from integrations.jira.client import tls_verification as jira_tls_verification
 from integrations.docproof import tls_verification as docproof_tls_verification
 

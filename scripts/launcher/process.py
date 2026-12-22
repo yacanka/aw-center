@@ -301,6 +301,13 @@ def npm_command() -> list[str]:
     return [required_tool("npm")]
 
 
+def retired_teamcenter_environment() -> dict[str, str]:
+    """Keep legacy service accounts and cookies out of all child processes."""
+    return {f"TEAMCENTER_{key}": "" for key in (
+        "AUTH_MODE", "USERNAME", "PASSWORD", "GROUP", "ROLE", "JSESSIONID", "XSRF_TOKEN", "CSRF_TOKEN",
+    )}
+
+
 def non_notification_environment() -> dict[str, str]:
     """Explicit empties also block dotenv/shared-credential fallback in Django."""
     return {"AWCENTER_MAIL_TRANSPORT": "disabled", "EMAIL_HOST_USER": "", "EMAIL_HOST_PASSWORD": ""}
@@ -334,6 +341,9 @@ def environment(extra: dict[str, str] | None = None) -> dict[str, str]:
     values.setdefault("PIP_DISABLE_PIP_VERSION_CHECK", "1")
     if extra:
         values.update({key: str(value) for key, value in extra.items()})
+    for key in retired_teamcenter_environment():
+        if key in values:
+            values[key] = ""
     return values
 
 

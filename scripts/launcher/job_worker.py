@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 from .model import Project
-from .process import non_notification_environment, start, starting_processes
+from .process import non_notification_environment, retired_teamcenter_environment, start, starting_processes
 
 WORKER_COMMAND_PATH = "jobs/management/commands/run_job_worker.py"
 NOTIFICATION_COMMAND_PATH = (
@@ -35,6 +35,7 @@ def start_job_workers(
 ) -> list[subprocess.Popen]:
     """Start the repository's durable worker when its command is available."""
 
+    extra_env = {**extra_env, **retired_teamcenter_environment()}
     with starting_processes() as workers:
         auxiliary_env = {**extra_env, "INTEGRATION_CREDENTIAL_ENCRYPTION_KEY": "", "JIRA_URL": ""}
         if isolate_integrations:
@@ -42,8 +43,6 @@ def start_job_workers(
             # Explicit empties suppress both inherited and dotenv fallbacks.
             for key in ("AWCENTER_USERNAME", "AWCENTER_PASSWORD",
                         "DOORS_USERNAME", "DOORS_PASSWORD",
-                        "TEAMCENTER_USERNAME", "TEAMCENTER_PASSWORD", "TEAMCENTER_JSESSIONID",
-                        "TEAMCENTER_XSRF_TOKEN", "TEAMCENTER_CSRF_TOKEN",
                         "DOORS_EXECUTABLE", "DOORS_DATABASE", "DOCPROOF_URL",
                         "TEAMCENTER_BASE_URL", "NUMARATOR_BASE_URL"):
                 auxiliary_env[key] = ""

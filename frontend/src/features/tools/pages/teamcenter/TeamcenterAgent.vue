@@ -238,7 +238,7 @@ const propertyUpdate = useIdempotentAction()
 
 const statusMessage = computed(() =>
   status.value?.configured
-    ? 'Teamcenter server-side configuration is ready.'
+    ? 'Your personal Teamcenter session is connected.'
     : 'Teamcenter environment variables are incomplete.'
 )
 const parsedUids = computed(() =>

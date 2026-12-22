@@ -29,8 +29,6 @@ class IntegrationHubTests(TestCase):
     @override_settings(
         JIRA_URL="https://jira.internal.example",
         TEAMCENTER_BASE_URL="https://teamcenter.internal.example",
-        TEAMCENTER_USERNAME="service-user",
-        TEAMCENTER_PASSWORD="service-password",
         DOCPROOF_URL="https://docproof.internal.example",
         DOCPROOF_USERNAME="service-user",
         DOCPROOF_PASSWORD="service-password",
@@ -50,6 +48,8 @@ class IntegrationHubTests(TestCase):
         self.assertEqual(len(response.json()["integrations"]), 8)
         integrations = {item["id"]: item for item in response.json()["integrations"]}
         self.assertEqual(integrations["jira"]["route"], "/jira")
+        self.assertEqual(integrations["teamcenter"]["route"], "/teamcenter")
+        self.assertTrue(integrations["teamcenter"]["connection"]["can_connect"])
         for integration in ("jira", "teamcenter", "docproof", "numarator"):
             self.assertTrue(integrations[integration]["configured"], integration)
             self.assertEqual(integrations[integration]["status"], "ready", integration)

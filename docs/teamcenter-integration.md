@@ -1,6 +1,10 @@
 # AW Center Teamcenter bağlantısı
 
-**Integration Hub → Teamcenter** üzerinden `/app/teamcenter/agent` ekranını açın. **Verify connection** sunucuya oturum bilgisi isteği gönderir ve `serverVersion` değerini gösterir. Entegrasyon kataloğunun yapılandırma ve ağ kontrolleri ayrı çalışır.
+**Integration Hub → Teamcenter → Connect** üzerinden açık Active Workspace oturumunuzun `JSESSIONID` ve `XSRF-TOKEN` değerlerini girin. Aynı oturumda `_csrf` çerezi varsa onu da ekleyin. Her alana yalnızca ilgili değeri girin. **Verify connection** kişisel oturumunuzu doğrular. Servis erişilebilirliği ayrı gösterilir.
+
+**Teamcenter** (`/app/teamcenter`) ekranında doküman numarasını girip **Find issues** düğmesini veya Enter tuşunu kullanın. Tam metin aramasında benzer numaralar da dönebilir. Sonuçları doküman numarası ve adıyla kontrol edin. Her sayfada Teamcenter sırasıyla beş doğrudan sonuç taranır. Yalnız `awp0CellProperties` içinde dolu `Revision` alanı olan kayıtlar gösterilir. İlk sonuç en yeni veya yayımlanmış revizyon olmayabilir. İlgili sayfada revizyon yoksa **Next** ile devam edebilirsiniz.
+
+**Developer → Teamcenter** (`/app/developer/teamcenter`) teknik araçlarını yalnız staff kullanıcılar kendi bağlantılarıyla açabilir. Test ekranı gerçek Teamcenter verileri üzerinde çalışır. Özellik güncellemesi dış sistemde değişiklik yapar.
 
 ## Sürüm ve kanıt
 
@@ -17,22 +21,21 @@ Ayarları web sunucusuna ve genel iş yürütücüsüne aynı güvenli ortamdan 
 | `TEAMCENTER_BASE_URL` | HTTPS uygulama kökü, örneğin `https://tc.example.test/tc`. |
 | `TEAMCENTER_SERVICE_ROOT` | Örnekteki varsayılan `RestServices`. Kurulumun öngördüğü kök farklıysa yöneticiyle doğrulayın. |
 | `TEAMCENTER_CERTIFICATE_FILE` | Gerekiyorsa kurum CA zincirini içeren PEM dosyasının mutlak yolu. TLS doğrulamasını açık tutun. |
-| `TEAMCENTER_AUTH_MODE=cookie` | `TEAMCENTER_JSESSIONID`, `TEAMCENTER_XSRF_TOKEN` ve kurum gerektiriyorsa `TEAMCENTER_CSRF_TOKEN` aynı oturumdan gelir. Sonuncusu ayrı `_csrf` çerezidir. XSRF çerezi URL çözümlemesinden sonra başlığa aktarılır. Süre bitince oturum değerlerini birlikte yenileyin. |
-| `TEAMCENTER_AUTH_MODE=password` | Varsayılan mod. `TEAMCENTER_USERNAME` ve `TEAMCENTER_PASSWORD` ayrı ayrı UTF-8 Base64 biçiminde verilir. Base64 gizlilik sağlamaz. Gerekiyorsa `TEAMCENTER_GROUP` ve `TEAMCENTER_ROLE` seçin. Bu modda oturum çerezlerini boş bırakın. |
+| `INTEGRATION_CREDENTIAL_ENCRYPTION_KEY` | Kişisel bağlantıları şifreleyen mevcut uygulama anahtarı. Web ve iş yürütücüsü aynı anahtarı kullanır. |
 
-AW Center oturumu açmış kullanıcıların okuma istekleri aynı Teamcenter hesabının yetkileriyle yapılır. Entegrasyon hesabına yalnız bu kitlenin görebileceği veriler için erişim verin. Kullanıcıların farklı Teamcenter erişim sınırları varsa ortak hesabı devreye almadan önce yetki ayrımını tasarlayın. Yalnız okuma gereken ortamda hesap yazma yetkisi taşımamalı.
+Önceki ortak hesap, parola ve oturum ayarlarını ortam dosyalarından çıkarın. Bağlantılar kullanıcı ve sunucu adresine bağlıdır. Çerezler şifreli olarak en fazla bir saat kullanılır. AW Center oturumunu kapatmak, **Disconnect** seçmek veya Teamcenter'ın oturumu reddetmesi bağlantıyı geçersiz kılar. Teamcenter tarayıcı oturumunuz açık kalır. Çerezleri komuta, URL'ye, günlüğe veya destek kaydına eklemeyin.
 
 ## Kurum içinde doğrulama
 
-1. AW Center'ın seçili ortamını yükleyin. Depo kökünden `.venv\Scripts\python.exe backend\manage.py check_teamcenter` çalıştırın veya **Verify connection** kullanın. Eksik sürüm, geçersiz oturum ve beklenmeyen yanıt hatadır.
-2. `.venv\Scripts\python.exe backend\manage.py check_teamcenter --search` çalıştırıp standart girdiye bilinen bir arama terimi girin. Çıktıda yalnız sürüm ve ilk sayfadaki en fazla beş kaydın sayısı yer alır. Sıfır sonuç, beklediğiniz kayda erişim kanıtı sağlamaz.
+1. Depo kökünde `.venv\Scripts\python.exe backend\manage.py check_teamcenter` komutuyla yapılandırmayı ve sunucu erişimini doğrulayın. Bu komut kişisel hesap kullanmaz. Eski `--search` seçeneği kullanıcıyı Developer ekranına yönlendiren bir hata verir.
+2. Integration Hub üzerinden bağlanın. Bilinen bir dokümanı Teamcenter ekranında sorgulayın ve revizyonları Active Workspace ile karşılaştırın. Teknik kontroller için Developer ekranında **Verify connection** ile sunucu sürümünü kontrol edin.
 3. **Search** bölümünde aynı terimle arayın. UID, ad, revizyon ve yayımlanma durumunu Active Workspace ile karşılaştırın. Sonuçtaki UID ile A nesnesini, **Use as B** ile karşılaştırılacak ikinci nesneyi seçin. **Compare** ham alan değerlerini sıralarıyla karşılaştırır. Okunamayan değerler `Unavailable`, bilinen boş listeler `[]` görünür.
 4. Bilinen bir revizyon için **Where used**, **Show linked objects** ve **Item revision** sonuçlarını doğrulayın. Şirketin nesne tipleri ve ilişki adları farklı olabilir. **Saved Queries** içinde UID ile kayıtlı sorgu çalıştırılır. Her satıra bir `alan=değer` girin.
 5. Yazmaları önce test ortamında tek bir deneme nesnesiyle sınayın. Yönetici **Read current values** ile mevcut değerleri inceleyip **Queue property update** ile işi kuyruğa ekler. Sonucu Job Center'dan izleyin ve alanları yeniden okuyun. Önizleme harici nesneyi kilitlemez.
 
 ## API ve servisler
 
-Kök `/api/integrations/teamcenter/`. Django oturumu gereklidir. POST işlemlerinde Django CSRF doğrulaması uygulanır. İstemci servis yolu veya hedef sunucu seçemez. `status/` ve `saved-queries/` GET ile, diğer tablo satırları POST ile çağrılır.
+Kök `/api/integrations/teamcenter/`. Django oturumu gereklidir. POST ve DELETE işlemlerinde Django CSRF doğrulaması uygulanır. `connection/` GET, POST ve DELETE ile bağlantı durumunu, doğrulamayı ve bağlantının kesilmesini yönetir. `document-issue/` POST gövdesinde `document_number` ve isteğe bağlı `start` alır. Yanıtta `results` ve `next_start` bulunur. Teknik okuma ve yazma işlemleri staff yetkisi gerektirir. İstemci servis yolu veya hedef sunucu seçemez. `status/` ve `saved-queries/` GET ile, diğer tablo satırları POST ile çağrılır.
 
 | AW Center yolu | Teamcenter işlemi | Girdi veya sınır |
 | --- | --- | --- |
@@ -49,13 +52,13 @@ Kök `/api/integrations/teamcenter/`. Django oturumu gereklidir. POST işlemleri
 | `objects/where-used/` | `Core-2007-01-DataManagement/whereUsed` | `objects` en fazla 25, `levels` 1–5, isteğe bağlı `precise` ve `rule_uid` |
 | `property-update-jobs/` | İş yürütücüsünde `Core-2010-09-DataManagement/setProperties` | Yönetici, `Idempotency-Key`, tekil UID başına bir kayıt ve en fazla 50 nesne |
 
-Parola modunda `Core-2011-06-Session/login` ve `Core-2006-03-Session/logout` kullanılır. Çerez modunda paylaşılan oturum Teamcenter tarafında kapatılmaz.
+Kuyruğa alınan yazma işlemi iş sahibinin bağlantı sürümünü taşır. Bağlantı değiştiğinde veya süresi dolduğunda iş yeni hesaba aktarılmaz. Önceki sürümden kalan bağlantı sürümsüz işler çalıştırılmaz. Güncel durumu doğrulayıp gerekiyorsa yeni bir istek oluşturun.
 
 `objects` girdisi `[{"uid":"R1","type":"ItemRevision"}]` biçimindedir. Arama ve ilişki sayfalarında `results`, `start`, `total` ve `next_start` döner. Toplam bilinmiyorsa `total` null olur. Sayfa boyutu 1–100, başlangıç 0–100000 aralığındadır. İlişki seçenekleri `revision_list`, `items_tag`, `IMAN_specification`, `IMAN_reference`, `IMAN_Rendering`, `contents`, `ref_list` ve `release_status_list` ile sınırlıdır. Dosya ilişkileri yalnız üst veri döndürür.
 
 ### Python otomasyonu
 
-Django bağlamında tek oturumda sınırlı bir arama ve toplu özellik okuması yapılabilir.
+Staff yetkisi doğrulanmış bir Django isteğinde tek oturumda sınırlı bir arama ve toplu özellik okuması yapılabilir.
 
 ```python
 from integrations.teamcenter.models import ModelReference
@@ -71,7 +74,7 @@ def revision_report(client):
         return {}
     return client.get_properties(revisions, ["object_name", "release_status_list"])
 
-report = execute_with_client(revision_report)
+report = execute_with_client(revision_report, owner=request.user)
 ```
 
 `iter_search` en fazla 1000 benzersiz sonuç verir. Sağlayıcı aynı sayfayı tekrarlarsa hata üretir. Oturum kapanmadan yinelemeyi tamamlayın. Örnekteki revizyon filtresi İngilizce hücre etiketi veya `item_revision_id` değerine dayanır.

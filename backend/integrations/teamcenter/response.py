@@ -14,7 +14,8 @@ def validate_response_status(response) -> None:
     if 200 <= response.status_code < 300:
         return
     response.close()
-    if response.status_code in {401, 403}:
+    # An expired Active Workspace session can redirect to interactive sign-in.
+    if response.status_code in {301, 302, 303, 307, 308, 401, 403}:
         raise TeamcenterAuthenticationError("Teamcenter rejected the session.")
     raise TeamcenterProtocolError("Teamcenter returned an HTTP error.")
 

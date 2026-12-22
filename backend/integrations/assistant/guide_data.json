@@ -231,24 +231,24 @@
   {
     "id": "teamcenter",
     "title": "Teamcenter",
-    "path": "/teamcenter/agent",
-    "purpose": "Inspect objects and queue idempotent property updates.",
+    "path": "/teamcenter",
+    "purpose": "Look up document issues in Teamcenter.",
     "inputs": [
-      "Object UIDs and property values"
+      "Document number"
     ],
     "outputs": [
-      "Object information and update job"
+      "Document revisions and release status"
     ],
     "steps": [
-      "Check configuration; inspect UIDs; review and queue property updates."
+      "Connect your Teamcenter session in Integration Hub. Enter the document number and select Find issues."
     ],
     "limitations": [
-      "Requires configured integration. Property updates are external writes."
+      "Only revisions visible to your connected account are listed."
     ],
     "keywords": [
       "teamcenter",
-      "uid",
-      "property"
+      "document",
+      "revision"
     ]
   },
   {
@@ -514,6 +514,30 @@
       "page",
       "excel",
       "kapak"
+    ]
+  },
+  {
+    "id": "developer-teamcenter",
+    "title": "Developer Teamcenter",
+    "path": "/developer/teamcenter",
+    "purpose": "Verify the Teamcenter integration with your personal connection.",
+    "inputs": [
+      "Teamcenter connection and test inputs"
+    ],
+    "outputs": [
+      "Integration test results"
+    ],
+    "steps": [
+      "Connect your Teamcenter session in Integration Hub. Open Developer and select Teamcenter."
+    ],
+    "limitations": [
+      "Staff required. Results follow your connected account permissions."
+    ],
+    "keywords": [
+      "teamcenter",
+      "developer",
+      "test",
+      "entegrasyon"
     ]
   },
   {

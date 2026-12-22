@@ -24,7 +24,7 @@ const protectedRoutes = [
   '/app/doors/scripter',
   '/app/doors/agent',
   '/app/developer/doors',
-  '/app/teamcenter/agent',
+  '/app/teamcenter',
   '/app/doors/poclinker',
   '/app/media-converter',
   '/app/pptxGallery',

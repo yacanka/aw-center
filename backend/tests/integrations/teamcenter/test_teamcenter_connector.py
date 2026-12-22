@@ -2,6 +2,10 @@
 
 import json
 from io import StringIO
+from cryptography.fernet import Fernet
+from django.core.management.base import CommandError
+from integrations.connections import service
+from integrations.probe_adapters import ProbeOutcome
 from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
@@ -26,20 +30,26 @@ def reply(data, status=200):
     return response
 
 
+SESSION = json.dumps({"jsessionid": "test-session", "xsrf_token": "test%2Btoken", "_csrf": "test-cookie"})
+
+
 @override_settings(
+    INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=Fernet.generate_key().decode(),
     TEAMCENTER_BASE_URL="https://tc.example.test/tc",
-    TEAMCENTER_AUTH_MODE="cookie",
     TEAMCENTER_SERVICE_ROOT="RestServices",
-    TEAMCENTER_JSESSIONID="test-session",
-    TEAMCENTER_XSRF_TOKEN="test%2Btoken",
-    TEAMCENTER_CSRF_TOKEN="test-cookie",
 )
 class ConnectorTests(TestCase):
     def setUp(self):
         self.client = APIClient()
-        self.client.force_authenticate(get_user_model().objects.create_user(username="reader"))
+        self.user = get_user_model().objects.create_user(username="reader", is_staff=True)
+        self.client.force_authenticate(self.user)
+        self.connect()
         self.post = self.enterContext(patch.object(Session, "post", autospec=True))
         self.post.return_value = reply({"serverVersion": "V2506.0.1", "private": "internal"})
+
+    def connect(self):
+        version = service.start_validation(self.user, "teamcenter", SESSION)
+        self.assertTrue(service.finish_validation(self.user, "teamcenter", version, True))
 
     def request(self, name, **data):
         return self.client.post(reverse("teamcenter_" + name), data, format="json")
@@ -70,36 +80,36 @@ class ConnectorTests(TestCase):
                                 ({"className": "com.teamcenter.soa.exceptions.InvalidUserException"}, 200)]:
             self.post.return_value = reply(payload, status)
             with self.subTest(status=status):
+                if service.connection_status(self.user, "teamcenter")["state"] == "disconnected":
+                    self.connect()
                 response = self.request("probe")
                 self.assertEqual(response.status_code, 502)
                 self.assertNotIn("internal", str(response.data))
 
     def test_only_catalog_services_can_use_the_session(self):
-        with TeamcenterClient(build_client_config()) as client:
+        with TeamcenterClient(build_client_config(SESSION)) as client:
             for path in ("https://other.example/test", "../other", "unknown/service"):
                 with self.assertRaises(TeamcenterProtocolError):
                     client.call(path, {}, idempotent=True)
         self.post.assert_not_called()
 
-    def test_read_only_diagnostic_discloses_version_and_count_only(self):
+    def test_diagnostic_checks_only_the_web_tier(self):
         output = StringIO()
-        self.post.side_effect = [
-            reply({"serverVersion": "V2506.1", "sessionId": "private"}),
-            reply({"ServiceData": {"plain": ["private"], "modelObjects": {"private": {}}}}),
-        ]
-        with patch("builtins.input", return_value="private"):
-            call_command("check_teamcenter", "--search", stdout=output)
-        self.assertIn("V2506.1", output.getvalue())
-        self.assertIn("1 hits", output.getvalue())
+        with patch("integrations.management.commands.check_teamcenter.probe_teamcenter",
+                   return_value=ProbeOutcome("available", "private")):
+            call_command("check_teamcenter", stdout=output)
+        self.assertIn("reachable", output.getvalue())
         self.assertNotIn("private", output.getvalue())
-        self.assertEqual(self.post.call_count, 2)
+        with self.assertRaisesMessage(CommandError, "Integration Hub"):
+            call_command("check_teamcenter", "--search")
+        self.post.assert_not_called()
 
     def test_automation_iterator_bounds_and_duplicate_page_detection(self):
         def page(*uids):
             return reply({"totalFound": 10, "plain": list(uids), "modelObjects": {uid: {} for uid in uids}})
 
         self.post.side_effect = [page("A", "B"), page("C"), page("A"), page("A")]
-        with TeamcenterClient(build_client_config()) as client:
+        with TeamcenterClient(build_client_config(SESSION)) as client:
             hits = list(client.iter_search("part", maximum=3, page_size=2))
             self.assertEqual([hit["uid"] for hit in hits], ["A", "B", "C"])
             self.assertEqual(self.post.call_args.kwargs["json"]["body"]["searchInput"]["maxToReturn"], 1)
@@ -217,7 +227,7 @@ class ConnectorTests(TestCase):
 
     def test_write_requires_receipt_for_each_uid_and_is_not_retried(self):
         updates = {ModelReference(uid): [PropertyUpdate.many("object_name", ["Part"])] for uid in ("A", "B")}
-        with TeamcenterClient(build_client_config()) as client:
+        with TeamcenterClient(build_client_config(SESSION)) as client:
             for response in (reply({}, 503), reply({"updated": ["B"]}), reply({})):
                 self.post.return_value = response
                 with self.assertRaises(TeamcenterProtocolError):

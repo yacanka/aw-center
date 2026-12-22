@@ -15,6 +15,7 @@ from unittest import mock
 
 from scripts.launcher.model import Project, Scope
 from scripts.launcher.runtime import dev, prod
+from scripts.launcher.process import environment
 from scripts.launcher.job_worker import start_job_workers
 from scripts.tests.launcher_test_support import create_project
 
@@ -42,18 +43,22 @@ def add_auxiliary_worker_commands(project: Project) -> None:
 class LauncherJobWorkerTests(unittest.TestCase):
     """Ensure every launcher runtime mode consumes durable queues."""
 
-    def test_teamcenter_cookies_only_reach_the_job_worker_in_isolated_mode(self):
+    def test_no_process_inherits_retired_teamcenter_credentials(self):
         with tempfile.TemporaryDirectory() as temporary:
             project = create_project(Path(temporary))
             add_worker_command(project)
             add_auxiliary_worker_commands(project)
             cookies = dict.fromkeys(("TEAMCENTER_JSESSIONID", "TEAMCENTER_XSRF_TOKEN",
-                                     "TEAMCENTER_CSRF_TOKEN"), "fixture")
+                                     "TEAMCENTER_CSRF_TOKEN", "TEAMCENTER_USERNAME", "TEAMCENTER_PASSWORD"), "fixture")
+            with mock.patch.dict(os.environ, cookies):
+                for key in cookies:
+                    self.assertEqual(environment()[key], "")
+                    self.assertEqual(environment(cookies)[key], "")
             with mock.patch("scripts.launcher.job_worker.start") as start:
                 start_job_workers(project, cookies, isolate_integrations=True)
             job, notification, cleanup = start.call_args_list
             for key in cookies:
-                self.assertEqual(job.kwargs["extra_env"][key], "fixture")
+                self.assertEqual(job.kwargs["extra_env"][key], "")
                 self.assertEqual(notification.kwargs["extra_env"][key], "")
                 self.assertEqual(cleanup.kwargs["extra_env"][key], "")
 

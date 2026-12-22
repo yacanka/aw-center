@@ -99,12 +99,12 @@ export async function fetchTeamcenterStatus(): Promise<TeamcenterStatus> {
   return (await apiClient.get<TeamcenterStatus>(`${API_PATHS.teamcenter}/status/`)).data
 }
 
-/** Verifies the configured Teamcenter account and web-tier connection. */
+/** Verifies the connected Teamcenter account and web-tier connection. */
 export function probeTeamcenter(): Promise<TeamcenterProbe> {
   return read<TeamcenterProbe>('probe', {})
 }
 
-/** Returns saved queries visible to the configured Teamcenter account. */
+/** Returns saved queries visible to the connected Teamcenter account. */
 export async function fetchTeamcenterSavedQueries(): Promise<Record<string, unknown>> {
   return (
     await apiClient.get<Record<string, unknown>>(`${API_PATHS.teamcenter}/saved-queries/`, {
@@ -175,4 +175,18 @@ export async function reviewTeamcenterUpdates(
     }
   }
   return rows
+}
+
+export interface DocumentIssue {
+  document_number: string
+  name: string
+  issue: string
+  statuses: string[]
+}
+
+export function findDocumentIssues(documentNumber: string, start: number) {
+  return read<{ results: DocumentIssue[]; next_start: number | null }>('document-issue', {
+    document_number: documentNumber,
+    start
+  })
 }

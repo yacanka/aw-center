@@ -2,22 +2,26 @@ import logging
 from django.conf import settings
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 
 from awcenter.api_errors import ErrorCodes, error_response
 
-from integrations.teamcenter.exceptions import (
+from integrations.connections.service import ConnectionsError
+
+from .config import integration_status
+from .exceptions import (
     TeamcenterAuthenticationError,
     TeamcenterConfigurationError,
     TeamcenterConnectionError,
     TeamcenterProtocolError,
     TeamcenterServiceError,
 )
-from integrations.teamcenter.models import ModelReference
-from .operations import compare_objects, related_objects
+from .models import ModelReference
+from .operations import compare_objects, document_issues, related_objects
 from .serializers import (
     CompareObjectsSerializer,
+    DocumentIssueSerializer,
     ExecuteSavedQuerySerializer,
     GetPropertiesSerializer,
     ItemSerializer,
@@ -26,7 +30,7 @@ from .serializers import (
     SearchSerializer,
     WhereUsedSerializer,
 )
-from .services import execute_with_client, integration_status
+from .services import execute_with_client
 
 LOGGER = logging.getLogger(__name__)
 
@@ -45,7 +49,7 @@ def validate(serializer_class, data):
     return None, response
 
 
-def execute(operation):
+def execute(request, operation):
     """Execute a Teamcenter operation with sanitized error mapping."""
     if not settings.TEAMCENTER_BASE_URL:
         return integration_error(
@@ -54,7 +58,11 @@ def execute(operation):
             503,
         )
     try:
-        return Response(execute_with_client(operation))
+        response = Response(execute_with_client(operation, owner=request.user))
+        response["Cache-Control"] = "no-store"
+        return response
+    except ConnectionsError as error:
+        return integration_error(error.detail, error.code, error.status)
     except TeamcenterConfigurationError:
         return integration_error("Teamcenter is not configured.", "TEAMCENTER_NOT_CONFIGURED", 503)
     except TeamcenterAuthenticationError:
@@ -82,79 +90,90 @@ def status_view(request):
 @permission_classes([IsAuthenticated])
 def probe(request):
     """Authenticate and report whether Teamcenter is reachable."""
-    return execute(lambda client: {
+    return execute(request, lambda client: {
         "connected": True,
         "service_root": client.config.service_root,
         "server_version": client.server_version(),
     })
 
 
-@api_view(["GET"])
+@api_view(["POST"])
 @permission_classes([IsAuthenticated])
+def document_issue(request):
+    """Return just the displayed revision hits for one Active Workspace page."""
+    values, failure = validate(DocumentIssueSerializer, request.data)
+    if failure:
+        return failure
+    return execute(request, lambda client: document_issues(client, **values))
+
+
+@api_view(["GET"])
+@permission_classes([IsAdminUser])
 def saved_queries(request):
-    """Return saved queries visible to the configured account."""
-    return execute(lambda client: client.find_saved_queries())
+    """Return saved queries visible to the connected user."""
+    return execute(request, lambda client: client.find_saved_queries())
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def search(request):
     values, failure = validate(SearchSerializer, request.data)
     if failure:
         return failure
-    return execute(lambda client: client.search(**values))
+    return execute(request, lambda client: client.search(**values))
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def get_item(request):
     values, failure = validate(ItemSerializer, request.data)
     if failure:
         return failure
-    return execute(lambda client: client.get_item(**values))
+    return execute(request, lambda client: client.get_item(**values))
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def where_used(request):
     values, failure = validate(WhereUsedSerializer, request.data)
     if failure:
         return failure
     objects = [ModelReference(**item) for item in values["objects"]]
     rule = ModelReference(values["rule_uid"], "RevisionRule") if "rule_uid" in values else None
-    return execute(lambda client: client.where_used(objects, values["levels"], values["precise"], rule))
+    return execute(request, lambda client: client.where_used(objects, values["levels"], values["precise"], rule))
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def related(request):
     values, failure = validate(RelatedObjectsSerializer, request.data)
     if failure:
         return failure
     source = ModelReference(**values["object"])
-    return execute(lambda client: related_objects(
+    return execute(request, lambda client: related_objects(
         client, source, values["relation"], values["start"], values["limit"],
     ))
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def compare(request):
     values, failure = validate(CompareObjectsSerializer, request.data)
     if failure:
         return failure
     objects = [ModelReference(**item) for item in values["objects"]]
-    return execute(lambda client: compare_objects(client, objects, values["properties"]))
+    return execute(request, lambda client: compare_objects(client, objects, values["properties"]))
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def execute_saved_query(request):
     """Execute a bounded Teamcenter saved query."""
     values, failure = validate(ExecuteSavedQuerySerializer, request.data)
     if failure:
         return failure
     return execute(
+        request,
         lambda client: client.execute_saved_query(
             values["query_uid"], values["entries"], values["values"], values["maximum"]
         )
@@ -162,21 +181,21 @@ def execute_saved_query(request):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def load_objects(request):
     """Load a bounded list of Teamcenter objects."""
     values, failure = validate(LoadObjectsSerializer, request.data)
     if failure:
         return failure
-    return execute(lambda client: client.load_objects(values["uids"]))
+    return execute(request, lambda client: client.load_objects(values["uids"]))
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def get_properties(request):
     """Read selected Teamcenter properties."""
     values, failure = validate(GetPropertiesSerializer, request.data)
     if failure:
         return failure
     objects = [ModelReference(**item) for item in values["objects"]]
-    return execute(lambda client: client.get_properties(objects, values["properties"]))
+    return execute(request, lambda client: client.get_properties(objects, values["properties"]))

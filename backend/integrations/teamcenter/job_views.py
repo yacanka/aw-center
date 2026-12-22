@@ -16,6 +16,7 @@ from awcenter.api_errors import error_response
 from jobs.api import job_creation_response
 from jobs.services import create_job
 
+from integrations.connections.service import ConnectionsError, require_credential
 from .serializers import SetPropertiesSerializer
 
 
@@ -39,6 +40,10 @@ def create_property_update_job(request):
         )
     serializer = SetPropertiesSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
+    try:
+        _, version = require_credential(request.user, "teamcenter", with_version=True)
+    except ConnectionsError as error:
+        return error_response(error.detail, error.code, response_status=error.status)
     encoded = json.dumps(
         serializer.validated_data,
         ensure_ascii=False,
@@ -49,7 +54,7 @@ def create_property_update_job(request):
         request.user,
         "teamcenter.set_properties",
         "Update Teamcenter properties",
-        {},
+        {"connection_version": version},
         ContentFile(encoded, name="teamcenter-property-update.json"),
         idempotency_key=idempotency_key,
         request_id=getattr(request, "request_id", ""),

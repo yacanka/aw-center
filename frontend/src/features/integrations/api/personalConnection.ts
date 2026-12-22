@@ -1,7 +1,7 @@
 import { isAxiosError } from 'axios'
 import { apiClient } from '@/shared/api/http'
 
-export type PersonalProvider = 'ai-chat' | 'numarator' | 'docproof'
+export type PersonalProvider = 'teamcenter' | 'ai-chat' | 'numarator' | 'docproof'
 export type ConnectionState = 'connected' | 'disconnected' | 'checking'
 
 export interface PersonalConnectionStatus {
@@ -25,7 +25,9 @@ export interface OpenAllocationsWarning {
 }
 
 export function isPersonalProvider(value: string): value is PersonalProvider {
-  return value === 'ai-chat' || value === 'numarator' || value === 'docproof'
+  return (
+    value === 'teamcenter' || value === 'ai-chat' || value === 'numarator' || value === 'docproof'
+  )
 }
 
 function connectionPath(provider: PersonalProvider): string {
@@ -39,7 +41,25 @@ export async function fetchPersonalConnection(provider: PersonalProvider, signal
   return response.data
 }
 
-export async function connectPersonalProvider(provider: PersonalProvider, credential: string) {
+export interface TeamcenterCookies {
+  jsessionid: string
+  xsrf_token: string
+  _csrf?: string
+}
+
+export async function connectTeamcenter(cookies: TeamcenterCookies) {
+  const response = await apiClient.post<PersonalConnectionStatus>(
+    connectionPath('teamcenter'),
+    cookies,
+    { timeout: 30_000 }
+  )
+  return response.data
+}
+
+export async function connectPersonalProvider(
+  provider: Exclude<PersonalProvider, 'teamcenter'>,
+  credential: string
+) {
   const response = await apiClient.post<PersonalConnectionStatus>(
     connectionPath(provider),
     provider === 'docproof' ? { jsessionid: credential } : { token: credential },

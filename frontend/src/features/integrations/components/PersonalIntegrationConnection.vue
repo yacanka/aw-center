@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
 import {
   connectPersonalProvider,
+  connectTeamcenter,
   disconnectPersonalProvider,
   fetchPersonalConnection,
   getOpenAllocationsWarning,
@@ -29,6 +30,17 @@ const router = useRouter()
 const status = ref<PersonalConnectionStatus>(props.connection)
 const formVisible = ref(false)
 const credential = ref('')
+const xsrf = ref('')
+const csrf = ref('')
+const ready = computed(
+  () => credential.value.trim() && (props.provider !== 'teamcenter' || xsrf.value.trim())
+)
+
+function clearInputs() {
+  credential.value = ''
+  xsrf.value = ''
+  csrf.value = ''
+}
 const formError = ref('')
 const operationError = ref('')
 const saving = ref(false)
@@ -44,7 +56,12 @@ let disposed = false
 
 const credentialLabel = computed(
   () =>
-    ({ 'ai-chat': 'Bearer token', numarator: 'API token', docproof: 'JSESSIONID' })[props.provider]
+    ({
+      'ai-chat': 'Bearer token',
+      numarator: 'API token',
+      docproof: 'JSESSIONID',
+      teamcenter: 'JSESSIONID'
+    })[props.provider]
 )
 const canConnect = computed(() => props.configured && props.connection.can_connect)
 const formTitle = computed(() => `Connect to ${props.name}`)
@@ -93,6 +110,7 @@ watch(
   { immediate: true }
 )
 onBeforeUnmount(() => {
+  clearInputs()
   disposed = true
   if (pollTimer !== undefined) clearTimeout(pollTimer)
   pollController?.abort()
@@ -150,13 +168,13 @@ function checkAgain() {
 
 function openForm() {
   if (formVisible.value || !canConnect.value) return
-  credential.value = ''
+  clearInputs()
   formError.value = ''
   formVisible.value = true
 }
 
 function closeForm() {
-  credential.value = ''
+  clearInputs()
   formVisible.value = false
   clearConnectQuery()
 }
@@ -175,13 +193,22 @@ async function refreshAssistantAvailability() {
 
 async function connect() {
   const value = credential.value.trim()
-  if (saving.value || !value || !canConnect.value) return
+  if (saving.value || !ready.value || !canConnect.value) return
+  const cookies = {
+    jsessionid: value,
+    xsrf_token: xsrf.value.trim(),
+    _csrf: csrf.value.trim() || undefined
+  }
   saving.value = true
-  credential.value = ''
+  clearInputs()
   formError.value = ''
   operationError.value = ''
   try {
-    updateStatus(await connectPersonalProvider(props.provider, value))
+    updateStatus(
+      props.provider === 'teamcenter'
+        ? await connectTeamcenter(cookies)
+        : await connectPersonalProvider(props.provider, value)
+    )
     if (!disposed) closeForm()
     void refreshAssistantAvailability()
   } catch (cause) {
@@ -233,6 +260,7 @@ async function disconnect(version?: number) {
     :fault-stage="canConnect ? 'Sign-in' : 'Access'"
   >
     <template #actions>
+      <slot v-if="status.state === 'connected'" name="connected" :refresh="readStatus" />
       <n-button
         v-if="status.state === 'connected'"
         size="small"
@@ -277,6 +305,10 @@ async function disconnect(version?: number) {
       <n-alert v-if="formError" type="error" class="app-long-content" role="alert">
         {{ formError }}
       </n-alert>
+      <n-p v-if="provider === 'teamcenter'">
+        Enter the cookie values from your current Teamcenter session. The connection lasts up to one
+        hour or until you sign out.
+      </n-p>
       <n-form-item :label="credentialLabel" :label-props="{ for: `${provider}-credential` }">
         <n-input
           v-model:value="credential"
@@ -285,12 +317,30 @@ async function disconnect(version?: number) {
           :input-props="{ id: `${provider}-credential`, autocomplete: 'one-time-code' }"
         />
       </n-form-item>
+      <template v-if="provider === 'teamcenter'">
+        <n-form-item label="XSRF-TOKEN" :label-props="{ for: 'teamcenter-xsrf' }">
+          <n-input
+            v-model:value="xsrf"
+            type="password"
+            :disabled="saving"
+            :input-props="{ id: 'teamcenter-xsrf', autocomplete: 'one-time-code' }"
+          />
+        </n-form-item>
+        <n-form-item label="_csrf (optional)" :label-props="{ for: 'teamcenter-csrf' }">
+          <n-input
+            v-model:value="csrf"
+            type="password"
+            :disabled="saving"
+            :input-props="{ id: 'teamcenter-csrf', autocomplete: 'one-time-code' }"
+          />
+        </n-form-item>
+      </template>
       <n-flex justify="end">
         <n-button
           attr-type="submit"
           type="primary"
           :loading="saving"
-          :disabled="!credential.trim() || !canConnect"
+          :disabled="!ready || !canConnect"
         >
           Connect
         </n-button>

@@ -20,6 +20,7 @@ from integrations.teamcenter.exceptions import (
     TeamcenterProtocolError,
     TeamcenterServiceError,
 )
+from integrations.connections.service import ConnectionsError
 from .operations import build_property_updates
 from .serializers import SetPropertiesSerializer
 from .services import execute_with_client
@@ -46,18 +47,28 @@ def execute_set_properties(job):
             )
         updates = build_property_updates(serializer.validated_data["updates"])
         update_progress(job.id, 20, "Teamcenter update input verified.")
-        if not get_user_model().objects.filter(pk=job.owner_id, is_active=True, is_staff=True).exists():
+        owner = get_user_model().objects.filter(pk=job.owner_id, is_active=True, is_staff=True).first()
+        if owner is None:
             raise JobExecutionFailure(
                 "Administrator access is required for Teamcenter writes.", "TEAMCENTER_WRITE_FORBIDDEN",
             )
+        version = job.parameters.get("connection_version")
+        if type(version) is not int or version < 1:
+            raise JobExecutionFailure("Reconnect and submit a new update.", "INTEGRATION_CONNECTION_REQUIRED")
         try:
-            execute_with_client(lambda client: client.set_properties(updates))
+            execute_with_client(lambda client: client.set_properties(updates), owner=owner, expected_version=version)
+        except ConnectionsError as error:
+            raise JobExecutionFailure(error.detail, error.code) from error
         except (TeamcenterConnectionError, TeamcenterProtocolError, TeamcenterServiceError) as error:
             # SOA partial errors do not guarantee rollback of the other changes.
             raise JobExecutionUncertain() from error
-        except (TeamcenterConfigurationError, TeamcenterAuthenticationError) as error:
+        except TeamcenterAuthenticationError as error:
             raise JobExecutionFailure(
-                "Teamcenter authentication or configuration failed.",
+                "Reconnect your Teamcenter session in Integration Hub.", "TEAMCENTER_AUTH_FAILED",
+            ) from error
+        except TeamcenterConfigurationError as error:
+            raise JobExecutionFailure(
+                "Teamcenter configuration failed.",
                 "TEAMCENTER_NOT_CONFIGURED",
             ) from error
         receipt = {

@@ -15,6 +15,11 @@ class PageSerializer(serializers.Serializer):
     limit = serializers.IntegerField(default=25, min_value=1, max_value=100)
 
 
+class DocumentIssueSerializer(serializers.Serializer):
+    document_number = serializers.CharField(max_length=128)
+    start = serializers.IntegerField(default=0, min_value=0, max_value=MAX_OFFSET)
+
+
 class SearchSerializer(PageSerializer):
     text = serializers.CharField(max_length=512)
 

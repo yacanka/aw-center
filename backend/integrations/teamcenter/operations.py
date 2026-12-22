@@ -46,3 +46,20 @@ def build_property_updates(raw_updates):
         for name, values in item["properties"].items():
             updates[model].append(PropertyUpdate.many(name, values))
     return updates
+
+
+def document_issues(client, document_number, start):
+    """Keep Finder order and paging across hits without a displayed Revision."""
+    page = client.search(document_number, start=start, limit=5)
+    rows = []
+    for hit in page["results"]:
+        cells = hit["cells"]
+        issue = cells.get("Revision")
+        if issue:
+            rows.append({
+                "document_number": cells.get("Item ID") or cells.get("ID") or "",
+                "name": hit["name"],
+                "issue": issue,
+                "statuses": hit["statuses"],
+            })
+    return {"results": rows, "next_start": page["next_start"]}

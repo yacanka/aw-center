@@ -99,3 +99,10 @@ test('management reporting requires login and remains available to authenticated
   assert.deepEqual(filterNavigationByAccess([{ key: '/management-reports' }], null), [])
   assert.equal(filterNavigationByAccess([{ key: '/management-reports' }], standardUser).length, 1)
 })
+
+test('reserves Teamcenter technical tools for staff and allows personal document lookup', () => {
+  const developer = navigationAccessPolicy('/developer/teamcenter')
+  assert.equal(resolveRouteAccess(developer, standardUser), 'forbidden')
+  assert.equal(resolveRouteAccess(developer, staffUser), 'allow')
+  assert.equal(resolveRouteAccess(navigationAccessPolicy('/teamcenter'), standardUser), 'allow')
+})

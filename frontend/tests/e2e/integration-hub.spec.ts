@@ -49,7 +49,7 @@ const integrations = [
     status: 'attention',
     description: 'Controlled updates to PLM objects.',
     capabilities: ['saved-queries'],
-    route: '/teamcenter/agent'
+    route: '/teamcenter'
   },
   {
     id: 'media',
@@ -295,12 +295,21 @@ test('JIRA keeps Disconnect available when a live check fails', async ({ page })
   await expect(jira).toHaveAttribute('data-status', 'error')
 })
 
-test('Teamcenter opens and verifies its configured account from the Hub', async ({ page }) => {
+test('Teamcenter opens and verifies a personal session from the Hub', async ({ page }) => {
   await mockHub(page, 'light')
   const teamcenter = integrations.find(({ id }) => id === 'teamcenter')!
   await page.route('**/api/integrations/', (route) =>
     route.fulfill({
-      json: { integrations: [{ ...teamcenter, configured: true, status: 'ready' }] }
+      json: {
+        integrations: [
+          {
+            ...teamcenter,
+            configured: true,
+            status: 'ready',
+            connection: { mode: 'personal', state: 'connected', can_connect: true, version: 1 }
+          }
+        ]
+      }
     })
   )
   let verified = false
@@ -325,7 +334,7 @@ test('Teamcenter opens and verifies its configured account from the Hub', async 
   expect(verified).toBe(true)
   await expect(page.getByRole('button', { name: /^Connect to Teamcenter/ })).toHaveCount(0)
   await page.getByRole('button', { name: 'Open Teamcenter' }).click()
-  await expect(page).toHaveURL(/\/app\/teamcenter\/agent$/)
+  await expect(page).toHaveURL(/\/app\/teamcenter$/)
 })
 
 test('desktop catalog keeps all eight services in three rows and marks the offline worker', async ({
@@ -335,7 +344,7 @@ test('desktop catalog keeps all eight services in three rows and marks the offli
   await mockHub(page, 'light')
   const services = [
     ['jira', 'JIRA', 'Issues, subtasks and change control.', '/jira'],
-    ['teamcenter', 'Teamcenter', 'PLM queries and object properties.', '/teamcenter/agent'],
+    ['teamcenter', 'Teamcenter', 'PLM queries and object properties.', '/teamcenter'],
     ['doors', 'IBM Rational DOORS', 'Requirements and DXL automation.', '/doors/agent'],
     ['docproof', 'DocProof', 'Published document issue lookup.', null],
     ['numarator', 'Numarator', 'Controlled document numbering.', null],
@@ -505,4 +514,90 @@ for (const theme of ['light', 'dark']) {
       await expect(page).toHaveURL(/\/app\/compare$/)
     })
   }
+}
+
+for (const [theme, width] of [
+  ['light', 1440],
+  ['dark', 390]
+] as const) {
+  test(`Teamcenter connects with personal cookies and lists document issues (${theme})`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await mockHub(page, theme)
+    let connected = false
+    const state = () => ({
+      mode: 'personal',
+      configured: true,
+      can_connect: true,
+      version: connected ? 1 : 0,
+      state: connected ? 'connected' : 'disconnected'
+    })
+    await page.route('**/api/integrations/', (route) =>
+      route.fulfill({
+        json: {
+          integrations: [
+            {
+              ...integrations.find((item) => item.id === 'teamcenter'),
+              configured: true,
+              status: 'ready',
+              connection: state()
+            }
+          ]
+        }
+      })
+    )
+    await page.route('**/api/integrations/teamcenter/connection/', (route) => {
+      if (route.request().method() === 'POST') {
+        expect(route.request().postDataJSON()).toEqual({
+          jsessionid: 'session-example',
+          xsrf_token: 'xsrf-example',
+          _csrf: 'csrf-example'
+        })
+        connected = true
+      }
+      return route.fulfill({ json: state() })
+    })
+    await page.route('**/api/integrations/teamcenter/document-issue/', (route) => {
+      const input = route.request().postDataJSON()
+      expect(input.document_number).toBe('DOC-1')
+      expect(connected).toBe(true)
+      return route.fulfill({
+        json: {
+          results: input.start
+            ? []
+            : [
+                {
+                  document_number: 'DOC-1',
+                  name: 'Example manual',
+                  issue: 'B',
+                  statuses: ['Released']
+                }
+              ],
+          next_start: input.start ? null : 5
+        }
+      })
+    })
+    await page.goto('/app/teamcenter')
+    await page.getByRole('button', { name: 'Open Integration Hub' }).click()
+    await page.getByLabel('JSESSIONID', { exact: true }).fill('session-example')
+    await page.getByLabel('XSRF-TOKEN', { exact: true }).fill('xsrf-example')
+    await page.getByLabel('_csrf (optional)', { exact: true }).fill('csrf-example')
+    await page.getByRole('button', { name: 'Connect', exact: true }).click()
+    await page.getByRole('button', { name: 'Open Teamcenter' }).click()
+    const field = page.getByLabel('Document number', { exact: true })
+    await expect(field).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Queue property update' })).toHaveCount(0)
+    await field.fill('DOC-1')
+    await field.press('Enter')
+    await expect(page.getByText('Example manual')).toBeVisible()
+    await expect(page.getByText('Released', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await expect(page.getByText('No revisions on this page.')).toBeVisible()
+    await page.getByRole('button', { name: 'Previous', exact: true }).click()
+    await expect(page.getByText('Example manual')).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width
+    )
+  })
 }

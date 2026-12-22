@@ -135,7 +135,7 @@
         "detail": "Teamcenter authentication failed.",
         "code": "TEAMCENTER_AUTH_FAILED",
         "retryable": false,
-        "recovery_hint": "Ask an administrator to verify Teamcenter credentials.",
+        "recovery_hint": "Reconnect your Teamcenter session in Integration Hub.",
         "request_id": "synthetic-contract"
       }
     },

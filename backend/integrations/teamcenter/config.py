@@ -2,27 +2,21 @@
 
 import re
 from dataclasses import dataclass, field, fields
-from enum import StrEnum
 from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from django.conf import settings
 
 from awcenter.outbound_urls import normalize_outbound_base_url
 
 from .exceptions import TeamcenterConfigurationError
 
 
-class AuthMode(StrEnum):
-    """Supported Teamcenter authentication modes."""
-
-    PASSWORD = "password"
-    COOKIE = "cookie"
-
-
 @dataclass(frozen=True, slots=True)
 class EndpointCatalog:
     """Define the supported Teamcenter SOA contracts."""
 
-    login: str = "Core-2011-06-Session/login"
-    logout: str = "Core-2006-03-Session/logout"
     session_info: str = "Core-2007-01-Session/getTCSessionInfo"
     search: str = "Internal-AWS2-2025-06-Finder/performSearchViewModel6"
     find_saved_queries: str = "Query-2006-03-SavedQuery/getSavedQueries"
@@ -38,19 +32,12 @@ class EndpointCatalog:
 
 
 @dataclass(slots=True)
-class TeamcenterClientConfig:
+class TeamcenterServerConfig:
     """Hold validated Teamcenter connection configuration."""
 
     base_url: str
-    auth_mode: AuthMode = AuthMode.PASSWORD
-    username: str = field(default="", repr=False)
-    password: str = field(default="", repr=False)
-    group: str = ""
-    role: str = ""
     service_root: str = "RestServices"
     verify_ssl: bool | str = True
-    jsessionid: str = field(default="", repr=False)
-    csrf_token: str = field(default="", repr=False)
     connect_timeout_seconds: float = 10.0
     read_timeout_seconds: float = 60.0
     max_read_retries: int = 2
@@ -59,7 +46,6 @@ class TeamcenterClientConfig:
     csrf_cookie_name: str = "XSRF-TOKEN"
     csrf_header_name: str = "X-XSRF-TOKEN"
     endpoints: EndpointCatalog = field(default_factory=EndpointCatalog)
-    csrf_cookie: str = field(default="", repr=False)
 
     def __post_init__(self) -> None:
         try:
@@ -80,10 +66,6 @@ class TeamcenterClientConfig:
         """Validate required configuration without exposing secrets."""
         if not all(re.fullmatch(r"[\w-][\w.-]*", part) for part in self.service_root.split("/")):
             raise TeamcenterConfigurationError("Invalid TEAMCENTER_SERVICE_ROOT.")
-        if self.auth_mode is AuthMode.PASSWORD and (not self.username or not self.password):
-            raise TeamcenterConfigurationError("Teamcenter username and password are required.")
-        if self.auth_mode is AuthMode.COOKIE and not self.jsessionid:
-            raise TeamcenterConfigurationError("TEAMCENTER_JSESSIONID is required in cookie mode.")
         if isinstance(self.verify_ssl, str) and not Path(self.verify_ssl).is_file():
             raise TeamcenterConfigurationError("The Teamcenter CA bundle does not exist.")
         if not 0 < self.connect_timeout_seconds <= 60 or not 0 < self.read_timeout_seconds <= 300:
@@ -92,3 +74,75 @@ class TeamcenterClientConfig:
             raise TeamcenterConfigurationError("Teamcenter read retries must be between 0 and 5.")
         if not 1024 <= self.max_response_bytes <= 100 * 1024 * 1024:
             raise TeamcenterConfigurationError("Teamcenter response limit is outside allowed bounds.")
+
+
+@dataclass(slots=True)
+class TeamcenterClientConfig(TeamcenterServerConfig):
+    """An isolated, caller-owned cookie session."""
+
+    jsessionid: str = field(default="", repr=False)
+    csrf_token: str = field(default="", repr=False)
+    csrf_cookie: str = field(default="", repr=False)
+
+    def validate(self) -> None:
+        TeamcenterServerConfig.validate(self)
+        if not self.jsessionid or not self.csrf_token:
+            raise TeamcenterConfigurationError("A personal Teamcenter session is required.")
+
+
+def parse_tls_verification(raw_value: bool | str) -> bool | str:
+    """Parse a boolean or CA-bundle Teamcenter TLS setting."""
+    if isinstance(raw_value, bool):
+        return raw_value
+    normalized = str(raw_value).strip()
+    if normalized.lower() in {"true", "1", "yes", "on"}:
+        return True
+    if normalized.lower() in {"false", "0", "no", "off"}:
+        return False
+    return str(Path(normalized))
+
+
+def tls_verification() -> bool | str:
+    """Use the configured CA bundle consistently for clients and health probes."""
+    certificate = settings.TEAMCENTER_CERTIFICATE_FILE
+    return str(certificate) if certificate.is_file() else parse_tls_verification(settings.TEAMCENTER_VERIFY_SSL)
+
+
+def validate_transport_security(base_url: str, verify_ssl: bool | str) -> None:
+    """Reject insecure Teamcenter transport outside development."""
+    if settings.DEBUG:
+        return
+    if urlsplit(base_url).scheme != "https":
+        raise TeamcenterConfigurationError("Production Teamcenter URLs must use HTTPS.")
+    if verify_ssl is False:
+        raise TeamcenterConfigurationError("TLS verification cannot be disabled in production.")
+
+
+def server_settings() -> dict[str, Any]:
+    """Read only non-secret transport settings, independent of personal credentials."""
+    verify_ssl = tls_verification()
+    validate_transport_security(settings.TEAMCENTER_BASE_URL, verify_ssl)
+    return {
+        "base_url": settings.TEAMCENTER_BASE_URL,
+        "service_root": settings.TEAMCENTER_SERVICE_ROOT,
+        "verify_ssl": verify_ssl,
+        "connect_timeout_seconds": settings.TEAMCENTER_CONNECT_TIMEOUT_SECONDS,
+        "read_timeout_seconds": settings.TEAMCENTER_READ_TIMEOUT_SECONDS,
+        "max_read_retries": settings.TEAMCENTER_MAX_READ_RETRIES,
+        "max_response_bytes": settings.TEAMCENTER_MAX_RESPONSE_BYTES,
+    }
+
+
+def integration_status() -> dict[str, Any]:
+    """Return non-secret transport status without borrowing a user session."""
+    try:
+        TeamcenterServerConfig(**server_settings())
+        configured = True
+    except TeamcenterConfigurationError:
+        configured = False
+    return {
+        "configured": configured,
+        "auth_mode": "cookie",
+        "service_root": settings.TEAMCENTER_SERVICE_ROOT,
+        "tls_verification_enabled": tls_verification() is not False,
+    }

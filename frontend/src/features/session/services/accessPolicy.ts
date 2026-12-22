@@ -37,6 +37,7 @@ const NAVIGATION_POLICIES: Record<string, RouteAccessPolicy> = {
   '/developer/test-data': {
     allow: [{ superuserOnly: true }]
   },
+  '/developer/teamcenter': { allow: [{ staffOnly: true }] },
   '/developer/doors': {
     allow: [{ staffOnly: true }]
   }

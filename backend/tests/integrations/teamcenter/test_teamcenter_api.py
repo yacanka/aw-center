@@ -1,5 +1,9 @@
 from unittest.mock import Mock, patch
 
+from cryptography.fernet import Fernet
+from integrations.connections import service
+from .test_teamcenter_connector import SESSION
+
 from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
@@ -11,7 +15,7 @@ from jobs.models import Job, JobStatus
 from tests.jobs.base import JobTestCase
 from jobs.worker import claim_next_job, execute_claimed_job
 
-from integrations.teamcenter.config import AuthMode, TeamcenterClientConfig
+from integrations.teamcenter.config import TeamcenterClientConfig
 from integrations.teamcenter.exceptions import (
     TeamcenterConfigurationError,
     TeamcenterConnectionError,
@@ -20,7 +24,7 @@ from integrations.teamcenter.exceptions import (
 )
 from integrations.teamcenter.protocol import make_envelope, raise_for_partial_errors
 from integrations.teamcenter.response import read_bounded_content
-from integrations.teamcenter.services import validate_transport_security
+from integrations.teamcenter.config import validate_transport_security
 from integrations.teamcenter.transport import TeamcenterTransport
 
 
@@ -41,8 +45,8 @@ class TeamcenterProtocolTests(SimpleTestCase):
         with self.assertRaises(TeamcenterServiceError):
             raise_for_partial_errors(payload)
 
-    def test_password_configuration_requires_credentials(self):
-        """Password mode fails closed when credentials are absent."""
+    def test_cookie_configuration_requires_credentials(self):
+        """Cookie mode fails closed when credentials are absent."""
         with self.assertRaises(TeamcenterConfigurationError):
             TeamcenterClientConfig(base_url="https://teamcenter.example/tc")
 
@@ -50,19 +54,19 @@ class TeamcenterProtocolTests(SimpleTestCase):
         """Cookie mode accepts an explicitly configured JSESSIONID."""
         config = TeamcenterClientConfig(
             base_url="https://teamcenter.example/tc",
-            auth_mode=AuthMode.COOKIE,
+            csrf_token="test-token",
             jsessionid="secret-session",
         )
 
-        self.assertEqual(config.auth_mode, AuthMode.COOKIE)
+        self.assertEqual(config.jsessionid, "secret-session")
 
     def test_configuration_rejects_unbounded_retries(self):
         """External read retries remain within a bounded operational range."""
         with self.assertRaises(TeamcenterConfigurationError):
             TeamcenterClientConfig(
                 base_url="https://teamcenter.example/tc",
-                username="user",
-                password="password",
+                jsessionid="test-session",
+                csrf_token="test-token",
                 max_read_retries=100,
             )
 
@@ -73,7 +77,7 @@ class TeamcenterProtocolTests(SimpleTestCase):
             "https:///missing-host",
         ):
             with self.subTest(url=url), self.assertRaises(TeamcenterConfigurationError):
-                TeamcenterClientConfig(base_url=url, username="user", password="password")
+                TeamcenterClientConfig(base_url=url, jsessionid="test-session", csrf_token="test-token")
 
     @override_settings(DEBUG=False)
     def test_production_rejects_insecure_transport(self):
@@ -130,7 +134,7 @@ class TeamcenterTransportTests(SimpleTestCase):
     def config() -> TeamcenterClientConfig:
         """Return valid test configuration."""
         return TeamcenterClientConfig(
-            base_url="https://teamcenter.example/tc", username="user", password="password"
+            base_url="https://teamcenter.example/tc", jsessionid="test-session", csrf_token="test-token"
         )
 
     @staticmethod
@@ -144,9 +148,6 @@ class TeamcenterTransportTests(SimpleTestCase):
 
 @override_settings(
     TEAMCENTER_BASE_URL="https://teamcenter.example/tc",
-    TEAMCENTER_AUTH_MODE="password",
-    TEAMCENTER_USERNAME="service-user",
-    TEAMCENTER_PASSWORD="service-password",
     TEAMCENTER_SERVICE_ROOT="RestServices",
     TEAMCENTER_VERIFY_SSL="true",
 )
@@ -171,6 +172,7 @@ class TeamcenterApiTests(TestCase):
     @patch("integrations.teamcenter.views.execute_with_client")
     def test_load_objects_delegates_validated_uids(self, execute_client):
         """A valid object-load request reaches the isolated client service."""
+        self.user.is_staff = True
         execute_client.return_value = {"objects": []}
 
         response = self.client.post(
@@ -186,6 +188,7 @@ class TeamcenterApiTests(TestCase):
 
     def test_invalid_query_criteria_are_rejected(self):
         """Parallel query entries and values must have equal lengths."""
+        self.user.is_staff = True
         payload = {"query_uid": "QUERY", "entries": ["Name"], "values": ["A", "B"]}
 
         response = self.client.post(reverse("teamcenter_execute_query"), payload, format="json")
@@ -206,9 +209,8 @@ class TeamcenterApiTests(TestCase):
 
 
 @override_settings(
+    INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=Fernet.generate_key().decode(),
     TEAMCENTER_BASE_URL="https://teamcenter.internal.example",
-    TEAMCENTER_USERNAME="service-user",
-    TEAMCENTER_PASSWORD="service-password",
     TEAMCENTER_SERVICE_ROOT="RestServices",
     TEAMCENTER_VERIFY_SSL=True,
 )
@@ -219,6 +221,34 @@ class TeamcenterJobTests(JobTestCase):
         super().setUp()
         self.user.is_staff = True
         self.user.save(update_fields=["is_staff"])
+        self.connect()
+
+    def connect(self):
+        version = service.start_validation(self.user, "teamcenter", SESSION)
+        self.assertTrue(service.finish_validation(self.user, "teamcenter", version, True))
+
+    def test_cannot_enqueue_without_a_personal_session(self):
+        service.disconnect(self.user, "teamcenter")
+        response = self.client.post(
+            reverse("teamcenter_property_update_job"), self.update_payload(), format="json",
+            HTTP_IDEMPOTENCY_KEY="no-session",
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertFalse(Job.objects.exists())
+
+    @patch("integrations.teamcenter.services.TeamcenterClient")
+    def test_reconnect_fences_an_already_queued_write(self, client):
+        response = self.client.post(
+            reverse("teamcenter_property_update_job"), self.update_payload(), format="json",
+            HTTP_IDEMPOTENCY_KEY="before-reconnect",
+        )
+        self.assertEqual(response.status_code, 201)
+        service.disconnect(self.user, "teamcenter")
+        self.connect()
+        execute_claimed_job(claim_next_job("teamcenter-worker"), resolve_job_executor)
+        job = Job.objects.get()
+        self.assertEqual((job.status, job.error_code), (JobStatus.FAILED, "INTEGRATION_CONNECTION_CHANGED"))
+        client.assert_not_called()
 
     @patch("integrations.teamcenter.job_executor.execute_with_client")
     def test_property_update_is_idempotent_and_runs_only_in_worker(self, execute_client):

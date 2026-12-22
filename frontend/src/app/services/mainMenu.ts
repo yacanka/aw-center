@@ -63,7 +63,7 @@ function workflowOptions(
     developerGroup(),
     menuItem('Outlook Task', '/accelerator/outlook', 'outlook', Mail24Regular),
     doorsGroup(),
-    menuItem('Teamcenter', '/teamcenter/agent', 'teamcenter', Glasses24Regular),
+    menuItem('Teamcenter', '/teamcenter', 'teamcenter', Glasses24Regular),
     menuItem('Compare', '/compare', 'compare', ArrowRepeatAll24Regular),
     groupItem('Pdf', '/pdf', 'pdf', Pdf, [menuItem('Split', '/pdf/split', 'split', Cut24Regular)]),
     menuItem('Media Converter', '/media-converter', 'mediaConverter', ImageMultiple24Regular),
@@ -101,6 +101,7 @@ function doorsGroup(): ProjectMenuOption {
 function developerGroup(): ProjectMenuOption {
   return groupItem('Developer', '/developer', 'developer', Code24Regular, [
     menuItem('Projects', '/projects', 'projects', Book24Regular),
+    menuItem('Teamcenter', '/developer/teamcenter', 'teamcenterAgent', Glasses24Regular),
     menuItem('DOORS', '/developer/doors', 'developerDoors', Door20Regular),
     menuItem('Test Data', '/developer/test-data', 'developerTestData', Code24Regular)
   ])

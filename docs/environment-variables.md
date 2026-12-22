@@ -1,17 +1,17 @@
 # AW Center ortam değişkenleri
 
-Windows için **33 kurulum ayarı**, **15 isteğe bağlı ayar** ve **11 gizli değer** desteklenir. Yalnızca kullandığınız özelliklerin alanlarını doldurun. Manager seçtiğiniz dosyayı değiştirmez. Mevcut veritabanının anahtarlarını ve özel dosya yollarını koruyun.
+Windows için **30 kurulum ayarı**, **15 isteğe bağlı ayar** ve **6 gizli değer** desteklenir. Yalnızca kullandığınız özelliklerin alanlarını doldurun. Manager seçtiğiniz dosyayı değiştirmez. Mevcut veritabanının anahtarlarını ve özel dosya yollarını koruyun.
 
 | Bölüm | Adet | Nerede yönetilir? |
 | --- | ---: | --- |
-| [Kurulum](#kurulum) | 33 | [Local](../backend/.env.example) veya [Prod](../backend/.env.production) ve Manager |
+| [Kurulum](#kurulum) | 30 | [Local](../backend/.env.example) veya [Prod](../backend/.env.production) ve Manager |
 | [İsteğe bağlı ayarlar](#isteğe-bağlı-ayarlar) | 15 | Varsayılan yeterliyse satırı eklemeyin |
-| [Gizli değerler](#gizli-değerler) | 11 | Özel profil veya yetkili süreç |
+| [Gizli değerler](#gizli-değerler) | 6 | Özel profil veya yetkili süreç |
 | [Compose](#compose) | 10 | Yalnız [kök şablon](../.env.example) için ek girdiler |
 | [Taşınan ayarlar](#taşınan-ayarlar) | 6 | Proje yönetimi, özel JSON, servis hesabı veya tek seferlik komut |
 | [Otomatik değerler](#otomatik-değerler) | 33 | Profil, başlatıcı, derleme veya diğer girdiler |
 | [Kod sabitleri](#kod-sabitleri) | 60 | Uygulama kodu |
-| **Toplam** | **168** | Her ad yalnızca bir satırda yer alır |
+| **Toplam** | **160** | Her ad yalnızca bir satırda yer alır |
 
 **Varsayılan**, alan verilmediğinde geçerli olan değerdir. **Boş** boş metin, **tanımsız** ise değişkenin hiç verilmemesi anlamına gelir. Sayısal değerler birim eki olmadan yazılır. 1 MiB = 1.048.576 bayt. `<backend>` kaynak ağacındaki backend klasörünün mutlak yoludur.
 
@@ -34,9 +34,6 @@ Windows için **33 kurulum ayarı**, **15 isteğe bağlı ayar** ve **11 gizli d
 | `NUMARATOR_BASE_URL` | Belge numarası tahsis hizmetini etkinleştirir. Proje eşlemesi de gerekir. | URL | Boş |
 | `NUMARATOR_CERTIFICATE_FILE` | Dosya mevcutsa Numarator doğrulamasında kullanılır. | CA dosyası | `backend/certificates/numarator.crt` |
 | `TEAMCENTER_BASE_URL` | Teamcenter sunucusunun uygulama kökü. Bağlantıyı etkinleştirir. | URL | Boş |
-| `TEAMCENTER_AUTH_MODE` | Kimlik doğrulama yöntemini seçer. `password` veya `cookie` kullanılır. | Seçenek | `password` |
-| `TEAMCENTER_GROUP` | Teamcenter oturumunun çalışma grubunu seçer. | Grup adı | Boş |
-| `TEAMCENTER_ROLE` | Teamcenter oturumunun çalışma rolünü seçer. | Rol adı | Boş |
 | `TEAMCENTER_CERTIFICATE_FILE` | Teamcenter doğrulaması için kurumsal CA dosyasını seçer. | CA dosyası | `backend/certificates/teamcenter.crt` |
 | `DOORS_EXECUTABLE` | Windows DOORS istemcisini seçer. Bu yol veya veritabanı adresi bağlantıyı etkinleştirir. | Dosya yolu | Boş |
 | `DOORS_DATABASE` | DOORS veritabanının bağlantı adresi. | port@sunucu | Boş |
@@ -79,17 +76,12 @@ Bu değerler standart Windows şablonlarında yer almaz. Gerekiyorsa özel dosya
 
 ## Gizli değerler
 
-Teamcenter, DOORS ve SMTP kullanıcı adlarını ve parolalarını UTF-8 metninin Base64 karşılığı olarak verin. Base64 gizlilik sağlamaz. SMTP hesabını yalnız bildirim worker’ına verin. Teamcenter oturum değerlerini kalıcı dosyada tutmaktan kaçının.
+DOORS ve SMTP kullanıcı adlarını ve parolalarını UTF-8 metninin Base64 karşılığı olarak verin. Base64 gizlilik sağlamaz. SMTP hesabını yalnız bildirim worker’ına verin. Teamcenter için her kullanıcı [Integration Hub üzerinden kendi oturumunu bağlar](teamcenter-integration.md). Sunucuya Teamcenter hesabı veya çerez tanımlamayın.
 
 | Değişken | İşlev | Birim / biçim | Varsayılan |
 | --- | --- | --- | --- |
 | `SECRET_KEY` | Django oturumlarını ve imzalı bağlantıları korur. Üretimde en az 50 karakter gerekir. | Gizli metin | Zorunlu, varsayılan yok |
 | `INTEGRATION_CREDENTIAL_ENCRYPTION_KEY` | Kişisel bağlantıları şifreler. JIRA, AI, DocProof ve Numarator için profile özel anahtar kullanın. | Fernet anahtarı | Boş |
-| `TEAMCENTER_USERNAME` | Parolayla girişte kullanılan Teamcenter hesabı. | Base64 UTF-8 | Boş |
-| `TEAMCENTER_PASSWORD` | Teamcenter hesabının parolası. | Base64 UTF-8 | Boş |
-| `TEAMCENTER_JSESSIONID` | `cookie` modundaki Teamcenter oturumu. Gizli tutulur. | Oturum kimliği | Boş |
-| `TEAMCENTER_XSRF_TOKEN` | `cookie` modunda oturumla birlikte gönderilen XSRF değeri. | Gizli metin | Boş |
-| `TEAMCENTER_CSRF_TOKEN` | [Teamcenter bağlantısı](teamcenter-integration.md) için aynı oturumun isteğe bağlı `_csrf` çerezi. | Gizli metin | Boş |
 | `DOORS_USERNAME` | DOORS istemcisine giriş için kullanıcı adı. | Base64 UTF-8 | Boş |
 | `DOORS_PASSWORD` | DOORS istemcisine giriş için parola. | Base64 UTF-8 | Boş |
 | `EMAIL_HOST_USER` | SMTP kullanıcı adı. Kimlik bilgisini yalnız bildirim worker’ına verin. | Base64 UTF-8 | Boş |
@@ -97,7 +89,7 @@ Teamcenter, DOORS ve SMTP kullanıcı adlarını ve parolalarını UTF-8 metnini
 
 ## Compose
 
-[Compose](../docker-compose.yml) için ek 11 girdi aşağıdadır. Ortak girdiler yukarıdaki tablolarda bir kez listelenir. Kök şablondaki örnek değerleri değiştirin. Container profilinde PostgreSQL bağlantısı zorunludur ve `DATABASE_URL` içeriği `POSTGRES_*` değerleriyle eşleşmelidir.
+[Compose](../docker-compose.yml) için ek 10 girdi aşağıdadır. Ortak girdiler yukarıdaki tablolarda bir kez listelenir. Kök şablondaki örnek değerleri değiştirin. Container profilinde PostgreSQL bağlantısı zorunludur ve `DATABASE_URL` içeriği `POSTGRES_*` değerleriyle eşleşmelidir.
 
 | Değişken | İşlev | Birim / biçim | Varsayılan |
 | --- | --- | --- | --- |
@@ -118,7 +110,7 @@ Teamcenter, DOORS ve SMTP kullanıcı adlarını ve parolalarını UTF-8 metnini
 | --- | --- | --- |
 | `DB_OLD_URL` | `copy_users` | Yalnız komutu çalıştıran sürecin ortamına verin. |
 | `AWCENTER_DASHBOARD_SHARES` | Projeler → Ortak ayarlar | Güvenilen UNC paylaşım köklerini ekleyin. |
-| `AWCENTER_USERNAME` | Servis hesapları | `DOORS_USERNAME`, `TEAMCENTER_USERNAME`, `EMAIL_HOST_USER` kullanın. |
+| `AWCENTER_USERNAME` | Servis hesapları | `DOORS_USERNAME`, `EMAIL_HOST_USER` kullanın. |
 | `AWCENTER_PASSWORD` | Servis hesapları | Her servisin kendi parola alanını kullanın. Ortak hesaptan devralma kaldırıldı. |
 | `NUMARATOR_PROJECT_FORMATS` | Projeler | Her etkin proje için izinli Numarator format kodlarını kaydedin. |
 | `GOKBEY_SOFTWARE_AS_NAME` | `GOKBEY_DCC_POLICY_FILE` | İsteğe bağlı `software_as_name` alanına taşıyın. |

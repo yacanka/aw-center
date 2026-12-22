@@ -66,6 +66,7 @@ def verify(state,generation):
     assert client.get('/api/integrations/docproof/search/',{'document_no':'ATL-DOK-001'}).json()==1
     assert client.get('/api/integrations/teamcenter/status/').json()['configured']
     assert post('integrations/teamcenter/probe/',{})['connected']
+    assert post('integrations/teamcenter/document-issue/', {'document_number': 'UID-1'})['results'][0]['issue'] == 'B'
     row = {'object':{'uid':'UID-1','type':'WorkspaceObject'},'properties':{'object_name':['İncelenen örnek']}}
     completed(post('integrations/teamcenter/property-update-jobs/',{'updates':[row]},201))
     assert post('integrations/teamcenter/objects/load/',{'uids':['UID-1']})['ServiceData']['modelObjects']['UID-1']['props']['object_name']==['İncelenen örnek']

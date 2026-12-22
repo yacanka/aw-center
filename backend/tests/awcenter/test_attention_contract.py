@@ -91,7 +91,7 @@ class AttentionContractTests(CatalogTestMixin, TestCase):
             with override_settings(TEAMCENTER_BASE_URL="https://teamcenter.example.test" if enabled else ""), patch(
                 "integrations.teamcenter.views.execute_with_client", side_effect=error,
             ):
-                response = self.client.get("/api/integrations/teamcenter/saved-queries/", HTTP_X_REQUEST_ID="synthetic-contract")
+                response = self.client.post("/api/integrations/teamcenter/document-issue/", {"document_number": "DOC-1"}, format="json", HTTP_X_REQUEST_ID="synthetic-contract")
             self.assertEqual(response.status_code, status)
             payload = response.json()
             self.assertNotIn("private", json.dumps(payload))

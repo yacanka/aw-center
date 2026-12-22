@@ -90,11 +90,8 @@ def _django_environment(settings):
     # Keep migrations, the admin helper, the server and workers on the same venv.
     settings.update({key: value for key, value in toolchain.MANAGED_RUNTIME_ENVIRONMENT.items()
                      if key.startswith('PYTHON')})
-    # Django decodes credentials during settings import, even for unused services.
-    # Block unrelated host credentials without overriding explicit profile values.
-    if not settings.get('TEAMCENTER_BASE_URL'):
-        settings.setdefault('TEAMCENTER_USERNAME', '')
-        settings.setdefault('TEAMCENTER_PASSWORD', '')
+    # Do not pass retired service credentials through a selected profile or the host.
+    settings.update(process.retired_teamcenter_environment())
     if not (settings.get('DOORS_EXECUTABLE') or settings.get('DOORS_DATABASE')):
         settings.setdefault('DOORS_USERNAME', '')
         settings.setdefault('DOORS_PASSWORD', '')

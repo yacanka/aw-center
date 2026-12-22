@@ -129,6 +129,11 @@ async function loadIntegrations(probe = false, refresh = false) {
   }
 }
 
+function onConnectionChange(id: string, state: ConnectionState) {
+  connections[id] = state
+  if (id === 'teamcenter') verificationError.value = ''
+}
+
 function openDetails(item: IntegrationItem) {
   selectedId.value = item.id
   showDetails.value = true
@@ -138,18 +143,19 @@ function runLiveChecks(refresh = false) {
   return loadIntegrations(true, refresh)
 }
 
-async function verifyTeamcenter() {
+async function verifyTeamcenter(refresh: () => Promise<void>) {
   verifyingTeamcenter.value = true
   try {
     const { connected } = await probeTeamcenter()
     if (!connected) {
-      verificationError.value = 'The configured account could not be verified.'
+      verificationError.value = 'Your Teamcenter session could not be verified.'
       return
     }
     verificationError.value = ''
     window.$message.success('Teamcenter connection verified.')
   } catch (error) {
     verificationError.value = formatApiError(error)
+    await refresh()
   } finally {
     verifyingTeamcenter.value = false
   }
@@ -225,10 +231,31 @@ onMounted(() => loadIntegrations())
               :configured="item.configured"
               :connection="item.connection"
               :hub="hub"
-              @change="connections[item.id] = $event.state"
-            />
+              @change="onConnectionChange(item.id, $event.state)"
+            >
+              <template v-if="item.id === 'teamcenter'" #connected="{ refresh }">
+                <n-button
+                  v-if="openRoute"
+                  size="small"
+                  type="primary"
+                  secondary
+                  @click="router.push(openRoute)"
+                >
+                  Open Teamcenter
+                </n-button>
+                <n-button
+                  size="small"
+                  secondary
+                  :loading="verifyingTeamcenter"
+                  @click="verifyTeamcenter(refresh)"
+                >
+                  <template #icon><n-icon :component="ShieldCheckmark16Regular" /></template>
+                  Verify connection
+                </n-button>
+              </template>
+            </PersonalIntegrationConnection>
             <IntegrationConnectionPanel v-else :name="item.name" :hub="hub">
-              <template v-if="openRoute || (item.id === 'teamcenter' && item.configured)" #actions>
+              <template v-if="openRoute" #actions>
                 <n-flex :size="10" class="tool-actions">
                   <n-button
                     v-if="openRoute"
@@ -239,16 +266,6 @@ onMounted(() => loadIntegrations())
                   >
                     <template #icon><n-icon :component="Open16Regular" /></template>
                     {{ actionNames[item.id] ?? `Open ${item.name}` }}
-                  </n-button>
-                  <n-button
-                    v-if="item.id === 'teamcenter' && item.configured"
-                    size="small"
-                    secondary
-                    :loading="verifyingTeamcenter"
-                    @click="verifyTeamcenter"
-                  >
-                    <template #icon><n-icon :component="ShieldCheckmark16Regular" /></template>
-                    Verify connection
                   </n-button>
                 </n-flex>
               </template>

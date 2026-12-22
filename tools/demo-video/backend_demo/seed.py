@@ -88,14 +88,17 @@ def seed(state):
 def seed_user_connections(*owners):
     """Populate the recording's isolated adapters with synthetic owner credentials."""
     for owner in owners:
-        for provider in ("numarator", "ai-chat", "docproof"):
+        for provider in ("numarator", "ai-chat", "docproof", "teamcenter"):
+            credential = secrets.token_urlsafe(24)
+            if provider == "teamcenter":
+                credential = json.dumps({"jsessionid": credential, "xsrf_token": secrets.token_urlsafe(24)})
             PersonalIntegrationConnection.objects.create(
                 owner=owner,
                 provider=provider,
                 state=PersonalIntegrationConnection.State.CONNECTED,
                 version=1,
-                ciphertext=seal_credential(owner, provider, secrets.token_urlsafe(24)),
-                expires_at=timezone.now() + timedelta(hours=1) if provider == "docproof" else None,
+                ciphertext=seal_credential(owner, provider, credential),
+                expires_at=timezone.now() + timedelta(hours=1) if provider in {"docproof", "teamcenter"} else None,
             )
 
 

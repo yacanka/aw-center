@@ -320,8 +320,10 @@ class ProfileRuntimeTests(unittest.TestCase):
                                     'LOG_LEVEL': 'debug', 'PYTHONHOME': 'external'}):
             settings, *_ = runner._settings(self.project, self.values, runner.effective_connection(self.values), selected)
             env = runner.process.environment(settings)
+        self.assertEqual(env['TEAMCENTER_USERNAME'], '')
         for key, value in selected.items():
-            self.assertEqual(env[key], value)
+            if key != 'TEAMCENTER_USERNAME':
+                self.assertEqual(env[key], value)
         self.assertFalse(env.get('PYTHONHOME'))
 
     def test_local_reload_controls_both_actual_start_commands(self):

@@ -7,7 +7,7 @@ from pathlib import Path
 from django.conf import settings
 from projects import configuration as project_configuration
 
-from integrations.teamcenter.services import integration_status as teamcenter_status
+from integrations.teamcenter.config import integration_status as teamcenter_status
 from integrations.ai.config import configuration_status
 
 
@@ -48,13 +48,10 @@ def _teamcenter_integration():
         "teamcenter",
         "Teamcenter",
         status["configured"],
-        "PLM queries and object properties.",
-        ["plm", "saved-queries", "objects", "properties", "search", "revisions", "where-used", "relations"],
-        "/teamcenter/agent",
-        details=(
-            "Search Teamcenter or run a saved query. Compare revisions, inspect linked documents "
-            "and check which assemblies use a part."
-        ),
+        "Find document issues with your Teamcenter session.",
+        ["plm", "search", "revisions"],
+        "/teamcenter",
+        details="Connect your Active Workspace session to look up document revisions.",
     )
 
 

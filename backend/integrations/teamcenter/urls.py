@@ -7,6 +7,7 @@ urlpatterns = [
     path("property-update-jobs/<uuid:job_id>/proposal/", review_property_update, name="teamcenter_update_proposal"),
     path("status/", views.status_view, name="teamcenter_status"),
     path("probe/", views.probe, name="teamcenter_probe"),
+    path("document-issue/", views.document_issue, name="teamcenter_document_issue"),
     path("search/", views.search, name="teamcenter_search"),
     path("items/resolve/", views.get_item, name="teamcenter_get_item"),
     path("objects/where-used/", views.where_used, name="teamcenter_where_used"),

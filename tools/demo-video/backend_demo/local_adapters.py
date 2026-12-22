@@ -111,7 +111,24 @@ class Doors:
 
 
 class Teamcenter:
-    config = SimpleNamespace(service_root='RestServices')
+    def __init__(self, config):
+        self.config = config
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def server_version(self):
+        return 'V2506.0'
+
+    def search(self, text, start=0, limit=5):
+        hits = []
+        if start == 0 and text == 'UID-1':
+            hits.append({'cells': {'ID': text, 'Revision': 'B'}, 'name': 'Atlas belge yönetim planı',
+                         'uid': text, 'type': 'ItemRevision', 'revision': 'B', 'description': '', 'statuses': []})
+        return {'results': hits, 'total': len(hits), 'start': start, 'next_start': None}
 
     def find_saved_queries(self):
         return {'savedQueries':[{'name':'Atlas belge kayıtları','query':{'uid':'ATLAS-Q1','type':'ImanQuery'}}]}
@@ -186,17 +203,16 @@ def doors_status():
 def install():
     if os.environ.get('AW_VIDEO_DEMO') != '1' or not os.environ.get('AW_DEMO_GENERATION') or not settings.DEBUG:
         raise RuntimeError('The isolated recording profile is required.')
-    from integrations import catalog, docproof_views
+    from integrations import docproof_views
     from integrations.assistant import service as chat
     from integrations.doors import api_views as door_views, services as door_services, worker_tasks
-    from integrations.teamcenter import views as tc_views, job_executor as tc_jobs
+    from integrations.teamcenter import services as tc_services
     from compliance import services as compliance
     from ddf import views as ddf
     from pptxgallery import job_executor as pptx
     door_services.integration_status = door_views.integration_status = doors_status
     worker_tasks.execute_with_client = lambda action: action(Doors())
-    tc_jobs.execute_with_client = tc_views.execute_with_client = lambda action: action(Teamcenter())
-    tc_views.integration_status = catalog.teamcenter_status = lambda: {'configured':True,'auth_mode':'password','service_root':'RestServices','tls_verification_enabled':True}
+    tc_services.TeamcenterClient = Teamcenter
     compliance.search_document_issue = docproof_views.search_document_issue = docproof
     chat.complete_text = assistant
     ddf.request_assessment = lambda prompt, *, owner: ', '.join('Editöryel Görüş' if 'tarih' in line.casefold() else 'Teknik Görüş' for line in ast.literal_eval(prompt.split('\n',1)[1]))

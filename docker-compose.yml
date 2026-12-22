@@ -18,9 +18,6 @@ x-awcenter-backend-integrations: &awcenter-backend-integrations
   NUMARATOR_BASE_URL: "${NUMARATOR_BASE_URL:-}"
   TEAMCENTER_BASE_URL: "${TEAMCENTER_BASE_URL:-}"
   TEAMCENTER_SERVICE_ROOT: "${TEAMCENTER_SERVICE_ROOT:-RestServices}"
-  TEAMCENTER_AUTH_MODE: "${TEAMCENTER_AUTH_MODE:-password}"
-  TEAMCENTER_USERNAME: "${TEAMCENTER_USERNAME:-}"
-  TEAMCENTER_PASSWORD: "${TEAMCENTER_PASSWORD:-}"
   # Null passthrough preserves unset versus explicitly empty central settings.
   DDF_ASSESSMENT_POLICY_FILE: /app/document-templates/ddf-assessment-policy.json
   AI_API_URL:
@@ -35,9 +32,6 @@ x-awcenter-worker-integrations: &awcenter-worker-integrations
   NUMARATOR_BASE_URL: "${NUMARATOR_BASE_URL:-}"
   TEAMCENTER_BASE_URL: "${TEAMCENTER_BASE_URL:-}"
   TEAMCENTER_SERVICE_ROOT: "${TEAMCENTER_SERVICE_ROOT:-RestServices}"
-  TEAMCENTER_AUTH_MODE: "${TEAMCENTER_AUTH_MODE:-password}"
-  TEAMCENTER_USERNAME: "${TEAMCENTER_USERNAME:-}"
-  TEAMCENTER_PASSWORD: "${TEAMCENTER_PASSWORD:-}"
 
 x-awcenter-runtime-assets-environment: &awcenter-runtime-assets-environment
   GOKBEY_DCC_POLICY_FILE: /app/document-templates/gokbey-dcc-policy.json

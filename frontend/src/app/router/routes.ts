@@ -68,9 +68,16 @@ export const routes: RouteRecordRaw[] = [
     component: lazyRoute(() => import('@/features/tools/pages/doors/DoorsDeveloper.vue'))
   },
   {
-    path: '/teamcenter/agent',
+    path: '/teamcenter',
+    name: 'teamcenter',
+    component: lazyRoute(() => import('@/features/integrations/pages/Teamcenter.vue'))
+  },
+  {
+    path: '/developer/teamcenter',
     name: 'teamcenterAgent',
-    component: lazyRoute(() => import('@/features/tools/pages/teamcenter/TeamcenterAgent.vue'))
+    meta: { access: navigationAccessPolicy('/developer/teamcenter') },
+    props: { developer: true },
+    component: lazyRoute(() => import('@/features/integrations/pages/Teamcenter.vue'))
   },
   {
     path: '/doors/poclinker',

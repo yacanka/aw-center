@@ -4,7 +4,7 @@ import re
 from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
 
-from .auth import create_authenticator
+from .auth import CookieAuthenticator
 from .config import TeamcenterClientConfig
 from .exceptions import TeamcenterError, TeamcenterProtocolError
 from .models import ModelReference, PropertyUpdate
@@ -18,7 +18,7 @@ class TeamcenterClient:
     def __init__(self, config: TeamcenterClientConfig, transport=None) -> None:
         self.config = config
         self.transport = transport or TeamcenterTransport(config)
-        self.authenticator = create_authenticator(config, self.transport)
+        self.authenticator = CookieAuthenticator(config, self.transport)
         self.authenticated = False
 
     def login(self) -> dict[str, Any]:
@@ -75,7 +75,7 @@ class TeamcenterClient:
             start = page["next_start"]
 
     def find_saved_queries(self) -> dict[str, Any]:
-        """Return saved queries visible to the integration account."""
+        """Return saved queries visible to the connected user."""
         return self.call(self.config.endpoints.find_saved_queries, {}, idempotent=True)
 
     def execute_saved_query(self, query_uid, entries, values, maximum) -> dict[str, Any]:
