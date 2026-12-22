@@ -49,7 +49,7 @@ def main(argv=None):
         import ctypes
         ctypes.windll.kernel32.SetDllDirectoryW(None)
     stop, inbox = threading.Event(), queue.Queue(maxsize=1)
-    awaiting_admin = threading.Event()
+    awaiting = None
     pending = bytearray()
     def read_line():
         # A daemon must never block holding stdin's BufferedReader lock during
@@ -73,17 +73,24 @@ def main(argv=None):
                 value = read_line()
                 if value.get('type') == 'cancel':
                     stop.set()
-                elif value.get('type') == 'admin' and awaiting_admin.is_set():
+                elif awaiting is not None and value.get('type') == awaiting:
                     try:
-                        inbox.put_nowait(value.get('value'))
+                        inbox.put_nowait((value['type'], value.get('value')))
                     except queue.Full:
                         pass  # A duplicate reply cannot cancel another prompt.
         except Exception:
             stop.set()  # Loss of the owning GUI never leaves a running server.
     threading.Thread(target=controls, daemon=True).start()
-    def admin_provider(rejection=None):
-        awaiting_admin.set()
-        prompt = {'type': 'input', 'kind': 'admin'}
+    def admin_provider(rejection=None, *, reset=None, migration=None):
+        nonlocal awaiting
+        awaiting = 'admin'
+        if reset is not None:
+            awaiting = 'reset'
+        elif migration is not None:
+            awaiting = 'migration'
+        prompt = {'type': 'input', 'kind': awaiting}
+        if awaiting != 'admin':
+            prompt[awaiting] = reset if reset is not None else migration
         if rejection:
             prompt['rejection'] = rejection
         emit(prompt)
@@ -91,8 +98,10 @@ def main(argv=None):
             if stop.is_set():
                 raise OperationCancelled()
             try:
-                result = inbox.get(timeout=0.2)
-                awaiting_admin.clear()
+                kind, result = inbox.get(timeout=0.2)
+                if kind != awaiting:
+                    continue
+                awaiting = None
                 if result is None:
                     raise OperationCancelled()
                 return result

@@ -32,6 +32,156 @@ class ProfileRuntimeTests(unittest.TestCase):
         self.ask = Mock(return_value=('A12345', 'fixture-password'))
         self.notify = Mock()
 
+    def test_profile_data_directory_selects_database_and_private_files_together(self):
+        for name in ('dev', 'prod'):
+            folder = self.root.parent / ('Data + ' + name)
+            values = dict(self.values, profile=name, data_dir=str(folder))
+            settings, database, _ = runner._settings(self.project, values, runner.effective_connection(values), {})
+            self.assertEqual(database, folder / 'db.sqlite3')
+            self.assertEqual(Path(settings['PRIVATE_MEDIA_ROOT']), folder / 'private_media')
+            self.assertEqual(runner.storage_paths(values)[:2], (database, folder / 'private_media'))
+            self.assertFalse(folder.exists())
+
+    def test_excluded_profile_clears_doors_targets_and_credentials_before_server_and_workers(self):
+        values = dict(self.values, profile='prod', exclude_doors=True)
+        selected = {'DOORS_EXECUTABLE': 'doors.exe', 'DOORS_DATABASE': 'fixture',
+                    'DOORS_USERNAME': 'fixture', 'DOORS_PASSWORD': 'fixture'}
+        connection = runner.effective_connection(values)
+        settings, *_ = runner._settings(self.project, values, connection, selected)
+        with patch.dict(os.environ, selected):
+            self.assertTrue(all(runner.process.environment(settings)[key] == '' for key in selected))
+        with patch.object(runner.process, 'server_console', return_value=nullcontext()), \
+             patch.object(runner.runtime, 'start_production_backend'), \
+             patch.object(runner, 'start_job_workers', return_value=[]) as workers, \
+             patch.object(runner, '_ready'), patch.object(runner.process, 'supervise'):
+            runner._serve(self.project, values, connection, settings, self.notify)
+        self.assertFalse(workers.call_args.kwargs['include_doors_if_enabled'])
+
+    def test_short_parallel_installation_write_waits_without_weakening_cli_lock(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        started = Event()
+
+        def reserve():
+            started.set()
+            with runner.installation_lock(self.home, wait_seconds=2):
+                return True
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with runner.installation_lock(self.home):
+                with self.assertRaises(LauncherError):
+                    with runner.installation_lock(self.home):
+                        self.fail('An active writer must not share its lock')
+                future = pool.submit(reserve)
+                self.assertTrue(started.wait(1))
+                self.assertRaises(TimeoutError, future.result, timeout=0.1)
+            self.assertTrue(future.result(timeout=3))
+
+    def test_first_launch_profiles_share_read_leases_but_exclude_source_writers(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from scripts.launcher.resource_locks import ResourceLockError, path_claims
+        from scripts.manager.profile_tasks import profile_locks
+
+        ready = Barrier(3, timeout=5)
+
+        def run(profile):
+            claims = {**path_claims(self.root), 'runtime': False, 'profile:' + profile: True}
+            ready.wait()
+            with profile_locks(self.home, claims):
+                # Both leases must be held simultaneously, including on a fresh install.
+                ready.wait()
+                ready.wait()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            sessions = [pool.submit(run, name) for name in ('dev', 'prod')]
+            ready.wait()
+            ready.wait()
+            with self.assertRaises(ResourceLockError) as conflict:
+                with profile_locks(self.home, path_claims(self.root, write=True)):
+                    self.fail('Cannot install while a profile is running')
+            self.assertEqual(conflict.exception.code, 'resource_busy')
+            ready.wait()
+            for session in sessions:
+                session.result()
+        with profile_locks(self.home, path_claims(self.root, write=True)):
+            pass
+
+    def _reset_fixture(self):
+        from scripts.launcher.installation_permissions import secure_path
+        db = self.project.backend / 'db.sqlite3'
+        with closing(sqlite3.connect(db)) as conn:
+            conn.executescript("CREATE TABLE django_migrations(app, name); CREATE TABLE orgs_project(id);"
+                               "INSERT INTO django_migrations VALUES ('orgs', '0001_initial');")
+        secure_path(db)
+        self.values['reset_target'] = str(db)
+        self.enterContext(patch.object(runner, '_identity'))
+        return db
+
+    def test_reset_confirms_only_after_verified_backup_and_cancel_preserves_database(self):
+        db = self._reset_fixture()
+        before = db.read_bytes()
+
+        def decline(*, reset):
+            self.assertEqual(Path(reset['database']), db)
+            self.assertEqual(Path(reset['backup']).read_bytes(), before)
+            self.assertEqual(db.read_bytes(), before)
+            return False
+
+        with self.assertRaises(runner.process.OperationCancelled):
+            runner.execute('reset', self.values, self.notify, decline)
+        self.assertEqual(db.read_bytes(), before)
+
+    def test_reset_refuses_orphan_logs_and_other_profile_before_asking(self):
+        db = self._reset_fixture()
+        before = db.read_bytes()
+        with self.assertRaises(LauncherError):
+            runner.execute('reset', dict(self.values, profile='prod', data_dir=str(db.parent)), self.notify, self.ask)
+        Path(str(db) + '-wal').touch()
+        with self.assertRaises(LauncherError):
+            runner.execute('reset', self.values, self.notify, self.ask)
+        self.ask.assert_not_called()
+        self.assertEqual(db.read_bytes(), before)
+
+    def test_reset_rechecks_source_and_backup_after_confirmation(self):
+        db = self._reset_fixture()
+        for field in ('backup', 'database'):
+            def tamper(*, reset):
+                with Path(reset[field]).open('ab') as out:
+                    out.write(b'changed')
+                return True
+
+            def answers(**kwargs):
+                return tamper(**kwargs) if kwargs else ('A11111', 'fixture')
+
+            with patch.object(runner, '_django'), patch.object(runner, '_command'), self.assertRaises(LauncherError):
+                runner.execute('reset', self.values, self.notify, answers)
+            self.assertTrue(db.read_bytes().startswith(b'SQLite format 3'))
+
+    def test_reset_never_publishes_on_failed_backup_admin_cancel_or_migration_error(self):
+        db = self._reset_fixture()
+        before = db.read_bytes()
+        with patch('scripts.manager.database_repair._copy_media', side_effect=OSError('full')), \
+                self.assertRaises(OSError):
+            runner.execute('reset', self.values, self.notify, self.ask)
+        self.ask.assert_not_called()
+        for admin in (None, ('A12345', 'fixture')):
+            with patch.object(runner, '_django', side_effect=LauncherError('failed')), self.assertRaises(LauncherError):
+                runner.execute('reset', self.values, self.notify, Mock(side_effect=[True, admin]))
+            self.assertEqual(db.read_bytes(), before)
+
+    def test_reset_blocks_busy_database_and_unrelated_sqlite_before_confirmation(self):
+        db = self._reset_fixture()
+        with closing(sqlite3.connect(db)) as writer:
+            writer.execute('BEGIN IMMEDIATE')
+            with self.assertRaisesRegex(LauncherError, 'kullanımda'):
+                runner.execute('reset', self.values, self.notify, self.ask)
+            writer.rollback()
+            writer.execute('DROP TABLE orgs_project')
+        with self.assertRaisesRegex(LauncherError, 'AW Center'):
+            runner.execute('reset', self.values, self.notify, self.ask)
+        self.ask.assert_not_called()
+
     def test_tls_key_publication_failure_restores_previous_state(self):
         cert = self.root / 'server.crt'
         key = self.root / 'server.key'
@@ -291,6 +441,10 @@ class ProfileRuntimeTests(unittest.TestCase):
             ('OperationalError: attempt to write a readonly database', 'yazma izni'),
             ('OperationalError: database or disk is full', 'disk'),
             ('OperationalError: disk I/O error', 'disk'),
+            ('OperationalError: no such column: private-value', 'sütun.*denetle ve onar'),
+            ('InconsistentMigrationHistory: private-value', 'migration geçmişi.*sürüm'),
+            ('IntegrityError: UNIQUE constraint failed: private-value', 'yinelenen'),
+            ('IntegrityError: FOREIGN KEY constraint failed', 'ilişkili'),
         ]
         with patch.object(runner.process, 'controlled_run') as run:
             for error, expected in cases:
@@ -473,6 +627,46 @@ class ProfileRuntimeTests(unittest.TestCase):
 @unittest.skipUnless(importlib.util.find_spec('django') and importlib.util.find_spec('cryptography'),
                      'requires the installed AW Center application dependencies')
 class ProfileFirstStartIntegrationTests(unittest.TestCase):
+    def test_prod_reset_preserves_local_and_private_files_and_restarts_on_new_schema(self):
+        from scripts.manager.profile_resources import ProfileProject
+        source = Path(__file__).resolve().parents[3]
+        project = ProfileProject(source, source / 'backend/manage.py', source / 'frontend/package.json',
+                                 source / 'requirements.txt', Path(sys.prefix))
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            home = root / 'manager'
+            values = dict(profile='prod', host='127.0.0.1', source_root=str(source), data_dir=str(root / 'prod'))
+            admin = Mock(return_value=('A12345', 'Fixture-qG!13479'))
+            with patch.object(runner.profiles, 'installation_home', return_value=home), \
+                    patch('scripts.manager.profile_resources.selected_project', return_value=project), \
+                    patch.object(runner.runtime, 'require_port'), patch.object(runner, '_prepare_tls'), \
+                    patch.object(runner, '_gates'), patch.object(runner, '_serve') as serve:
+                runner.execute('run', values, Mock(), admin)
+                db, media, _ = runner.storage_paths(values)
+                media.mkdir(exist_ok=True)
+                (media / 'keep').write_text('keep')
+                other = root / 'local'
+                other.mkdir()
+                local = other / 'db.sqlite3'
+                local.write_bytes(b'local')
+                runner.claim_storage(project, 'dev', local, other / 'private_media')
+                with closing(sqlite3.connect(db)) as conn:
+                    conn.execute("INSERT INTO django_migrations (app,name,applied) VALUES ('old','legacy',CURRENT_TIMESTAMP)")
+                    conn.commit()
+                before = db.read_bytes()
+                confirm = Mock(side_effect=[True, ('B12345', 'Fixture-qG!13479')])
+                runner.execute('reset', dict(values, reset_target=str(db)), Mock(), confirm)
+                serve.assert_called_once()
+                backup = Path(confirm.call_args_list[0].kwargs['reset']['backup'])
+                self.assertEqual(backup.read_bytes(), before)
+                self.assertEqual(local.read_bytes(), b'local')
+                self.assertEqual((media / 'keep').read_text(), 'keep')
+                with closing(sqlite3.connect(db)) as conn:
+                    self.assertEqual(conn.execute('SELECT username FROM auth_user').fetchall(), [('B12345',)])
+                runner.execute('run', dict(values, migrate_on_start=True), Mock(), admin)
+                admin.assert_called_once()
+                self.assertEqual(serve.call_count, 2)
+
     def test_local_first_start_uses_project_python_and_ignores_inactive_service_credentials(self):
         from scripts.manager.profile_resources import ProfileProject
 
@@ -505,7 +699,10 @@ class ProfileFirstStartIntegrationTests(unittest.TestCase):
             with self.subTest(profile=profile_name):
                 self._check_database_lifecycle(profile_name)
 
-    def _check_database_lifecycle(self, profile_name):
+    def test_live_error_restores_database_after_real_commit(self):
+        self._check_database_lifecycle('prod', rollback=True)
+
+    def _check_database_lifecycle(self, profile_name, *, rollback=False):
         from scripts.manager.profile_resources import ProfileProject
         from scripts.launcher.installation_backup import has_unresolved_migration
 
@@ -531,6 +728,7 @@ class ProfileFirstStartIntegrationTests(unittest.TestCase):
             profile = dict(name=profile_name, installation_home=str(home), source_root=str(source))
             notify = Mock()
             ask = Mock(return_value=('A98765', 'Fixture-qG!13479'))
+            approve = Mock(return_value=True)
             django = runner._django
             with patch.object(runner.profiles, 'installation_home', return_value=home), \
                  patch('scripts.manager.profile_resources.selected_project', return_value=project), \
@@ -545,16 +743,43 @@ class ProfileFirstStartIntegrationTests(unittest.TestCase):
                 def interrupted(project, settings, args, **kwargs):
                     if args == ['migrate', '--noinput']:
                         django(project, settings, ['migrate', 'users', '0002', '--noinput'])
-                        raise LauncherError('Interrupted after one committed migration')
+                        if rollback:
+                            raise LauncherError('Migration command failed after commit')
+                        raise runner.process.OperationCancelled('Interrupted after one committed migration')
                     return django(project, settings, args, **kwargs)
 
-                with patch.object(runner, '_django', side_effect=interrupted), self.assertRaises(LauncherError):
-                    runner.execute('run', values, notify, ask)
+                if rollback:
+                    with patch.object(runner, '_django', side_effect=interrupted), \
+                         self.assertRaisesRegex(LauncherError, 'Migration command failed.*geri yüklendi'):
+                        runner.execute('run', values, notify, approve)
+                    approve.assert_called_once()
+                    serve.assert_not_called()
+                    self.assertFalse(has_unresolved_migration(profile, db))
+                    directory = Path(approve.call_args.kwargs['migration']['backup'])
+                    query = "SELECT name FROM django_migrations WHERE app='users' ORDER BY name"
+                    with closing(sqlite3.connect(db)) as live, \
+                         closing(sqlite3.connect(directory / 'database.sqlite3')) as backup, \
+                         closing(sqlite3.connect(directory / 'failed-state' / db.name)) as failed:
+                        self.assertEqual(live.execute(query).fetchall(), backup.execute(query).fetchall())
+                        self.assertEqual(len(live.execute(query).fetchall()), 1)
+                        self.assertEqual(len(failed.execute(query).fetchall()), 2)
+                    runner.execute('run', values, notify, approve)
+                    self.assertEqual(approve.call_count, 2)
+                    serve.assert_called_once()
+                    return
+
+                with patch.object(runner, '_django', side_effect=interrupted), self.assertRaises(runner.process.OperationCancelled):
+                    runner.execute('run', values, notify, approve)
+                approve.assert_called_once()
+                self.assertEqual(approve.call_args.kwargs['migration']['profile'], profile_name)
                 values['migrate_on_start'] = False
                 with self.assertRaisesRegex(LauncherError, 'denetle ve onar'):
                     runner.execute('run', values, notify, ask)
                 serve.assert_not_called()
-                runner.execute('repair', values, notify, ask)
+                runner.execute('repair', values, notify, approve)
+                self.assertEqual(approve.call_count, 2)
+                self.assertLess(approve.call_args.kwargs['migration']['count'],
+                                approve.call_args_list[0].kwargs['migration']['count'])
                 runner.execute('run', values, notify, ask)
                 serve.assert_called_once()
                 receipts = list((home / 'backups' / profile_name).glob('*/receipt.json'))
@@ -580,6 +805,69 @@ class ProfileFirstStartIntegrationTests(unittest.TestCase):
                     self.assertEqual(connection.execute('SELECT username FROM auth_user WHERE is_superuser=1').fetchall(),
                                      [('A98765',)])
                 ask.assert_called_once()
+
+    def test_failed_or_declined_rehearsal_leaves_database_and_private_files_intact(self):
+        from scripts.manager.profile_resources import ProfileProject
+
+        source = Path(__file__).resolve().parents[3]
+        project = ProfileProject(source, source / 'backend/manage.py', source / 'frontend/package.json',
+                                 source / 'requirements.txt', Path(sys.prefix))
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            home = root / 'installation'
+            database = root / 'db.sqlite3'
+            database.touch()
+            runner.secure_path(database)
+            media = runner.private_directory(root / 'private_media')
+            artifact = media / 'test.docx'
+            artifact.write_bytes(b'original')
+            runner.secure_path(artifact)
+            env = root / 'selected.env'
+            env.write_text('SECRET_KEY=fixture\n')
+            values = dict(profile='dev', source_root=str(source), data_dir=str(root),
+                          env_file=str(env), migrate_on_start=True)
+            with patch.object(runner.profiles, 'installation_home', return_value=home), \
+                 patch('scripts.manager.profile_resources.selected_project', return_value=project), \
+                 patch.object(runner.runtime, 'require_port'), patch.object(runner, '_serve') as serve:
+                settings, *_ = runner._settings(project, values, runner.effective_connection(values), runner._selected(values))
+                runner._django(project, settings, ['migrate', 'users', '0001', '--noinput'])
+                before = database.read_bytes()
+                ask = Mock(return_value=False)
+                execute = runner.process.controlled_run
+                trials = []
+
+                def simulate_failure(args, **kwargs):
+                    if args[-2:] == ['migrate', '--noinput']:
+                        env = kwargs['env']
+                        self.assertNotEqual(env['DATABASE_URL'], settings['DATABASE_URL'])
+                        copy = Path(env['PRIVATE_MEDIA_ROOT']) / artifact.name
+                        self.assertTrue(copy.is_relative_to(home / 'recovery/dev'))
+                        self.assertEqual(copy.read_bytes(), b'original')
+                        copy.write_bytes(b'changed on clone')
+                        trials.append(copy)
+                        return subprocess.CompletedProcess(args, 1, '', 'private-test-error')
+                    return execute(args, **kwargs)
+
+                with patch.object(runner.process, 'controlled_run', side_effect=simulate_failure):
+                    with self.assertRaisesRegex(LauncherError, 'Kopyada migration başarısız') as failure:
+                        runner.execute('run', values, Mock(), ask)
+                self.assertNotIn('private-test-error', str(failure.exception))
+                self.assertEqual(len(trials), 1)
+                self.assertFalse(trials[0].exists())
+                ask.assert_not_called()
+                self.assertEqual(database.read_bytes(), before)
+                self.assertEqual(artifact.read_bytes(), b'original')
+                with self.assertRaises(runner.process.OperationCancelled):
+                    runner.execute('run', values, Mock(), ask)
+                ask.assert_called_once()
+                prompt = ask.call_args.kwargs['migration']
+                self.assertEqual(prompt['database'], str(database))
+                backup = Path(prompt['backup'])
+                self.assertEqual(json.loads((backup / 'receipt.json').read_text())['status'], 'snapshot_verified')
+                self.assertEqual((backup / 'private_media' / artifact.name).read_bytes(), b'original')
+                self.assertEqual(database.read_bytes(), before)
+                self.assertEqual(artifact.read_bytes(), b'original')
+                serve.assert_not_called()
 
     def test_run_upgrades_existing_sqlite_and_preserves_the_verified_backup(self):
         from scripts.manager.profile_resources import ProfileProject
@@ -608,15 +896,21 @@ class ProfileFirstStartIntegrationTests(unittest.TestCase):
                  patch.object(runner.runtime, 'require_port'), patch.object(runner, '_serve') as serve:
                 settings, *_ = runner._settings(project, values, runner.effective_connection(values), runner._selected(values))
                 runner._django(project, settings, ['migrate', 'users', '0001', '--noinput'])
-                ask = Mock()
-                runner.execute('run', values, Mock(), ask)
+                approve = Mock(return_value=True)
+                runner.execute('run', values, Mock(), approve)
+                approve.assert_called_once()
+                prompt = approve.call_args.kwargs['migration']
+                self.assertEqual(prompt['database'], str(database))
 
                 # Simulate interruption after Django applied the plan but before
                 # the verified receipt was published. Maintenance must not serve.
                 receipt_path, = (home / 'backups' / 'dev').glob('*/receipt.json')
                 receipt = json.loads(receipt_path.read_text())
+                self.assertEqual(prompt['backup'], str(receipt_path.parent))
+                self.assertEqual(prompt['count'], len(receipt['plan']['pending']))
                 receipt['status'] = 'failed'
                 receipt_path.write_text(json.dumps(receipt))
+                ask = Mock()
                 runner.execute('repair', values, Mock(), ask)
 
             ask.assert_not_called()

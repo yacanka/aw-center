@@ -1,4 +1,5 @@
 """Desktop profile actions over the Manager's existing private worker pipe."""
+from contextlib import ExitStack, contextmanager
 import threading
 
 from scripts.launcher.model import LauncherError
@@ -14,7 +15,13 @@ def start_task(action, values, notify, ask):
     def event(message):
         nonlocal completion
         kind = message['type']
-        if kind == 'input':
+        if kind == 'input' and message.get('kind') == 'reset':
+            answer = action == 'reset' and ask(reset=message['reset']) is True
+            session.send({'type': 'reset', 'value': answer})
+        elif kind == 'input' and message.get('kind') == 'migration':
+            answer = action in ('run', 'repair') and ask(migration=message['migration']) is True
+            session.send({'type': 'migration', 'value': answer})
+        elif kind == 'input':
             session.send({'type': 'admin', 'value': ask()})
         elif kind == 'done':
             completion = 'Durduruldu.' if message.get('cancelled') else (
@@ -38,9 +45,22 @@ def start_task(action, values, notify, ask):
     return session
 
 
+@contextmanager
+def profile_locks(home, claims):
+    from scripts.launcher.resource_locks import resource_locks
+    from .desktop import profile_lock_setup
+
+    # The other profile must not observe the interval between creation and
+    # hardening of the shared lock directory/files on a new Windows install.
+    with ExitStack() as leases:
+        with profile_lock_setup(home):
+            leases.enter_context(resource_locks(home, claims))
+        yield
+
+
 def execute_profile(request, emit, ask, stop):
     from scripts.launcher.installation_profiles import installation_home
-    from scripts.launcher.resource_locks import resource_locks, path_claims
+    from scripts.launcher.resource_locks import path_claims
     from . import archive
     from .operations import _system_failure
 
@@ -61,14 +81,14 @@ def execute_profile(request, emit, ask, stop):
             execute = archive.execute
         elif action in {'check', 'install'}:
             from .profile_resources import execute
-        elif action in {'run', 'build', 'tls', 'repair'}:
+        elif action in {'run', 'build', 'tls', 'repair', 'reset'}:
             from .profile_runtime import execute
         else:
             raise LauncherError('Geçersiz Manager işlemi.')
-        claims = path_claims(source, write=action in {'install', 'build'})
+        claims = path_claims(source, write=action in {'install', 'build', 'reset'})
         claims.update({'runtime': action == 'install',
                        'profile:' + profile: action != 'check' and not archive_action})
-        with operation_control(stop, hide_server_window=True), resource_locks(installation_home(), claims):
+        with operation_control(stop, hide_server_window=True), profile_locks(installation_home(), claims):
             check_cancelled()
             if archive_action:
                 result = execute(action, source, values, notify)

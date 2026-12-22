@@ -1,23 +1,27 @@
 """Profile-first desktop UI. Workers communicate with Tk only through the event queue."""
 from __future__ import annotations
 
+from collections import deque
 import ipaddress
+import os
 from pathlib import Path
 from queue import Empty, Queue, SimpleQueue
 import socket
 import threading
 import tkinter as tk
-from tkinter import filedialog, font, messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 import webbrowser
 
 from scripts.launcher.installation_profiles import installation_home
 from scripts.launcher.model import LauncherError
 from .tk_callbacks import WindowCallbacks
 from . import preferences
-from .profile_forms import action_button, build_resources_form, build_server_form
+from .profile_forms import action_button, build_database_form, build_resources_form, build_server_form
 from .profile_resources import python_choices
-from .profile_runtime import env_fields
+from .profile_runtime import env_fields, run_options, storage_paths
+from .profile_state import require_separate_storage
 from .profile_tasks import start_task
+from .view_theme import configure_manager_styles
 from .view_model import FormError, _ready_url, safe_text, validate_admin
 
 
@@ -87,51 +91,53 @@ class ProfileWindow:
     def __init__(self, root, source: Path):
         self.root, self.source = root, Path(source)
         self._callbacks = WindowCallbacks.for_window(self.root)
-        self.profile = self.task = self.admin = None
-        self.archive_dialog = None
-        self.archive_available = False
-        self.archive_summary = ''
         self.closing = False
-        self.stopping = False
-        self.ready_url = ''
         self.events = SimpleQueue()
+        self.prompts = deque()
         self.interpreters = []
         self.python_scanning = False
         self.python_scan_message = ''
         self.python_feedback = tk.StringVar(root)
-        self.locked = {}
-        self.env_error = ''
-        self.fields = {}
-        self.variables = {}
-        self.status = tk.StringVar(root)
-        self.buttons = {}
+        load_error = ''
         self.saved = {}
         try:
             self.saved = preferences.load_preferences(preferences.preferences_home())
         except preferences.PreferencesError as error:
-            self.status.set(error.message('load'))
+            load_error = error.message('load')
         self.forms = _profile_drafts(self.saved)
         root.title('AW Center Manager')
-        root.geometry('760x690')
-        root.minsize(520, 500)
-        root.rowconfigure(0, weight=1)
+        root.rowconfigure(1, weight=1)
         root.columnconfigure(0, weight=1)
         root.protocol('WM_DELETE_WINDOW', self.close)
-        self.title_font = font.nametofont('TkDefaultFont', root=root).copy()
-        self.title_font.configure(size=16, weight='bold')
-        self.body = ttk.Frame(root, padding=(16, 12))
-        self.body.grid(row=0, column=0, sticky='nsew')
-        self.body.columnconfigure(0, weight=1)
-        self.footer = ttk.Label(root, textvariable=self.status, wraplength=680, padding=(16, 6))
-        self.footer.grid(row=1, column=0, sticky='ew')
-        self.error_details = ttk.Button(root, text='Hata ayrıntıları', command=self._show_error)
-        self.error_details.grid(row=2, column=0, sticky='w', padx=16, pady=(0, 6))
-        self.error_details.grid_remove()
+        configure_manager_styles(self)
+        # Tk scales text after Windows DPI awareness is enabled. Scale the
+        # initial workspace too, leaving room for the title bar and taskbar.
+        scale = max(1, self._text_scale)
+        width = min(round(830 * scale), root.winfo_screenwidth() - 40)
+        height = min(round(720 * scale), root.winfo_screenheight() - 90)
+        root.geometry(f'{width}x{height}')
+        root.minsize(min(width, round(740 * scale)), min(height, round(660 * scale)))
+        style = ttk.Style(root)
+        # Clam otherwise replaces only the selected tab's padding and shifts its caption.
+        style.map('Manager.TNotebook.Tab', padding=[('selected', (0, 13, 0, 12))])
+        style.configure('Manager.Source.TRadiobutton', font=self._section_font)
+        style.map('Manager.Source.TRadiobutton', foreground=[('selected', self._palette['accent'])])
+        for component in ('TLabelframe', 'TLabelframe.Label', 'TCheckbutton', 'TRadiobutton'):
+            style.configure(component, background=self._palette['background'], foreground=self._palette['foreground'],
+                            font=self._body_font)
+        root.configure(background=self._palette['background'])
+        cards = ttk.Frame(root, padding=(12, 10, 12, 0))
+        cards.grid(row=0, column=0, sticky='ew')
+        self.selected = tk.StringVar(root)
+        self.panels = {}
+        for index, profile in enumerate(PROFILES):
+            cards.columnconfigure(index, weight=1, uniform='profile')
+            panel = ProfilePane(self, profile, cards, index)
+            self.panels[profile] = panel
         last = self.saved.get('_last_form', self.saved.get('profile'))
-        if last in PROFILES:
-            self.select(last)
-        else:
-            self.back()
+        self.current = None
+        self.select(last if last in PROFILES else 'dev')
+        self.current.status.set(load_error)
         self._callbacks.after(75, self._poll)
         threading.Thread(target=self._discover_defaults, daemon=True).start()
         threading.Thread(target=self._discover_archive_git, daemon=True).start()
@@ -154,7 +160,8 @@ class ProfileWindow:
         self.python_scanning = True
         self.python_scan_message = 'Python listesi yenileniyor…' if refresh else ''
         self._python_refresh_hint(False)
-        self._update_buttons()
+        for panel in self.panels.values():
+            panel._update_buttons()
         threading.Thread(target=_load_python_list, args=(self.events, refresh), daemon=True).start()
 
     def _python_refresh_hint(self, visible):
@@ -165,58 +172,130 @@ class ProfileWindow:
 
         self.events.put(('archive-availability', git_available(self.source)))
 
-    def _clear(self):
-        self.error_details.grid_remove()
-        for child in self.body.winfo_children():
-            child.destroy()
-        self.fields, self.variables, self.buttons = {}, {}, {}
-        self.locked, self.pickers = {}, {}
-        self.body.rowconfigure(1, weight=0)
-        self.body.rowconfigure(2, weight=0)
-
     def activate(self, settings=False):
         self.root.deiconify()
         self.root.lift()
-        if self.admin:
-            self.admin.lift()
-
-    def back(self):
-        if self.task:
-            return
-        if self.profile:
-            self.save()
-            self.status.set('')
-        self.profile = None
-        self._clear()
-        box = ttk.Frame(self.body, padding=12)
-        box.grid(row=0, column=0, sticky='w')
-        ttk.Label(box, text='Hangi profili açmak istersiniz?', font=self.title_font).grid(
-            row=0, column=0, sticky='w', pady=(16, 18))
-        for row, (name, label) in enumerate(PROFILES.items(), start=1):
-            button = ttk.Button(box, text=label, width=24, command=lambda p=name: self.select(p))
-            self.buttons[name] = button
-            button.grid(row=row, column=0, sticky='w', pady=4)
-            if row == 1:
-                button.focus_set()
+        for panel in self.panels.values():
+            if panel.admin:
+                panel.admin.lift()
 
     def select(self, profile):
-        if profile not in PROFILES or self.task:
+        if self.closing or profile not in self.panels:
             return
-        if self.profile:
-            self.save()
-        self._clear()
-        self.profile = profile
+        if self.current:
+            self.current.body.grid_remove()
+        self.current = self.panels[profile]
+        self.selected.set(profile)
+        self.current.body.grid()
+        previous = self.saved.get('_last_form')
         self.saved['_last_form'] = profile
+        if previous in self.panels and previous != profile:
+            self.save()
+
+    def save(self):
+        for panel in self.panels.values():
+            panel._capture()
+        self.saved['_profile_forms'] = self.forms
+        try:
+            preferences.save_preferences(preferences.preferences_home(), self.saved)
+        except preferences.PreferencesError as error:
+            self.current.status.set(error.message('save'))
+
+    def drain(self):
+        """All Tk operations run here. A prompt never steals another dialog's grab."""
+        while not self._callbacks.closed:
+            try:
+                kind, value = self.events.get_nowait()
+            except Empty:
+                break
+            if kind == 'lan':
+                self.panels['prod']._apply_host_default(value)
+            elif kind in ('python-scanning', 'python'):
+                self._apply_python_scan(kind, value)
+            elif kind == 'archive-availability':
+                for panel in self.panels.values():
+                    panel._handle_archive(kind, value)
+        for panel in self.panels.values():
+            while not self._callbacks.closed:
+                try:
+                    kind, value = panel.events.get_nowait()
+                except Empty:
+                    break
+                if kind in ('admin', 'reset', 'migration'):
+                    self.prompts.append((panel, kind, value))
+                else:
+                    panel._handle_event(kind, value)
+        while self.prompts and not self._callbacks.closed:
+            panel, kind, value = self.prompts[0]
+            if not self.closing and not panel.stopping and self.root.grab_current():
+                break
+            self.prompts.popleft()
+            panel._handle_event(kind, value)
+
+    def _apply_python_scan(self, kind, value):
+        if kind == 'python-scanning':
+            self.python_scan_message = value
+        else:
+            choices, self.python_scan_message = value
+            self.python_scanning = False
+            if choices is not None:
+                self.interpreters = choices
+            for panel in self.panels.values():
+                panel._show_python()
+                panel._update_buttons()
+        self._python_refresh_hint(False)
+
+    def _poll(self):
+        self.drain()
+        self._callbacks.after(75, self._poll)
+
+    def finish_close(self):
+        if self.closing and not any(panel.task for panel in self.panels.values()):
+            self._callbacks.destroy()
+
+    def close(self):
+        if self.closing:
+            return
+        self.closing = True
+        self.save()
+        for panel in self.panels.values():
+            panel.stop()
+        self.finish_close()
+
+
+class ProfilePane:
+    """Keep one form, queue, session and status card alive for each profile."""
+
+    def __init__(self, owner, profile, cards, index):
+        self.owner = owner
+        self.root, self.source = owner.root, owner.source
+        self.profile, self.forms = profile, owner.forms
+        self.events = SimpleQueue()
+        self.task = self.admin = self.archive_dialog = None
+        self.archive_available = self.stopping = False
+        self.archive_summary = self.ready_url = self.last_error = self.env_error = ''
+        self.run_options = None
+        self.owns_doors = False
+        self.locked, self.fields, self.buttons, self.pickers = {}, {}, {}, {}
+        self.status = tk.StringVar(self.root)
+        self.activity = tk.StringVar(self.root, value='Durduruldu')
+        self.service = 'Django ve Vite' if profile == 'dev' else 'HTTPS'
+        self.address = tk.StringVar(self.root, value=self.service)
+        self.warning = tk.StringVar(self.root)
+        self._build_card(cards, index)
+        self.body = ttk.Frame(self.root, padding=(16, 8))
+        self.body.grid(row=1, column=0, sticky='nsew')
+        self.body.grid_remove()
+        self.body.columnconfigure(0, weight=1)
         self.variables = {
             key: (tk.BooleanVar if isinstance(value, bool) else tk.StringVar)(self.root, value=value)
             for key, value in self.forms[profile].items()}
-        header = ttk.Frame(self.body)
-        header.grid(row=0, column=0, sticky='ew', pady=(0, 8))
-        header.columnconfigure(0, weight=1)
-        ttk.Label(header, text=PROFILES[profile], font=self.title_font).grid(row=0, column=0, sticky='w')
-        self.buttons['back'] = ttk.Button(header, text='Geri', command=self.back)
-        self.buttons['back'].grid(row=0, column=1, sticky='e')
-        self.tabs = tabs = ttk.Notebook(self.body)
+        ttk.Label(self.body, text=PROFILES[profile] + ' ayarları', font=owner._section_font).grid(
+            row=0, column=0, sticky='w', pady=(0, 6))
+        self.error_details = ttk.Button(self.body, text='Hata ayrıntıları', command=self._show_error)
+        self.error_details.grid(row=0, column=0, sticky='e', pady=(0, 6))
+        self.error_details.grid_remove()
+        self.tabs = tabs = ttk.Notebook(self.body, style='Manager.TNotebook')
         tabs.grid(row=1, column=0, sticky='nsew')
         self.body.rowconfigure(1, weight=1)
         server = ttk.Frame(tabs, padding=(12, 10))
@@ -225,20 +304,39 @@ class ProfileWindow:
         self.resources_tab = resources = ttk.Frame(tabs, padding=(12, 10))
         resources.columnconfigure(1, weight=1)
         tabs.add(resources, text='Kaynaklar')
+        data = ttk.Frame(tabs, padding=(12, 10))
+        tabs.add(data, text='Veritabanı')
+        build_database_form(self, data)
         build_server_form(self, server)
         build_resources_form(self, resources)
         self._show_archive_tools()
-        controls = ttk.Frame(self.body)
-        controls.grid(row=2, column=0, sticky='ew', pady=(10, 0))
+        ttk.Label(self.body, textvariable=self.status, width=1, style='Manager.Muted.TLabel').grid(
+            row=2, column=0, sticky='ew', pady=(6, 0))
+        self._show_python()
+        self.set_env(self.variables['env_file'].get())
+        self._update_buttons()
+
+    def _build_card(self, cards, index):
+        card = ttk.Frame(cards, padding=(12, 10), style='Manager.Card.TFrame')
+        card.grid(row=0, column=index, sticky='nsew', padx=4)
+        card.columnconfigure(0, weight=1)
+        self.selector = ttk.Radiobutton(card, text=PROFILES[self.profile], variable=self.owner.selected,
+                                        style='Manager.Source.TRadiobutton', value=self.profile,
+                                        command=lambda: self.owner.select(self.profile))
+        self.selector.grid(row=0, column=0, sticky='w')
+        ttk.Label(card, textvariable=self.activity, style='Manager.PanelMuted.TLabel').grid(row=0, column=0, sticky='e')
+        ttk.Label(card, textvariable=self.address, style='Manager.Endpoint.TLabel').grid(row=1, column=0, sticky='w', pady=(2, 6))
+        controls = ttk.Frame(card, style='Manager.Panel.TFrame')
+        controls.grid(row=2, column=0, sticky='w')
         action_button(self, controls, 'run', 'Çalıştır', 0)
+        self.buttons['run'].configure(style='Manager.Primary.TButton')
         self.buttons['stop'] = ttk.Button(controls, text='Durdur', command=self.stop)
         self.buttons['stop'].grid(row=0, column=1, padx=(6, 0))
         self.buttons['browser'] = ttk.Button(controls, text='Tarayıcıda aç', command=self._browser)
         self.buttons['browser'].grid(row=0, column=2, padx=(6, 0))
-        action_button(self, controls, 'repair', 'Veritabanını denetle ve onar', 3)
-        self._show_python()
-        self.set_env(self.variables['env_file'].get())
-        self._update_buttons()
+        self.warning_label = ttk.Label(card, textvariable=self.warning, style='Manager.Panel.TLabel', wraplength=310)
+        self.warning_label.grid(row=3, column=0, sticky='w', pady=(5, 0))
+        self.warning_label.grid_remove()
 
     def _pick(self, key, kind):
         if kind == 'directory':
@@ -262,7 +360,7 @@ class ProfileWindow:
             self.archive_actions.grid_remove()
 
     def _open_archive(self, kind):
-        if self.task or self.closing or (kind != 'packages' and not self.archive_available):
+        if self.task or self.owner.closing or (kind != 'packages' and not self.archive_available):
             return
         from .archive_window import CommitArchiveDialog, show_package_options, show_project_options
 
@@ -279,7 +377,7 @@ class ProfileWindow:
         self.archive_dialog = None
 
     def _archive_task(self, action, options):
-        if self.task or not self.profile or self.closing or (action != 'archive-packages' and not self.archive_available):
+        if self.task or self.owner.closing or (action != 'archive-packages' and not self.archive_available):
             return False
         values = {'profile': self.profile, **options}
         if action == 'archive-packages' or action == 'archive-project' and options.get('include_packages'):
@@ -302,7 +400,7 @@ class ProfileWindow:
     def _show_python(self):
         current = self.variables['python_command'].get()
         self.python_options = {'Otomatik (.venv / CPython 3.11)': ''}
-        for label, path in self.interpreters:
+        for label, path in self.owner.interpreters:
             self.python_options[label] = str(path)
         selected = next((key for key, value in self.python_options.items() if value == current), current)
         if current and selected == current:
@@ -314,9 +412,8 @@ class ProfileWindow:
         self.variables['python_command'].set(self.python_options[self.python_label.get()])
 
     def _capture(self):
-        if self.profile:
-            self.forms[self.profile].update({key: var.get() for key, var in self.variables.items()
-                                             if key not in self.locked})
+        self.forms[self.profile].update({key: var.get() for key, var in self.variables.items()
+                                         if key not in self.locked})
 
     def set_env(self, selected):
         self._capture()
@@ -338,23 +435,65 @@ class ProfileWindow:
                 self.variables[key].set(self.locked.get(key, draft[key]))
         self.env_note.set(self.env_error or ('Seçili .env içindeki bağlantı değerleri salt okunur.'
                                               if self.locked else ''))
+        self._refresh_storage()
 
-    def save(self):
-        self._capture()
-        self.saved['_profile_forms'] = self.forms
+    def _refresh_storage(self):
+        draft = self.forms[self.profile]
         try:
-            preferences.save_preferences(preferences.preferences_home(), self.saved)
-        except preferences.PreferencesError as error:
-            self.status.set(error.message('save'))
+            db, media, locked = storage_paths({**draft, 'profile': self.profile, 'source_root': str(self.source)})
+        except (OSError, ValueError, LauncherError):
+            self.data_path.set('')
+            self.private_path.set('')
+            self.storage_locked = bool(self.env_error)
+            self.storage_note.set('Veri yolları okunamadı. Klasör seçimini ve .env dosyasını kontrol edin.')
+        else:
+            self.data_path.set(str(db))
+            self.private_path.set(str(media))
+            self.storage_locked = locked
+            self.storage_note.set('Seçili .env veri yollarını belirliyor. Değiştirmek için .env seçimini temizleyin.'
+                                  if locked else 'Klasör seçimi bu profile kaydedilir. Eski dosyalar taşınmaz. '
+                                  'Boş bir klasörde Çalıştır yeni veritabanı oluşturur.')
+        self._update_buttons()
+
+    def _check_folders(self, folder):
+        other = 'prod' if self.profile == 'dev' else 'dev'
+        current = {**self.forms[self.profile], 'data_dir': folder}
+        database, media, _ = storage_paths({**current, 'profile': self.profile, 'source_root': str(self.source)})
+        opposite = {**self.forms[other], 'profile': other, 'source_root': str(self.source)}
+        require_separate_storage(database, media, *storage_paths(opposite)[:2])
+
+    def _change_folder(self, *, default=False):
+        if self.task or self.storage_locked:
+            return
+        folder = '' if default else filedialog.askdirectory(parent=self.root, mustexist=True)
+        if not default and not folder:
+            return
+        try:
+            self._check_folders(folder)
+        except (OSError, ValueError, LauncherError) as error:
+            self.status.set(str(error) if isinstance(error, LauncherError) else 'Profil veri yolları doğrulanamadı.')
+            return
+        self.variables['data_dir'].set(folder)
+        self.set_env(self.variables['env_file'].get())
+        self.owner.save()
+
+    def _open_folder(self):
+        folder = Path(self.data_path.get()).parent
+        try:
+            if not folder.is_dir():
+                raise FileNotFoundError
+            os.startfile(str(folder))
+        except OSError:
+            self.status.set('Klasör açılamadı. İlk kurulumda Çalıştır klasörü oluşturur.')
 
     def action(self, action):
-        if self.task or not self.profile or self.closing:
+        if self.task or self.owner.closing:
             return
         self.set_env(self.variables['env_file'].get())
-        if self.env_error and action in ('run', 'tls', 'build', 'repair'):
-            self.status.set(self.env_error)
+        if self.env_error and action in ('run', 'tls', 'build', 'repair', 'reset'):
+            self._show_message('error', self.env_error)
             return
-        self.save()
+        self.owner.save()
         # The worker reads ENV at execution. Include only the manual fallback values.
         values = {**self.forms[self.profile], 'source_root': str(self.source), 'profile': self.profile}
         if action == 'tls':
@@ -366,9 +505,42 @@ class ProfileWindow:
                 parent=self.root)
             if not confirmed:
                 return
-        if action == 'repair':
+        if action == 'reset':
+            try:
+                self._check_folders(values['data_dir'])
+            except (OSError, ValueError, LauncherError):
+                self.status.set('Local ve Prod veri yollarının ayrı olduğunu doğrulayın. Sıfırlama durduruldu.')
+                return
+            values['reset_target'] = self.data_path.get()
+        if action in ('repair', 'reset'):
             self.tabs.select(self.resources_tab)
         self._start_task(action, values)
+
+    def _reserve_run(self, values):
+        options = run_options(values)
+        other = self.owner.panels['prod' if self.profile == 'dev' else 'dev']
+        active = other.run_options
+        if active:
+            if options.ports & active.ports:
+                raise LauncherError('Local ve Prod için farklı portlar seçin.')
+            require_separate_storage(options.database, options.media, active.database, active.media)
+        self.run_options = options
+        self.owns_doors = options.doors and not other.owns_doors
+        # A later ENV edit must never promote the second worker to DOORS.
+        values['exclude_doors'] = not self.owns_doors
+        if options.doors and not self.owns_doors:
+            message = f'DOORS {PROFILES[other.profile]} için ayrıldı. Bu profil DOORS olmadan çalışacak.'
+            self.warning.set(f'DOORS kapalı · {PROFILES[other.profile]} önce başlatıldı')
+            self.warning_label.grid()
+            self._log_message(message)
+
+    def _release_run(self):
+        self.run_options = None
+        self.owns_doors = False
+        self.warning.set('')
+        self.warning_label.grid_remove()
+        self.address.set(self.service)
+        self.ready_url = ''
 
     def _start_task(self, action, values):
         self.log.configure(state='normal')
@@ -376,14 +548,18 @@ class ProfileWindow:
         self.log.configure(state='disabled')
         self.status.set('İşlem başlatılıyor…')
         self.error_details.grid_remove()
-        self.ready_url = ''
         self.last_error = ''
         self.archive_summary = ''
         try:
+            if action == 'run':
+                self._reserve_run(values)
             self.task = start_task(action, values, self._notify, self._ask)
-        except (OSError, LauncherError):
-            self.status.set('İşlem başlatılamadı. Python ve kaynak klasörünü kontrol edin.')
+        except (OSError, ValueError, LauncherError) as error:
+            self._release_run()
+            self._show_message('error', str(error) if isinstance(error, LauncherError) else
+                               'İşlem başlatılamadı. Python ve kaynak klasörünü kontrol edin.')
             return False
+        self.activity.set('Başlatılıyor' if action == 'run' else 'İşlem sürüyor')
         self._update_buttons()
         return True
 
@@ -391,19 +567,47 @@ class ProfileWindow:
         self.events.put((kind, text))
 
     def _show_error(self):
-        messagebox.showerror('İşlem başarısız', self.last_error, parent=self.root)
+        messagebox.showerror(f'{PROFILES[self.profile]} · İşlem başarısız', self.last_error, parent=self.root)
 
-    def _ask(self):
+    def _ask(self, *, reset=None, migration=None):
         answer = Queue(maxsize=1)
-        self.events.put(('admin', answer))
+        if reset is not None:
+            self.events.put(('reset', (reset, answer)))
+        elif migration is not None:
+            self.events.put(('migration', (migration, answer)))
+        else:
+            self.events.put(('admin', answer))
         return answer.get()
 
+    def _confirm_database_change(self, kind, prompt, answer):
+        confirmed = False
+        try:
+            if (self.owner.closing or self.stopping or not self.task or prompt['profile'] != self.profile
+                    or prompt['database'] != self.data_path.get()):
+                return
+            name = PROFILES[self.profile]
+            paths = f'{prompt["database"]}\n\nDoğrulanan yedek\n{prompt["backup"]}\n\n'
+            if kind == 'migration':
+                title = f'{name} veritabanını güncelle'
+                message = (f'{name} profilinde {prompt["count"]} migration ayrı bir kopyada başarıyla denendi.\n\n'
+                           f'Asıl veritabanı\n{paths}'
+                           'Güncelleme başarısız olursa Manager bu yedeği otomatik geri yüklemeyi deneyecek.\n\n'
+                           'Migration’lar asıl veritabanına uygulansın mı?')
+            else:
+                title = f'{name} veritabanını sıfırla'
+                message = (f'{name} profilinin tüm kayıtları ve kullanıcıları yeni bir veritabanıyla değiştirilecek.\n'
+                           f'{paths}Özel dosyalar korunur. Yeni bir yönetici hesabı oluşturmanız gerekecek.\n\n'
+                           'Sıfırlamayı onaylıyor musunuz?')
+            confirmed = messagebox.askyesno(title, message, icon='warning', default='no', parent=self.root)
+        finally:
+            answer.put(confirmed)
+
     def _prompt_admin(self, answer):
-        if self.closing or self.stopping or not self.task:
+        if self.owner.closing or self.stopping or not self.task:
             answer.put(None)
             return
         dialog = self.admin = tk.Toplevel(self.root)
-        dialog.title('İlk yönetici hesabı')
+        dialog.title(f'{PROFILES[self.profile]} · İlk yönetici hesabı')
         dialog.transient(self.root)
         box = ttk.Frame(dialog, padding=16)
         box.grid()
@@ -442,9 +646,13 @@ class ProfileWindow:
     def _update_buttons(self):
         for key, button in self.buttons.items():
             enabled = (bool(self.task) if key == 'stop' else bool(self.ready_url)
-                       if key == 'browser' else not self.python_scanning
+                       if key == 'browser' else not self.owner.python_scanning
                        if key == 'python-refresh' else not self.task)
-            button.state(['!disabled'] if enabled else ['disabled'])
+            if key in ('change-folder', 'default-folder'):
+                enabled = enabled and not self.storage_locked
+            if key in ('reset', 'open-folder'):
+                enabled = enabled and bool(self.data_path.get())
+            button.state(['!disabled'] if enabled and not self.stopping and not self.owner.closing else ['disabled'])
 
     def stop(self):
         if self.task and not self.stopping:
@@ -453,7 +661,8 @@ class ProfileWindow:
                 self.cancel_admin()
             self.task.stop()
             self.status.set('İşlem durduruluyor…')
-            self.buttons['stop'].state(['disabled'])
+            self.activity.set('Durduruluyor')
+            self._update_buttons()
 
     def _browser(self):
         if self.ready_url:
@@ -469,28 +678,19 @@ class ProfileWindow:
         self.log.insert('end', message + '\n')
         self.log.see('end')
         self.log.configure(state='disabled')
-        self.status.set(message[:180])
-
-    def drain(self):
-        """Process queued worker notifications on Tk's thread until empty or destroyed."""
-        while not self._callbacks.closed:
-            try:
-                kind, value = self.events.get_nowait()
-            except Empty:
-                return
-            self._handle_event(kind, value)
+        self.status.set(message.partition("\n")[0][:180])
 
     def _handle_event(self, kind, value):
-        if kind == 'lan':
-            self._apply_host_default(value)
-        elif kind in ('python-scanning', 'python'):
-            self._apply_python_scan(kind, value)
-        elif kind in ('archive-availability', 'archive-history', 'archive-result'):
+        if kind in ('archive-availability', 'archive-history', 'archive-result'):
             self._handle_archive(kind, value)
         elif kind == 'admin':
             self._prompt_admin(value)
-        elif kind == 'ready' and not self.closing:
+        elif kind in ('reset', 'migration'):
+            self._confirm_database_change(kind, *value)
+        elif kind == 'ready' and not self.stopping and not self.owner.closing:
             self._show_ready(value)
+        elif kind == 'health' and self.ready_url and not self.stopping:
+            self.activity.set('Hazır' if value == 'ready' else 'Hizmet hazır değil')
         elif kind == 'tls' and isinstance(value, dict):
             self._apply_tls(value)
         elif kind == 'done':
@@ -499,33 +699,17 @@ class ProfileWindow:
             self._show_message(kind, value)
 
     def _apply_host_default(self, value):
-        if self.profile == 'prod':
-            self._capture()
+        self._capture()
         if not self.forms['prod']['host']:
             self.forms['prod']['host'] = value
-            if self.profile == 'prod' and 'host' not in self.locked:
+            if 'host' not in self.locked:
                 self.variables['host'].set(value)
-
-    def _apply_python_scan(self, kind, value):
-        if kind == 'python-scanning':
-            self.python_scan_message = value
-            self._python_refresh_hint(False)
-            return
-        choices, self.python_scan_message = value
-        self.python_scanning = False
-        if choices is not None:
-            self.interpreters = choices
-        self._python_refresh_hint(False)
-        if self.profile:
-            self._show_python()
-            self._update_buttons()
 
     def _handle_archive(self, kind, value):
         if kind == 'archive-availability':
             self.archive_available = value
-            if self.profile:
-                self._show_archive_tools()
-        elif kind == 'archive-history' and self.archive_dialog and not self.closing:
+            self._show_archive_tools()
+        elif kind == 'archive-history' and self.archive_dialog and not self.owner.closing:
             self.archive_dialog.append_page(value)
         elif kind == 'archive-result':
             message = value['message']
@@ -537,6 +721,8 @@ class ProfileWindow:
         url = _ready_url(value)
         first = url and url != self.ready_url
         self.ready_url = url
+        self.activity.set('Hazır')
+        self.address.set(url)
         self.status.set('Sunucu hazır. ' + url)
         self._update_buttons()
         if first:
@@ -546,39 +732,25 @@ class ProfileWindow:
         for key in ('tls_cert_file', 'tls_key_file'):
             if key in value and key not in self.locked:
                 self.variables[key].set(str(value[key]))
-        self.save()
+        self.owner.save()
 
     def _finish_task(self, value):
         self.task = None
         stopped = self.stopping
         self.stopping = False
-        self.ready_url = ''
+        self._release_run()
+        self.activity.set('Hata' if self.last_error else 'Durduruldu')
         self._update_buttons()
         message = safe_text(value)
-        if self.archive_dialog and not self.closing:
+        if self.archive_dialog and not self.owner.closing:
             self.archive_dialog.complete(self.last_error or (message if stopped else ''))
-        self.status.set((self.last_error or self.archive_summary or message or 'İşlem tamamlandı.')[:180])
-        if self.closing:
-            self._callbacks.destroy()
+        self.status.set((self.last_error or self.archive_summary or message or 'İşlem tamamlandı.').partition('\n')[0][:180])
+        self.owner.finish_close()
 
     def _show_message(self, kind, value):
         message = safe_text(value, limit=len(value)) if isinstance(value, str) else ''
         self._log_message(message)
         if kind == 'error':
+            self.activity.set('Hata')
             self.last_error = message
             self.error_details.grid()
-
-    def _poll(self):
-        self.drain()
-        if not self.closing or self.task:
-            self._callbacks.after(75, self._poll)
-
-    def close(self):
-        if self.closing:
-            return
-        self.closing = True
-        self.save()
-        if self.task:
-            self.stop()
-        else:
-            self._callbacks.destroy()

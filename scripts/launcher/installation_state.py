@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -93,8 +94,8 @@ def _probe_writable(directory: Path) -> None:
 
 
 @contextmanager
-def installation_lock(home: Path):
-    """Use an OS-owned lock; a crashed process cannot leave a stale active lock."""
+def installation_lock(home: Path, *, wait_seconds=0):
+    """Desktop profiles may briefly overlap during state publication. CLI remains nonblocking."""
     private_directory(home, root=home)
     path = home / "installation.lock"
     with open_private_lock(path) as stream:
@@ -102,15 +103,20 @@ def installation_lock(home: Path):
             stream.write(b"0")
             stream.flush()
         stream.seek(0)
-        try:
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            raise LauncherError("Başka bir AW Center kurulumu devam ediyor.") from None
+        deadline = time.monotonic() + wait_seconds
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise LauncherError("Başka bir AW Center kurulumu devam ediyor.") from None
+                time.sleep(0.05)
         try:
             yield
         finally:

@@ -31,7 +31,14 @@ _CHECK_SETTINGS = {
 }
 
 
-_SQLITE_ERRORS = {
+_MIGRATION_ERRORS = {
+    'no such column': 'Beklenen sütun eksik. “Veritabanını denetle ve onar” ile şemayı kontrol edin.',
+    'no such table': 'Beklenen tablo eksik. Seçili veri yolunu kontrol edip “Veritabanını denetle ve onar”ı çalıştırın.',
+    'InconsistentMigrationHistory': 'Tutarsız migration geçmişi. Yedekle eşleşen proje sürümünü ve bağımlılık sırasını kontrol edin.',
+    'NodeNotFoundError': 'Bir migration bağımlılığı eksik. Aynı sürümün eksiksiz kaynak paketini kullanın.',
+    'UNIQUE constraint failed': 'Benzersiz olması gereken alanda yinelenen kayıtlar var. Yedek kopyada tekrarları inceleyin.',
+    'FOREIGN KEY constraint failed': 'Bir kaydın başvurduğu ilişkili kayıt eksik. Yedek kopyada ilişkileri kontrol edin.',
+    'NOT NULL constraint failed': 'Zorunlu bir alan boş. Yedek kopyada veri doldurma adımını inceleyin.',
     'database is locked': 'SQLite başka bir bağlantıda kilitli. Veritabanını kullanan uygulamaları kapatın.',
     'unable to open database file': 'SQLite dosyası açılamadı. Veritabanı klasörünün yolunu ve yazma iznini kontrol edin.',
     'readonly database': 'SQLite dosyası veya klasörü için yazma izni gerekiyor.',
@@ -86,7 +93,7 @@ def django_failure(command, stderr, settings):
     if command == 'collectstatic':
         return 'STATIC_ROOT yolunu ve yazma iznini kontrol edin.'
     if command in ('migrate', 'showmigrations'):
-        for marker, message in _SQLITE_ERRORS.items():
+        for marker, message in _MIGRATION_ERRORS.items():
             if marker in stderr:
                 return message
         if 'IntegrityError' in stderr:

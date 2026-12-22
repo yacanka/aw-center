@@ -69,6 +69,30 @@ def _check(result):
     return result
 
 
+@contextmanager
+def profile_lock_setup(home: Path):
+    """Serialize Windows ACL initialization only, never the profile's lifetime."""
+    if sys.platform != 'win32':
+        yield
+        return
+    kernel = _kernel()
+    # Independent Manager checkouts also share the same per-user lock directory.
+    key = hashlib.sha256(os.fsencode(os.path.normcase(str(home.resolve())))).hexdigest()
+    handle = _check(kernel.CreateMutexW(None, False, 'Local\\AWCenter.ProfileLocks.' + key))
+    try:
+        result = kernel.WaitForSingleObject(handle, 5_000)
+        if result == _TIMEOUT:
+            raise TimeoutError('Profil kilitleri hazırlanamadı.')
+        if result not in {_OBJECT, _ABANDONED}:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            yield
+        finally:
+            _check(kernel.ReleaseMutex(handle))
+    finally:
+        kernel.CloseHandle(handle)
+
+
 class Instance:
     def __init__(self, kernel=None):
         self._kernel = kernel

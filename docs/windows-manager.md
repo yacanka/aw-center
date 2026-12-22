@@ -2,21 +2,59 @@
 
 ZIP’in tamamını aynı klasöre çıkarın ve `AWCenterManager.exe` dosyasını açın. `backend`, `frontend`, `launcher.py` ve `_internal` EXE’nin yanında bulunur. Kaynak checkout’unda giriş noktası `AWCenterManager.pyw` dosyasıdır.
 
-İlk açılışta **Local** veya **Prod** seçin. Seçim profilin formunu açar. **Geri** ile diğer profile geçebilirsiniz. Sonraki açılışta Manager son profili gösterir ve **Çalıştır** düğmesine basmanızı bekler.
+Üstte **Local** ve **Prod** durumları birlikte görünür. Her profilin kendi **Çalıştır**, **Durdur** ve **Tarayıcıda aç** düğmeleri vardır. Profil adına tıklayınca alt bölüm o profilin ayarlarını, işlem çıktısını ve hata ayrıntılarını gösterir. Profil değiştirdiğinizde çalışan işlemler ve seçili sekmeler korunur. İlk açılışta Local, sonraki açılışlarda son seçili profil gösterilir. Sunucular kendiliğinden başlamaz.
+
+İki profili aynı anda çalıştırmak için farklı portlar, ayrı SQLite dosyaları ve ayrı özel dosya klasörleri kullanın. İlk yönetici, migration ve sıfırlama onaylarında pencere başlığındaki profili kontrol edin. Paket kurulumu, elle frontend derleme ve veritabanı sıfırlama ortak kaynağı kilitlediğinden bu işlemlerden önce iki profili de durdurun.
+
+Her iki profilde de \`DOORS_EXECUTABLE\` veya \`DOORS_DATABASE\` ayarlıysa ilk başlattığınız profil DOORS bağlantısını kullanır. İkinci profil DOORS kapalı olarak açılır. Kartında uyarı, işlem çıktısında ayrıntı görünür. DOORS’u diğer profile geçirmek için iki profilin de durmasını bekleyin ve DOORS kullanacak profili önce başlatın. Bu seçim \`.env\` dosyalarını değiştirmez.
 
 ## Profil ayarları
 
-İlk kurulumda her iki profil için de **Kaynaklar → Paketleri kur** adımından sonra **Sunucu → Çalıştır** yeterlidir. `.env` seçmeniz gerekmez. Manager yeni SQLite veritabanı için uygulama anahtarlarını üretir ve ilk yönetici hesabını sorar. Sonradan yalnız değiştireceğiniz ayarları içeren bir `.env` seçebilirsiniz.
+İlk kurulumda her iki profil için de **Kaynaklar → Paketleri kur** adımından sonra ilgili profilin **Çalıştır** düğmesi yeterlidir. `.env` seçmeniz gerekmez. Manager yeni SQLite veritabanı için uygulama anahtarlarını üretir ve ilk yönetici hesabını sorar. Sonradan yalnız değiştireceğiniz ayarları içeren bir `.env` seçebilirsiniz.
 
 Local, `127.0.0.1` üzerinde Django için `8000`, Vite için `5173` portunu kullanır. Varsayılan veritabanı `backend/db.sqlite3` dosyasıdır. **Canlı yenileme** Django ve Vite’ın kaynak değişikliklerine tepkisini yönetir.
 
 Prod, makinede algılanan IPv4 adresini ve HTTPS için `443` portunu kullanır. Adres bulunamazsa yalnız bu bilgisayardan erişilebilen `127.0.0.1` kullanılır. Varsayılan veritabanı `%LOCALAPPDATA%\AWCenter\state\production\db.sqlite3` dosyasıdır. Ağdan erişim için sunucunun sabit IPv4 adresini kullanın.
 
-Prod ilk açılışta varsayılan TLS konumunda iki dosya da yoksa seçili adres için kendinden imzalı bir sertifika ve özel anahtar oluşturur. **Çalıştır** mevcut dosyaları değiştirmez. Özel yollar seçtiğinizde iki dosyanın da bulunması gerekir. Tarayıcı kendinden imzalı sertifika için güven uyarısı gösterebilir. Adres değiştiğinde sertifikayı **Bu IP için sertifika oluştur** ile yenileyebilirsiniz. Bu işlem seçili dosyaların üzerine yazar.
+Prod ilk açılışta varsayılan TLS konumunda iki dosya da yoksa seçili adres için kendinden imzalı bir sertifika ve özel anahtar oluşturur. **Çalıştır** mevcut dosyaları değiştirmez. Özel yollar seçtiğinizde iki dosyanın da bulunması gerekir. Tarayıcı kendinden imzalı sertifika için güven uyarısı gösterebilir. Adres değiştiğinde sertifikayı **Dağıtım → Bu IP için sertifika oluştur** ile yenileyebilirsiniz. Bu işlem seçili dosyaların üzerine yazar.
 
 Her profil kendi `.env` dosyasını seçebilir. Seçili dosyadaki bağlantı değerleri formda görünür ve o dosya seçiliyken salt okunur olur. Örneğin `IPV4_ADDRESS` adresi, `PORT` Local ve Prod backend portunu, `DEV_FRONTEND_PORT` Local frontend portunu belirler. Dosya seçimini kaldırdığınızda elle girdiğiniz profil değerleri geri gelir. Manager seçilen dosyayı değiştirmez.
 
 ## Veritabanı bakımı
+
+**Veritabanı** sekmesi seçili profilin SQLite dosyasını ve özel dosya klasörünü gösterir. **Klasörü aç** veritabanının bulunduğu dizini açar. **Klasörü değiştir** ile seçtiğiniz yerel klasörde Manager `db.sqlite3` ve `private_media` kullanır. Bu seçim Local ve Prod için ayrı kaydedilir. Prod için proje dizini dışında, OneDrive ile eşitlenmeyen bir yerel NTFS klasörü seçin. Klasör seçmek mevcut verileri taşımaz. **Varsayılana dön** profilin önceki yapılandırmasını kullanır. Seçili `.env` içinde `DATABASE_URL` veya `PRIVATE_MEDIA_ROOT` varsa dosya önceliklidir ve klasör seçimi kilitlenir.
+
+**Veritabanını sıfırla** için profili durdurun ve SQLite araçlarını kapatın. Manager önce seçili SQLite dosyasını `%LOCALAPPDATA%\AWCenter\reset-backups\<dev veya prod>\` altında kullanıcıya özel bir klasöre kopyalar. SHA-256 ve SQLite bütünlüğünü doğruladıktan sonra profil, dosya ve yedek yollarını göstererek onay ister. İptal ederseniz doğrulanan yedek kalır. Onaydan sonra yeni yöneticiyi tanımlayın. Manager yeni şemayı ve hesabı geçici bir dosyada hazırlar. Kaynak ve yedek yeniden doğrulanırsa eski veritabanını tek adımda değiştirir. Ardından **Çalıştır** düğmesine basın.
+
+Bu işlem eski kullanıcılar, projeler ve kayıtlar yerine boş katalog ve yeni yöneticiyle başlatır. Özel dosyalara dokunmaz. Eski kayıtlara bağlı dosyalar yeni veritabanından görünmez. Sıfırlama yedeği yalnız veritabanını içerir ve otomatik migration yedeklerinden ayrı saklanır.
+
+### Sürüm yükseltme
+
+1. Profili durdurun ve SQLite araçlarını kapatın. Veri yolunu, Python sürümünü ve paketleri doğrulayın. Ortam dosyanızı ve anahtarlarınızı ayrıca güvenli bir yerde saklayın. **Veritabanını denetle ve onar** ile bekleyen adım sayısını görebilirsiniz.
+2. Local veya Prod için **Sunucu → İsteğe bağlı ayarlar → Bekleyen migration’ları uygula** seçeneğini işaretleyip **Çalıştır** düğmesine basın. Manager tanınan bir şemada bekleyen migration varsa SQLite dosyasını ve özel dosyaları `%LOCALAPPDATA%\AWCenter\backups\<dev veya prod>\` altında yedekler ve doğrular.
+3. Manager yedeğin ayrı bir kopyasında migration’ları çalıştırır. Bekleyen adım kalmadığını, SQLite bütünlüğünü ve yabancı anahtar ilişkilerini denetler. Prova başarısız olursa asıl veritabanına migration uygulanmaz ve profil başlamaz.
+4. Başarılı provadan sonra profil adını, migration sayısını, veritabanı ve yedek yollarını kontrol edin. **Hayır** işlemi durdurur ve doğrulanan yedeği korur. **Evet** seçildiğinde Manager verileri, yedeği, yapılandırmayı ve migration planını tekrar doğrular. Bunlar değişmediyse migration’ları asıl veritabanına uygular ve sonucu kontrol eder.
+
+### Migration hatasında geri yükleme
+
+Asıl migration veya hemen ardından yapılan veritabanı kontrolü hata verirse Manager profili başlatmaz. Onay verdiğiniz işleme ait yedeği doğrular. Veritabanını kilitler, hata anındaki dosyayı yedek klasörünün `failed-state` altına kopyalar ve SQLite yedeğini aynı veritabanına geri yükler. Bütünlüğü, yabancı anahtarları, migration geçmişini ve özel dosyaları yeniden denetler. Güncelleme kendiliğinden tekrar çalışmaz. Yarım kalan bir işlem onarılırken alınan yedek o onarımın hemen öncesine aittir.
+
+**Geri yüklendi ve doğrulandı** mesajını görürseniz **Hata ayrıntıları** bölümündeki son adımı ve öneriyi inceleyin. Sorunu giderdikten sonra yeni bir prova ve onayla tekrar deneyin. Başarılı güncellemenin ardından migration uygulama seçeneğini kapatabilirsiniz.
+
+**Geri yükleme doğrulanamadı** mesajında veritabanını güvenli kabul etmeyin. Manager yedek bozuksa, hedef dosya değişmişse, SQLite kilitliyse, günlük dosyası varsa veya özel dosyalar yedekle eşleşmiyorsa otomatik geri yüklemeyi durdurur. Özel dosyaların üzerine yazmaz. Yedekleri ve varsa işlem günlüklerini koruyun. Açık bağlantıları kapatıp **Veritabanını denetle ve onar** düğmesini kullanın. Özel dosyalar değiştiyse veritabanı ve dosyaları birlikte inceleyin.
+
+**Durdur** komutu, elektrik kesintisi ve sürecin zorla kapatılması sonrasında **Veritabanını denetle ve onar** ile ilerleyin. İlk kurulum, prova hataları ve başarılı migration sonrasındaki sunucu veya frontend hataları otomatik geri yükleme başlatmaz.
+
+| Hata belirtisi | İlk kontrol |
+| --- | --- |
+| Tablo veya sütun eksik | Seçili veritabanı yolunu, fiziksel şemayı ve migration kayıtlarını karşılaştırın. |
+| Migration bağımlılığı bulunamadı | Aynı sürümün eksiksiz kaynak paketini kullanın. |
+| Benzersizlik, zorunlu alan veya ilişki ihlali | Yedek kopyada ilgili veriyi inceleyin. Düzeltmeyi yeni bir migration ile sınayın. |
+| SQLite kilitli veya disk dolu | Açık bağlantıları kapatın. Profil ve yedek sürücülerinde prova ile hata kopyası için boş alanı kontrol edin. |
+
+18.12.2026 öncesi geliştirme şeması için otomatik yükseltme yolu yoktur. Veri korunacaksa eski sürümden dışa aktarım ve yeni şemaya doğrulanmış aktarım planlayın. Şema hatasında sıfırlama veya `--fake` ile ilerlemeyin.
+
+### Yedekler ve kurtarma
 
 **Disk kullanımı.** Manager aynı SQLite dosya kimliği için en yeni iki tamamlanmış migration yedeğini tutar. Eski kopyayı kaldırmadan önce kalan yedeklerin veritabanını, özel dosyalarını ve manifestlerini doğrular. Açık migration bulunan veritabanının doğrulanmış yedekleri inceleme süresince korunur. Migration başlamadan duran, aynı manifest ve içeriğe sahip başarısız prova kopyalarından en yenisi kalır.
 
@@ -28,7 +66,7 @@ Windows’ta bakım işlemi, seçili SQLite dosyasında ve denetim sırasında o
 
 **Veritabanını denetle ve onar** düğmesi durdurulmuş Local veya Prod profilinde çalışır. Seçili profilin SQLite dosyasını kullanan diğer araçları kapatın. İşlem çıktısı SQLite bütünlük ve ilişki kontrollerini, bekleyen migration durumunu ve tamamlanmış bir migration kaydının doğrulama sonucunu gösterir. Günlük bulunursa Manager ana veritabanını ve işlem günlüklerini `%LOCALAPPDATA%\AWCenter\recovery\<profil>\<işlem>\original` altında saklar ve SQLite kurtarmasını önce ayrı bir kopyada dener. Daha önce elle taşınmış bir günlüğü veritabanının yanına geri koymayın.
 
-Yarım kalan güncellemede **Veritabanını denetle ve onar** önce uygulanmış adımları, kayıtlı planı, yedeği ve fiziksel şemayı doğrular. Kalan migration’lar atomikse mevcut veritabanının ve özel dosyaların yeni yedeğini alır. Migration’ları ayrı kopyada çalıştırır ve prova başarılı olduğunda asıl veritabanına uygular. Son doğrulamadan sonra profili **Çalıştır** ile açabilirsiniz. Prova hatasının ayrıntısı işlem çıktısında görünür.
+Yarım kalan güncellemede **Veritabanını denetle ve onar** önce uygulanmış adımları, kayıtlı planı, yedeği ve fiziksel şemayı doğrular. Kalan migration’lar atomikse mevcut veritabanının ve özel dosyaların yeni yedeğini alır. Kalan adımları ayrı kopyada dener ve başarılı provadan sonra yeniden onay ister. Son doğrulamadan sonra profili **Çalıştır** ile açabilirsiniz. Prova hatasının ayrıntısı işlem çıktısında görünür.
 
 SQLite dosyası silindiyse **Çalıştır**, ilk yönetici hesabını sorarak yeni bir veritabanı hazırlar. Önceki yedekler ve migration kayıtları korunur. Yeni veritabanı kendi işlem geçmişiyle açılır. Ana dosyaya ait SQLite günlükleri hâlâ duruyorsa ilk kurulumdan önce eski veritabanı ve günlükleri birlikte kurtarma açısından değerlendirin.
 
@@ -65,13 +103,13 @@ Hedef Windows x64 bilgisayarda aynı proje sürümü, CPython 3.11.x ve uyumlu N
 
 ## Çalıştırma
 
-Çalıştır ilk kez kullanılacak bir SQLite dosyası için yönetici kullanıcı adı ve parolasını ister, şemayı hazırlar ve sunucuyu başlatır. Mevcut bir veritabanını güncellemek için Local veya Prod profilinde **Sunucu → İsteğe bağlı ayarlar → Bekleyen migration’ları uygula** seçeneğini işaretleyip **Çalıştır** düğmesine basın. Seçenek varsayılan olarak kapalıdır ve her profil için ayrı kaydedilir. Bekleyen migration varsa Manager önce veritabanı ve özel dosyaların yedeğini doğrular. Migration veya son kontrol başarısız olursa sunucu ve worker’lar başlatılmaz.
+Çalıştır ilk kez kullanılacak bir SQLite dosyası için yönetici kullanıcı adı ve parolasını ister, şemayı hazırlar ve sunucuyu başlatır. Mevcut bir veritabanını güncellemek için [Sürüm yükseltme](#sürüm-yükseltme) adımlarını izleyin. **Bekleyen migration’ları uygula** seçeneği varsayılan olarak kapalıdır ve her profil için ayrı kaydedilir. Her güncelleme için başarılı prova ve ayrı onay gerekir. Bekleyen migration yoksa onay sorulmaz.
 
-Prod ilk açılışta derlenmiş arayüz eksikse arayüzü derler ve statik dosyaları yayımlar. Kaynak değişikliklerinden sonra **Frontend’i derle** ile yeniden derleyebilirsiniz. **Gelişmiş ayarlar** altında Django dağıtım kontrolü, bekleyen migration kontrolü, statik dosyaları toplama ve frontend çıktısını doğrulama ayrı ayrı seçilebilir. Dördü de ilk kullanımda kapalıdır. Seçtiğiniz adım başarısız olursa başlatma durur ve hata ekranda gösterilir.
+Prod ilk açılışta derlenmiş arayüz eksikse arayüzü derler ve statik dosyaları yayımlar. Kaynak değişikliklerinden sonra **Frontend’i derle** ile yeniden derleyebilirsiniz. **Dağıtım → Başlangıç kontrolleri** altında Django dağıtım kontrolü, bekleyen migration kontrolü, statik dosyaları toplama ve frontend çıktısını doğrulama ayrı ayrı seçilebilir. Dördü de ilk kullanımda kapalıdır. Seçtiğiniz adım başarısız olursa başlatma durur ve hata ekranda gösterilir.
 
 Bildirim worker’ı kuyruk tablolarına erişince açılış için hazır sayılır. Bekleyen bildirimler ve SMTP gönderimleri worker’da arka planda işlenir.
 
-**Durdur** Manager’ın başlattığı sunucuyu ve worker süreçlerini kapatır. Terminalde kullanılan `launcher.py prod` kendi dağıtım kontrollerini çalıştırmaya devam eder.
+**Durdur** yalnız ilgili profildeki işlemi ve ona bağlı süreçleri kapatır. Manager penceresini kapatırsanız iki profilin de işlemleri durdurulur ve süreçlerin kapanması beklenir. Terminalde kullanılan `launcher.py prod` kendi dağıtım kontrollerini çalıştırmaya devam eder.
 
 ## Windows paketi
 

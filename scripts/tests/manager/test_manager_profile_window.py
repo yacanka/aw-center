@@ -4,7 +4,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from scripts.manager import preferences
 
@@ -59,10 +59,11 @@ class ProfileWindowTests(unittest.TestCase):
             self.root = tk.Tk()
         except tk.TclError:
             self.skipTest('Tk display unavailable')
-        self.addCleanup(self.root.destroy)
+        self.addCleanup(lambda: self.root.destroy() if not self.window._callbacks.closed else None)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.source = Path(temporary.name)
+        self.enterContext(patch.dict('os.environ', {'LOCALAPPDATA': str(self.source / 'AppData')}))
         self.home = self.source / 'prefs'
         home = patch.object(preferences, 'preferences_home', return_value=self.home)
         home.start()
@@ -87,6 +88,111 @@ class ProfileWindowTests(unittest.TestCase):
             time.sleep(0.01)
         self.assertFalse(window.python_scanning)
 
+    def test_live_controls_keep_sessions_logs_and_errors_separate_until_both_stop(self):
+        local, prod = self.window.panels.values()
+        first, second = Mock(), Mock()
+        self.run_task.side_effect = [first, second]
+        local.buttons['run'].invoke()
+        prod.buttons['run'].invoke()
+        self.assertEqual([call.args[1]['profile'] for call in self.run_task.call_args_list], ['dev', 'prod'])
+        dev_notify, prod_notify = [call.args[2] for call in self.run_task.call_args_list]
+        prod.selector.invoke()
+        self.assertIs(self.window.current, prod)
+        self.root.update()
+        self.assertTrue(local.buttons['stop'].winfo_ismapped())
+        self.assertTrue(prod.buttons['stop'].winfo_ismapped())
+        self.assertFalse(local.body.winfo_ismapped())
+        self.assertTrue(prod.body.winfo_ismapped())
+        with patch('webbrowser.open', return_value=True) as browser:
+            dev_notify('ready', 'http://127.0.0.1:5173/app/')
+            dev_notify('status', 'Local başladı')
+            prod_notify('error', 'Prod başarısız')
+            self.window.drain()
+            local.buttons['browser'].invoke()
+            browser.assert_called_with('http://127.0.0.1:5173/app/')
+            self.assertEqual(browser.call_count, 2)
+            self.assertTrue(prod.buttons['browser'].instate(['disabled']))
+            dev_notify('health', 'degraded')
+            self.window.drain()
+            self.assertEqual(local.activity.get(), 'Hizmet hazır değil')
+            self.assertEqual(prod.activity.get(), 'Hata')
+            dev_notify('health', 'ready')
+            self.window.drain()
+            self.assertEqual(local.activity.get(), 'Hazır')
+            self.assertEqual(browser.call_count, 2)
+        self.assertIn('Local başladı', local.log.get('1.0', 'end'))
+        self.assertNotIn('Local başladı', prod.log.get('1.0', 'end'))
+        self.assertEqual(prod.last_error, 'Prod başarısız')
+        self.assertFalse(local.last_error)
+        local.buttons['stop'].invoke()
+        self.assertTrue(local.buttons['browser'].instate(['disabled']))
+        first.stop.assert_called_once()
+        second.stop.assert_not_called()
+        self.window.close()
+        second.stop.assert_called_once()
+        prod_notify('done', '')
+        self.window.drain()
+        self.assertFalse(self.window._callbacks.closed)
+        dev_notify('done', '')
+        self.window.drain()
+        self.assertTrue(self.window._callbacks.closed)
+
+    def test_first_configured_profile_keeps_doors_until_exit_in_both_orders(self):
+        config = self.source / 'doors.env'
+        config.write_text('DOORS_EXECUTABLE=doors.exe\n')
+        dev, prod = self.window.panels.values()
+        for panel in (dev, prod):
+            panel.set_env(str(config))
+        for first, second in ((prod, dev), (dev, prod)):
+            with self.subTest(profile=first.profile):
+                first.action('run')
+                self.assertIs(self.run_task.call_args.args[1]['exclude_doors'], False)
+                first.stop()
+                second.action('run')
+                self.assertIs(self.run_task.call_args.args[1]['exclude_doors'], True)
+                self.assertIn('DOORS', second.warning.get())
+                first._notify('done', '')
+                self.window.drain()
+                self.assertFalse(second.owns_doors)
+                self.assertTrue(second.warning_label.grid_info())
+                second._notify('done', '')
+                self.window.drain()
+                self.assertFalse(second.warning_label.grid_info())
+
+    def test_busy_profile_reservations_use_original_snapshot(self):
+        dev, prod = self.window.panels.values()
+        dev.action('run')
+        dev.variables['frontend_port'].set('9001')
+        prod.variables['backend_port'].set('5173')
+        prod.action('run')
+        self.assertIn('port', prod.last_error)
+        prod.variables['backend_port'].set('443')
+        env = self.source / 'prod.env'
+        env.write_text('DATABASE_URL=sqlite:///db.sqlite3\n')
+        prod.set_env(str(env))
+        prod.action('run')
+        self.assertIn('ayrı', prod.last_error)
+        self.run_task.assert_called_once()
+
+    def test_concurrent_admin_prompts_are_serialized_and_cancelled_on_close(self):
+        from queue import Queue
+        dev, prod = self.window.panels.values()
+        local_reply, prod_reply = Queue(), Queue()
+        self.root.update()
+        dev.action('run')
+        prod.action('run')
+        dev._notify('admin', local_reply)
+        prod._notify('admin', prod_reply)
+        self.window.drain()
+        self.assertIn('Local', dev.admin.title())
+        self.assertIsNone(prod.admin)
+        dev.cancel_admin()
+        self.window.drain()
+        self.assertIsNone(local_reply.get_nowait())
+        self.assertIn('Prod', prod.admin.title())
+        self.window.close()
+        self.assertIsNone(prod_reply.get_nowait())
+
     def test_first_scan_is_cached_and_refresh_updates_both_profiles(self):
         import tkinter as tk
         from scripts.manager.profile_window import ProfileWindow
@@ -101,10 +207,10 @@ class ProfileWindowTests(unittest.TestCase):
         self.discovery.assert_called_once()
         restored.select('dev')
         selected = str(self.source / 'manual-python.exe')
-        restored.variables['python_command'].set(selected)
+        restored.current.variables['python_command'].set(selected)
         new_choice = ('Python 3.12.10', str(self.source / 'python.exe'))
         self.discovery.return_value = [new_choice]
-        refresh = restored.buttons['python-refresh']
+        refresh = restored.current.buttons['python-refresh']
         self.assertEqual(refresh.cget('text'), '↻')
         refresh.invoke()
         self.assertTrue(refresh.instate(['disabled']))
@@ -112,28 +218,27 @@ class ProfileWindowTests(unittest.TestCase):
         self._wait_for_python(restored)
         self.assertEqual(self.discovery.call_count, 2)
         self.assertFalse(refresh.instate(['disabled']))
-        self.assertEqual(restored.variables['python_command'].get(), selected)
-        self.assertEqual(restored.python_label.get(), selected)
-        self.assertIn(new_choice[0], restored.python.cget('values'))
+        self.assertEqual(restored.current.variables['python_command'].get(), selected)
+        self.assertEqual(restored.current.python_label.get(), selected)
+        self.assertIn(new_choice[0], restored.current.python.cget('values'))
         restored.select('prod')
-        self.assertIn(new_choice[0], restored.python.cget('values'))
+        self.assertIn(new_choice[0], restored.current.python.cget('values'))
         self.assertEqual(preferences.load_python_choices(self.home), [new_choice])
 
         self.discovery.side_effect = OSError('failed scan')
-        restored.buttons['python-refresh'].invoke()
+        restored.current.buttons['python-refresh'].invoke()
         self._wait_for_python(restored)
         self.assertEqual(restored.interpreters, [new_choice])
         self.assertEqual(preferences.load_python_choices(self.home), [new_choice])
         self.assertIn('taranamadı', restored.python_feedback.get())
 
     def test_select_edit_switch_and_reopen_without_starting(self):
-        self.assertIsNone(self.window.profile)
+        self.assertEqual(self.window.current.profile, 'dev')
         self.window.select('dev')
-        self.window.variables['backend_port'].set('8042')
-        self.window.back()
+        self.window.current.variables['backend_port'].set('8042')
         self.window.select('prod')
-        self.assertEqual(self.window.variables['backend_port'].get(), '443')
-        self.window.variables['host'].set('192.0.2.55')
+        self.assertEqual(self.window.current.variables['backend_port'].get(), '443')
+        self.window.current.variables['host'].set('192.0.2.55')
         self.window.save()
         record = preferences.load_preferences(self.home)
         self.assertEqual(record['_last_form'], 'prod')
@@ -142,48 +247,113 @@ class ProfileWindowTests(unittest.TestCase):
         self.assertFalse(record['_profile_forms']['prod']['deploy_check'])
         self.run_task.assert_not_called()
 
+    def test_data_folder_is_profile_specific_and_explicit_env_wins(self):
+        self.window.select('dev')
+        folder = self.source / 'custom'
+        folder.mkdir()
+        with patch('tkinter.filedialog.askdirectory', return_value=str(folder)):
+            self.window.current.buttons['change-folder'].invoke()
+        self.assertEqual(self.window.current.data_path.get(), str(folder / 'db.sqlite3'))
+        with patch('os.startfile', create=True) as open_folder:
+            self.window.current.buttons['open-folder'].invoke()
+            open_folder.assert_called_once_with(str(folder))
+        self.window.select('prod')
+        self.assertNotEqual(self.window.current.data_path.get(), str(folder / 'db.sqlite3'))
+        self.window.select('dev')
+        self.assertEqual(preferences.load_preferences(self.home)['_profile_forms']['dev']['data_dir'], str(folder))
+        env = self.source / 'selected.env'
+        env.write_text('DATABASE_URL=sqlite:///other.sqlite3\n')
+        self.window.current.set_env(str(env))
+        self.assertTrue(self.window.current.buttons['change-folder'].instate(['disabled']))
+        self.assertEqual(Path(self.window.current.data_path.get()).name, 'other.sqlite3')
+        self.window.current.set_env('')
+        self.assertEqual(self.window.current.data_path.get(), str(folder / 'db.sqlite3'))
+        self.window.current.buttons['reset'].invoke()
+        self.assertEqual(self.run_task.call_args.args[0], 'reset')
+        self.assertTrue(self.window.current.buttons['reset'].instate(['disabled']))
+
+    def test_reset_confirmation_names_target_and_backup_and_defaults_to_no(self):
+        from queue import Queue
+        self.window.select('dev')
+        self.window.current.buttons['reset'].invoke()
+        answer = Queue()
+        prompt = dict(profile='dev', database=self.window.current.data_path.get(), backup='saved-copy.sqlite3')
+        with patch('tkinter.messagebox.askyesno', return_value=False) as dialog:
+            self.window.current._handle_event('reset', (prompt, answer))
+        self.assertFalse(answer.get_nowait())
+        self.assertEqual(dialog.call_args.kwargs['default'], 'no')
+        for text in ('Local', prompt['database'], prompt['backup']):
+            self.assertIn(text, dialog.call_args.args[1])
+
+    def test_migration_confirmation_defaults_to_no_and_rejects_stale_targets(self):
+        from queue import Queue
+        self.window.select('dev')
+        self.window.current.buttons['run'].invoke()
+        answer = Queue()
+        prompt = dict(profile='dev', database=self.window.current.data_path.get(), backup='verified-copy', count=12)
+        with patch('tkinter.messagebox.askyesno', return_value=True) as dialog:
+            self.window.current._handle_event('migration', (prompt, answer))
+            self.assertTrue(answer.get_nowait())
+            for stale in (dict(prompt, profile='prod'), dict(prompt, database='other.sqlite3')):
+                self.window.current._handle_event('migration', (stale, answer))
+                self.assertFalse(answer.get_nowait())
+        dialog.assert_called_once()
+        self.assertEqual(dialog.call_args.kwargs['default'], 'no')
+        for text in ('Local', prompt['database'], prompt['backup'], '12'):
+            self.assertIn(text, dialog.call_args.args[1])
+
+    def test_folder_reserved_by_other_form_is_refused_before_either_profile_runs(self):
+        folder = self.source.parent / (self.source.name + '-data')
+        with patch('tkinter.filedialog.askdirectory', return_value=str(folder)):
+            self.window.select('dev')
+            self.window.current.buttons['change-folder'].invoke()
+            self.window.select('prod')
+            self.window.current.buttons['change-folder'].invoke()
+            self.assertEqual(self.window.current.variables['data_dir'].get(), '')
+            self.assertIn('ayrı', self.window.current.status.get())
+
     def test_repair_shows_output_and_blocks_concurrent_start_for_either_profile(self):
         for profile in ('dev', 'prod'):
             self.window.select(profile)
-            self.window.buttons['repair'].invoke()
+            self.window.current.buttons['repair'].invoke()
             action, values, *_ = self.run_task.call_args.args
             self.assertEqual((action, values['profile']), ('repair', profile))
-            self.assertEqual(self.window.tabs.select(), str(self.window.resources_tab))
-            self.assertTrue(self.window.buttons['run'].instate(['disabled']))
-            self.window.events.put(('done', 'Tamamlandı.'))
+            self.assertEqual(self.window.current.tabs.select(), str(self.window.current.resources_tab))
+            self.assertTrue(self.window.current.buttons['run'].instate(['disabled']))
+            self.window.current.events.put(('done', 'Tamamlandı.'))
             self.window.drain()
-            self.assertFalse(self.window.buttons['run'].instate(['disabled']))
+            self.assertFalse(self.window.current.buttons['run'].instate(['disabled']))
 
     def test_env_overlay_never_replaces_manual_draft(self):
         self.window.select('dev')
-        self.window.variables['host'].set('localhost')
+        self.window.current.variables['host'].set('localhost')
         selected = self.source / 'local.env'
         selected.write_text('IPV4_ADDRESS=127.0.0.2\nSECRET_KEY=must-not-persist\n')
-        self.window.set_env(str(selected))
-        self.assertTrue(self.window.fields['host'].instate(['readonly']))
-        self.assertEqual(self.window.variables['host'].get(), '127.0.0.2')
+        self.window.current.set_env(str(selected))
+        self.assertTrue(self.window.current.fields['host'].instate(['readonly']))
+        self.assertEqual(self.window.current.variables['host'].get(), '127.0.0.2')
         self.window.save()
         self.assertEqual(preferences.load_preferences(self.home)['_profile_forms']['dev']['host'], 'localhost')
         self.assertNotIn('must-not-persist', (self.home / 'manager.json').read_text())
-        self.window.set_env('')
-        self.assertFalse(self.window.fields['host'].instate(['readonly']))
-        self.assertEqual(self.window.variables['host'].get(), 'localhost')
+        self.window.current.set_env('')
+        self.assertFalse(self.window.current.fields['host'].instate(['readonly']))
+        self.assertEqual(self.window.current.variables['host'].get(), 'localhost')
 
     def test_duplicate_start_is_blocked_until_cleanup_finishes(self):
         self.window.select('dev')
-        self.window.action('run')
-        self.window.action('install')
+        self.window.current.action('run')
+        self.window.current.action('install')
         self.run_task.assert_called_once()
         action, values, notify, _ask = self.run_task.call_args.args
         self.assertEqual((action, values['source_root']), ('run', str(self.source)))
-        self.window.stop()
+        self.window.current.stop()
         self.run_task.return_value.stop.assert_called_once()
         notify('error', 'Test')
         self.window.drain()
-        self.assertIsNotNone(self.window.task)
+        self.assertIsNotNone(self.window.current.task)
         notify('done', '')
         self.window.drain()
-        self.assertIsNone(self.window.task)
+        self.assertIsNone(self.window.current.task)
 
     def test_both_profiles_pass_the_migration_checkbox_to_run(self):
         from tkinter import ttk
@@ -196,12 +366,12 @@ class ProfileWindowTests(unittest.TestCase):
         for profile in ('dev', 'prod'):
             with self.subTest(profile=profile):
                 self.window.select(profile)
-                checkbox, = [widget for widget in descendants(self.window.body)
+                checkbox, = [widget for widget in descendants(self.window.current.body)
                              if isinstance(widget, ttk.Checkbutton)
                              and widget.cget('text') == 'Bekleyen migration’ları uygula']
-                self.assertFalse(self.window.variables['migrate_on_start'].get())
+                self.assertFalse(self.window.current.variables['migrate_on_start'].get())
                 checkbox.invoke()
-                self.window.action('run')
+                self.window.current.action('run')
                 action, values, notify, _ask = self.run_task.call_args.args
                 self.assertEqual(action, 'run')
                 self.assertIs(values['migrate_on_start'], True)
@@ -211,19 +381,19 @@ class ProfileWindowTests(unittest.TestCase):
     def test_resource_mode_exposes_its_fields_and_full_results_survive_completion(self):
         self.window.select('prod')
         for mode in ('online', 'corporate', 'offline'):
-            self.window.variables['source_mode'].set(mode)
-            self.window._resource_mode()
-            for key, group in self.window.resource_groups.items():
+            self.window.current.variables['source_mode'].set(mode)
+            self.window.current._resource_mode()
+            for key, group in self.window.current.resource_groups.items():
                 self.assertEqual(bool(group.grid_info()), mode == key)
-        self.window.action('check')
+        self.window.current.action('check')
         _, values, notify, _ask = self.run_task.call_args.args
         self.assertEqual(values['source_mode'], 'offline')
         message = ', '.join('package-%d==1.0' % i for i in range(1500))
         notify('status', message)
         notify('done', 'Tamamlandı.')
         self.window.drain()
-        self.assertIn('package-1499==1.0', self.window.log.get('1.0', 'end'))
-        self.assertEqual(self.window.status.get(), 'Tamamlandı.')
+        self.assertIn('package-1499==1.0', self.window.current.log.get('1.0', 'end'))
+        self.assertEqual(self.window.current.status.get(), 'Tamamlandı.')
 
     def test_archive_tools_are_visible_only_for_a_detected_checkout_in_both_profiles(self):
         for profile in ('dev', 'prod'):
@@ -231,18 +401,18 @@ class ProfileWindowTests(unittest.TestCase):
             for available, title in ((False, 'Kaynaklar'), (True, 'Paketler ve Arşivler')):
                 self.window.events.put(('archive-availability', available))
                 self.window.drain()
-                self.assertEqual(self.window.tabs.tab(self.window.resources_tab, 'text'), title)
-                self.assertEqual(bool(self.window.archive_actions.grid_info()), available)
+                self.assertEqual(self.window.current.tabs.tab(self.window.current.resources_tab, 'text'), title)
+                self.assertEqual(bool(self.window.current.archive_actions.grid_info()), available)
         self.run_task.assert_not_called()
 
     def test_offline_export_works_without_git_and_forwards_only_package_inputs(self):
         for profile in ('dev', 'prod'):
             self.window.select(profile)
-            self.window.archive_available = False
-            self.assertFalse(self.window.variables['npm_ci'].get())
-            self.window.variables['npm_ci'].set(True)
-            self.assertTrue(self.window.buttons['archive-packages'].grid_info())
-            self.assertTrue(self.window._archive_task('archive-packages', {'output': 'packages.zip', 'installed': True}))
+            self.window.current.archive_available = False
+            self.assertFalse(self.window.current.variables['npm_ci'].get())
+            self.window.current.variables['npm_ci'].set(True)
+            self.assertTrue(self.window.current.buttons['archive-packages'].grid_info())
+            self.assertTrue(self.window.current._archive_task('archive-packages', {'output': 'packages.zip', 'installed': True}))
             action, values, notify, _ask = self.run_task.call_args.args
             self.assertEqual(action, 'archive-packages')
             self.assertTrue(values['npm_ci'])
@@ -255,38 +425,38 @@ class ProfileWindowTests(unittest.TestCase):
         self.window.select('dev')
         for name in ('wheels', 'npm-cache'):
             (self.source / 'offline' / name).mkdir(parents=True)
-        self.window.variables['wheels_dir'].set('chosen')
-        self.window.variables['source_mode'].set('offline')
-        self.window._resource_mode()
-        self.assertEqual(self.window.variables['wheels_dir'].get(), 'chosen')
-        self.assertEqual(self.window.variables['npm_cache_dir'].get(), str(self.source / 'offline/npm-cache'))
+        self.window.current.variables['wheels_dir'].set('chosen')
+        self.window.current.variables['source_mode'].set('offline')
+        self.window.current._resource_mode()
+        self.assertEqual(self.window.current.variables['wheels_dir'].get(), 'chosen')
+        self.assertEqual(self.window.current.variables['npm_cache_dir'].get(), str(self.source / 'offline/npm-cache'))
 
     def test_source_only_archive_does_not_send_profile_env_or_prepare_packages(self):
         self.window.select('dev')
         self.window.events.put(('archive-availability', True))
         self.window.drain()
         output = str(self.source / 'package.zip')
-        self.window._archive_task('archive-project', {'output': output, 'include_packages': False})
+        self.window.current._archive_task('archive-project', {'output': output, 'include_packages': False})
         action, values, notify, _ask = self.run_task.call_args.args
         self.assertEqual(action, 'archive-project')
         self.assertEqual(values, {'profile': 'dev', 'output': output, 'include_packages': False})
         notify('archive-result', {'path': output, 'message': 'ZIP oluşturuldu.'})
         notify('done', 'Tamamlandı.')
         self.window.drain()
-        self.assertIn(output, self.window.log.get('1.0', 'end'))
+        self.assertIn(output, self.window.current.log.get('1.0', 'end'))
 
     def test_history_dialog_exports_the_selected_prefix_from_the_displayed_head(self):
         self.window.select('prod')
         self.window.events.put(('archive-availability', True))
         self.window.drain()
-        self.window.buttons['archive-commits'].invoke()
+        self.window.current.buttons['archive-commits'].invoke()
         action, values, notify, _ask = self.run_task.call_args.args
         self.assertEqual((action, values['offset']), ('archive-history', 0))
         commits = [{'id': key * 40, 'date': '04.12.2026 11:00', 'subject': 'Git change'} for key in 'abc']
         notify('archive-history', {'head': 'a' * 40, 'offset': 0, 'commits': commits, 'more': False})
         notify('done', 'Tamamlandı.')
         self.window.drain()
-        dialog = self.window.archive_dialog
+        dialog = self.window.current.archive_dialog
         self.assertEqual(len(dialog.history.get_children()), 3)
         dialog.count.set('4')
         self.assertTrue(dialog.save.instate(['disabled']))
@@ -303,20 +473,20 @@ class ProfileWindowTests(unittest.TestCase):
         from scripts.manager.profile_window import ProfileWindow
 
         self.window.select('prod')
-        self.window.variables['backend_port'].set('9443')
+        self.window.current.variables['backend_port'].set('9443')
         self.window.save()
         dialog = tk.Toplevel(self.root)
         self.addCleanup(dialog.destroy)
         with patch.object(preferences, 'save_preferences') as write:
             restored = ProfileWindow(dialog, self.source)
         write.assert_not_called()
-        self.assertEqual(restored.profile, 'prod')
-        self.assertEqual(restored.variables['backend_port'].get(), '9443')
+        self.assertEqual(restored.current.profile, 'prod')
+        self.assertEqual(restored.current.variables['backend_port'].get(), '9443')
         self.run_task.assert_not_called()
 
     def test_lan_default_keeps_manual_or_env_address(self):
         self.window.select('prod')
-        self.window.variables['host'].set('192.0.2.22')
+        self.window.current.variables['host'].set('192.0.2.22')
         self.window.events.put(('lan', '192.0.2.11'))
         self.window.drain()
-        self.assertEqual(self.window.variables['host'].get(), '192.0.2.22')
+        self.assertEqual(self.window.current.variables['host'].get(), '192.0.2.22')

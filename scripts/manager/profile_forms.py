@@ -7,7 +7,7 @@ from tkinter import ttk
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .profile_window import ProfileWindow
+    from .profile_window import ProfilePane
 
 
 CHECKS = (
@@ -18,13 +18,13 @@ CHECKS = (
 )
 
 
-def action_button(window: ProfileWindow, parent, key, title, column):
+def action_button(window: ProfilePane, parent, key, title, column):
     button = ttk.Button(parent, text=title, command=lambda: window.action(key))
     button.grid(row=0, column=column, padx=(6 if column else 0, 0), sticky='w')
     window.buttons[key] = button
 
 
-def _field(window: ProfileWindow, parent, row, key, title, picker=None):
+def _field(window: ProfilePane, parent, row, key, title, picker=None):
     ttk.Label(parent, text=title).grid(row=row, column=0, sticky='w', padx=(0, 12), pady=3)
     entry = ttk.Entry(parent, textvariable=window.variables[key], width=20)
     entry.grid(row=row, column=1, sticky='ew', pady=3)
@@ -36,12 +36,7 @@ def _field(window: ProfileWindow, parent, row, key, title, picker=None):
     return entry
 
 
-def build_server_form(window: ProfileWindow, frame):
-    ttk.Label(frame, text='Kaynak klasörü').grid(row=0, column=0, sticky='w', padx=(0, 12), pady=3)
-    source = ttk.Entry(frame, width=20)
-    source.insert(0, str(window.source))
-    source.state(['readonly'])
-    source.grid(row=0, column=1, columnspan=2, sticky='ew')
+def build_server_form(window: ProfilePane, frame):
     required = ttk.LabelFrame(frame, text='Gerekli ayarlar', padding=(8, 4))
     required.grid(row=1, column=0, columnspan=4, sticky='ew', pady=(6, 4))
     required.columnconfigure(1, weight=1)
@@ -55,61 +50,111 @@ def build_server_form(window: ProfileWindow, frame):
     window.env_note = tk.StringVar(window.root)
     ttk.Label(optional, textvariable=window.env_note, wraplength=490).grid(
         row=1, column=0, columnspan=4, sticky='w')
-    ttk.Checkbutton(optional, text='Bekleyen migration’ları uygula',
+    migration = ttk.Frame(optional)
+    migration.grid(row=2, column=0, columnspan=4, sticky='w', pady=3)
+    ttk.Checkbutton(migration, text='Bekleyen migration’ları uygula',
                     variable=window.variables['migrate_on_start']).grid(
-        row=2, column=0, columnspan=4, sticky='w', pady=3)
+        row=0, column=0, sticky='w')
+    ttk.Label(migration, text='Önce yedek alır, kopyada dener ve onayınızı ister.', wraplength=255).grid(
+        row=0, column=1, sticky='w', padx=(8, 0))
     _field(window, required, 0, 'host', 'Sunucu adresi' if window.profile == 'dev' else 'Sabit IPv4')
-    _field(window, required, 1, 'backend_port', 'Backend portu' if window.profile == 'dev' else 'HTTPS portu')
+    if window.profile == 'dev':
+        ports = ttk.Frame(required)
+        ports.grid(row=1, column=0, columnspan=4, sticky='ew')
+        ports.columnconfigure(1, weight=1)
+        ports.columnconfigure(3, weight=1)
+        _field(window, ports, 0, 'backend_port', 'Backend portu')
+        ttk.Label(ports, text='Frontend portu').grid(row=0, column=2, padx=12)
+        window.fields['frontend_port'] = ttk.Entry(ports, textvariable=window.variables['frontend_port'], width=12)
+        window.fields['frontend_port'].grid(row=0, column=3, sticky='ew')
+    else:
+        _field(window, required, 1, 'backend_port', 'HTTPS portu')
     _python_selector(window, required)
     if window.profile == 'dev':
-        _field(window, required, 2, 'frontend_port', 'Frontend portu')
         ttk.Checkbutton(optional, text='Canlı yenileme (Django ve Vite)',
                         variable=window.variables['live_reload']).grid(row=3, column=0, columnspan=3, sticky='w', pady=3)
         return
-    _production_settings(window, frame, required, optional)
+    deployment = ttk.Frame(window.tabs, padding=(12, 10))
+    deployment.columnconfigure(0, weight=1)
+    window.tabs.insert(1, deployment, text='Dağıtım')
+    _production_settings(window, deployment)
 
 
-def _python_selector(window: ProfileWindow, required):
+def build_database_form(window: ProfilePane, frame):
+    frame.columnconfigure(0, weight=1)
+    window.data_path = tk.StringVar(frame)
+    window.private_path = tk.StringVar(frame)
+    window.storage_note = tk.StringVar(frame)
+    for row, (title, variable) in enumerate((('SQLite veritabanı', window.data_path),
+                                             ('Özel dosyalar', window.private_path))):
+        ttk.Label(frame, text=title).grid(row=row * 2, column=0, sticky='w', pady=(6, 3))
+        ttk.Entry(frame, textvariable=variable, state='readonly').grid(row=row * 2 + 1, column=0, sticky='ew')
+    controls = ttk.Frame(frame)
+    controls.grid(row=4, column=0, sticky='w', pady=(10, 6))
+    for index, (key, label, command) in enumerate((
+            ('change-folder', 'Klasörü değiştir…', window._change_folder),
+            ('open-folder', 'Klasörü aç', window._open_folder),
+            ('default-folder', 'Varsayılana dön', lambda: window._change_folder(default=True)))):
+        button = ttk.Button(controls, text=label, command=command)
+        button.grid(row=0, column=index, padx=(0, 6))
+        window.buttons[key] = button
+    ttk.Label(frame, textvariable=window.storage_note, wraplength=540).grid(row=5, column=0, sticky='w')
+    ttk.Separator(frame).grid(row=6, column=0, sticky='ew', pady=16)
+    ttk.Label(frame, text='Sıfırlama öncesinde Manager yedek alır ve onayınızı ister. '
+              'Yalnız bu profilin veritabanı yenilenir. Özel dosyalar diskte kalır.',
+              wraplength=540).grid(row=7, column=0, sticky='w')
+    actions = ttk.Frame(frame)
+    actions.grid(row=8, column=0, sticky='w', pady=10)
+    action_button(window, actions, 'repair', 'Veritabanını denetle ve onar', 0)
+    action_button(window, actions, 'reset', 'Veritabanını sıfırla', 1)
+
+
+def _python_selector(window: ProfilePane, required):
     ttk.Label(required, text='Python').grid(row=3, column=0, sticky='w')
     window.python_label = tk.StringVar(window.root)
     window.python = ttk.Combobox(required, state='readonly', textvariable=window.python_label, width=22)
     window.python.grid(row=3, column=1, sticky='ew', pady=4)
     window.python.bind('<<ComboboxSelected>>', window._python_selected)
     ttk.Button(required, text='Seç…', command=lambda: window._pick('python_command', 'file')).grid(row=3, column=2)
-    refresh = ttk.Button(required, text='↻', width=3, command=lambda: window._start_python_scan(refresh=True))
+    refresh = ttk.Button(required, text='↻', width=3, command=lambda: window.owner._start_python_scan(refresh=True))
     refresh.grid(row=3, column=3, padx=(4, 0))
     window.buttons['python-refresh'] = refresh
     for event in ('<Enter>', '<FocusIn>'):
-        refresh.bind(event, lambda _: window._python_refresh_hint(True))
+        refresh.bind(event, lambda _: window.owner._python_refresh_hint(True))
     for event in ('<Leave>', '<FocusOut>'):
-        refresh.bind(event, lambda _: window._python_refresh_hint(False))
-    ttk.Label(required, textvariable=window.python_feedback, wraplength=425).grid(
+        refresh.bind(event, lambda _: window.owner._python_refresh_hint(False))
+    ttk.Label(required, textvariable=window.owner.python_feedback, wraplength=425).grid(
         row=7, column=1, columnspan=3, sticky='w')
 
 
-def _production_settings(window: ProfileWindow, frame, required, optional):
-    _field(window, required, 4, 'tls_cert_file', 'TLS sertifikası', 'file')
-    _field(window, required, 5, 'tls_key_file', 'TLS özel anahtarı', 'file')
-    operations = ttk.Frame(frame)
-    operations.grid(row=3, column=0, columnspan=4, sticky='w', pady=(5, 0))
+def _production_settings(window: ProfilePane, frame):
+    tls = ttk.LabelFrame(frame, text='TLS sertifikası', padding=(10, 6))
+    tls.grid(row=0, column=0, sticky='ew')
+    tls.columnconfigure(1, weight=1)
+    _field(window, tls, 0, 'tls_cert_file', 'Sertifika', 'file')
+    _field(window, tls, 1, 'tls_key_file', 'Özel anahtar', 'file')
+    operations = ttk.Frame(tls)
+    operations.grid(row=2, column=0, columnspan=3, sticky='w', pady=(5, 0))
     action_button(window, operations, 'tls', 'Bu IP için sertifika oluştur', 0)
-    action_button(window, operations, 'build', 'Frontend’i derle', 1)
-    ttk.Label(required, text='Sertifika oluşturduğunuzda seçili sertifika ve özel anahtar dosyaları yenilenir.',
-              wraplength=450).grid(row=6, column=0, columnspan=3, sticky='w')
-    window.advanced_open = tk.BooleanVar(window.root, value=False)
-    checks = ttk.Frame(optional)
-    checks.grid(row=4, column=0, columnspan=4, sticky='w', padx=10)
+    ttk.Label(operations, text='Seçili sertifika ve özel anahtar dosyaları yenilenir.',
+              wraplength=325).grid(row=0, column=1, padx=10, sticky='w')
+    checks = ttk.LabelFrame(frame, text='Başlangıç kontrolleri', padding=(10, 6))
+    checks.grid(row=1, column=0, sticky='ew', pady=10)
     for row, (key, title) in enumerate(CHECKS):
         ttk.Checkbutton(checks, text=title, variable=window.variables[key]).grid(row=row, column=0, sticky='w')
-    checks.grid_remove()
-    ttk.Checkbutton(optional, text='Gelişmiş ayarlar', variable=window.advanced_open,
-                    command=lambda: checks.grid() if window.advanced_open.get() else checks.grid_remove()
-                    ).grid(row=3, column=0, columnspan=4, sticky='w')
+    build = ttk.Frame(frame)
+    build.grid(row=2, column=0, sticky='w')
+    action_button(window, build, 'build', 'Frontend’i derle', 0)
 
 
-def build_resources_form(window: ProfileWindow, frame):
+def build_resources_form(window: ProfilePane, frame):
+    ttk.Label(frame, text='Kaynak klasörü').grid(row=0, column=0, sticky='w', padx=(0, 12), pady=3)
+    source = ttk.Entry(frame, width=20)
+    source.insert(0, str(window.source))
+    source.state(['readonly'])
+    source.grid(row=0, column=1, columnspan=2, sticky='ew')
     modes = ttk.Frame(frame)
-    modes.grid(row=0, column=0, columnspan=3, sticky='w', pady=(0, 8))
+    modes.grid(row=1, column=0, columnspan=3, sticky='w', pady=8)
     for column, (mode, title) in enumerate((('online', 'Online'), ('corporate', 'Kurumsal'), ('offline', 'Offline'))):
         ttk.Radiobutton(modes, text=title, value=mode, variable=window.variables['source_mode'],
                         command=window._resource_mode).grid(row=0, column=column, padx=(0, 12))
@@ -121,35 +166,37 @@ def build_resources_form(window: ProfileWindow, frame):
         ('offline', (('wheels_dir', 'Python wheel klasörü'), ('npm_cache_dir', 'npm cache klasörü'))),
     ):
         group = ttk.Frame(frame)
-        group.grid(row=1, column=0, columnspan=3, sticky='ew')
+        group.grid(row=2, column=0, columnspan=3, sticky='ew')
         group.columnconfigure(1, weight=1)
         window.resource_groups[mode] = group
         for row, (key, title) in enumerate(entries):
             _field(window, group, row, key, title, 'directory' if mode == 'offline' else None)
     online = ttk.Label(frame, text='Python paketleri PyPI, frontend paketleri npm üzerinden alınır.')
-    online.grid(row=1, column=0, columnspan=3, sticky='w')
+    online.grid(row=2, column=0, columnspan=3, sticky='w')
     window.resource_groups['online'] = online
     actions = ttk.Frame(frame)
-    actions.grid(row=2, column=0, columnspan=3, sticky='w', pady=(14, 4))
+    actions.grid(row=3, column=0, columnspan=3, sticky='w', pady=(14, 4))
     action_button(window, actions, 'check', 'Eksik paketleri listele', 0)
     action_button(window, actions, 'install', 'Paketleri kur', 1)
     export = ttk.Button(actions, text='Offline paket hazırla…', command=lambda: window._open_archive('packages'))
     export.grid(row=0, column=2, padx=(6, 0))
     window.buttons['archive-packages'] = export
     window.archive_actions = ttk.Frame(frame)
-    window.archive_actions.grid(row=3, column=0, columnspan=3, sticky='w', pady=(5, 0))
+    window.archive_actions.grid(row=4, column=0, columnspan=3, sticky='w', pady=(5, 0))
     for column, (key, label) in enumerate((('project', 'Proje ZIP’i oluştur…'),
                                           ('commits', 'Git değişikliklerini paketle…'))):
         button = ttk.Button(window.archive_actions, text=label, command=lambda kind=key: window._open_archive(kind))
         button.grid(row=0, column=column, padx=(6 if column else 0, 0), sticky='w')
         window.buttons['archive-' + key] = button
-    ttk.Label(frame, text='İşlem çıktısı').grid(row=4, column=0, sticky='w', pady=(10, 4))
+    ttk.Label(frame, text='İşlem çıktısı').grid(row=5, column=0, sticky='w', pady=(10, 4))
     result = ttk.Frame(frame)
-    result.grid(row=5, column=0, columnspan=3, sticky='nsew')
-    frame.rowconfigure(5, weight=1)
+    result.grid(row=6, column=0, columnspan=3, sticky='nsew')
+    frame.rowconfigure(6, weight=1)
     result.rowconfigure(0, weight=1)
     result.columnconfigure(0, weight=1)
-    window.log = tk.Text(result, height=6, width=30, wrap='word', state='disabled')
+    window.log = tk.Text(result, height=6, width=30, wrap='word', state='disabled',
+                         font=window.owner._mono_font, background=window.owner._palette['surface'],
+                         foreground=window.owner._palette['foreground'], relief='flat', padx=8, pady=6)
     scrollbar = ttk.Scrollbar(result, orient='vertical', command=window.log.yview)
     window.log.configure(yscrollcommand=scrollbar.set)
     window.log.grid(row=0, column=0, sticky='nsew')

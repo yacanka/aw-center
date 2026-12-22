@@ -47,12 +47,7 @@ def drive_form(case, source, environment, profile, *, cold, password, values,
     results = {'actions': [], 'prompts': 0, 'browser_calls': 0}
     failures = []
 
-    class DrivenWindow(profile_window.ProfileWindow):
-        def __init__(self, root, project):
-            super().__init__(root, project)
-            case.assertEqual(self.source.resolve(), source.resolve())
-            root.mainloop = self.drive
-
+    class DrivenPane(profile_window.ProfilePane):
         def _prompt_admin(self, reply):
             results['prompts'] += 1
             reply.put(('U12345', password) if cold and results['prompts'] == 1 else None)
@@ -70,47 +65,53 @@ def drive_form(case, source, environment, profile, *, cold, password, values,
                 case.assertFalse(self.last_error, self.last_error)
             return self.log.get('1.0', 'end')
 
+    class DrivenWindow(profile_window.ProfileWindow):
+        def __init__(self, root, project):
+            super().__init__(root, project)
+            case.assertEqual(self.source.resolve(), source.resolve())
+            root.mainloop = self.drive
+
         def drive(self):
             try:
-                case.assertIsNone(self.task, 'Opening a saved profile auto-started a worker')
+                case.assertIsNone(self.current.task, 'Opening a saved profile auto-started a worker')
                 if cold:
-                    case.assertIsNone(self.profile)
-                    self.buttons[profile].invoke()
+                    case.assertEqual(self.current.profile, 'dev')
+                    self.panels[profile].selector.invoke()
                     for key, value in values.items():
-                        self.variables[key].set(value)
-                    self._resource_mode()
-                    self.set_env(self.variables['env_file'].get())
+                        self.current.variables[key].set(value)
+                    self.current._resource_mode()
+                    self.current.set_env(self.current.variables['env_file'].get())
                     # An absent runtime is itself a meaningful pre-install check result.
-                    report = self.click('check', allow_failure=True)
+                    report = self.current.click('check', allow_failure=True)
                     case.assertTrue('eksik' in report.casefold() or 'bulunamadı' in report.casefold())
-                    self.click('install', timeout=3600)
-                    report = self.click('check')
+                    self.current.click('install', timeout=3600)
+                    report = self.current.click('check')
                     case.assertIn('Python · kilitli paketler kurulu.', report)
                     case.assertIn('Frontend · kilitli paketler kurulu.', report)
                     if profile == 'prod':
-                        self.click('tls')
-                        self.click('build', timeout=1800)
+                        self.current.click('tls')
+                        self.current.click('build', timeout=1800)
                         case.assertTrue(Path(values['tls_cert_file']).is_file())
                         case.assertTrue((source / 'frontend/dist/index.html').is_file())
-                case.assertEqual(self.profile, profile)
-                self.buttons['run'].invoke()
+                case.assertEqual(self.current.profile, profile)
+                self.current.buttons['run'].invoke()
                 results['actions'].append('run')
-                _wait(self.root, lambda: bool(self.ready_url) or self.task is None, 1800)
-                case.assertTrue(self.ready_url, self.last_error or self.status.get())
+                _wait(self.root, lambda: bool(self.current.ready_url) or self.current.task is None, 1800)
+                case.assertTrue(self.current.ready_url, self.current.last_error or self.current.status.get())
                 case.assertEqual(results['prompts'], int(cold))
                 case.assertEqual(results['browser_calls'], 1)
                 if when_ready:
-                    when_ready(self.ready_url)
-                self.buttons['stop'].invoke()
-                _wait(self.root, lambda: self.task is None, 90)
-                case.assertFalse(self.last_error, self.last_error)
+                    when_ready(self.current.ready_url)
+                self.current.buttons['stop'].invoke()
+                _wait(self.root, lambda: self.current.task is None, 90)
+                case.assertFalse(self.current.last_error, self.current.last_error)
                 results['actions'].append('stop')
             except Exception as error:
                 failures.append(error)
             finally:
-                if self.task:
-                    self.stop()
-                    _wait(self.root, lambda: self.task is None, 90)
+                if self.current.task:
+                    self.current.stop()
+                    _wait(self.root, lambda: self.current.task is None, 90)
                 self.close()
 
     with ExitStack() as context:
@@ -120,6 +121,7 @@ def drive_form(case, source, environment, profile, *, cold, password, values,
         if executable:
             runtime = SimpleNamespace(frozen=True, executable=str(executable))
             context.enter_context(patch('scripts.manager.transport.sys', runtime))
+        context.enter_context(patch.object(profile_window, 'ProfilePane', DrivenPane))
         context.enter_context(patch.object(profile_window, 'ProfileWindow', DrivenWindow))
         context.enter_context(patch.object(profile_window.messagebox, 'askokcancel', return_value=True))
         startup_error = context.enter_context(patch.object(main, '_startup_error'))

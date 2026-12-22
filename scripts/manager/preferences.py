@@ -21,6 +21,7 @@ _PREFERENCE_DEFAULTS = DEFAULT_VALUES | {
     f'{profile}_{key}': '' for profile in ('dev', 'prod') for key in PROFILE_OVERRIDE_FIELDS
 }
 PROFILE_FORM_DEFAULTS = {
+    'data_dir': '',
     'host': '', 'backend_port': '', 'frontend_port': '', 'env_file': '', 'python_command': '',
     'live_reload': True, 'tls_cert_file': '', 'tls_key_file': '', 'deploy_check': False,
     'migrate_on_start': False, 'migration_check': False, 'collectstatic': False, 'verify_frontend': False,

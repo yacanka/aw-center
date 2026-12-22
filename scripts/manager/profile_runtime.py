@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -19,7 +20,9 @@ from scripts.launcher.installation_backup import (
 )
 from scripts.launcher.installation_env import read_application_environment
 from scripts.launcher.installation_local_config import IDENTITY_KEYS, _database_identity, _identity_file, _read_keys
-from scripts.launcher.installation_permissions import repair_profile_permissions, require_unlinked, secure_path
+from scripts.launcher.installation_permissions import (
+    repair_profile_permissions, require_local_ntfs, require_unlinked, secure_path,
+)
 from scripts.launcher.installation_readiness import probe_http
 from scripts.launcher.installation_state import installation_lock, private_directory, process_environment
 from scripts.launcher.job_worker import start_job_workers, worker_has_startup_marker
@@ -98,13 +101,13 @@ def _django_environment(settings):
     settings['LOG_LEVEL'] = (settings.get('LOG_LEVEL') or 'INFO').strip().upper()
 
 
-def _settings(project, values, connection, selected):
+def _configuration(root, values, connection, selected):
     home = profiles.installation_home()
     name = values['profile']
     legacy = home / 'config' / (name + '.env')
     stored = profiles.read_environment(legacy) if legacy.is_file() else {}
     stored.pop(profiles.RETIRED_JIRA_KEY, None)
-    profile = {**connection, 'name': name, 'source_root': str(project.root),
+    profile = {**connection, 'name': name, 'source_root': str(root),
                'installation_home': str(home), 'asset_set': 'default'}
     base = profiles._configuration(profile)
     base['DATABASE_URL'] = _sqlite_url(Path(base['DATABASE_URL'][len('sqlite:///'):]))
@@ -115,6 +118,64 @@ def _settings(project, values, connection, selected):
                                     'STATIC_ROOT', 'MEDIA_ROOT',
                                     'CUSTOM_TEMPLATE_DIR') if key in stored}
     settings = {**base, **fallback, **selected}
+    if values.get('data_dir') and not _storage_locked(selected):
+        folder = Path(values['data_dir'])
+        if not folder.is_absolute() or folder == folder.parent or '..' in folder.parts:
+            raise LauncherError('Veri klasörü için tam bir yerel klasör yolu seçin.')
+        require_local_ntfs(folder / 'db.sqlite3')
+        require_unlinked(folder / 'private_media')
+        if name == 'prod' and folder.is_relative_to(root):
+            raise LauncherError('Prod veri klasörünü kaynak klasörü dışında seçin.')
+        if any(folder.is_relative_to(home / path) for path in
+               ('config', 'backups', 'reset-backups', 'recovery', 'tls', 'locks')):
+            raise LauncherError('Veri klasörü Manager ayarları ve yedeklerinden ayrı olmalıdır.')
+        settings.update(DATABASE_URL=_sqlite_url(folder / 'db.sqlite3'),
+                        PRIVATE_MEDIA_ROOT=(folder / 'private_media').as_posix())
+    return settings, base, stored
+
+
+def _storage_locked(selected):
+    return 'DATABASE_URL' in selected or 'PRIVATE_MEDIA_ROOT' in selected
+
+
+def storage_paths(values):
+    """Preview the same paths the worker will resolve, without creating storage."""
+    root = Path(values['source_root'])
+    selected = _selected(values)
+    connection = _connection({'profile': values['profile']}, {})
+    settings, _, _ = _configuration(root, values, connection, selected)
+    return (_sqlite_path(root / 'backend', settings['DATABASE_URL']),
+            (root / 'backend' / settings['PRIVATE_MEDIA_ROOT']).resolve(), _storage_locked(selected))
+
+
+@dataclass(frozen=True)
+class RunOptions:
+    """Nonsecret resources reserved in click order until the worker tree exits."""
+    ports: frozenset[int]
+    database: Path
+    media: Path
+    doors: bool
+
+
+def run_options(values):
+    root = Path(values['source_root'])
+    selected = _selected(values)
+    connection = _connection(values, selected)
+    settings, _, _ = _configuration(root, values, connection, selected)
+    ports = {connection['backend_port']}
+    if values['profile'] == 'dev':
+        ports.add(connection['frontend_port'])
+    return RunOptions(frozenset(ports), _sqlite_path(root / 'backend', settings['DATABASE_URL']),
+                      (root / 'backend' / settings['PRIVATE_MEDIA_ROOT']).resolve(),
+                      any(settings[key].strip() for key in ('DOORS_EXECUTABLE', 'DOORS_DATABASE')))
+
+
+def _settings(project, values, connection, selected):
+    name = values['profile']
+    settings, base, stored = _configuration(project.root, values, connection, selected)
+    if values.get('exclude_doors'):
+        # Disable both submission and consumption, including inherited credentials.
+        settings.update(DOORS_EXECUTABLE='', DOORS_DATABASE='', DOORS_USERNAME='', DOORS_PASSWORD='')
     host, port = connection['host'], connection['backend_port']
     # File values cannot turn a production launch into a development process.
     settings.update(AWCENTER_DEPLOYMENT_MODE=base['AWCENTER_DEPLOYMENT_MODE'],
@@ -123,7 +184,7 @@ def _settings(project, values, connection, selected):
                 'CACHE_URL', 'AWCENTER_HOST', 'DB_OLD_URL', 'AWCENTER_NOTIFICATION_READY_FILE',
                 'AWCENTER_TLS_CERT_FILE', 'AWCENTER_TLS_KEY_FILE', 'AWCENTER_VITE_DEV_SERVER'):
         settings.pop(key, None)
-    database = _sqlite_path(project.backend, settings['DATABASE_URL'])
+    database = _sqlite_path(project.backend, settings['DATABASE_URL'], reject_links='reset_target' in values)
     if name == 'prod':
         for key, directory in (('CACHE_DIRECTORY', 'cache'), ('STATIC_ROOT', 'staticfiles'), ('MEDIA_ROOT', 'media')):
             if key not in selected and (not stored.get(key) or stored.get(key) == base[key]):
@@ -140,7 +201,7 @@ def _identity(project, home, database, settings, stored):
     if all(settings.get(key) for key in IDENTITY_KEYS):
         return
     identity = _database_identity(database)
-    with installation_lock(home):
+    with installation_lock(home, wait_seconds=5):
         known = _read_keys(home, identity)
         if stored.get('DATABASE_URL') and _sqlite_path(project.backend, stored['DATABASE_URL']) == database:
             known.update({key: stored[key] for key in IDENTITY_KEYS if stored.get(key)})
@@ -210,6 +271,10 @@ def _first_database(project, database, settings, ask, notify, profile=None):
             raise LauncherError('Veritabanı yolu normal bir dosya olmalıdır.')
         return
     _check_orphan_journals(database)
+    _initialize_database(project, database, settings, ask, notify, profile)
+
+
+def _initialize_database(project, database, settings, ask, notify, profile, *, reset=None):
     credentials = ask()
     if not credentials:
         raise process.OperationCancelled('İlk yönetici oluşturma iptal edildi.')
@@ -221,6 +286,8 @@ def _first_database(project, database, settings, ask, notify, profile=None):
         stage.touch(mode=0o600)
         secure_path(stage)
         env = {**settings, 'DATABASE_URL': _sqlite_url(stage)}
+        if reset is not None:
+            env['PRIVATE_MEDIA_ROOT'] = (stage.parent / 'private_media').as_posix()
         # The temporary database has its own state root until publication.
         for key in ('CACHE_DIRECTORY', 'MEDIA_ROOT', 'STATIC_ROOT'):
             env[key] = ''
@@ -238,6 +305,11 @@ def _first_database(project, database, settings, ask, notify, profile=None):
                  'İlk yönetici oluşturulamadı.', failure=rejection,
                  payload=json.dumps({'username': credentials[0], 'password': credentials[1]}))
         process.check_cancelled()
+        if reset is not None:
+            from .database_repair import publish_reset
+            publish_reset(stage, reset, profile)
+            notify('phase', f'Veritabanı sıfırlandı. Profili çalıştırabilirsiniz. Yedek: {reset.backup}')
+            return
         if profile:
             record_fresh_database(profile, database, stage)
         try:
@@ -246,45 +318,60 @@ def _first_database(project, database, settings, ask, notify, profile=None):
             raise LauncherError('Başka bir işlem veritabanını oluşturdu. Yeniden başlatın.') from None
 
 
-def _migrate_existing_database(project, profile, database, settings, notify, *, repair=False):
+def _migrate_existing_database(project, profile, database, settings, notify, ask, *, repair=False):
     from scripts.launcher.installation import backend_inspection
 
     media = (project.backend / settings['PRIVATE_MEDIA_ROOT']).resolve()
-    inspection_env = {**settings, **process.non_notification_environment()}
+    inspection_env = {**settings, **process.non_notification_environment(), 'AWCENTER_MANAGER_SCHEMA_CHECK': '1'}
+    inspection = None
+    rehearsed = None
+
+    def inspect():
+        nonlocal inspection
+        inspection = backend_inspection(project, profile, configuration=inspection_env)
+        if inspection['schema'] == 'error':
+            failures = {item.get('name') for item in inspection.get('diagnostics', [])}
+            if 'backend' in failures:
+                raise MigrationCommandError('Django başlatılamadı. Seçili Python ortamını, paketleri ve .env ayarlarını kontrol edin.')
+            if 'database' in failures:
+                raise MigrationCommandError('SQLite okunamadı. Veri yolunu ve izinleri kontrol edip açık bağlantıları kapatın.')
+        return inspection
 
     def cancelled():
         process.check_cancelled()
         return False
 
+    def recovery_root():
+        root = Path(profile['installation_home']) / 'recovery' / profile['name']
+        if database.is_relative_to(root.parent) or root.is_relative_to(media) or media.is_relative_to(root):
+            raise LauncherError('Kurtarma klasörü veritabanı ve özel dosya alanından ayrı olmalıdır.')
+        return root
+
     def maintenance_check():
         from .database_repair import check_and_recover
         from scripts.launcher.resource_locks import discard_idle_windows_locks
         discard_idle_windows_locks(Path(profile['installation_home']))
-        root = Path(profile['installation_home']) / 'recovery' / profile['name']
-        if database.is_relative_to(root.parent) or root.is_relative_to(media):
-            raise LauncherError('Kurtarma klasörü veritabanı ve özel dosya alanından ayrı olmalıdır.')
-        check_and_recover(database, root, notify)
+        check_and_recover(database, recovery_root(), notify)
 
     def rehearse_pending(snapshot, inventory, check):
-        from scripts.launcher.installation_backup import _copy_media, _hash
-        from scripts.launcher.restore_rehearsal import rehearsal_environment
-        from .profile_diagnostics import migration_failure
-        work = private_directory(Path(profile['installation_home']) / 'recovery' / profile['name'])
-        with tempfile.TemporaryDirectory(dir=work) as temp:
-            clone = Path(temp)
-            secure_path(clone)
-            env = rehearsal_environment(clone)
-            files = {'database.sqlite3': _hash(snapshot / 'database.sqlite3', check)}
-            _copy_media(snapshot, clone / 'db', files, check)
-            env['DATABASE_URL'] = _sqlite_url(clone / 'db' / 'database.sqlite3')
-            _copy_media(snapshot / 'private_media', clone / 'private_media', inventory, check)
-            for option in ('--noinput', '--check'):
-                check()
-                result = process.controlled_run([str(project.python), str(project.manage_py), 'migrate', option],
-                            cwd=project.backend, env=env, capture_output=True, text=True, encoding='utf-8',
-                            errors='replace', timeout=1800)
-                if result.returncode:
-                    raise MigrationCommandError('Kopyada migration başarısız oldu. ' + migration_failure(result, env))
+        nonlocal rehearsed
+        from .database_repair import rehearse_migrations
+        rehearse_migrations(project, private_directory(recovery_root()), snapshot, inventory, check)
+        check()
+        rehearsed = snapshot
+
+    def confirm():
+        if inspection['schema'] == 'missing':
+            return  # Empty database initialization has no prior state to upgrade.
+        if rehearsed is None:
+            raise LauncherError('Migration provası doğrulanamadı. Güncelleme durduruldu.')
+        count = len(inspection['migration_plan']['pending'])
+        notify('phase', f'Kopyada {count} migration başarıyla denendi. Doğrulanan yedek: {rehearsed}')
+        prompt = {'profile': profile['name'], 'database': str(database), 'backup': str(rehearsed), 'count': count}
+        if ask(migration=prompt) is not True:
+            notify('phase', 'Güncelleme iptal edildi. Asıl veritabanına migration uygulanmadı.')
+            raise process.OperationCancelled()
+        process.check_cancelled()
 
     def migrate():
         try:
@@ -294,18 +381,28 @@ def _migrate_existing_database(project, profile, database, settings, notify, *, 
         except LauncherError as error:
             raise MigrationCommandError(f'Veritabanı güncellenemedi. {error}') from None
 
-    if repair:
-        inspection_env['AWCENTER_MANAGER_SCHEMA_CHECK'] = '1'
+    def restore_failed(snapshot, receipt):
+        from .database_repair import restore_failed_migration
+        if snapshot != rehearsed:
+            raise MigrationCommandError('Yedek ile prova klasörü eşleşmiyor.')
+        notify('phase', 'Güncelleme başarısız. Otomatik geri yükleme için yedek ve veri yolları doğrulanıyor.')
+        restore_failed_migration(database, media, snapshot, receipt)
+
+    def postcheck():
+        try:
+            _django(project, settings, ['migrate', '--check'])
+        except process.OperationCancelled:
+            raise
+        except LauncherError as error:
+            raise MigrationCommandError(f'Son migration kontrolü başarısız. {error}') from None
+
     notify('phase', 'Veritabanı migration durumu denetleniyor.')
     result = run_backed_up_migrations(
-        project, profile,
-        lambda: backend_inspection(project, profile, configuration=inspection_env),
-        migrate,
-        lambda: _django(project, settings, ['migrate', '--check']),
+        project, profile, inspect, migrate, postcheck,
         lambda message: notify('phase', message),
         storage=(database, media), cancelled=cancelled, timeout=1800,
         maintenance_check=maintenance_check if repair else None,
-        rehearse_pending=rehearse_pending if repair else None,
+        rehearse_pending=rehearse_pending, before_migrate=confirm, restore_failed=restore_failed,
     )
     if repair and result['status'] == 'verified':
         notify('phase', 'Veritabanı ve migration denetimi tamamlandı. Profili çalıştırabilirsiniz.')
@@ -408,7 +505,7 @@ def _serve(project, values, connection, settings, notify):
             else:
                 children.append(runtime.start_production_backend(project, host, port, Path(certificate),
                                 Path(connection['tls_key_file']), web))
-            children.extend(start_job_workers(project, settings, include_doors_if_enabled=True,
+            children.extend(start_job_workers(project, settings, include_doors_if_enabled=not values.get('exclude_doors'),
                                                heartbeat_dir=heartbeats, protect_credentials=True,
                                                isolate_integrations=True))
             _ready(children, origin, certificate, frontend, heartbeats, lambda: _startup_diagnostic(project, web, local))
@@ -432,6 +529,7 @@ def _serve(project, values, connection, settings, notify):
                 message = ('Süreçler çalışıyor. Veritabanı, önbellek ve frontend hazır.' if ok else
                            'Süreçler çalışıyor. Hizmet hazır değil. ' + ' '.join(details))
                 if message != previous:
+                    notify('health', 'ready' if ok else 'degraded')
                     notify('phase', message)
                     previous = message
 
@@ -460,7 +558,7 @@ def _create_tls(project, connection, *, replace=True):
         result = _command([project.python, '-I', helper, connection['host']], project.root, {},
                           'TLS sertifikası oluşturulamadı. Python bağımlılıklarını kontrol edin.')
     pem, private_key = json.loads(result.stdout)
-    with installation_lock(profiles.installation_home()):
+    with installation_lock(profiles.installation_home(), wait_seconds=5):
         for target in (cert, key):
             require_unlinked(target)
             if target.exists() and not target.is_file():
@@ -517,7 +615,7 @@ def _execute_profile(action, values, notify, ask):
         raise LauncherError('Proje Python ortamı bulunamadı. Kaynaklar sekmesinden bağımlılıkları kurun.')
     if action == 'tls':
         return _create_tls(project, connection)
-    if action not in ('build', 'run', 'repair'):
+    if action not in ('build', 'run', 'repair', 'reset'):
         raise LauncherError('Geçersiz profil işlemi.')
     settings, database, stored = _settings(project, values, connection, selected)
     if action == 'build':
@@ -537,19 +635,32 @@ def _execute_profile(action, values, notify, ask):
     if action == 'repair' and not database.is_file():
         _check_orphan_journals(database)
         raise LauncherError('SQLite veritabanı bulunamadı. Yeni kurulum ve ilk yönetici hesabı için Çalıştır’a basın.')
+    if action == 'reset':
+        if not database.is_file():
+            raise LauncherError('Veritabanı bulunamadı. İlk kurulum için Çalıştır’a basın.')
+        require_local_ntfs(database)
+        if (values.get('reset_target') != str(database)
+                or any(database.is_relative_to(profiles.installation_home() / name)
+                       for name in ('backups', 'reset-backups', 'recovery', 'config'))):
+            raise LauncherError('Seçilen veritabanı yolu değişti. Profili yeniden açın.')
     claim_storage(project, values['profile'], database, settings['PRIVATE_MEDIA_ROOT'])
     home = profiles.installation_home()
     _identity(project, home, database, settings, stored)
     migration_profile = {'name': values['profile'], 'installation_home': str(home),
                          'source_root': str(project.root)}
+    if action == 'reset':
+        from .database_repair import prepare_reset
+        media = (project.backend / settings['PRIVATE_MEDIA_ROOT']).resolve()
+        backup = prepare_reset(database, migration_profile, media, notify, ask)
+        return _initialize_database(project, database, settings, ask, notify, migration_profile, reset=backup)
     if action == 'repair' or values.get('migrate_on_start') is True and database.is_file():
         if values.get('env_file'):
             migration_profile['env_file'] = str(Path(values['env_file']).expanduser().absolute())
         elif stored:
             migration_profile['env_file'] = str(home / 'config' / (values['profile'] + '.env'))
         if action == 'repair':
-            return _migrate_existing_database(project, migration_profile, database, settings, notify, repair=True)
-        _migrate_existing_database(project, migration_profile, database, settings, notify)
+            return _migrate_existing_database(project, migration_profile, database, settings, notify, ask, repair=True)
+        _migrate_existing_database(project, migration_profile, database, settings, notify, ask)
     else:
         if database.exists() and has_unresolved_migration(migration_profile, database):
             raise LauncherError('Önceki migration tamamlanamadı. “Veritabanını denetle ve onar” düğmesini kullanın.')
