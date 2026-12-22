@@ -87,8 +87,9 @@ for (const [width, theme] of [
   })
 }
 
-test('non-admin sees the read-only project catalog', async ({ page }) => {
+test('non-admin cannot access the project catalog', async ({ page }) => {
   await openProjects(page, false, 'light')
-  await expect(page.getByText('Erişebildiğiniz proje bulunmuyor.')).toBeVisible()
+  await expect(page).toHaveURL(/\/unauthorized/)
+  await expect(page.locator('.n-menu').getByText('Administration')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Yeni proje' })).toHaveCount(0)
 })

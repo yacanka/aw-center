@@ -35,12 +35,14 @@ class AssistantAccessTests(CatalogTestMixin, TestCase):
         self.assertNotIn("/users", paths)
         self.assertNotIn("/developer/doors", paths)
         self.assertNotIn("/developer/teamcenter", paths)
+        self.assertNotIn("/projects", paths)
         self.assertNotIn("/developer/test-data", paths)
         self.assertNotIn("/ddfAssistant", paths)
         self.user.is_staff = True
         self.user.save()
         self.assertIn("/developer/doors", self.paths())
         self.assertIn("/developer/teamcenter", self.paths())
+        self.assertNotIn("/projects", self.paths())
         self.assertNotIn("/users", self.paths())
         self.user.user_permissions.add(Permission.objects.get(content_type__app_label="auth", codename="view_user"))
         self.user = get_user_model().objects.get(pk=self.user.pk)
@@ -53,6 +55,7 @@ class AssistantAccessTests(CatalogTestMixin, TestCase):
         self.user.is_superuser = True
         self.user.save()
         self.assertIn("/developer/test-data", self.paths())
+        self.assertIn("/projects", self.paths())
         self.assertEqual(authorized_guides(AnonymousUser()), ())
         self.user.is_active = False
         self.assertEqual(authorized_guides(self.user), ())

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { ref } from 'vue'
 import { useSessionStore } from '@/features/session/stores/session'
 import ProjectManagement from '../components/ProjectManagement.vue'
 import { moduleLabels as services } from '../models/management'
@@ -42,74 +42,85 @@ async function load(refresh = false) {
   }
 }
 
-onMounted(() => {
-  if (!session.getUser.is_superuser) void load()
-})
+const active = ref('manage')
+function changeTab(value: string) {
+  active.value = value
+  if (value === 'overview') void load()
+}
 </script>
 
 <template>
-  <ProjectManagement v-if="session.getUser.is_superuser" />
-  <n-card v-else title="Projects">
-    <template #header-extra>
-      <n-button
-        aria-label="Yenile"
-        :aria-busy="loading"
-        :loading="loading"
-        :disabled="loading"
-        @click="load(true)"
-      >
-        Yenile
-      </n-button>
-    </template>
-    <n-spin v-if="loading && !projects.length" aria-label="Projeler yükleniyor" />
-    <n-alert v-else-if="error" type="error" role="alert">{{ error }}</n-alert>
-    <n-empty v-else-if="!projects.length" description="Erişebildiğiniz proje bulunmuyor." />
-    <n-space v-else vertical :size="16" :aria-busy="loading">
-      <n-collapse>
-        <n-collapse-item v-for="project in projects" :key="project.slug" :name="project.slug">
-          <template #header>
-            <n-space align="center" size="small">
-              <strong>{{ project.name }}</strong>
-              <code>{{ project.slug }}</code>
-              <n-tag v-if="!project.enabled" size="small" type="warning">Devre dışı</n-tag>
-              <n-tag v-for="service in project.capabilities" :key="service" size="small">{{
-                services[service]
-              }}</n-tag>
-            </n-space>
-          </template>
-          <dl>
-            <template v-for="service in project.capabilities" :key="service">
-              <dt>{{ services[service] }} rolünüz</dt>
-              <dd>{{ project.roles[service] || 'Atanmamış' }}</dd>
-            </template>
-            <template v-if="project.capabilities.includes('jira')">
-              <template v-for="(label, key) in fieldLabels" :key="key">
-                <dt>{{ label }}</dt>
-                <dd v-if="project.configuration[key]">
-                  <template
-                    v-if="
-                      project.configuration[key]!.status !== 'configured' ||
-                      project.configuration[key]!.value === undefined
-                    "
-                  >
-                    {{ statusLabels[project.configuration[key]!.status] }}
-                  </template>
-                  <code v-if="project.configuration[key]!.value !== undefined">{{
-                    [project.configuration[key]!.value].flat().join(', ')
-                  }}</code>
-                </dd>
-                <dd v-else>Tanımlanmamış</dd>
+  <n-tabs
+    v-if="session.getUser.is_superuser && !session.getUser.dashboard_only"
+    type="line"
+    :value="active"
+    @update:value="changeTab"
+  >
+    <n-tab-pane name="manage" tab="Proje yönetimi"><ProjectManagement /></n-tab-pane>
+    <n-tab-pane name="overview" tab="Genel bakış">
+      <n-card title="Projects">
+        <template #header-extra>
+          <n-button
+            aria-label="Yenile"
+            :aria-busy="loading"
+            :loading="loading"
+            :disabled="loading"
+            @click="load(true)"
+          >
+            Yenile
+          </n-button>
+        </template>
+        <n-spin v-if="loading && !projects.length" aria-label="Projeler yükleniyor" />
+        <n-alert v-else-if="error" type="error" role="alert">{{ error }}</n-alert>
+        <n-empty v-else-if="!projects.length" description="Erişebildiğiniz proje bulunmuyor." />
+        <n-space v-else vertical :size="16" :aria-busy="loading">
+          <n-collapse>
+            <n-collapse-item v-for="project in projects" :key="project.slug" :name="project.slug">
+              <template #header>
+                <n-space align="center" size="small">
+                  <strong>{{ project.name }}</strong>
+                  <code>{{ project.slug }}</code>
+                  <n-tag v-if="!project.enabled" size="small" type="warning">Devre dışı</n-tag>
+                  <n-tag v-for="service in project.capabilities" :key="service" size="small">{{
+                    services[service]
+                  }}</n-tag>
+                </n-space>
               </template>
-            </template>
-            <template v-else>
-              <dt>JIRA ve DCC yapılandırması</dt>
-              <dd>Uygulanmıyor</dd>
-            </template>
-          </dl>
-        </n-collapse-item>
-      </n-collapse>
-    </n-space>
-  </n-card>
+              <dl>
+                <template v-for="service in project.capabilities" :key="service">
+                  <dt>{{ services[service] }} rolünüz</dt>
+                  <dd>{{ project.roles[service] || 'Atanmamış' }}</dd>
+                </template>
+                <template v-if="project.capabilities.includes('jira')">
+                  <template v-for="(label, key) in fieldLabels" :key="key">
+                    <dt>{{ label }}</dt>
+                    <dd v-if="project.configuration[key]">
+                      <template
+                        v-if="
+                          project.configuration[key]!.status !== 'configured' ||
+                          project.configuration[key]!.value === undefined
+                        "
+                      >
+                        {{ statusLabels[project.configuration[key]!.status] }}
+                      </template>
+                      <code v-if="project.configuration[key]!.value !== undefined">{{
+                        [project.configuration[key]!.value].flat().join(', ')
+                      }}</code>
+                    </dd>
+                    <dd v-else>Tanımlanmamış</dd>
+                  </template>
+                </template>
+                <template v-else>
+                  <dt>JIRA ve DCC yapılandırması</dt>
+                  <dd>Uygulanmıyor</dd>
+                </template>
+              </dl>
+            </n-collapse-item>
+          </n-collapse>
+        </n-space>
+      </n-card></n-tab-pane
+    ></n-tabs
+  >
 </template>
 
 <style scoped>

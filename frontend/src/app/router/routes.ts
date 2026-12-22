@@ -17,6 +17,7 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/projects',
     name: 'projects',
+    meta: { access: navigationAccessPolicy('/projects') },
     component: lazyRoute(() => import('@/features/projects/pages/ProjectOverview.vue'))
   },
   { path: '/', redirect: '/login' },

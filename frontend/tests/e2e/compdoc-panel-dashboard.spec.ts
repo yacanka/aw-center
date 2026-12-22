@@ -38,7 +38,7 @@ for (const theme of ['light', 'dark'] as const) {
               username: 'panel-test',
               is_active: true,
               is_staff: false,
-              is_superuser: false
+              is_superuser: true
             }
           }
         else if (path === '/api/users/preferences/') body = { theme, has_particles: false }
@@ -156,6 +156,7 @@ for (const theme of ['light', 'dark'] as const) {
       await commands.fill('Projeler')
       await commands.press('Enter')
       await expect(page).toHaveURL(/\/app\/projects$/)
+      await page.getByText('Genel bakış', { exact: true }).click()
       await expect(page.getByText('MMU', { exact: true })).toBeVisible()
       hasCertificate = true
       await refresh.click()

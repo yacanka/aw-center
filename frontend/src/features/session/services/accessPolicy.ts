@@ -25,6 +25,7 @@ export const AUTHENTICATED_ACCESS: RouteAccessPolicy = {}
 
 const NAVIGATION_POLICIES: Record<string, RouteAccessPolicy> = {
   '/management-reports': AUTHENTICATED_ACCESS,
+  '/projects': { allow: [{ superuserOnly: true }] },
   '/users': {
     allow: [
       { staffOnly: true, anyPermissions: ['auth.view_user'] },

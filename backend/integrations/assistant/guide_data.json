@@ -26,7 +26,7 @@
   },
   {
     "id": "projects",
-    "title": "Projeler",
+    "title": "Projects",
     "path": "/projects",
     "purpose": "Review project services, roles and configuration status.",
     "inputs": [
@@ -36,10 +36,10 @@
       "Project overview and field details"
     ],
     "steps": [
-      "Expand a project to inspect its configuration."
+      "Open Administration, then Projects. Select a project to edit it or use the overview tab to inspect its configuration."
     ],
     "limitations": [
-      "Only system administrators can view configured values."
+      "Requires an active Superuser account with full application access."
     ],
     "keywords": [
       "projects",
@@ -130,7 +130,7 @@
   },
   {
     "id": "outlook",
-    "title": "Outlook Task",
+    "title": "Outlook",
     "path": "/accelerator/outlook",
     "purpose": "Parse Outlook MSG mail information and attachments.",
     "inputs": [

@@ -8,6 +8,9 @@ import {
   Document24Regular,
   Door20Regular,
   Edit24Regular,
+  Folder24Regular,
+  Settings24Regular,
+  Toolbox24Regular,
   FormNew24Regular,
   Glasses24Regular,
   Home24Regular,
@@ -59,27 +62,28 @@ function workflowOptions(
   projects: ProjectRegistryItem[],
   organizationAvailable: boolean
 ): ProjectMenuOption[] {
-  const options = [
-    developerGroup(),
-    menuItem('Outlook Task', '/accelerator/outlook', 'outlook', Mail24Regular),
-    doorsGroup(),
-    menuItem('Teamcenter', '/teamcenter', 'teamcenter', Glasses24Regular),
-    menuItem('Compare', '/compare', 'compare', ArrowRepeatAll24Regular),
-    groupItem('Pdf', '/pdf', 'pdf', Pdf, [menuItem('Split', '/pdf/split', 'split', Cut24Regular)]),
-    menuItem('Media Converter', '/media-converter', 'mediaConverter', ImageMultiple24Regular),
-    menuItem('Mermaid Atölyesi', '/mermaid', 'mermaid', FormNew24Regular),
-    menuItem('DDF Assistant', '/ddfAssistant', 'ddf', FormNew24Regular),
-    menuItem('Powerpoint Gallery', '/pptxGallery', 'pptxgallery', ImageMultiple24Regular)
-  ]
+  const options: ProjectMenuOption[] = []
   if (projects.length) {
-    options.splice(
-      1,
-      0,
+    options.push(
       menuItem('Certification Dashboard', '/compdocs/home', 'compdocsHome', Book24Regular)
     )
   }
-  const jiraPosition = projects.length ? 3 : 2
-  options.splice(jiraPosition, 0, menuItem('JIRA', '/jira', 'jira', JiraIcon))
+  options.push(
+    menuItem('Outlook', '/accelerator/outlook', 'outlook', Mail24Regular),
+    menuItem('JIRA', '/jira', 'jira', JiraIcon),
+    doorsGroup(),
+    menuItem('Teamcenter', '/teamcenter', 'teamcenter', Glasses24Regular),
+    groupItem('Office', '/office', 'office', Folder24Regular, [
+      menuItem('Compare', '/compare', 'compare', ArrowRepeatAll24Regular),
+      groupItem('PDF', '/pdf', 'pdf', Pdf, [menuItem('Split', '/pdf/split', 'split', Cut24Regular)])
+    ]),
+    groupItem('Tools', '/tools', 'tools', Toolbox24Regular, [
+      menuItem('Media Converter', '/media-converter', 'mediaConverter', ImageMultiple24Regular),
+      menuItem('Mermaid Atölyesi', '/mermaid', 'mermaid', FormNew24Regular),
+      menuItem('PowerPoint Gallery', '/pptxGallery', 'pptxgallery', ImageMultiple24Regular),
+      menuItem('DDF Assistant', '/ddfAssistant', 'ddf', FormNew24Regular)
+    ])
+  )
   if (organizationAvailable) {
     options.push(menuItem('Organization', '/organization', 'organization', PeopleAudience24Regular))
   }
@@ -87,7 +91,13 @@ function workflowOptions(
 }
 
 function administrationOptions(): ProjectMenuOption[] {
-  return [menuItem('Users', '/users', 'users', People24Regular)]
+  return [
+    groupItem('Administration', '/administration', 'administration', Settings24Regular, [
+      menuItem('Projects', '/projects', 'projects', Book24Regular),
+      menuItem('Users', '/users', 'users', People24Regular)
+    ]),
+    developerGroup()
+  ]
 }
 
 function doorsGroup(): ProjectMenuOption {
@@ -100,7 +110,6 @@ function doorsGroup(): ProjectMenuOption {
 
 function developerGroup(): ProjectMenuOption {
   return groupItem('Developer', '/developer', 'developer', Code24Regular, [
-    menuItem('Projects', '/projects', 'projects', Book24Regular),
     menuItem('Teamcenter', '/developer/teamcenter', 'teamcenterAgent', Glasses24Regular),
     menuItem('DOORS', '/developer/doors', 'developerDoors', Door20Regular),
     menuItem('Test Data', '/developer/test-data', 'developerTestData', Code24Regular)

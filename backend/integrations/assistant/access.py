@@ -49,7 +49,7 @@ def authorized_guides(user) -> tuple[GuideEntry, ...]:
 def _menu_access(user, path):
     if user.is_superuser:
         return True
-    if path == "/developer/test-data":
+    if path in {"/developer/test-data", "/projects"}:
         return False
     if path in {"/developer/doors", "/developer/teamcenter"}:
         return user.is_staff

@@ -11,20 +11,39 @@ const project: ProjectRegistryItem = {
 }
 
 describe('project-aware main navigation', () => {
-  it('groups Projects under Developer for authenticated users', () => {
+  it('limits Administration and Developer to authorized children', () => {
     const options = createMainMenuOptions([], { id: 2, is_active: true })
-
-    expect(options.find((option) => option.key === '/developer')?.children).toMatchObject([
-      { key: '/projects', label: 'Projects' }
+    expect(menuKeys(options)).not.toContain('/projects')
+    expect(menuKeys(options)).not.toContain('/administration')
+    expect(menuKeys(options)).not.toContain('/developer')
+    const admin = createMainMenuOptions([], { ...user, is_superuser: true })
+    expect(admin.find((o) => o.key === '/administration')?.children?.map((o) => o.key)).toEqual([
+      '/projects',
+      '/users'
     ])
-    expect(options.some((option) => option.key === '/projects')).toBe(false)
+    expect(admin.find((o) => o.key === '/developer')?.children?.map((o) => o.key)).toEqual([
+      '/developer/teamcenter',
+      '/developer/doors',
+      '/developer/test-data'
+    ])
+    expect(menuKeys(admin.find((o) => o.key === '/office')!.children!)).toEqual([
+      '/compare',
+      '/pdf',
+      '/pdf/split'
+    ])
+    expect(menuKeys(admin.find((o) => o.key === '/tools')!.children!)).toEqual([
+      '/media-converter',
+      '/mermaid',
+      '/pptxGallery',
+      '/ddfAssistant'
+    ])
   })
 
   it('offers Outlook directly without local workflow entries or project roles', () => {
     const options = createMainMenuOptions([], { id: 2, is_active: true })
 
     expect(options.find((option) => option.key === '/accelerator/outlook')).toMatchObject({
-      label: 'Outlook Task'
+      label: 'Outlook'
     })
     expect(menuKeys(options)).not.toContain('/accelerator')
     expect(menuKeys(options)).not.toContain('/translator')
@@ -32,7 +51,9 @@ describe('project-aware main navigation', () => {
 
   it('offers Mermaid to authenticated users without project roles', () => {
     const options = createMainMenuOptions([], { id: 2, is_active: true })
-    expect(options.find((option) => option.key === '/mermaid')).toMatchObject({
+    expect(
+      options.find((o) => o.key === '/tools')?.children?.find((option) => option.key === '/mermaid')
+    ).toMatchObject({
       label: 'Mermaid Atölyesi'
     })
     expect(menuKeys(createMainMenuOptions([], {}))).not.toContain('/mermaid')

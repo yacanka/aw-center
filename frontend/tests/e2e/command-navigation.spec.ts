@@ -566,7 +566,7 @@ for (const theme of ['light', 'dark'] as const) {
   for (const width of [390, 1440]) {
     test(`project inventory refreshes open details in ${theme} at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 850 })
-      await routeShellApi(page, theme, false, false)
+      await routeShellApi(page, theme, false, true)
       let requests = 0
       let catalogRefreshes = 0
       let refreshCompleted = false
@@ -613,6 +613,7 @@ for (const theme of ['light', 'dark'] as const) {
         })
       })
       await page.goto('/app/projects')
+      await page.getByText('Genel bakış', { exact: true }).click()
       await page.getByText('Örnek proje', { exact: true }).click()
       const component = page.getByText('JIRA component', { exact: true })
       await expect(component.locator('xpath=following-sibling::dd[1]')).toHaveText('Tanımlanmamış')
