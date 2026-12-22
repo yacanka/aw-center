@@ -142,7 +142,14 @@ export interface DashboardAnalytics {
   data_quality: DashboardDataQuality
 }
 
+export interface CertificationTargets {
+  tc_date: string | null
+  stc_date: string | null
+  version: number
+}
+
 export interface CompDocDashboardSummary extends DashboardAnalytics {
+  certification_targets?: CertificationTargets
   statuses?: Array<{ value: string; label: string }>
   project: string
   archived: number

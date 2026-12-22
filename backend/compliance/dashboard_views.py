@@ -5,12 +5,28 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from awcenter.api_errors import error_response
+from orgs.models import ProjectRoleAssignment
 from projects.tc_certificates import read_project_certificate
 
+from .certification_targets import (
+    CertificationTargetsSerializer, certification_targets, update_certification_targets,
+)
 from .dashboard import build_dashboard, build_dashboard_risk_page
 from .dashboard_analytics import parse_risk_page_query
 from .executable_download import download_executable
 from .project_scope import ProjectComplianceMixin
+
+
+class CertificationTargetsView(ProjectComplianceMixin, APIView):
+    minimum_role = ProjectRoleAssignment.Role.EDITOR
+
+    def get(self, request, project_slug):
+        return Response(certification_targets(self.project))
+
+    def put(self, request, project_slug):
+        serializer = CertificationTargetsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return Response(update_certification_targets(self.project, request.user, **serializer.validated_data))
 
 
 class DashboardView(ProjectComplianceMixin, APIView):

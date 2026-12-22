@@ -6,6 +6,7 @@ from django.db.models import Exists, F, OuterRef, Prefetch, Q
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
+from .certification_targets import certification_targets
 from .dashboard_analytics import (
     UNASSIGNED_PANEL_NAME, aggregate_dashboard, document_quality, paginate_dashboard_risks, set_document_memberships,
 )
@@ -28,11 +29,13 @@ def build_dashboard(project, *, today=None):
     """
     current_day = today or timezone.localdate()
     documents = ComplianceDocument.objects.filter(project=project)
-    return aggregate_dashboard(
+    summary = aggregate_dashboard(
         project.slug, _active_dashboard_records(documents),
         list(DocumentStatus.objects.filter(project=project).values("value", "label")),
         documents.filter(is_archived=True).count(), current_day, timezone.now(),
     )
+    summary["certification_targets"] = certification_targets(project)
+    return summary
 
 
 def build_dashboard_risk_page(project, query):

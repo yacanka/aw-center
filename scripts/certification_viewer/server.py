@@ -114,20 +114,25 @@ class ViewerHandler(BaseHTTPRequestHandler):
         return (self.allowed_host() and origin in (None, self.server.origin)
                 and _matches(self.headers.get('X-Dashboard-Session', ''), self.server.session))
 
-    def dashboard_settings(self, slug):
+    def dashboard_settings(self, slug=None):
         directory = self.server.settings_directory
-        projects = self.server.source.status().get('projects', [])
-        if directory is None or not any(project['slug'] == slug for project in projects):
+        if directory is None:
             return self.reply(404)
-        path = preferences.settings_path(directory, slug)
+        if slug is None:
+            path = directory / 'theme.json'
+        else:
+            projects = self.server.source.status().get('projects', [])
+            if not any(project['slug'] == slug for project in projects):
+                return self.reply(404)
+            path = preferences.settings_path(directory, slug)
         try:
             if self.command == 'GET':
-                value = preferences.read_settings(path)
+                value = preferences.read_settings(path, theme=slug is None)
             else:
                 length = int(self.headers.get('Content-Length', '0'))
                 if not 0 < length <= preferences.MAX_BYTES or self.headers.get_content_type() != 'application/json':
                     return self.reply(400)
-                value = preferences.parse_settings(self.rfile.read(length))
+                value = preferences.parse_settings(self.rfile.read(length), theme=slug is None)
                 preferences.write_settings(path, value)
         except ValueError:
             return self.reply(400)
@@ -152,6 +157,8 @@ class ViewerHandler(BaseHTTPRequestHandler):
             return self.reply(303, headers=[('Set-Cookie', cookie), ('Location', self.server.ui_path)])
         if not self.authorized():
             return self.reply(403)
+        if self.path == '/viewer/theme':
+            return self.dashboard_settings()
         match = re.fullmatch(r'/viewer/projects/([-\w]+)/settings', self.path)
         if match:
             return self.dashboard_settings(match[1])
@@ -190,6 +197,8 @@ class ViewerHandler(BaseHTTPRequestHandler):
             return self.reply(404)
         if not self.authorized():
             return self.reply(403)
+        if path == '/viewer/theme':
+            return self.dashboard_settings()
         if path == '/viewer/projects':
             return self.data(self.server.source_payload(self.server.source.status()))
         match = re.fullmatch(r'/viewer/projects/([-\w]+)/(dashboard|documents|risks|tc-certificate|artwork|settings)', path)

@@ -1,13 +1,30 @@
 import { apiClient as axios } from '@/shared/api/http'
 import type {
+  CertificationTargets,
   CompDocDashboardSummary,
   DashboardRiskLoader
 } from '@/features/compliance/models/compdocDashboard'
 import { compdocCollectionPath } from '@/shared/api/apiPaths'
 
-import { parseCompdocDashboard, parseDashboardRiskPage } from '../models/parseCompdocDashboard'
+import {
+  isCertificationTargets,
+  parseCompdocDashboard,
+  parseDashboardRiskPage
+} from '../models/parseCompdocDashboard'
 
 export { parseCompdocDashboard }
+
+const targetsPath = (slug: string) => `${compdocCollectionPath(slug)}certification-targets/`
+
+export async function readCertificationTargets(slug: string, signal: AbortSignal) {
+  const { data } = await axios.get<unknown>(targetsPath(slug), { signal })
+  if (!isCertificationTargets(data)) throw new Error('Geçersiz sertifikasyon tarihleri.')
+  return data
+}
+
+export async function saveCertificationTargets(slug: string, targets: CertificationTargets) {
+  await axios.put(targetsPath(slug), targets)
+}
 
 /** Fetch complete project analytics without depending on paginated table rows. */
 export async function fetchCompdocDashboard(

@@ -62,17 +62,37 @@ Document status and Document CAT. The switch is off by default. Labels that
 cannot fit a slice use leader lines above or below the ring. The card can grow
 vertically while the chart keeps its diameter. Hover and document links still work.
 
-The browser saves this preference per project in local storage. The Windows
-viewer independently saves it per Windows user and project under
-`%LOCALAPPDATA%\AWCenter\CertificationDashboard\settings`. The viewer's
-authenticated loopback session reads and writes only this local preference,
-so restarting on a new port preserves it. Neither application writes the
-setting to the document database.
+**Remaining today** shows outstanding documents for the selected scope through
+today's Istanbul calendar date. It compares the initial schedule, the revised
+schedule when available, and actual releases. In **Ayarlar**, you can hide these
+counts or either certification milestone independently. The burndown date axis
+adapts automatically by default. You can also set a 1, 2, 3, 6 or 12 month
+interval. Narrow charts skip labels to keep them legible.
+
+The browser stores chart preferences locally per project. The Windows viewer
+saves its own per-project settings and a viewer-wide **Sistem**, **Açık** or
+**Koyu** theme preference under `%LOCALAPPDATA%\AWCenter\CertificationDashboard\settings`.
+The authenticated loopback session can update these files across viewer restarts
+and port changes. The selected SQLite database stays read-only.
 
 The **Accumulated pending days** card is temporarily hidden by
 `SHOW_PENDING_DAYS` in `CompDocTimelineDashboard.vue` (issue #126). Preserve its
 chart code, helpers, tests and backend `pending_days` aggregation/API for future
 restoration. Burndown and Document release status remain visible.
+
+## Certification targets
+
+In Compliance Docs, choose **TC / STC** to set or clear either date. Users with
+Compliance edit access to the project, including authorized superusers, can
+save changes. The project dashboard exposes the current dates under
+`certification_targets`. Earlier SQLite snapshots without this table show no
+milestones. These project milestones are independent of document deadlines.
+
+Editors use GET and PUT at
+`/api/projects/<slug>/compliance-documents/certification-targets/`.
+Send both `tc_date` and `stc_date` as ISO dates or null and the current
+`version` (initially zero). A change appends a revision with its editor and
+timestamp. HTTP 409 indicates a stale version. Reload and reapply the edit.
 
 ## Metric definitions
 

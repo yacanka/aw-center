@@ -17,6 +17,7 @@ from .numbering_views import (
     NumberingOptionsView,
 )
 from .dashboard_views import (
+    CertificationTargetsView,
     DashboardExecutableView,
     DashboardRiskPageView,
     DashboardTcCertificateView,
@@ -48,6 +49,7 @@ from .import_views import (
 
 
 urlpatterns = [
+    path("certification-targets/", CertificationTargetsView.as_view(), name="compliance-certification-targets"),
     path("statuses/", StatusCollectionView.as_view(), name="compliance-status-list"),
     path("statuses/<uuid:status_id>/", StatusDetailView.as_view(), name="compliance-status-detail"),
     path("", DocumentCollectionView.as_view(), name="compliance-document-list"),

@@ -17,11 +17,23 @@ import {
   readArtwork,
   readTcCertificate,
   viewerDashboardSettings,
+  type ViewerTheme,
   type ViewerSource
 } from './api'
 import ViewerDocuments from './ViewerDocuments.vue'
 
-defineProps<{ themeName: ThemeName }>()
+defineProps<{
+  themeName: ThemeName
+  preference: ViewerTheme
+  themeBusy: boolean
+  themeError: string
+}>()
+const emit = defineEmits<{ changeTheme: [value: ViewerTheme] }>()
+const themeOptions = [
+  { label: 'Sistem', value: 'system' },
+  { label: 'Açık', value: 'light' },
+  { label: 'Koyu', value: 'dark' }
+]
 const router = useRouter()
 const route = useRoute()
 const source = shallowRef<ViewerSource>()
@@ -105,7 +117,22 @@ onBeforeUnmount(() => sourceRequest?.abort())
         name: viewingDocuments ? 'dashboard' : 'compdocs',
         params: { project: route.params.project }
       }"
-    />
+    >
+      <template #viewer-settings>
+        <n-flex justify="space-between" align="center">
+          <span id="viewer-theme">Görüntüleyici teması</span>
+          <n-select
+            aria-labelledby="viewer-theme"
+            style="width: 132px"
+            :value="preference"
+            :options="themeOptions"
+            :disabled="themeBusy"
+            @update:value="emit('changeTheme', $event)"
+          />
+        </n-flex>
+        <n-alert v-if="themeError" type="warning" role="alert">{{ themeError }}</n-alert>
+      </template>
+    </CertificationProjectHeading>
     <n-alert v-if="source?.warning" type="warning">{{ source.warning }}</n-alert>
     <CertificationProjectPicker
       v-if="selectingProject"
@@ -132,6 +159,7 @@ onBeforeUnmount(() => sourceRequest?.abort())
         :load-dashboard="loadDashboard"
         :load-risks="readDashboardRisks"
         :theme-name="themeName"
+        :timeline-display="settings.state"
         :show-slice-labels="settings.state.showSliceLabels"
       />
     </template>

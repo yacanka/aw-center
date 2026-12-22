@@ -16,6 +16,7 @@ from tests.fixtures.workflow import seed_projects
 
 from compliance.dashboard import build_dashboard, build_dashboard_risk_page
 from compliance.dashboard_analytics import RiskPageQuery
+from compliance.models import CertificationTargetRevision
 from compliance.models import ComplianceDocument, CoverPage, DocumentAtaChapter, DocumentPanel, DocumentStatus, WorkflowEvent
 from compliance.offline_reader import DashboardReader, DashboardReadError, ProjectNotFound
 
@@ -53,6 +54,9 @@ class OfflineParityTests(TestCase):
         self.now = datetime(2026, 7, 21, 22, tzinfo=timezone.utc)
         day = timedelta(days=1)
         DocumentStatus.objects.create(project=self.project, value="review", label="Custom review")
+        CertificationTargetRevision.objects.create(project=self.project, version=1, tc_date=self.today)
+        CertificationTargetRevision.objects.create(project=self.project, version=2, stc_date=self.today + day)
+        CertificationTargetRevision.objects.create(project=self.other, version=3, tc_date=self.today)
         self.doc = ComplianceDocument.objects.create(
             project=self.project, document_name="Reference", cover_page=self.cover,
             document_no="D-1", document_issue="3",
@@ -98,6 +102,9 @@ class OfflineParityTests(TestCase):
             clock.now.side_effect = lambda tz: self.now.astimezone(tz)
             with patch("compliance.dashboard.timezone.now", return_value=self.now):
                 expected = build_dashboard(self.project, today=self.today)
+            self.assertEqual(expected["certification_targets"], {
+                "tc_date": None, "stc_date": "2026-07-23", "version": 2,
+            })
             self.assertEqual(self.reader.dashboard(self.project.slug), expected)
             docs = self.reader.documents(self.project.slug)
         self.assertEqual(len(docs), expected["total"])

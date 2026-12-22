@@ -41,6 +41,7 @@ load()
     :load-dashboard="fetchCompdocDashboard"
     :load-risks="fetchDashboardRisks"
     :theme-name="themeName"
+    :timeline-display="settings.state"
     :show-slice-labels="settings.state.showSliceLabels"
   />
   <n-empty v-else description="Bu projeye erişiminiz yok." />

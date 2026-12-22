@@ -81,6 +81,18 @@ async function read(path: string, method: 'GET' | 'POST', signal: AbortSignal) {
   return (await request(path, method, signal)).json()
 }
 
+export type ViewerTheme = 'light' | 'dark' | 'system'
+
+export async function readViewerTheme(signal: AbortSignal): Promise<ViewerTheme> {
+  const { theme } = await read('/viewer/theme', 'GET', signal)
+  if (theme !== 'light' && theme !== 'dark' && theme !== 'system') throw new Error('Geçersiz tema.')
+  return theme
+}
+
+export async function saveViewerTheme(theme: ViewerTheme) {
+  await request('/viewer/theme', 'POST', undefined, 'application/json', JSON.stringify({ theme }))
+}
+
 const settingsPath = (project: string) => `/viewer/projects/${encodeURIComponent(project)}/settings`
 
 export const viewerDashboardSettings: DashboardSettingsStore = {

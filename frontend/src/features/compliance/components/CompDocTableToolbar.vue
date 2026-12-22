@@ -14,6 +14,7 @@ import {
 } from '@vicons/fluent'
 import { NIcon, type DropdownOption } from 'naive-ui'
 import { computed, h, ref, watch, type Component } from 'vue'
+import CertificationTargetsEditor from './CertificationTargetsEditor.vue'
 import CompDocOpenAllocations from '@/features/compliance/components/CompDocOpenAllocations.vue'
 import ImportAuditHistory from '@/features/compliance/components/ImportAuditHistory.vue'
 
@@ -166,6 +167,7 @@ function updatePageSize(value: number | null) {
         ref="openAllocations"
         :project="project"
       />
+      <CertificationTargetsEditor v-if="canCreate" :key="project" :project="project" />
       <n-button :loading="loadingSummary" @click="emit('summary')">
         <template #icon
           ><n-icon size="24"><DataBarVertical24Regular /></n-icon

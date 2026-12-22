@@ -22,6 +22,7 @@ for (const theme of ['light', 'dark'] as const) {
         signals: [{ ...source.signals[0], points: [100, 80, 30, 20][index] }]
       }))
       let hasCertificate = false
+      let targets = { version: 1, tc_date: '2026-07-28', stc_date: '2026-08-05' }
       await page.setViewportSize({ width, height: 900 })
       await page.emulateMedia({ colorScheme: theme })
       await page.setContent('<h1>TC certificate</h1>')
@@ -74,11 +75,18 @@ for (const theme of ['light', 'dark'] as const) {
           ]
         } else if (path.endsWith('/dashboard/tc-certificate/'))
           return route.fulfill({ contentType: 'application/pdf', body: certificatePdf })
-        else if (path.endsWith('/compliance-documents/dashboard/')) {
+        else if (path.endsWith('/compliance-documents/certification-targets/')) {
+          if (route.request().method() === 'PUT') {
+            expect(route.request().postDataJSON()).toEqual(targets)
+            targets = { ...targets, version: targets.version + 1 }
+          }
+          body = targets
+        } else if (path.endsWith('/compliance-documents/dashboard/')) {
           const summary = dashboardSummary('mmu')
           summary.statuses = [{ value: 'airworthiness_review', label: 'Airworthiness Review' }]
           summary.panels[0].panel_id = '21'
           summary.panels[0].analytics.cat_counts = { '': 1 }
+          summary.cover_page_groups = [{ cover_page_no: 'CP-1', analytics: dashboardAnalytics(2) }]
           const structures = {
             id: 'panel-3',
             panel: 'Structures',
@@ -101,6 +109,7 @@ for (const theme of ['light', 'dark'] as const) {
           body = {
             ...summary,
             ...overview,
+            certification_targets: targets,
             panels: [...summary.panels, structures],
             panel_groups: [...summary.panel_groups, { ...structures, id: 'panel:Structures' }]
           }
@@ -234,17 +243,37 @@ for (const theme of ['light', 'dark'] as const) {
             ).outerRadius
         )
       const originalRadius = await radius()
+      const remaining = page.getByRole('group', { name: 'Remaining today' })
+      await expect(remaining).toContainText('Actual 2')
+      await expect(remaining).toContainText('Revised 0')
+      const rightGap = await remaining.evaluate((node) => {
+        return (
+          node.parentElement!.getBoundingClientRect().right - node.getBoundingClientRect().right
+        )
+      })
+      expect(Math.abs(rightGap)).toBeLessThan(2)
+      await page.locator('.timeline-stack .chart-card').screenshot({
+        path: testInfo.outputPath('burndown-summary.png'),
+        animations: 'disabled'
+      })
+      await expect(page.getByText('TC · 28.07.2026', { exact: true })).toBeVisible()
+      await expect(page.getByText('STC · 05.08.2026', { exact: true })).toBeVisible()
       expect(originalRadius).toBeGreaterThan(0)
       await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
       const toggle = page.getByRole('switch', { name: 'Pasta grafiklerde değerleri göster' })
       await expect(toggle).not.toBeChecked()
       await toggle.click()
+      await page.getByRole('switch', { name: 'TC hedef tarihini göster', exact: true }).click()
+      await page.getByRole('switch', { name: 'Bugün kalan dokümanları göster' }).click()
       await page.keyboard.press('Escape')
       await expect(labels).toHaveText(['7 (%100)', '7 (%100)'])
       expect(await radius()).toBe(originalRadius)
       await chart.dispose()
       await page.reload()
       await expect(labels).toHaveText(['7 (%100)', '7 (%100)'])
+      await expect(remaining).toHaveCount(0)
+      await expect(page.getByText('TC · 28.07.2026', { exact: true })).toHaveCount(0)
+      await expect(page.getByText('STC · 05.08.2026', { exact: true })).toBeVisible()
       const distributionLink = distributions.first().getByRole('link').first()
       await distributionLink.hover()
       await expect(distributionLink).toHaveCSS('text-decoration-line', 'none')
@@ -461,6 +490,12 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page).toHaveURL(/\/app\/compdocs\/mmu$/)
       await expect.poll(() => listQueries.at(-1)?.has('dashboard_cat')).toBe(false)
       expect(listQueries.at(-1)?.has('dashboard_panel_id')).toBe(false)
+      await page.getByRole('button', { name: 'TC / STC', exact: true }).click()
+      await expect(page.getByPlaceholder('TC hedef tarihi', { exact: true })).toHaveValue(
+        '28.07.2026'
+      )
+      await page.getByRole('button', { name: 'Kaydet', exact: true }).click()
+      await expect.poll(() => targets.version).toBe(2)
     })
   }
 }

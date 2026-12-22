@@ -150,6 +150,23 @@ export function createTimelineChartData(
   return { datasets }
 }
 
+/** All counts use the server's Istanbul calendar day for the selected scope. */
+export function remainingToday(timeline: DashboardTimeline, total: number) {
+  const today = timeline.today[0]
+  const date = today && toIsoDate(today.x)
+  if (!date) return null
+  const planned = (points: DashboardPoint[]) =>
+    points.findLast((point) => {
+      const day = toIsoDate(point.x)
+      return day && day <= date
+    })?.y ?? total
+  return {
+    scheduled: planned(timeline.scheduled),
+    revised: timeline.revised_scheduled?.length ? planned(timeline.revised_scheduled) : null,
+    actual: today.y
+  }
+}
+
 export interface RevisedScheduleComparison {
   todayDate: string
   targetDate: string

@@ -170,7 +170,8 @@ class ViewerTests(unittest.TestCase):
             auth = {'X-Dashboard-Session': server.session, 'Content-Type': 'application/json',
                     'Origin': server.origin, **headers}
             with closing(HTTPConnection(*server.server_address, timeout=3)) as conn:
-                conn.request('GET' if body is None else 'POST', f'/viewer/projects/{slug}/settings', body, auth)
+                path = f'/viewer/projects/{slug}/settings' if slug else '/viewer/theme'
+                conn.request('GET' if body is None else 'POST', path, body, auth)
                 response = conn.getresponse()
                 payload = response.read()
                 return response.status, json.loads(payload) if payload else None
@@ -187,6 +188,9 @@ class ViewerTests(unittest.TestCase):
             self.assertEqual(settings(server, body, 'another')[0], 404)
         for body in ('{}', '[]', '{', '{"show_slice_labels":1}', '{"show_slice_labels":true,"extra":2}', 'x' * 1025):
             self.assertEqual(settings(server, body)[0], 400)
+        enabled.update(show_tc=False, show_stc=True, show_remaining=False, month_interval=6)
+        for invalid in ({'month_interval': True}, {'month_interval': 5}, {'show_stc': 'yes'}):
+            self.assertEqual(settings(server, json.dumps({**enabled, **invalid}))[0], 400)
         self.assertEqual(settings(server, json.dumps(enabled)), (200, enabled))
         other = start()
         self.assertNotEqual(other.origin, server.origin)
@@ -196,6 +200,12 @@ class ViewerTests(unittest.TestCase):
         path, = directory.glob('*.json')
         path.write_bytes(b'invalid')
         self.assertEqual(settings(server), (200, disabled))
+        self.assertEqual(settings(server, slug=None), (200, {'theme': 'system'}))
+        self.assertEqual(settings(server, '{"theme":"light"}', None, Origin='https://other.example')[0], 403)
+        self.assertEqual(settings(server, '{"theme":"invalid"}', None)[0], 400)
+        self.assertEqual(settings(server, '{"theme":"dark"}', None), (200, {'theme': 'dark'}))
+        self.assertEqual(settings(other, slug=None), (200, {'theme': 'dark'}))
+        self.assertEqual(settings(other), (200, disabled))
         self.assertEqual(self.file.read_bytes(), original)
 
     def test_browser_handoff_is_single_use_and_private(self):

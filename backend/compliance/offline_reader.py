@@ -78,6 +78,8 @@ def _validate_schema(db):
     names = {row["name"] for row in db.execute("PRAGMA main.table_list")}
     has_memberships = bool(names.intersection(_MEMBERSHIP_COLUMNS))
     tables = _REQUIRED_COLUMNS | (_MEMBERSHIP_COLUMNS if has_memberships else {})
+    if "compliance_certificationtargetrevision" in names:
+        tables["compliance_certificationtargetrevision"] = {"project_id", "version", "tc_date", "stc_date"}
     for table, required in tables.items():
         table_info = db.execute(f"PRAGMA main.table_list('{table}')").fetchone()
         if table_info is None or table_info["type"] != "table":
@@ -90,7 +92,7 @@ def _validate_schema(db):
             document_columns = stored
     for layout in _DOCUMENT_COLUMN_LAYOUTS:
         if document_columns.issuperset(layout):
-            return layout, has_memberships
+            return layout, tables
     raise DashboardReadError("The selected file does not have a supported AW Center schema.")
 
 
@@ -143,6 +145,22 @@ def _project_id(db, slug):
     raise ProjectNotFound("This Certification Dashboard project is unavailable.")
 
 
+def _certification_targets(db, project_id, tables):
+    # Databases created before the targets migration have no milestone records.
+    if "compliance_certificationtargetrevision" in tables:
+        row = db.execute("""
+            SELECT version, tc_date, stc_date FROM compliance_certificationtargetrevision
+            WHERE project_id = ? ORDER BY version DESC LIMIT 1
+        """, (project_id,)).fetchone()
+        if row:
+            return {
+                "version": int(row["version"]),
+                **{key: date.fromisoformat(row[key]).isoformat() if row[key] is not None else None
+                   for key in ("tc_date", "stc_date")},
+            }
+    return {"version": 0, "tc_date": None, "stc_date": None}
+
+
 def _read_document(row):
     result = dict(row)
     result["id"] = str(UUID(result["id"]))
@@ -174,7 +192,8 @@ def _membership_rows(db, project_id):
 
 
 def _analytics_records(db, project_id, schema):
-    layout, has_memberships = schema
+    layout, tables = schema
+    has_memberships = "compliance_documentpanel" in tables
     panels, chapters = _membership_rows(db, project_id) if has_memberships else ({}, {})
     rows = db.execute(
         f"""SELECT {_DOCUMENT_FIELDS.format(*layout)}, event.status AS event_status, event.effective_date AS event_date
@@ -249,8 +268,7 @@ class DashboardReader:
         with self._snapshot() as (db, schema):
             if self.immutable:
                 # Verify the copied register pages before replacing the last good backup.
-                tables = _REQUIRED_COLUMNS | (_MEMBERSHIP_COLUMNS if schema[1] else {})
-                for table in tables:
+                for table in schema[1]:
                     result = db.execute(f"PRAGMA main.quick_check('{table}')").fetchone()
                     if result is None or result[0] != "ok":
                         raise DashboardReadError("The selected AW Center backup is damaged.")
@@ -276,10 +294,12 @@ class DashboardReader:
                 "SELECT count(*) FROM compliance_compliancedocument WHERE project_id = ? AND is_archived = 1",
                 (project_id,),
             ).fetchone()[0]
-            return aggregate_dashboard(
+            summary = aggregate_dashboard(
                 slug, _analytics_records(db, project_id, layout), [dict(row) for row in statuses],
                 archived, now.astimezone(_ISTANBUL).date(), now,
             )
+            summary["certification_targets"] = _certification_targets(db, project_id, layout[1])
+            return summary
 
     def risks(self, slug, *, query):
         with self._snapshot() as (db, layout):

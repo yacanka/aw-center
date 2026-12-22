@@ -4,6 +4,7 @@ from django.utils.text import capfirst
 from simple_history.admin import SimpleHistoryAdmin
 
 from .models import (
+    CertificationTargetRevision,
     ComplianceDocument,
     CoverPage,
     CoverPageNumberAllocation,
@@ -79,6 +80,13 @@ class ComplianceDocumentAdmin(ImmutableHistoryAdmin):
             )
         except DocumentPurgeError as error:
             raise PermissionDenied(str(error)) from error
+
+
+@admin.register(CertificationTargetRevision)
+class CertificationTargetRevisionAdmin(ImmutableEvidenceAdmin):
+    list_display = ("project", "version", "tc_date", "stc_date", "actor_username", "created_at")
+    ordering = ("-created_at",)
+    list_select_related = ("project",)
 
 
 admin.site.register(CoverPage, ImmutableHistoryAdmin)

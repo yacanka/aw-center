@@ -21,6 +21,10 @@ from orgs.models import Project, ProjectRoleAssignment
 
 class DashboardRoleTests(CatalogTestMixin, TestCase):
     def setUp(self):
+        # Keep login throttle counters isolated from other test users on the same loopback IP.
+        self.enterContext(override_settings(CACHES={"default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": self.id(),
+        }}))
         self.group = Group.objects.filter(name="Dashboard User").first()
         self.user = get_user_model().objects.create_user(username="d12345", password="StrongPass!123")
         self.project = Project.objects.get(slug="hys")
@@ -83,6 +87,19 @@ class DashboardRoleTests(CatalogTestMixin, TestCase):
             denied = self.client.get(f"/api/projects/{self.other_project.slug}/compliance-documents/{suffix}")
             self.assertEqual(denied.status_code, 403)
             self.assertEqual(denied.data["code"], "PROJECT_ROLE_REQUIRED")
+
+    def test_certification_targets_require_project_edit_access_and_csrf(self):
+        self.grant(self.project, "compliance", "editor")
+        self.user.groups.add(self.group)
+        self.client.force_login(self.user)
+        self.client.get("/api/session/")
+        url = "/api/projects/hys/compliance-documents/certification-targets/"
+        data = {"version": 0, "tc_date": "2027-03-01", "stc_date": None}
+        self.assertEqual(self.client.put(url, data, format="json").status_code, 403)
+        headers = {"HTTP_X_CSRFTOKEN": self.client.cookies["csrftoken"].value}
+        self.assertEqual(self.client.put(url, data, format="json", **headers).status_code, 200)
+        other = url.replace("hys", self.other_project.slug)
+        self.assertEqual(self.client.put(other, data, format="json", **headers).status_code, 403)
 
     def test_extra_privileges_cannot_open_unrelated_endpoints(self):
         self.user.is_staff = True

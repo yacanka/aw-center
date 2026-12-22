@@ -1,4 +1,5 @@
 import type {
+  CertificationTargets,
   CompDocDashboardSummary,
   DashboardAnalytics,
   DashboardRiskPage,
@@ -9,6 +10,8 @@ export function parseCompdocDashboard(value: unknown): CompDocDashboardSummary {
   if (
     !isRecord(value) ||
     !isText(value.project) ||
+    (value.certification_targets !== undefined &&
+      !isCertificationTargets(value.certification_targets)) ||
     !isCount(value.archived) ||
     !isText(value.generated_at) ||
     !Number.isFinite(Date.parse(value.generated_at)) ||
@@ -41,6 +44,21 @@ function isOptionalBreakdown(value: unknown, field: string, limit: number) {
       const label = row[field]
       return isText(label) && Array.from(label).length <= limit && isAnalytics(row.analytics)
     })
+  )
+}
+
+export function isCertificationTargets(value: unknown): value is CertificationTargets {
+  const validDate = (day: unknown) =>
+    day === null ||
+    (typeof day === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+      Number.isFinite(Date.parse(day)) &&
+      new Date(day).toISOString().startsWith(day))
+  return (
+    isRecord(value) &&
+    isCount(value.version) &&
+    validDate(value.tc_date) &&
+    validDate(value.stc_date)
   )
 }
 

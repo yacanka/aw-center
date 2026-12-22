@@ -14,6 +14,24 @@ from orgs.models import Panel, Project
 
 from .identity import identity_value
 
+
+class CertificationTargetRevision(models.Model):
+    """Append-only snapshot of the project's certification dates and their editor."""
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="certification_target_revisions")
+    version = models.PositiveIntegerField()
+    tc_date = models.DateField(null=True, blank=True)
+    stc_date = models.DateField(null=True, blank=True)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    actor_username = models.CharField(max_length=150)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["project", "version"], name="compliance_target_revision_unique"),
+        ]
+
+
 class DocumentStatus(models.Model):
     """Assignable vocabulary shared by users of one compliance project."""
 

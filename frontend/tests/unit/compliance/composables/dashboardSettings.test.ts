@@ -25,6 +25,35 @@ describe('project dashboard settings', () => {
     expect(await store.read('one', signal)).toEqual(disabled)
   })
 
+  it('persists per-project timeline options, retaining older defaults on project change', async () => {
+    const project = ref('one')
+    const scope = effectScope()
+    const settings = scope.run(() =>
+      useDashboardSettings(() => project.value, browserDashboardSettings)
+    )!
+    await flushPromises()
+    await settings.update({ showRemaining: false, showTc: false, monthInterval: 12 })
+    await settings.setSliceLabels(true)
+    project.value = 'two'
+    await flushPromises()
+    expect(settings.state).toMatchObject({
+      showRemaining: true,
+      showTc: true,
+      showStc: true,
+      monthInterval: 0
+    })
+    project.value = 'one'
+    await flushPromises()
+    expect(settings.state).toMatchObject({
+      showRemaining: false,
+      showTc: false,
+      showStc: true,
+      monthInterval: 12,
+      showSliceLabels: true
+    })
+    scope.stop()
+  })
+
   it('discards stale reads and closes the dialog on project change', async () => {
     const project = ref('one')
     let resolve!: (settings: DashboardSettings) => void

@@ -8,6 +8,16 @@ describe('dashboard response validation', () => {
     expect(parseCompdocDashboard(value)).toEqual(value)
   })
 
+  it('validates optional project dates and the version used to edit them', () => {
+    const value = dashboardSummary()
+    value.certification_targets = { tc_date: '2028-02-29', stc_date: null, version: 2 }
+    expect(parseCompdocDashboard(value).certification_targets).toEqual(value.certification_targets)
+    value.certification_targets.tc_date = '2027-02-29'
+    expect(() => parseCompdocDashboard(value)).toThrow('dashboard response is invalid')
+    value.certification_targets = { tc_date: null, stc_date: null, version: -1 }
+    expect(() => parseCompdocDashboard(value)).toThrow('dashboard response is invalid')
+  })
+
   it('accepts v2 very-high priorities with independent signal severity', () => {
     const value = dashboardSummary()
     Reflect.set(value.risk, 'counts', { very_high: 1, high: 0, medium: 0, low: 2 })

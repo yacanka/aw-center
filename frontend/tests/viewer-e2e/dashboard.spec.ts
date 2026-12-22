@@ -23,6 +23,7 @@ for (const [width, theme] of [
     const session = randomUUID()
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
+    let savedTheme = 'system'
     const queries: string[] = []
     let returnAesaRows!: () => void
     const aesaRowsReady = new Promise<void>((resolve) => {
@@ -81,6 +82,7 @@ for (const [width, theme] of [
     )
     const certificatePdf = await page.pdf()
     const summary = dashboardSummary()
+    summary.certification_targets = { version: 1, tc_date: '2026-07-28', stc_date: '2026-08-05' }
     summary.total = 100
     summary.publication.not_issued = {
       total: 100,
@@ -180,6 +182,10 @@ for (const [width, theme] of [
           req.headers()['x-dashboard-session'] === session
         ) {
           queries.push(`${req.method()} ${pathname}`)
+          if (pathname === '/viewer/theme') {
+            if (req.method() === 'POST') savedTheme = req.postDataJSON().theme
+            return route.fulfill({ json: { theme: savedTheme } })
+          }
           if (pathname === '/viewer/projects/hrj/artwork')
             return route.fulfill({
               path: 'src/features/compliance/assets/aircraft/hurjet.webp',
@@ -265,7 +271,8 @@ for (const [width, theme] of [
       .toBeGreaterThan(0)
     expect([...queries].sort()).toEqual([
       'GET /viewer/projects',
-      'GET /viewer/projects/hrj/artwork'
+      'GET /viewer/projects/hrj/artwork',
+      'GET /viewer/theme'
     ])
     await expect(page.getByRole('button', { name: 'Yenile', exact: true })).toHaveCount(0)
     const [standalone] = await Promise.all([pickerPage.waitForEvent('popup'), bkm.press('Enter')])
@@ -386,10 +393,23 @@ for (const [width, theme] of [
         .locator('canvas')
         .evaluateAll((nodes) => nodes.map((node) => [node.clientWidth, node.clientHeight]))
     const before = await canvasSizes()
+    await expect(page.getByRole('group', { name: 'Remaining today' })).toContainText('Actual 1')
+    await expect(page.getByText('TC · 28.07.2026', { exact: true })).toBeVisible()
+    await expect(page.getByText('STC · 05.08.2026', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
     const toggle = page.getByRole('switch', { name: 'Pasta grafiklerde değerleri göster' })
     await toggle.press('Space')
     await expect.poll(() => showLabels.get('blok30')).toBe(true)
+    const themeSelect = page.locator('[aria-labelledby="viewer-theme"]')
+    const otherTheme = theme === 'dark' ? 'light' : 'dark'
+    await themeSelect.click()
+    await page.getByText(otherTheme === 'dark' ? 'Koyu' : 'Açık', { exact: true }).click()
+    await expect.poll(() => savedTheme).toBe(otherTheme)
+    await expect(page.locator('html')).toHaveAttribute('data-theme', otherTheme)
+    await themeSelect.click()
+    await page.getByText('Sistem', { exact: true }).click()
+    await expect.poll(() => savedTheme).toBe('system')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
     await page.keyboard.press('Escape')
     await expect(toggle).toBeHidden()
     await expect(labels).toHaveCount(10)

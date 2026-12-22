@@ -93,6 +93,8 @@
           </CompDocStatusDashboard>
         </div>
         <CompDocTimelineDashboard
+          :display="timelineDisplay"
+          :targets="summary.certification_targets"
           :theme-name="themeName"
           :document-count="focusedAnalytics.total"
           :timeline="focusedAnalytics.timeline"
@@ -131,6 +133,7 @@ import {
   createCatChartRows,
   createStatusChartRows
 } from '@/features/compliance/api/compdocChartData'
+import type { TimelineDisplay } from '../composables/dashboardSettings'
 import type { ThemeName } from '@/app/services/theme'
 import type { DashboardRiskLoader, DashboardRiskScope } from '../models/compdocDashboard'
 import {
@@ -158,6 +161,7 @@ const props = defineProps<{
   loadRisks: DashboardRiskLoader
   themeName: ThemeName
   showSliceLabels?: boolean
+  timelineDisplay?: TimelineDisplay
 }>()
 const {
   activeProject,

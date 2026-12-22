@@ -3,12 +3,60 @@ import {
   createStatusChartData,
   createStatusChartRows,
   compareRevisedSchedule,
+  remainingToday,
   createTimelineChartData
 } from '@/features/compliance/api/compdocChartData'
 import { createTimelineChartOptions } from '@/features/compliance/api/compdocChartAxisOptions'
 import { dashboardAnalytics } from '../../../fixtures/compdocDashboard.fixtures'
 
 const stamp = (day: string) => new Date(`${day}T00:00:00`).getTime()
+
+describe('burndown snapshot and milestones', () => {
+  it('includes dates due today, excludes future dates and treats a missing revision separately', () => {
+    const timeline = {
+      ...dashboardAnalytics().timeline,
+      today: [{ x: '31.12.2026', y: 3 }],
+      scheduled: [
+        { x: '30.12.2026', y: 4 },
+        { x: '01.01.2027', y: 0 }
+      ],
+      revised_scheduled: [{ x: '31.12.2026', y: 2 }]
+    }
+    expect(remainingToday(timeline, 7)).toEqual({ scheduled: 4, revised: 2, actual: 3 })
+    expect(remainingToday({ ...timeline, scheduled: [], revised_scheduled: [] }, 7)).toEqual({
+      scheduled: 7,
+      revised: null,
+      actual: 3
+    })
+    expect(remainingToday({ ...timeline, today: [] }, 7)).toBeNull()
+  })
+  it('keeps coincident dates distinct and uses skippable calendar month ticks', () => {
+    const date = '2027-01-01'
+    const options = createTimelineChartOptions('dark', date, 5, undefined, {
+      monthInterval: 3,
+      tc: { date, color: 'green', surface: '#212121' },
+      stc: { date, color: 'blue', surface: '#212121' }
+    })
+    expect(options.scales?.x).toMatchObject({
+      time: { unit: 'month' },
+      ticks: { stepSize: 3, autoSkip: true }
+    })
+    expect(options.plugins?.annotation?.annotations).toMatchObject({
+      today: { xMin: date },
+      tc: { xMin: date, label: { content: 'TC · 01.01.2027', position: 'center' } },
+      stc: {
+        xMin: date,
+        label: {
+          content: 'STC · 01.01.2027',
+          position: 'end',
+          backgroundColor: '#212121',
+          color: options.color,
+          borderColor: 'blue'
+        }
+      }
+    })
+  })
+})
 
 describe('revised schedule comparison', () => {
   const timeline = {
