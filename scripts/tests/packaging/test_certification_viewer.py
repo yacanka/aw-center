@@ -233,6 +233,18 @@ class ViewerTests(unittest.TestCase):
         payload = request('GET', '/viewer/projects', headers=auth)[2]
         self.assertEqual(json.loads(payload)['projects'], [{'slug': 'test', 'name': 'Bir', 'has_tc_certificate': True}])
         self.assertNotIn(certificate.name.encode(), payload)
+        image_url = '/viewer/projects/test/artwork'
+        self.assertEqual(request('GET', image_url)[0], 403)
+        self.assertEqual(request('GET', image_url, headers=auth)[0], 404)
+        image = b'RIFF0000WEBPtest'
+        key = 'img-' + 'a' * 28
+        server.embedded_certificates[f'artwork:test:{key}'] = image
+        with patch.object(self.source, 'status', return_value={
+            'projects': [{'slug': 'test', 'selection': {'artwork': key}}],
+        }):
+            code, metadata, data = request('GET', image_url, headers=auth)
+            self.assertEqual((code, metadata['Content-Type'], data), (200, 'image/webp', image))
+            self.assertEqual(request('GET', image_url.replace('test', 'other'), headers=auth)[0], 404)
         cert_url = '/viewer/projects/test/tc-certificate'
         self.assertEqual(request('GET', cert_url)[0], 403)
         self.assertEqual(request('GET', '/viewer/projects/another/tc-certificate', headers=auth)[0], 404)

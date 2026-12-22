@@ -20,6 +20,7 @@ DASHBOARD_ROUTES = frozenset({
     "api/users/invitations/inspect/",
     "api/users/invitations/accept/",
     "api/projects/",
+    "api/projects/items/<slug:slug>/artwork/",
     "api/compliance/dashboard/export/",
     "api/tools/excel/get_excel_columns/",
     "api/tools/excel/jobs/cover-pages/",

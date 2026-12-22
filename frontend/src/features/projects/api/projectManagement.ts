@@ -1,4 +1,4 @@
-import { apiClient } from '@/shared/api/http'
+import { apiClient, API_BASE_URL } from '@/shared/api/http'
 import type { ProjectCapability, ProjectSelection } from '../models/projectRegistry'
 
 export interface ManagedProject extends ProjectSelection {
@@ -58,6 +58,29 @@ const itemPath = (slug: string) => root + 'items/' + encodeURIComponent(slug) + 
 
 export async function fetchManagedProjects() {
   return (await apiClient.get<ManagedProject[]>(root)).data
+}
+
+export interface ProjectArtwork {
+  key: string
+  label: string
+}
+
+export async function fetchArtwork() {
+  return (await apiClient.get<ProjectArtwork[]>(root + 'artwork/')).data
+}
+export async function uploadArtwork(file: File) {
+  return (await apiClient.post<ProjectArtwork>(root + 'artwork/', upload(file), { timeout: 60000 }))
+    .data
+}
+export function artworkPreview(key: string) {
+  return API_BASE_URL + root + 'artwork/' + encodeURIComponent(key) + '/'
+}
+
+export async function reorderProjects(items: ManagedProject[]) {
+  await apiClient.post(
+    root + 'order/',
+    items.map(({ slug, version }) => ({ slug, version }))
+  )
 }
 
 export async function saveProject(form: ProjectForm, version?: number) {

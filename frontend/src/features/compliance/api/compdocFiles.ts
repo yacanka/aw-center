@@ -10,6 +10,14 @@ export async function exportCompdocWorkbook(project: string): Promise<Blob> {
   ).data
 }
 
+export async function downloadArtwork(project: string, signal: AbortSignal): Promise<Blob> {
+  const { data } = await apiClient.get<Blob>(
+    'projects/items/' + encodeURIComponent(project) + '/artwork/',
+    { signal, responseType: 'blob' }
+  )
+  return data
+}
+
 export async function downloadTcCertificate(project: string, signal: AbortSignal): Promise<Blob> {
   const { data } = await apiClient.get<Blob>(
     `${compdocCollectionPath(project)}dashboard/tc-certificate/`,

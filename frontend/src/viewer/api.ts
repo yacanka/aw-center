@@ -100,6 +100,16 @@ export const viewerDashboardSettings: DashboardSettingsStore = {
   }
 }
 
+export async function readArtwork(project: string, signal: AbortSignal): Promise<Blob> {
+  const response = await request(
+    '/viewer/projects/' + encodeURIComponent(project) + '/artwork',
+    'GET',
+    signal,
+    'image/webp'
+  )
+  return response.blob()
+}
+
 export async function readTcCertificate(project: string, signal: AbortSignal): Promise<Blob> {
   const response = await request(
     `/viewer/projects/${encodeURIComponent(project)}/tc-certificate`,

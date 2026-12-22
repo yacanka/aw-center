@@ -122,22 +122,31 @@ class CertificateBundleLimit(ValueError):
     pass
 
 
-def certificate_trailer(certificates):
-    """Append PDF data as ASCII so it cannot look like a PyInstaller archive cookie."""
+_IMAGE_ENTRY = re.compile(r"artwork:[a-z0-9_-]{1,50}:img-[a-f0-9]{28}")
+
+
+def _valid_attachment(name, data):
+    from orgs.project_catalog import is_project_image
     from projects.tc_certificates import MAX_CERTIFICATE_BYTES, PDF_SIGNATURE
 
+    if _IMAGE_ENTRY.fullmatch(name):
+        return is_project_image(data)
+    return _PROJECT_SLUG.fullmatch(name) and len(data) <= MAX_CERTIFICATE_BYTES and data.startswith(PDF_SIGNATURE)
+
+
+def certificate_trailer(certificates):
+    """Encode PDF and namespaced WebP entries as ASCII to avoid PyInstaller cookie collisions."""
     encoded = []
     entries = {}
     total = 0
-    for slug, pdf in certificates:
-        if (not _PROJECT_SLUG.fullmatch(slug) or slug in entries or len(pdf) > MAX_CERTIFICATE_BYTES
-                or not pdf.startswith(PDF_SIGNATURE)):
+    for slug, data in certificates:
+        if slug in entries or not _valid_attachment(slug, data):
             raise ValueError("Invalid dashboard certificate.")
-        total += len(pdf)
+        total += len(data)
         if total > MAX_BUNDLE_BYTES:
             raise CertificateBundleLimit
-        encoded.append(b64encode(pdf))
-        entries[slug] = [len(pdf), sha256(pdf).hexdigest()]
+        encoded.append(b64encode(data))
+        entries[slug] = [len(data), sha256(data).hexdigest()]
     if not entries:
         return ()
     manifest = json.dumps(entries, separators=(",", ":")).encode("ascii")
@@ -147,6 +156,7 @@ def certificate_trailer(certificates):
 
 
 def _read_certificates(stream, path_offset):
+    from orgs.project_catalog import MAX_ARTWORK_BYTES
     from projects.tc_certificates import MAX_CERTIFICATE_BYTES, PDF_SIGNATURE
 
     invalid = "Invalid dashboard certificate bundle."
@@ -170,10 +180,12 @@ def _read_certificates(stream, path_offset):
     total = 0
     encoded_sizes = {}
     for slug, entry in entries.items():
-        if not isinstance(entry, list) or len(entry) != 2 or not _PROJECT_SLUG.fullmatch(slug):
+        image = _IMAGE_ENTRY.fullmatch(slug)
+        if not isinstance(entry, list) or len(entry) != 2 or not (image or _PROJECT_SLUG.fullmatch(slug)):
             raise ValueError(invalid)
         size, digest = entry
-        if (type(size) is not int or not len(PDF_SIGNATURE) <= size <= MAX_CERTIFICATE_BYTES
+        limit = MAX_ARTWORK_BYTES if image else MAX_CERTIFICATE_BYTES
+        if (type(size) is not int or not len(PDF_SIGNATURE) <= size <= limit
                 or not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest)):
             raise ValueError(invalid)
         total += size
@@ -185,16 +197,16 @@ def _read_certificates(stream, path_offset):
     stream.seek(template_end)
     certificates = {}
     for slug, encoded_size in encoded_sizes.items():
-        pdf = b64decode(stream.read(encoded_size), validate=True)
-        if (len(pdf) != entries[slug][0] or not pdf.startswith(PDF_SIGNATURE)
-                or sha256(pdf).hexdigest() != entries[slug][1]):
+        data = b64decode(stream.read(encoded_size), validate=True)
+        if (len(data) != entries[slug][0] or not _valid_attachment(slug, data)
+                or sha256(data).hexdigest() != entries[slug][1]):
             raise ValueError(invalid)
-        certificates[slug] = pdf
+        certificates[slug] = data
     return certificates
 
 
 def embedded_viewer_configuration(executable: Path) -> tuple[str, bool, dict[str, bytes]]:
-    """Read the source locator and verified PDFs without opening the database."""
+    """Read the source locator and verified attachments without opening the database."""
     with executable.open("rb") as stream:
         end = stream.seek(0, 2)
         if end < len(_CONFIG) + 3:

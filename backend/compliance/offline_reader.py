@@ -10,7 +10,7 @@ import sqlite3
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from orgs.project_catalog import ARTWORK_KEYS
+from orgs.project_catalog import ARTWORK_KEY
 
 from .dashboard_analytics import (
     UNASSIGNED_PANEL_NAME, aggregate_dashboard, document_quality, paginate_dashboard_risks, publication_status,
@@ -132,7 +132,7 @@ def _valid_project(row):
 def _selection(row):
     group = {"key": row["group_key"], "label": row["group_label"]} if row["group_key"] else None
     selection = {"order": row["order"], "label": row["label"] or row["name"], "group": group}
-    if row["artwork"] in ARTWORK_KEYS:
+    if ARTWORK_KEY.fullmatch(row["artwork"]):
         selection["artwork"] = row["artwork"]
     return selection
 

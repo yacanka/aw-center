@@ -6,6 +6,7 @@ from django.http import StreamingHttpResponse
 
 from awcenter.api_errors import error_response
 from orgs.models import ProjectRoleAssignment
+from projects.artwork import read_artwork
 from projects.configuration import dashboard_shares
 from projects.tc_certificates import read_project_certificate
 
@@ -57,11 +58,14 @@ class ExecutableResponse(StreamingHttpResponse):
 
 
 def _authorized_certificates(user):
-    projects = dashboard_projects(user, ProjectRoleAssignment.Role.VIEWER).filter(certificate__isnull=False)
+    projects = dashboard_projects(user, ProjectRoleAssignment.Role.VIEWER)
     for project in projects.select_related("certificate").order_by("slug"):
         pdf = read_project_certificate(project)
         if pdf is not None:
             yield project.slug, pdf
+        image = read_artwork(project.artwork)
+        if image:
+            yield f"artwork:{project.slug}:{project.artwork}", image
 
 
 def download_executable(request):
@@ -83,7 +87,7 @@ def download_executable(request):
             raise
     except CertificateBundleLimit:
         return error_response(
-            "Tip sertifikalarının toplam boyutu EXE sınırını aşıyor.",
+            "Sertifika ve görsellerin toplam boyutu EXE sınırını aşıyor.",
             "DASHBOARD_CERTIFICATES_TOO_LARGE", response_status=413,
         )
     except (OSError, ValueError):

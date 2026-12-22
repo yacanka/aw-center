@@ -4,7 +4,7 @@ import { ArrowDownload24Regular } from '@vicons/fluent'
 import { formatApiError } from '@/shared/api/apiError'
 import { saveBlobAsFile } from '@/shared/services/download'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
-import { downloadTcCertificate, exportDashboardJson } from '../api/compdocFiles'
+import { downloadArtwork, downloadTcCertificate, exportDashboardJson } from '../api/compdocFiles'
 import { certificationCards } from '../models/certificationProjects'
 import CertificationProjectPicker from '../components/CertificationProjectPicker.vue'
 import DashboardExecutableDownload from '../components/DashboardExecutableDownload.vue'
@@ -36,6 +36,7 @@ load()
 <template>
   <CertificationProjectPicker
     :cards="cards"
+    :load-artwork="downloadArtwork"
     :load-certificate="downloadTcCertificate"
     route-name="certificationProject"
     new-tab

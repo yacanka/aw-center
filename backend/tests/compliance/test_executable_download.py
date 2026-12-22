@@ -237,6 +237,30 @@ class DashboardExecutableApiTests(TestCase):
             }),
         )
 
+    def test_download_carries_only_authorized_artwork_and_keeps_pdf_keys_distinct(self):
+        self.grant_role()
+        self.client.force_login(self.user)
+        from projects.artwork import _key
+        folder = self.template.parent / "project-artwork"
+        folder.mkdir()
+        for slug in ("hys", "aesa"):
+            project = Project.objects.get(slug=slug)
+            project.artwork = _key(slug)
+            project.save(update_fields=["artwork"])
+            (folder / f"{slug}.webp").write_bytes(b"RIFF0000WEBP" + slug.encode())
+        pdf = self.add_certificate("hys")
+        response = self.post(r"C:\db.sqlite3")
+        self.assertEqual(response.status_code, 200)
+        exe = self.template.with_name("artwork.exe")
+        exe.write_bytes(b"".join(response.streaming_content))
+        self.assertEqual(embedded_viewer_configuration(exe)[2], {
+            "hys": pdf.read_bytes(), f"artwork:hys:{_key('hys')}": b"RIFF0000WEBPhys",
+        })
+        with self.assertRaises(ValueError):
+            certificate_trailer([("hys", b"RIFF0000WEBPhys")])
+        with self.assertRaises(ValueError):
+            certificate_trailer([(f"artwork:hys:{_key('hys')}", pdf.read_bytes())])
+
     def test_certificate_bundle_limit_returns_a_safe_error(self):
         self.grant_role()
         self.client.force_login(self.user)

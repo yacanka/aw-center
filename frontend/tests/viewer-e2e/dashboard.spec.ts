@@ -61,7 +61,7 @@ for (const [width, theme] of [
           name: 'HRJ',
           selection: {
             order: 1,
-            artwork: 'hurjet',
+            artwork: 'img-' + 'a'.repeat(28),
             label: 'HRJ',
             group: { key: 'hurjet', label: 'Hürjet' }
           }
@@ -166,7 +166,7 @@ for (const [width, theme] of [
             contentType: 'text/html',
             headers: {
               'Content-Security-Policy':
-                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
             },
             body: index.replace('__DASHBOARD_SESSION__', session)
           })
@@ -179,6 +179,11 @@ for (const [width, theme] of [
           req.headers()['x-dashboard-session'] === session
         ) {
           queries.push(`${req.method()} ${pathname}`)
+          if (pathname === '/viewer/projects/hrj/artwork')
+            return route.fulfill({
+              path: 'src/features/compliance/assets/aircraft/hurjet.webp',
+              contentType: 'image/webp'
+            })
           if (pathname === '/viewer/projects') return route.fulfill({ json: source })
           if (/^\/viewer\/projects\/(blok30|bkm)\/settings$/.test(pathname)) {
             const slug = pathname.split('/')[3]
@@ -236,6 +241,9 @@ for (const [width, theme] of [
     await expect(ogmArtwork).toHaveAttribute('alt', '')
     await expect(ogmArtwork).toHaveAttribute('src', /ogm-.*\.webp$/)
     await ogmArtwork.evaluate((image: HTMLImageElement) => image.decode())
+    const customArtwork = page.getByRole('button', { name: 'Hürjet', exact: true }).locator('img')
+    await expect(customArtwork).toHaveAttribute('src', /^blob:/)
+    await customArtwork.evaluate((image: HTMLImageElement) => image.decode())
     await page.getByRole('button', { name: 'Hürjet', exact: true }).click()
     const hurjetPicker = page.getByRole('dialog', { name: 'Hürjet' })
     await expect(hurjetPicker.getByRole('link', { name: 'HRJ' })).toHaveAttribute('href', /#\/hrj$/)
@@ -254,7 +262,10 @@ for (const [width, theme] of [
     await expect
       .poll(() => family.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth))
       .toBeGreaterThan(0)
-    expect(queries).toEqual(['GET /viewer/projects'])
+    expect([...queries].sort()).toEqual([
+      'GET /viewer/projects',
+      'GET /viewer/projects/hrj/artwork'
+    ])
     await expect(page.getByRole('button', { name: 'Yenile', exact: true })).toHaveCount(0)
     const [standalone] = await Promise.all([pickerPage.waitForEvent('popup'), bkm.press('Enter')])
     await expect(standalone).toHaveURL(/\/ui\/test\/#\/bkm$/)

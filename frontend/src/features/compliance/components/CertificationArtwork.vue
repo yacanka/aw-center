@@ -1,31 +1,44 @@
 <script setup lang="ts">
 import { Document24Regular } from '@vicons/fluent'
-import bkm from '../assets/aircraft/bkm.webp'
-import gokbey from '../assets/aircraft/gokbey.webp'
-import kaan from '../assets/aircraft/kaan.webp'
-import hurkus from '../assets/aircraft/hurkus.webp'
-import hurjet from '../assets/aircraft/hurjet.webp'
-import ogm from '../assets/aircraft/ogm.webp'
-import stc1 from '../assets/aircraft/stc1.webp'
-import ozgur from '../assets/aircraft/ozgur.webp'
+import { computed, ref, watch } from 'vue'
+import { bundledArtwork } from '../models/projectArtwork'
 
-withDefaults(defineProps<{ artwork?: string }>(), { artwork: '' })
-
-const aircraft = new Map([
-  ['bkm', bkm],
-  ['gokbey', gokbey],
-  ['kaan', kaan],
-  ['hurkus', hurkus],
-  ['hurjet', hurjet],
-  ['ogm', ogm],
-  ['stc1', stc1],
-  ['ozgur', ozgur]
-])
+const props = defineProps<{
+  artwork?: string
+  project: string
+  loadArtwork: (project: string, signal: AbortSignal) => Promise<Blob>
+}>()
+const custom = ref('')
+const source = computed(() => bundledArtwork(props.artwork || '') || custom.value)
+watch(
+  () => [props.artwork, props.project],
+  async (_, __, onCleanup) => {
+    custom.value = ''
+    if (!props.artwork?.startsWith('img-') || bundledArtwork(props.artwork)) return
+    const controller = new AbortController()
+    let url = ''
+    onCleanup(() => {
+      controller.abort()
+      if (url) URL.revokeObjectURL(url)
+    })
+    try {
+      const blob = await props.loadArtwork(props.project, controller.signal)
+      if (!controller.signal.aborted && blob.type === 'image/webp') {
+        url = URL.createObjectURL(blob)
+        custom.value = url
+      }
+    } catch {
+      // An older offline export may have no matching image. Keep the document icon.
+      if (!controller.signal.aborted) custom.value = ''
+    }
+  },
+  { immediate: true }
+)
 </script>
 
 <template>
   <span class="artwork" aria-hidden="true">
-    <img v-if="aircraft.has(artwork)" :src="aircraft.get(artwork)" alt="" decoding="async" />
+    <img v-if="source" :src="source" @error="custom = ''" alt="" decoding="async" />
     <n-icon v-else size="clamp(1.75rem, 4cqw, 2.75rem)"><Document24Regular /></n-icon>
   </span>
 </template>

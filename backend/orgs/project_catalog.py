@@ -1,3 +1,10 @@
-"""Shared display values accepted by the web and offline project pickers."""
+"""Display asset identifiers shared by the web and offline project pickers."""
 
-ARTWORK_KEYS = ("bkm", "gokbey", "kaan", "hurkus", "hurjet", "ogm", "stc1", "ozgur")
+import re
+
+ARTWORK_KEY = re.compile(r"[a-z0-9_-]{1,32}")
+MAX_ARTWORK_BYTES = 512 * 1024
+
+
+def is_project_image(data):
+    return 12 <= len(data) <= MAX_ARTWORK_BYTES and data.startswith(b"RIFF") and data[8:12] == b"WEBP"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { UploadFileInfo } from 'naive-ui'
+import { useThemeVars, type UploadFileInfo } from 'naive-ui'
+import ProjectArtworkPicker from './ProjectArtworkPicker.vue'
 import { formatApiError } from '@/shared/api/apiError'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import {
@@ -14,10 +15,16 @@ import { fieldNames, moduleOptions, projectForm, projectError } from '../models/
 
 const props = defineProps<{ project?: ManagedProject; projects: ManagedProject[] }>()
 const emit = defineEmits<{ close: []; saved: [message: string] }>()
-const form = ref(projectForm(props.project))
-const dirty = computed(
-  () => JSON.stringify(form.value) !== JSON.stringify(projectForm(props.project))
-)
+const theme = useThemeVars()
+const uploading = ref(false)
+const initial = projectForm(props.project)
+if (!props.project)
+  initial.order = Math.min(
+    2147483647,
+    props.projects.reduce((max, p) => Math.max(max, p.order), -1) + 1
+  )
+const form = ref(structuredClone(initial))
+const dirty = computed(() => JSON.stringify(form.value) !== JSON.stringify(initial))
 const saving = ref(false)
 const error = ref('')
 const history = ref<ProjectChange[]>()
@@ -38,9 +45,6 @@ const workflows = [
   { value: 'gokbey_variant_dcc', label: 'Özel değerlendirme panelleri' },
   { value: 'hurkus_dcc', label: 'Standart panel aktarımı' }
 ]
-const artwork = ['bkm', 'gokbey', 'kaan', 'hurkus', 'hurjet', 'ogm', 'stc1', 'ozgur'].map(
-  (value) => ({ value, label: value.toUpperCase() })
-)
 const groups = computed(() => [
   ...new Map(
     props.projects.flatMap((p) => (p.group ? [[p.group.key, p.group] as const] : []))
@@ -83,7 +87,7 @@ async function loadHistory(tab: string) {
 }
 
 async function save() {
-  if (saving.value) return
+  if (saving.value || uploading.value) return
   const value = form.value
   if (!value.name.trim() || !/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/.test(value.slug)) {
     error.value = 'Proje adını ve geçerli bir proje kodunu girin.'
@@ -128,45 +132,49 @@ async function upload() {
 <template>
   <n-drawer
     show
-    width="min(100vw, 620px)"
+    width="min(100vw, 760px)"
     :mask-closable="false"
-    :close-on-esc="!saving"
+    :close-on-esc="!saving && !uploading"
     @update:show="emit('close')"
   >
-    <n-drawer-content :title="project ? 'Projeyi düzenle' : 'Yeni proje'" :closable="!saving">
+    <n-drawer-content
+      :title="project ? 'Projeyi düzenle' : 'Yeni proje'"
+      :closable="!saving && !uploading"
+    >
+      <n-flex class="project-status" justify="space-between" align="center">
+        <div>
+          <strong>Proje etkin</strong>
+          <div>
+            <n-text depth="3">{{
+              form.enabled
+                ? 'Yetkili kullanıcılar projeye erişebilir.'
+                : 'Proje gizli. Belgeler ve roller korunur.'
+            }}</n-text>
+          </div>
+        </div>
+        <n-switch v-model:value="form.enabled" aria-label="Proje etkin" :disabled="saving" />
+      </n-flex>
+      <n-alert v-if="restored" type="warning"
+        >Yeniden etkinleştirilen modüllerde mevcut rol atamaları geçerli olur.</n-alert
+      >
       <n-tabs type="line" @update:value="loadHistory">
         <n-tab-pane name="project" tab="Proje">
           <n-form label-placement="top" :disabled="saving">
-            <n-form-item label="Proje adı" required
-              ><n-input v-model:value="form.name" :maxlength="255" aria-label="Proje adı"
-            /></n-form-item>
-            <n-form-item label="Proje kodu" required>
-              <n-input
-                v-model:value="form.slug"
-                :disabled="!!project"
-                :maxlength="50"
-                aria-label="Proje kodu"
-                placeholder="Küçük Latin harfleri, rakam, - veya _"
-              />
-              <template #feedback>Kayıttan sonra proje kodu değiştirilemez.</template>
-            </n-form-item>
-            <n-form-item label="Modüller" required>
-              <n-select
-                v-model:value="form.capabilities"
-                multiple
-                :options="moduleOptions"
-                placeholder="Modül seçin"
-              />
-            </n-form-item>
-            <n-form-item
-              ><n-checkbox v-model:checked="form.enabled">Proje etkin</n-checkbox></n-form-item
-            >
-            <n-alert v-if="restored" type="warning"
-              >Yeniden etkinleştirilen modüllerde mevcut rol atamaları geçerli olur.</n-alert
-            >
-            <n-alert v-if="!form.enabled" type="info"
-              >Pasif projelerin belgeleri ve rolleri korunur.</n-alert
-            >
+            <div class="field-pair">
+              <n-form-item label="Proje adı" required
+                ><n-input v-model:value="form.name" :maxlength="255" aria-label="Proje adı"
+              /></n-form-item>
+              <n-form-item label="Proje kodu" required>
+                <n-input
+                  v-model:value="form.slug"
+                  :disabled="!!project"
+                  :maxlength="50"
+                  aria-label="Proje kodu"
+                  placeholder="Küçük Latin harfleri, rakam, - veya _"
+                />
+                <template #feedback>Kayıttan sonra proje kodu değiştirilemez.</template>
+              </n-form-item>
+            </div>
             <n-h3>Proje seçici</n-h3>
             <n-form-item label="Grup"
               ><n-select
@@ -187,48 +195,78 @@ async function upload() {
             <n-form-item label="Kısa etiket"
               ><n-input v-model:value="form.label" :placeholder="form.name || 'Proje adı'"
             /></n-form-item>
-            <n-form-item label="Sıra"
-              ><n-input-number
-                v-model:value="form.order"
-                :min="0"
-                :precision="0"
-                :clearable="false"
-            /></n-form-item>
-            <n-form-item label="Görsel"
-              ><n-select
-                v-model:value="form.artwork"
-                :options="[{ label: 'Belge simgesi', value: '' }, ...artwork]"
-            /></n-form-item>
+            <ProjectArtworkPicker
+              v-model:value="form.artwork"
+              :disabled="saving"
+              @busy="uploading = $event"
+            />
           </n-form>
         </n-tab-pane>
         <n-tab-pane name="integrations" tab="Entegrasyonlar">
           <n-form :disabled="saving" label-placement="top">
-            <n-form-item label="Numarator formatları"
-              ><n-dynamic-tags v-model:value="form.numarator_formats"
-            /></n-form-item>
-            <template v-if="form.capabilities.includes('jira')">
-              <n-form-item label="JIRA bileşeni"
-                ><n-input v-model:value="form.jira_component"
+            <n-form-item label="Modüller" required>
+              <n-select
+                v-model:value="form.capabilities"
+                multiple
+                :options="moduleOptions"
+                placeholder="Modül seçin"
+              />
+            </n-form-item>
+            <n-card size="small" class="integration" title="Numarator">
+              <template #header-extra
+                ><n-tooltip trigger="hover"
+                  ><template #trigger
+                    ><n-button circle size="small" aria-label="Numarator yardımı"
+                      >?</n-button
+                    ></template
+                  >Her kodu ayrı girip Enter ile onaylayın. Örneğin CP veya DOC-01. Boş bırakırsanız
+                  projeye özel format kullanılmaz.</n-tooltip
+                ></template
+              >
+              <n-form-item label="Numarator formatları" :show-feedback="false"
+                ><n-dynamic-tags v-model:value="form.numarator_formats" :max="100"
               /></n-form-item>
-              <n-form-item label="Alternatif adlar"
-                ><n-dynamic-tags v-model:value="form.aliases" :max="20"
-              /></n-form-item>
-              <n-form-item label="DCC iş akışı"
-                ><n-select v-model:value="form.dcc_controller" :options="workflows"
-              /></n-form-item>
-              <n-form-item label="DCC etiketi"
-                ><n-input v-model:value="form.dcc_label"
-              /></n-form-item>
-              <n-form-item label="DCC Word şablonu"
-                ><n-input
-                  v-model:value="form.dcc_template_name"
-                  placeholder="Yalnızca .docx dosya adı"
-              /></n-form-item>
-              <n-form-item label="E-posta şablonu"
-                ><n-input v-model:value="form.mail_template_name"
-              /></n-form-item>
-            </template>
-            <n-text v-else depth="3">JIRA ve DCC ayarları için JIRA modülünü seçin.</n-text>
+            </n-card>
+            <n-card size="small" class="integration" title="JIRA ve DCC">
+              <template #header-extra
+                ><n-tooltip
+                  ><template #trigger
+                    ><n-button circle size="small" aria-label="JIRA ve DCC yardımı"
+                      >?</n-button
+                    ></template
+                  >JIRA’daki bileşen adını aynen kullanın. Örneğin Uçuş Testleri. Alternatif adlar
+                  aynı bileşeni tanımlar. Word şablonuna yalnız dosya adını girin.</n-tooltip
+                ></template
+              >
+              <template v-if="form.capabilities.includes('jira')">
+                <n-form-item label="JIRA bileşeni"
+                  ><n-input v-model:value="form.jira_component" placeholder="Örn. Uçuş Testleri"
+                /></n-form-item>
+                <n-form-item label="Alternatif adlar"
+                  ><n-dynamic-tags v-model:value="form.aliases" :max="20"
+                /></n-form-item>
+                <div class="field-pair">
+                  <n-form-item label="DCC iş akışı"
+                    ><n-select v-model:value="form.dcc_controller" :options="workflows"
+                  /></n-form-item>
+                  <n-form-item label="DCC etiketi"
+                    ><n-input v-model:value="form.dcc_label"
+                  /></n-form-item>
+                  <n-form-item label="DCC Word şablonu"
+                    ><n-input
+                      v-model:value="form.dcc_template_name"
+                      placeholder="Örn. kontrol.docx"
+                  /></n-form-item>
+                  <n-form-item label="E-posta şablonu"
+                    ><n-input
+                      v-model:value="form.mail_template_name"
+                      placeholder="Örn. inceleme_mail"
+                  /></n-form-item></div
+              ></template>
+              <n-text v-else depth="3"
+                >JIRA ve DCC ayarları için JIRA modülünü seçin.</n-text
+              ></n-card
+            >
           </n-form>
         </n-tab-pane>
         <n-tab-pane
@@ -280,12 +318,8 @@ async function upload() {
         <n-space vertical style="width: 100%">
           <n-alert v-if="error" type="error" role="alert">{{ error }}</n-alert>
           <n-flex justify="end">
-            <n-button :disabled="saving" @click="emit('close')">Vazgeç</n-button>
-            <n-button
-              :disabled="!dirty || form.order === null"
-              :loading="saving"
-              type="primary"
-              @click="save"
+            <n-button :disabled="saving || uploading" @click="emit('close')">Vazgeç</n-button>
+            <n-button :disabled="!dirty || uploading" :loading="saving" type="primary" @click="save"
               >Kaydet</n-button
             >
           </n-flex>
@@ -294,3 +328,20 @@ async function upload() {
     </n-drawer-content>
   </n-drawer>
 </template>
+
+<style scoped>
+.project-status {
+  background: v-bind('theme.actionColor');
+  padding: 14px 16px;
+  border-radius: v-bind('theme.borderRadius');
+  margin-bottom: 12px;
+}
+.field-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr));
+  column-gap: 16px;
+}
+.integration + .integration {
+  margin-top: 16px;
+}
+</style>

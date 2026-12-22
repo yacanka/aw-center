@@ -1,4 +1,7 @@
 import json
+from io import BytesIO
+
+from PIL import Image
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -23,6 +26,53 @@ class ProjectManagementTests(TestCase):
         self.user = get_user_model().objects.create_superuser("catalog-owner")
         self.client = APIClient()
         self.client.force_authenticate(self.user)
+
+    def test_reorder_requires_complete_versions_and_records_changes_atomically(self):
+        url = "/api/projects/management/"
+        for slug in ("one", "two"):
+            self.client.post(url, {"slug": slug, "name": slug, "capabilities": ["compliance"]}, format="json")
+        rows = [{"slug": "two", "version": 1}, {"slug": "one", "version": 1}]
+        url += "order/"
+        for invalid in (rows[:1], [rows[0], rows[0]], [rows[1], dict(rows[0], version=2)]):
+            self.assertEqual(self.client.post(url, invalid, format="json").status_code, 409)
+        Project.objects.filter(slug="two").update(order=9)
+        self.assertEqual(self.client.post(url, [rows[0], dict(rows[1], version=2)], format="json").status_code, 409)
+        two = Project.objects.get(slug="two")
+        self.assertEqual((two.order, two.version, two.changes.count()), (9, 1, 1))
+        self.assertEqual(self.client.post(url, rows, format="json").status_code, 204)
+        one = Project.objects.get(slug="one")
+        self.assertEqual((one.order, one.version, one.changes.get(version=2).fields), (1, 2, ["order"]))
+        self.assertEqual(self.client.post(url, rows, format="json").status_code, 409)
+
+    def test_private_artwork_catalog_and_scope(self):
+        url = "/api/projects/management/artwork/"
+        with TemporaryDirectory() as directory, override_settings(PRIVATE_MEDIA_ROOT=Path(directory)):
+            buffer = BytesIO()
+            Image.new("RGB", (30, 20)).save(buffer, "PNG")
+            def upload(data):
+                return self.client.post(url, {"file": SimpleUploadedFile("Örnek uçak.png", data, "image/png")})
+            self.assertEqual(upload(buffer.getvalue()[:16]).status_code, 400)
+            result = upload(buffer.getvalue())
+            self.assertEqual(result.status_code, 201, result.data)
+            self.assertIn(result.data, self.client.get(url).data)
+            self.assertEqual(result.data["label"], "Örnek uçak")
+            self.assertEqual(upload(buffer.getvalue()).status_code, 400)
+            key = result.data["key"]
+            preview = url + key + "/"
+            image = self.client.get(preview)
+            self.assertEqual(image["Content-Type"], "image/webp")
+            self.assertEqual(Image.open(BytesIO(image.content)).format, "WEBP")
+            payload = {"slug":"first", "name":"First", "capabilities":["compliance"], "artwork":key}
+            self.assertEqual(self.client.post("/api/projects/management/", payload, format="json").status_code, 201)
+            self.client.force_authenticate(get_user_model().objects.create_user("observer"))
+            self.assertEqual(self.client.get(preview).status_code, 403)
+            self.assertEqual(self.client.get(url).status_code, 403)
+            self.assertEqual(upload(buffer.getvalue()).status_code, 403)
+            path = "/api/projects/items/first/artwork/"
+            self.assertEqual(self.client.get(path).status_code, 404)
+            ProjectRoleAssignment.objects.create(project=Project.objects.get(slug="first"),
+                user=get_user_model().objects.get(username="observer"), domain="compliance", role="viewer")
+            self.assertEqual(self.client.get(path).content, image.content)
 
     def test_empty_install_and_create(self):
         self.assertFalse(Project.objects.exists())

@@ -14,6 +14,7 @@ import {
   readDashboardRisks,
   readDocuments,
   readSource,
+  readArtwork,
   readTcCertificate,
   viewerDashboardSettings,
   type ViewerSource
@@ -109,6 +110,7 @@ onBeforeUnmount(() => sourceRequest?.abort())
     <CertificationProjectPicker
       v-if="selectingProject"
       :cards="cards"
+      :load-artwork="readArtwork"
       :load-certificate="readTcCertificate"
       :route-name="route.query.view === 'documents' ? 'compdocs' : 'dashboard'"
       :new-tab="route.query.view !== 'documents'"

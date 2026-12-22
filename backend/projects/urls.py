@@ -1,11 +1,15 @@
 from django.urls import path
 
 from . import management
-from .api import project_catalog, project_overview
+from .api import project_catalog, project_image, project_overview
 
 
 urlpatterns = [
     path("management/", management.manage_projects),
+    path("management/order/", management.reorder),
+    path("management/artwork/", management.images),
+    path("management/artwork/<slug:key>/", management.preview_image),
+    path("items/<slug:slug>/artwork/", project_image),
     path("management/settings/", management.manage_settings),
     path("management/items/<slug:slug>/", management.manage_item),
     path("management/items/<slug:slug>/history/", management.history),

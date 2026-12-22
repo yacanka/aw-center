@@ -11,6 +11,7 @@ const props = withDefaults(
     cards: CertificationCard[]
     routeName: string
     newTab?: boolean
+    loadArtwork: (project: string, signal: AbortSignal) => Promise<Blob>
     loadCertificate: (project: string, signal: AbortSignal) => Promise<Blob>
     loading?: boolean
     error?: string | null
@@ -90,7 +91,11 @@ function cardDescription(card: CertificationCard) {
             @click="card.grouped ? (openFamily = card.key) : navigate($event)"
           >
             <span class="project-artwork">
-              <CertificationArtwork :artwork="card.artwork" />
+              <CertificationArtwork
+                :artwork="card.artwork"
+                :project="card.members[0].slug"
+                :load-artwork="loadArtwork"
+              />
             </span>
             <span class="project-card-footer">
               <span class="project-label">{{ card.label }}</span>

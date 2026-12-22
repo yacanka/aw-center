@@ -57,6 +57,13 @@ class ViewerServer(ThreadingHTTPServer):
             ]
         return status
 
+    def project_artwork(self, slug):
+        for project in self.source.status().get('projects', []):
+            if project['slug'] == slug:
+                key = project.get('selection', {}).get('artwork')
+                return self.embedded_certificates.get(f'artwork:{slug}:{key}')
+        return None
+
     def tc_certificate(self, slug):
         if not any(project['slug'] == slug for project in self.source.status().get('projects', [])):
             return None
@@ -90,7 +97,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'no-referrer')
-        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'")
+        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'")
         for name, value in headers:
             self.send_header(name, value)
         self.end_headers()
@@ -185,11 +192,16 @@ class ViewerHandler(BaseHTTPRequestHandler):
             return self.reply(403)
         if path == '/viewer/projects':
             return self.data(self.server.source_payload(self.server.source.status()))
-        match = re.fullmatch(r'/viewer/projects/([-\w]+)/(dashboard|documents|risks|tc-certificate|settings)', path)
+        match = re.fullmatch(r'/viewer/projects/([-\w]+)/(dashboard|documents|risks|tc-certificate|artwork|settings)', path)
         if not match:
             return self.reply(404)
         if match[2] == 'settings':
             return self.dashboard_settings(match[1])
+        if match[2] == 'artwork':
+            contents = self.server.project_artwork(match[1])
+            if contents is None:
+                return self.reply(HTTPStatus.NOT_FOUND)
+            return self.reply(200, contents, 'image/webp')
         if match[2] == 'tc-certificate':
             contents = self.server.tc_certificate(match[1])
             if contents is None:

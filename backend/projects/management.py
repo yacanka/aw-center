@@ -17,9 +17,10 @@ from rest_framework.response import Response
 
 from awcenter.file_security import PDF_POLICY, calculate_upload_sha256, validate_request_upload
 from compliance.executable_config import validate_database_path
-from orgs.models import CatalogSettings, ProjectCertificate, ProjectChange
+from orgs.models import CatalogSettings, Project, ProjectCertificate, ProjectChange
 from users.dashboard_role import is_dashboard_user
 
+from . import artwork
 from .catalog import (
     Conflict, StrictSerializer, Text, bump_version, management_data, project_data, record_change,
     save_project, validate_data,
@@ -55,9 +56,45 @@ def administration(*methods):
 @administration("GET", "POST")
 def manage_projects(request):
     if request.method == "GET":
-        return Response([management_data(p) for p in catalog_queryset()])
+        return Response([management_data(p) for p in catalog_queryset().order_by("order", "slug")])
     data = validate_data(request.data)
     return Response(management_data(save_project(data, request.user)), status=201)
+
+
+@administration("GET", "POST")
+def images(request):
+    if request.method == "POST":
+        return Response(artwork.upload_artwork(request), status=201)
+    return Response(artwork.catalog())
+
+
+@administration("GET")
+def preview_image(request, key):
+    return artwork.image_response(key)
+
+
+@administration("POST")
+@transaction.atomic
+def reorder(request):
+    """Accept a complete permutation of the versioned catalog or write nothing."""
+    rows = request.data
+    if not isinstance(rows, list) or not rows or any(
+        not isinstance(row, dict) or set(row) != {"slug", "version"}
+        or not isinstance(row["slug"], str) or type(row["version"]) is not int for row in rows
+    ):
+        raise ValidationError("Proje kodu ve sürüm listesi gerekli.")
+    projects = {p.slug: p for p in Project.objects.select_for_update().order_by("pk")}
+    if len(rows) != len(projects) or {row["slug"] for row in rows} != projects.keys():
+        raise Conflict()
+    for index, row in enumerate(rows):
+        project = projects[row["slug"]]
+        if project.version != row["version"]:
+            raise Conflict()
+        if project.order != index:
+            bump_version(project.pk, project.version, order=index)
+            project.version += 1
+            record_change(project, request.user, "update", ["order"])
+    return Response(status=204)
 
 
 @administration("GET", "PATCH")

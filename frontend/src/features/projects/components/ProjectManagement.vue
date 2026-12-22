@@ -1,9 +1,15 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref } from 'vue'
-import { NButton, NTag, NText, useMessage, type DataTableColumns } from 'naive-ui'
+import { ArrowDown20Regular, ArrowUp20Regular } from '@vicons/fluent'
+import { NFlex, NIcon, NButton, NTag, NText, useMessage, type DataTableColumns } from 'naive-ui'
 import { formatApiError } from '@/shared/api/apiError'
 import { saveBlobAsFile } from '@/shared/services/download'
-import { exportProjects, fetchManagedProjects, type ManagedProject } from '../api/projectManagement'
+import {
+  reorderProjects,
+  exportProjects,
+  fetchManagedProjects,
+  type ManagedProject
+} from '../api/projectManagement'
 import { moduleLabels, moduleOptions } from '../models/management'
 import type { ProjectCapability } from '../models/projectRegistry'
 import { useProjectCatalogStore } from '../stores/projectCatalog'
@@ -35,12 +41,54 @@ function edit(project?: ManagedProject) {
   current.value = project
   dialog.value = 'edit'
 }
+const canMove = computed(
+  () =>
+    !loading.value && !error.value && !query.value.trim() && !status.value && !moduleFilter.value
+)
+async function move(project: ManagedProject, offset: number) {
+  const index = projects.value.indexOf(project)
+  const to = index + offset
+  if (!canMove.value || index < 0 || to < 0 || to >= projects.value.length) return
+  const next = [...projects.value]
+  next.splice(index, 1)
+  next.splice(to, 0, project)
+  loading.value = true
+  try {
+    await reorderProjects(next)
+  } catch (e) {
+    message.error(formatApiError(e))
+  } finally {
+    loading.value = false
+    await load(true)
+  }
+}
+
+function moveButton(project: ManagedProject, direction: -1 | 1) {
+  const up = direction === -1
+  return h(
+    NButton,
+    {
+      size: 'small',
+      quaternary: true,
+      circle: true,
+      'aria-label': (up ? 'Yukarı taşı ' : 'Aşağı taşı ') + project.name,
+      disabled: !canMove.value || projects.value[up ? 0 : projects.value.length - 1] === project,
+      onClick: () => move(project, direction)
+    },
+    { icon: () => h(NIcon, null, () => h(up ? ArrowUp20Regular : ArrowDown20Regular)) }
+  )
+}
 const columns: DataTableColumns<ManagedProject> = [
+  {
+    title: 'Sıra',
+    key: 'order',
+    width: 90,
+    render: (p) => h(NFlex, { size: 4, wrap: false }, () => [moveButton(p, -1), moveButton(p, 1)])
+  },
   {
     title: 'Proje',
     key: 'name',
     minWidth: 175,
-    sorter: 'default',
     render: (p) =>
       h('div', { style: 'overflow-wrap:anywhere' }, [
         h('strong', p.name),
@@ -72,7 +120,12 @@ const columns: DataTableColumns<ManagedProject> = [
     render: (p) =>
       h(
         NButton,
-        { size: 'small', 'aria-label': 'Düzenle ' + p.name, onClick: () => edit(p) },
+        {
+          size: 'small',
+          disabled: loading.value,
+          'aria-label': 'Düzenle ' + p.name,
+          onClick: () => edit(p)
+        },
         () => 'Düzenle'
       )
   }
@@ -173,12 +226,13 @@ onMounted(() => load())
             >{{ filtered.length }} / {{ projects.length }} proje</n-text
           >
         </n-flex>
+        <n-text v-if="!canMove && !loading" depth="3">Sıralamak için filtreleri temizleyin.</n-text>
         <n-data-table
           :columns="columns"
           :data="filtered"
           :loading="loading"
           :row-key="(p: ManagedProject) => p.slug"
-          :scroll-x="680"
+          :scroll-x="770"
           :pagination="{ pageSize: 25 }"
         />
       </template>

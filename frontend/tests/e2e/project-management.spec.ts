@@ -1,6 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
 
-async function openProjects(page: Page, admin: boolean, theme: string) {
+async function openProjects(
+  page: Page,
+  admin: boolean,
+  theme: string,
+  items: Record<string, unknown>[] = []
+) {
   let project: Record<string, unknown> | undefined
   let confirmation = ''
   await page.route('**/api/**', (route) => {
@@ -14,11 +19,28 @@ async function openProjects(page: Page, admin: boolean, theme: string) {
       }
     else if (path === '/api/users/preferences/') json = { theme, has_particles: false }
     else if (path === '/api/projects/' || path === '/api/projects/overview/') json = []
-    else if (path === '/api/projects/management/') {
+    else if (path === '/api/projects/management/artwork/') {
+      json =
+        request.method() === 'POST'
+          ? { key: 'img-sample', label: 'My aircraft' }
+          : [{ key: 'bkm', label: 'bkm' }]
+    } else if (path === '/api/projects/management/artwork/img-sample/') {
+      return route.fulfill({
+        path: 'src/features/compliance/assets/aircraft/kaan.webp',
+        contentType: 'image/webp'
+      })
+    } else if (path === '/api/projects/management/order/') {
+      expect(request.postDataJSON()).toEqual([
+        { slug: 'second', version: 2 },
+        { slug: 'first', version: 1 }
+      ])
+      items.reverse()
+      return route.fulfill({ status: 204 })
+    } else if (path === '/api/projects/management/') {
       if (request.method() === 'POST') {
         project = { ...request.postDataJSON(), version: 1, has_tc_certificate: false }
         json = project
-      } else json = project ? [project] : []
+      } else json = project ? [project] : items
     } else if (path === '/api/projects/imports/preview/') {
       json = {
         confirmation_token: 'preview',
@@ -60,14 +82,31 @@ for (const [width, theme] of [
     const form = page.locator('.n-drawer-content')
     await form.locator('input').first().fill('New project')
     await form.locator('input').nth(1).fill('new-project')
+    const enabled = form.getByRole('switch', { name: 'Proje etkin' })
+    await expect(enabled).toHaveAttribute('aria-checked', 'true')
+    await enabled.click()
+    await expect(enabled).toHaveAttribute('aria-checked', 'false')
+    await form.getByRole('button', { name: 'bkm' }).click()
+    await expect(form.getByRole('button', { name: 'bkm' })).toHaveAttribute('aria-pressed', 'true')
+    await form.locator('input[type="file"]').setInputFiles({
+      name: 'My aircraft.webp',
+      mimeType: 'image/webp',
+      buffer: Buffer.from('sample')
+    })
+    const selected = form.getByRole('button', { name: 'My aircraft' })
+    await expect(selected).toHaveAttribute('aria-pressed', 'true')
+    await selected.locator('img').evaluate((element: HTMLImageElement) => element.decode())
+    await form.getByText('Entegrasyonlar', { exact: true }).click()
     await form.locator('.n-select').filter({ hasText: 'Modül seçin' }).click()
     await page.locator('.n-base-select-option').filter({ hasText: 'JIRA' }).click()
-    await form.locator('input').first().click()
+    await form.getByText('Entegrasyonlar', { exact: true }).click()
     await form.getByRole('button', { name: 'Kaydet' }).click()
     await expect(page.getByRole('button', { name: 'Düzenle New project' })).toBeVisible()
     expect(api.project()).toMatchObject({
       name: 'New project',
       slug: 'new-project',
+      enabled: false,
+      artwork: 'img-sample',
       capabilities: ['jira']
     })
     await page.getByRole('button', { name: 'Dosyadan içe aktar' }).click()
@@ -92,4 +131,27 @@ test('non-admin cannot access the project catalog', async ({ page }) => {
   await expect(page).toHaveURL(/\/unauthorized/)
   await expect(page.locator('.n-menu').getByText('Administration')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Yeni proje' })).toHaveCount(0)
+})
+
+test('moves projects in catalog order and prevents moving filtered rows', async ({ page }) => {
+  const items = ['first', 'second'].map((slug, index) => ({
+    slug,
+    name: slug,
+    order: index,
+    version: index + 1,
+    enabled: true,
+    capabilities: ['compliance']
+  }))
+  await openProjects(page, true, 'light', items)
+  const up = page.getByRole('button', { name: 'Yukarı taşı first' })
+  const down = page.getByRole('button', { name: 'Aşağı taşı first' })
+  await expect(up).toBeDisabled()
+  const search = page.getByPlaceholder('Ad, kod veya grup ara')
+  await search.fill('first')
+  await expect(down).toBeDisabled()
+  await search.clear()
+  await down.click()
+  await expect(up).toBeEnabled()
+  await expect(down).toBeDisabled()
+  await expect(page.locator('tbody tr').first()).toContainText('second')
 })

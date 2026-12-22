@@ -1,3 +1,4 @@
+import { readdirSync } from 'node:fs'
 import { fileURLToPath, URL } from 'node:url'
 
 import { defineConfig } from 'vite'
@@ -16,6 +17,17 @@ export default defineConfig(({ mode }) => {
     plugins: [
       vue(),
       certificatePdfAssets(),
+      {
+        name: 'project-artwork-index',
+        generateBundle() {
+          const directory = new URL('./src/features/compliance/assets/aircraft/', import.meta.url)
+          const keys = readdirSync(directory)
+            .filter((name) => name.endsWith('.webp'))
+            .sort()
+            .map((name) => name.slice(0, -5))
+          this.emitFile({ type: 'asset', fileName: 'project-artwork.txt', source: keys.join('\n') })
+        }
+      },
       {
         name: 'django-preview-paths',
         configurePreviewServer(server) {

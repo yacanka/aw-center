@@ -10,7 +10,7 @@ from rest_framework.exceptions import APIException, ValidationError
 from orgs.models import (
     Project, ProjectCapability, ProjectChange, ProjectComponent, ProjectConfiguration, ProjectGroup,
 )
-from orgs.project_catalog import ARTWORK_KEYS
+from .artwork import validate_artwork
 
 from .configuration import (
     CONFIGURATION_FIELDS, catalog_queryset, domains, integration_values, normalize_component,
@@ -65,7 +65,7 @@ class ProjectInput(StrictSerializer):
     order = serializers.IntegerField(min_value=0, max_value=2147483647, default=0)
     label = Text(max_length=255, allow_blank=True, default="")
     group = GroupInput(allow_null=True, default=None)
-    artwork = serializers.ChoiceField(choices=ARTWORK_KEYS, allow_blank=True, default="")
+    artwork = Text(max_length=32, allow_blank=True, default="", validators=[validate_artwork])
     jira_component = Text(max_length=255, allow_blank=True, default="")
     aliases = serializers.ListField(child=Text(max_length=255), max_length=20, default=list)
     dcc_label = Text(max_length=255, allow_blank=True, default="")

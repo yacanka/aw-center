@@ -1,5 +1,6 @@
 """Authenticated projections of the database catalog."""
 
+from django.shortcuts import get_object_or_404
 from django.utils.cache import patch_cache_control
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -10,6 +11,7 @@ from orgs.access_policy import accessible_projects, authorized_project_ids, cata
 from orgs.models import Project, ProjectRoleAssignment
 from users.dashboard_role import is_dashboard_user
 
+from .artwork import image_response
 from .configuration import domains, field_states, selection
 from .constants import ALLOWED_PROJECT_CAPABILITIES
 from .tc_certificates import has_project_certificate
@@ -41,6 +43,15 @@ def serialize_project(project, roles, capabilities) -> dict:
             )
         },
     }
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def project_image(request, slug):
+    visible = accessible_projects(request.user).filter(
+        pk__in=authorized_project_ids(request.user, "compliance", "viewer"),
+    )
+    return image_response(get_object_or_404(visible, slug=slug).artwork)
 
 
 @api_view(["GET"])
