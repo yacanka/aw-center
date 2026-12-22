@@ -34,6 +34,7 @@
           <CommandPalette :options="menuOptions" />
           <n-button
             class="assistant-trigger"
+            round
             size="small"
             type="primary"
             secondary
@@ -42,10 +43,12 @@
             :aria-expanded="assistantVisible"
             @click="openAssistant"
           >
+            <template #icon
+              ><n-icon><Sparkle24Regular /></n-icon
+            ></template>
             Assistant
           </n-button>
         </nav>
-        <span class="footer-copy">AW Center · v{{ appVersion }} · © 2026</span>
       </footer>
     </div>
     <ReleaseNotesModal />
@@ -56,6 +59,7 @@
 
 <script setup lang="ts">
 import { ref, computed, provide, watch, defineAsyncComponent } from 'vue'
+import { Sparkle24Regular } from '@vicons/fluent'
 import { useThemeVars } from 'naive-ui'
 import { RouterView, useRouter, useRoute } from 'vue-router'
 import ParticleBackground from '@/shared/components/ParticleBackground.vue'
@@ -102,7 +106,7 @@ const menuOptions = computed(() =>
 provide(MAIN_MENU_OPTIONS_KEY, menuOptions)
 
 const currentPage = computed(() => route.path)
-const appVersion = import.meta.env.APP_VERSION
+
 const isNarrow = useMediaQuery('(max-width: 900px)')
 const desktopCollapsed = ref(false)
 const collapsed = computed(() => isNarrow.value || desktopCollapsed.value)
@@ -228,8 +232,46 @@ async function loadProjectRegistry() {
   text-align: right;
 }
 
-.footer-copy {
-  line-height: 16px;
+.assistant-trigger::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  padding: 2px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+      110deg,
+      v-bind('themeVars.primaryColor'),
+      v-bind('themeVars.infoColor'),
+      v-bind('themeVars.errorColor'),
+      v-bind('themeVars.warningColor'),
+      v-bind('themeVars.primaryColor')
+    )
+    0% 50% / 250% 100%;
+  mask:
+    linear-gradient(currentColor 0 0) content-box,
+    linear-gradient(currentColor 0 0);
+  mask-composite: exclude;
+  opacity: 0;
+}
+.assistant-trigger:is(:hover, :focus-visible)::before {
+  opacity: 1;
+}
+.assistant-trigger:is(:hover, :focus-visible) {
+  box-shadow:
+    -3px 0 12px color-mix(in srgb, v-bind('themeVars.infoColor') 32%, transparent),
+    3px 0 12px color-mix(in srgb, v-bind('themeVars.warningColor') 32%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .assistant-trigger:is(:hover, :focus-visible)::before {
+    animation: assistant-glow 1.8s ease-in-out infinite alternate;
+  }
+}
+@keyframes assistant-glow {
+  to {
+    background-position: 100% 50%;
+    opacity: 0.65;
+  }
 }
 
 .assistant-trigger {

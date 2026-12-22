@@ -4,6 +4,7 @@ import { useThemeVars } from 'naive-ui'
 import { useRouter } from 'vue-router'
 import { useSessionStore } from '@/features/session/stores/session'
 
+const appVersion = import.meta.env.APP_VERSION
 const router = useRouter()
 const session = useSessionStore()
 
@@ -32,13 +33,13 @@ const initials = computed(() =>
     class="profile-trigger"
     :class="{ collapsed }"
     :aria-label="`Account and settings: ${displayName}`"
-    title="Account and settings"
+    :title="`Account and settings · AW Center v${appVersion}`"
     @click="router.push({ name: 'settings' })"
   >
     <span class="profile-avatar" aria-hidden="true">{{ initials }}</span>
     <span v-if="!collapsed" class="profile-copy"
       ><strong>{{ displayName }}</strong
-      ><span>Account &amp; settings</span></span
+      ><span>Account &amp; settings · v{{ appVersion }}</span></span
     >
   </n-button>
 </template>

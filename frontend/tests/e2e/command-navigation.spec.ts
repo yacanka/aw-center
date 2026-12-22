@@ -47,6 +47,18 @@ for (const theme of ['light', 'dark'] as const) {
       expect(footerBounds!.height).toBeLessThanOrEqual(width < 600 ? 70 : 60)
       await expect(trigger).toHaveText('Quick command')
 
+      const assistant = page.locator('.assistant-trigger')
+      await expect(assistant.locator('svg')).toBeVisible()
+      await expect(trigger.locator('svg')).toBeVisible()
+      await expect(page.locator('.profile-trigger')).toHaveAttribute('title', /AW Center v\d/)
+      await assistant.hover()
+      await expect
+        .poll(() => assistant.evaluate((el) => getComputedStyle(el, '::before').animationName))
+        .toContain('assistant-glow')
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await expect
+        .poll(() => assistant.evaluate((el) => getComputedStyle(el, '::before').animationName))
+        .toBe('none')
       await trigger.click()
       const search = page.getByRole('combobox', { name: 'Search application commands' })
       await expect(search).toBeFocused()

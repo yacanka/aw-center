@@ -2,6 +2,7 @@
   <n-button
     v-if="!documentsOnly || searchProject"
     class="command-trigger"
+    round
     size="small"
     secondary
     type="primary"
@@ -10,7 +11,10 @@
     :aria-expanded="visible"
     @click="openPalette"
   >
-    {{ t(documentsOnly ? 'Search documents' : 'Quick command') }}
+    <template #icon
+      ><n-icon><Search24Regular /></n-icon
+    ></template>
+    <span class="command-label">{{ t(documentsOnly ? 'Search documents' : 'Quick command') }}</span>
   </n-button>
   <n-modal
     v-model:show="visible"
@@ -71,6 +75,7 @@
 </template>
 
 <script setup lang="ts">
+import { Search24Regular } from '@vicons/fluent'
 import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useThemeVars, type InputInst } from 'naive-ui'
@@ -229,6 +234,18 @@ function rememberVisitedCommand(path: string): void {
 .command-trigger {
   min-height: 32px;
   max-width: 100%;
+}
+
+@media (max-width: 410px) {
+  .command-label {
+    display: none;
+  }
+  .command-trigger {
+    min-width: 44px;
+  }
+  .command-trigger :deep(.n-button__icon) {
+    margin: 0;
+  }
 }
 
 .command-footer {
