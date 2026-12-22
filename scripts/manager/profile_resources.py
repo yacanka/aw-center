@@ -15,7 +15,9 @@ import tempfile
 
 from scripts.launcher import toolchain
 from scripts.launcher.certificates import package_trust_environment
-from scripts.launcher.installation_dependencies import PackageCommandError, capture, _succeeded
+from scripts.launcher.installation_dependencies import (
+    PackageCommandError, PackageSourceError, availability_failure, capture, _succeeded,
+)
 from scripts.launcher.installation_permissions import require_unlinked
 from scripts.launcher.installation_profiles import installation_home
 from scripts.launcher.installation_sources import (
@@ -398,6 +400,65 @@ def _report(notify, label, missing):
                 notify('status', ', '.join(lines[offset:offset + 12]))
 
 
+_ISOLATABLE_PIP_FAILURES = {
+    'package_distribution_not_found', 'package_python_incompatible', 'package_dependency_conflict',
+    'package_wheel_invalid', 'package_wheel_build_failed', 'package_metadata_failed', 'package_build_subprocess_failed',
+}
+
+
+def _failed_pins(result, project, stage, batch):
+    """Only isolate package failures. A broken source or local environment stops the stage."""
+    output = (result.stdout or '') + '\n' + (result.stderr or '')
+    if availability_failure(output, restricted=True):
+        error = PackageSourceError(result, stage, requirements=project.requirements)
+        if 'http error 404 while getting ' not in output.casefold():
+            raise error
+    else:
+        error = PackageCommandError(result, stage, requirements=project.requirements)
+        if error.code not in _ISOLATABLE_PIP_FAILURES:
+            raise error
+    # Only use pins from the current command, never arguments taken from pip output.
+    failed = batch if len(batch) == 1 else [pin for pin in batch if pin in error.packages]
+    return failed, error
+
+
+def _pip_batch(project, settings, env, command, pins, stage):
+    """Run independent --no-deps pins together, splitting only ambiguous failures."""
+    pending = [pins] if pins else []
+    completed = []
+    while pending:
+        check_cancelled()
+        batch = pending.pop()
+        result = capture([project.python, '-m', 'pip', *command, *batch], project, env, progress=settings.progress)
+        if not result.returncode:
+            completed.extend(batch)
+            continue
+        failed, error = _failed_pins(result, project, stage, batch)
+        if not failed:
+            middle = len(batch) // 2
+            pending.extend((batch[middle:], batch[:middle]))
+            continue
+        settings.report(f'Python · {", ".join(failed)} atlandı. {error} {error.remedy}')
+        remaining = [pin for pin in batch if pin not in failed]
+        if remaining:
+            pending.append(remaining)
+    return completed
+
+
+def _install_python_pins(project, settings, source, pins):
+    trust = nullcontext({}) if settings.mode == 'offline' else package_trust_environment({}, python=project.python)
+    with trust as env:
+        if settings.mode != 'offline':
+            # Keep the original wheels for offline export. Only install confirmed acquisitions.
+            wheels = project.venv / 'manager-wheels'
+            require_unlinked(wheels)
+            wheels.mkdir(parents=True, exist_ok=True)
+            pins = _pip_batch(project, settings, env, ['wheel', '--no-deps', '--wheel-dir', wheels, *source],
+                              pins, 'Python paket edinimi')
+            source = ['--no-index', '--only-binary=:all:', '--find-links', str(wheels)]
+        _pip_batch(project, settings, env, ['install', '--no-deps', *source], pins, 'Python paket kurulumu')
+
+
 def _python_resources(project, values, settings, notify):
     if not project.requirements.is_file():
         raise LauncherError(f'Python paket listesi eksik: {project.requirements}')
@@ -417,24 +478,22 @@ def _python_resources(project, values, settings, notify):
             raise LauncherError('Sanal ortam eksik veya yarım. Mevcut ortamı yedekleyip kurulum işlemini yeniden deneyin.')
         project.venv.parent.mkdir(parents=True, exist_ok=True)
         _succeeded(capture([python, '-I', '-m', 'venv', project.venv], project), 'Virtual environment oluşturma')
+    errors = []
     if missing:
-        trust = nullcontext({}) if settings.mode == 'offline' else package_trust_environment({}, python=project.python)
-        with trust as env:
-            pins = [item.required for item in missing]
-            if settings.mode != 'offline':
-                # Keep the original wheels for offline export. Never copy an absolute-path venv.
-                wheels = project.venv / 'manager-wheels'
-                require_unlinked(wheels)
-                wheels.mkdir(parents=True, exist_ok=True)
-                _succeeded(capture([project.python, '-m', 'pip', 'wheel', '--no-deps', '--wheel-dir', wheels,
-                                    *source, *pins], project, env, progress=settings.progress),
-                           'Python paketlerini alma', requirements=project.requirements)
-                source = ['--no-index', '--only-binary=:all:', '--find-links', str(wheels)]
-            _succeeded(capture([project.python, '-m', 'pip', 'install', '--no-deps', *source, *pins],
-                               project, env, progress=settings.progress), 'Python paket kurulumu', requirements=project.requirements)
-        if _missing_python(project, project.python):
-            raise LauncherError('Kurulumdan sonra Python paketlerinin sürümleri requirements.txt ile uyuşmuyor.')
-    _succeeded(capture([project.python, '-m', 'pip', 'check'], project), 'Python bağımlılık doğrulaması')
+        pins = [item.required for item in missing]
+        _install_python_pins(project, settings, source, pins)
+        remaining = [item.required for item in _missing_python(project, project.python)]
+        if remaining:
+            installed = len(set(pins).difference(remaining))
+            errors.append(f'Python kurulumu eksik. Bu işlemde {installed}/{len(pins)} paket kuruldu. '
+                          f'Kurulamayanlar: {", ".join(remaining)}.')
+    try:
+        _succeeded(capture([project.python, '-m', 'pip', 'check'], project),
+                   'Python bağımlılık doğrulaması', requirements=project.requirements)
+    except PackageCommandError as exc:
+        errors.append(f'{exc} {exc.remedy}')
+    if errors:
+        raise LauncherError('\n'.join(errors))
 
 
 def _frontend_resources(project, values, settings, notify):

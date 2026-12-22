@@ -10,6 +10,10 @@ _PIN = re.compile(rf'({_NAME})(?:\[[A-Za-z0-9_,.-]+\])?==({_VERSION})(?:\s*;[^\r
 # Fixed labels and remedies only. Transport/TLS diagnostics are handled by the
 # caller first; these categories must not change source fallback authorization.
 _FAILURES = (
+    ((r'^WARNING: 401 Error, Credentials not correct for ',),
+     'package_source_http_rejected',
+     'Python paket deposu kimlik doğrulamasını reddetti (HTTP 401).',
+     'Kurumun onaylı depo erişimini kontrol edin.'),
     ((r"^ERROR: Package .+ requires a different Python:",),
      'package_python_incompatible',
      'Paket kullanılan Python sürümüyle uyumsuz (requires a different Python).',
@@ -23,6 +27,10 @@ _FAILURES = (
      'package_dependency_missing',
      'Kurulu paketin gerekli bir bağımlılığı eksik (pip check: dependency not installed).',
      'Kilitli bağımlılıkların tamamının aynı Python ortamına kurulabildiğini doğrulayın; Manager kurulumunu yeniden çalıştırın.'),
+    ((r"^ERROR: Wheel '.+' located at .+ is invalid\.$",),
+     'package_wheel_invalid',
+     'Python wheel dosyası geçersiz.',
+     'Kilitli sürüm için geçerli bir wheel dosyası sağlayın.'),
     ((r'^ERROR: Failed building wheel for ', r'^Failed to build '),
      'package_wheel_build_failed',
      'Paketin wheel dosyası derlenemedi (Failed building wheel).',

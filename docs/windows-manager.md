@@ -38,6 +38,10 @@ Proje klasöründe hazır bir `.venv` varsa varsayılan ortam odur. Listeden kur
 
 **Kaynaklar → Paketleri kur** doğrudan kurulumu başlatır. **Eksik paketleri listele** isteğe bağlıdır. Manager bir Git checkout’undan açıldığında bölümün adı **Paketler ve Arşivler** olur. **Çalıştır** günlük kullanımda paket taraması veya kurulumu yapmaz.
 
+Manager, bir Python paketi bulunamadığında, seçili Python sürümüyle uyuşmadığında veya derlenemediğinde diğer paketleri aynı kaynaktan kurmaya devam eder. İşlem çıktısında atlanan paketi ve nedenini gösterir. Sonunda kurulu sürümleri ve bağımlılıkları denetler. Eksikler varsa kurulan paketler korunur ve kurulum eksik olarak raporlanır. Frontend kurulumu da denenir.
+
+Eksikleri giderip **Paketleri kur** düğmesine tekrar basın. Aynı sanal ortamda yalnız eksik veya sürümü farklı Python paketleri yeniden istenir. Tam kurulum için en az 3.11.5 olan bir CPython 3.11.x sürümü seçin. Farklı bir Python seçimi ayrı bir sanal ortam oluşturabilir. Depoya erişim, sertifika, bütünlük veya disk hatalarında Python kurulumu durur.
+
 Local ve Prod varsayılan olarak `npm i --no-save` kullanır. npm mevcut paketleri kullanabilir ve proje dosyalarını değiştirmez. **Temiz kurulum (npm ci)** seçeneği `package-lock.json` gerektirir. Manager bu seçimi profil için hatırlar. Temiz kurulum ve özel registry yolları içeren kurumsal kurulumlar geçici klasörde hazırlanır. Başarılı kurulumda eski ağaç `.runtime/npm-backups` altında korunur.
 
 | Mod | Gerekli bilgiler |

@@ -111,14 +111,22 @@ class ProfileResourceTests(unittest.TestCase):
         with self.assertRaises(LauncherError):
             resources._stage_npm_lock(self.lock, output, registry)
 
+    def _write_wheel(self, wheels, name, requires_python='>=3', dependency=None):
+        stem = name.replace('-', '_') + '-1.0'
+        with ZipFile(wheels / f'{stem}-py3-none-any.whl', 'w') as wheel:
+            prefix = f'{stem}.dist-info/'
+            metadata = (f'Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n'
+                        f'Requires-Python: {requires_python}\n')
+            if dependency:
+                metadata += f'Requires-Dist: {dependency}\n'
+            wheel.writestr(prefix + 'METADATA', metadata)
+            wheel.writestr(prefix + 'WHEEL', 'Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n')
+            wheel.writestr(prefix + 'RECORD', ''.join(prefix + name + ',,\n' for name in ('METADATA', 'WHEEL', 'RECORD')))
+
     def test_real_wheel_install_is_local_and_second_install_reuses_exact_versions(self):
         wheels = self.project.root / 'wheels'
         wheels.mkdir()
-        with ZipFile(wheels / 'aw_sample-1.0-py3-none-any.whl', 'w') as wheel:
-            prefix = 'aw_sample-1.0.dist-info/'
-            wheel.writestr(prefix + 'METADATA', 'Metadata-Version: 2.1\nName: aw-sample\nVersion: 1.0\n')
-            wheel.writestr(prefix + 'WHEEL', 'Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n')
-            wheel.writestr(prefix + 'RECORD', ''.join(prefix + name + ',,\n' for name in ('METADATA', 'WHEEL', 'RECORD')))
+        self._write_wheel(wheels, 'aw-sample')
         self.project.requirements.write_text('aw-sample==1.0\n')
         self.values.update(source_mode='offline', wheels_dir=str(wheels))
         settings = SourceSettings(mode='offline')
@@ -133,6 +141,135 @@ class ProfileResourceTests(unittest.TestCase):
             resources._python_resources(self.project, self.values, settings, self.notify)
         self.assertEqual(capture.call_count, 1)
         self.assertIn('check', capture.call_args.args[0])
+
+    def test_offline_installs_around_missing_and_incompatible_wheels_and_resumes(self):
+        wheels = self.project.root / 'wheels'
+        wheels.mkdir()
+        self._write_wheel(wheels, 'aw-first', dependency='aw-absent')
+        self._write_wheel(wheels, 'aw-newer', '>=99')
+        self._write_wheel(wheels, 'aw-last')
+        self.project.requirements.write_text('aw-first==1.0\naw-absent==1.0\naw-newer==1.0\naw-last==1.0\n')
+        self.values.update(source_mode='offline', wheels_dir=str(wheels))
+        settings = SourceSettings(mode='offline')
+        with self.assertRaises(LauncherError) as error:
+            resources._python_resources(self.project, self.values, settings, self.notify)
+        self.assertEqual(resources._missing_python(self.project, self.project.python), [
+            resources.PackageDifference('aw-absent==1.0', None), resources.PackageDifference('aw-newer==1.0', None)])
+        self.assertIn('aw-absent==1.0', str(error.exception))
+        self.assertIn('aw-newer==1.0', str(error.exception))
+        self.assertIn('2/4', str(error.exception))
+        self.assertIn('pip check', str(error.exception))
+
+        # The second source only has the repaired wheels. Installed pins must be left alone.
+        repaired = self.project.root / 'repaired'
+        repaired.mkdir()
+        self._write_wheel(repaired, 'aw-absent')
+        self._write_wheel(repaired, 'aw-newer')
+        self.values.update(wheels_dir=str(repaired))
+        with patch.object(resources, 'capture', wraps=resources.capture) as capture:
+            resources._python_resources(self.project, self.values, settings, self.notify)
+        self.assertEqual(resources._missing_python(self.project, self.project.python), [])
+        install, check = [call.args[0] for call in capture.call_args_list]
+        self.assertEqual(install[-2:], ['aw-absent==1.0', 'aw-newer==1.0'])
+        self.assertIn('--no-index', install)
+        self.assertIn('check', check)
+
+    def test_corporate_installs_available_pins_and_reports_partial_result_after_frontend(self):
+        index = 'https://python.test/repository/group/simple'
+        self.values.update(source_mode='corporate', python_index_url=index)
+        self.project.requirements.write_text('aw-first==1.0\nsoupsieve==4.1.4\naw-last==1.0\n')
+        mirror = self.project.root / 'mirror'
+        mirror.mkdir()
+        self._write_wheel(mirror, 'aw-first')
+        self._write_wheel(mirror, 'aw-last')
+        capture = resources.capture
+        calls = []
+
+        def use_local_mirror(command, *args, **kwargs):
+            calls.append(command)
+            self.assertNotIn('https://pypi.org/simple', command)
+            if 'wheel' in command:
+                position = command.index('--index-url')
+                self.assertEqual(command[position + 1], index)
+                if 'soupsieve==4.1.4' in command:
+                    return subprocess.CompletedProcess([], 1, '',
+                        'ERROR: Ignored the following versions that require a different python version: '
+                        '4.1.4 Requires-Python >=3.11.5\nERROR: No matching distribution found for soupsieve==4.1.4\n'
+                        'private diagnostic https://private.invalid/path')
+                command = [*command[:position], '--no-index', '--find-links', mirror, *command[position + 2:]]
+            if 'install' in command:
+                self.assertIn('--no-index', command)
+                self.assertNotIn('soupsieve==4.1.4', command)
+            return capture(command, *args, **kwargs)
+
+        with patch.object(resources, 'capture', side_effect=use_local_mirror), \
+                patch.object(resources, '_frontend_resources') as frontend, \
+                patch.object(resources, 'package_trust_environment', return_value=nullcontext({})):
+            with self.assertRaises(LauncherError) as error:
+                resources.execute('install', self.values, self.notify)
+        frontend.assert_called_once()
+        self.assertEqual(resources._missing_python(self.project, self.project.python),
+                         [resources.PackageDifference('soupsieve==4.1.4', None)])
+        self.assertEqual(len(list((self.project.venv / 'manager-wheels').glob('*.whl'))), 2)
+        self.assertIn('check', calls[-1])
+        self.assertIn('2/3', str(error.exception))
+        self.assertIn('soupsieve==4.1.4', str(error.exception))
+        output = str(self.notifications) + str(error.exception)
+        self.assertNotIn('private', output)
+        self.assertNotIn('Paket kurulumu tamamlandı.', output)
+
+    def test_unnamed_package_failures_are_isolated_without_forwarding_pip_output(self):
+        pins = ['aw-first==1.0', 'aw-bad==1.0', 'aw-last==1.0']
+        self.project.requirements.write_text('\n'.join(pins))
+        settings = SourceSettings(progress=lambda text: self.notify('status', text))
+        for diagnostic in ('error: metadata-generation-failed', 'ERROR: HTTP error 404 while getting a wheel',
+                           "ERROR: Wheel 'aw-bad' located at some-location is invalid."):
+            with self.subTest(diagnostic=diagnostic):
+                self.notifications.clear()
+                def run(command, *args, **kwargs):
+                    if pins[1] in command:
+                        return subprocess.CompletedProcess([], 1, '', diagnostic + '\nprivate diagnostic')
+                    return subprocess.CompletedProcess([], 0)
+
+                with patch.object(resources, 'capture', side_effect=run):
+                    ready = resources._pip_batch(self.project, settings, {}, ['wheel', '--no-deps'],
+                                                 pins, 'Python paket edinimi')
+                self.assertEqual(ready, [pins[0], pins[2]])
+                self.assertIn('aw-bad==1.0', str(self.notifications))
+                self.assertNotIn('private', str(self.notifications))
+
+    def test_source_system_and_integrity_failures_do_not_trigger_per_package_retries(self):
+        for reason in ('SSLError', 'hash mismatch', 'No space left on device', 'ReadTimeoutError',
+                       'WARNING: 401 Error, Credentials not correct for https://private.invalid/simple/'):
+            with self.subTest(reason=reason):
+                result = subprocess.CompletedProcess([], 1, '', reason + '\nERROR: No matching distribution found for Django==5.2')
+                with patch.object(resources, 'capture', return_value=result) as run:
+                    with self.assertRaises(resources.PackageCommandError) as error:
+                        resources._pip_batch(self.project, SourceSettings(), {}, ['wheel', '--no-deps'],
+                                             ['Django==5.2', 'aw-last==1.0'], 'Python paket edinimi')
+                run.assert_called_once()
+                self.assertNotIn('private', str(error.exception))
+
+    def test_cancel_during_package_recovery_stops_before_the_next_attempt(self):
+        result = subprocess.CompletedProcess([], 1, '', 'ERROR: No matching distribution found for Django==5.2')
+        with patch.object(resources, 'capture', return_value=result) as run, \
+                patch.object(resources, 'check_cancelled', side_effect=[None, resources.OperationCancelled()]):
+            with self.assertRaises(resources.OperationCancelled):
+                resources._pip_batch(self.project, SourceSettings(), {}, ['wheel', '--no-deps'],
+                                     ['Django==5.2', 'aw-last==1.0'], 'Python paket edinimi')
+        run.assert_called_once()
+
+    def test_no_available_wheel_does_not_start_an_empty_install_or_report_success(self):
+        self.project.python.parent.mkdir(parents=True)
+        self.project.python.touch()
+        missing = [resources.PackageDifference('Django==5.2', '5.1')]
+        failure = subprocess.CompletedProcess([], 1, '', 'ERROR: No matching distribution found for Django==5.2')
+        with patch.object(resources, '_missing_python', return_value=missing), \
+                patch.object(resources, 'package_trust_environment', return_value=nullcontext({})), \
+                patch.object(resources, 'capture', side_effect=[failure, subprocess.CompletedProcess([], 0)]) as run:
+            with self.assertRaisesRegex(LauncherError, '0/1.*Django==5.2'):
+                resources._python_resources(self.project, self.values, SourceSettings(), self.notify)
+        self.assertEqual([call.args[0][3] for call in run.call_args_list], ['wheel', 'check'])
 
     def test_default_install_uses_existing_tree_without_a_lock_or_inventory(self):
         self.lock.rename(self.lock.with_suffix('.old'))

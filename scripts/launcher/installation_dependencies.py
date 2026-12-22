@@ -76,9 +76,9 @@ class PackageCommandError(LauncherError):
         from .package_diagnostics import locked_failure_packages
         output = (result.stdout or '') + '\n' + (result.stderr or '')
         self.code, message, self.remedy = self._failure_details(output)
-        packages = locked_failure_packages(output, requirements)
-        if packages:
-            message += ' Kilitli paket: ' + ', '.join(packages) + '.'
+        self.packages = locked_failure_packages(output, requirements)
+        if self.packages:
+            message += ' Kilitli paket: ' + ', '.join(self.packages) + '.'
         if stage in _PACKAGE_STAGES:
             message = stage + ': ' + message
         system_error = _WINDOWS_ERROR.search(output)
