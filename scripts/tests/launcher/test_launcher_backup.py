@@ -83,6 +83,18 @@ class BackupTests(unittest.TestCase):
             lambda: inspect_sqlite(self.db, self.required), migrate or apply,
             lambda: None, **kwargs)
 
+    def test_regular_upgrade_rehearses_verified_snapshot_before_confirmation(self):
+        events = []
+
+        def rehearse(directory, inventory, check):
+            self.assertEqual(json.loads((directory / 'receipt.json').read_text())['status'], 'snapshot_verified')
+            self.assertTrue((directory / 'database.sqlite3').is_file())
+            self.assertIn('artifact', inventory)
+            events.append('rehearse')
+
+        self.run_migration(rehearse_pending=rehearse, before_migrate=lambda: events.append('confirm'))
+        self.assertEqual(events, ['rehearse', 'confirm'])
+
     def test_interrupted_pending_recovery_decision_table(self):
         from unittest.mock import Mock
         from scripts.launcher.installation_backup import run_backed_up_migrations
@@ -318,6 +330,107 @@ class BackupTests(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as connection, connection:
             connection.execute('DROP TABLE django_migrations')
         with self.assertRaises(LauncherError):
+            self.run_migration()
+
+    def _rollback_run(self, migrate, postcheck=lambda: None):
+        from scripts.launcher.installation_backup import run_backed_up_migrations
+        from scripts.manager.database_repair import restore_failed_migration
+        return run_backed_up_migrations(
+            self.project, self.profile, lambda: inspect_sqlite(self.db, self.required),
+            migrate, postcheck, storage=(self.db, self.media),
+            rehearse_pending=lambda *_: None, before_migrate=lambda: None,
+            restore_failed=lambda directory, receipt: restore_failed_migration(
+                self.db, self.media, directory, receipt))
+
+    def _commit_step(self):
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("INSERT INTO django_migrations VALUES ('sample', '0002_next')")
+            db.execute("CREATE TABLE new_data(id INTEGER)")
+
+    def test_automatic_restore_on_postcheck_failure_preserves_failed_copy_and_allows_retry(self):
+        from scripts.launcher.installation_backup import has_unresolved_migration
+        from unittest.mock import Mock
+        migrate = Mock(side_effect=self._commit_step)
+        identity = self.db.stat().st_ino
+        with self.assertRaisesRegex(LauncherError, 'geri yüklendi') as failure:
+            self._rollback_run(migrate, Mock(side_effect=RuntimeError('private details')))
+        self.assertNotIn('private details', str(failure.exception))
+        migrate.assert_called_once()
+        self.assertEqual(self.db.stat().st_ino, identity)
+        self.assertEqual(inspect_sqlite(self.db, self.required)['schema'], 'pending')
+        self.assertFalse(has_unresolved_migration(self.profile, self.db))
+        directory, = (self.home / 'backups/dev').iterdir()
+        self.assertEqual(json.loads((directory / 'receipt.json').read_text())['rollback'], 'verified')
+        self.assertEqual(inspect_sqlite(directory / 'database.sqlite3', self.required)['schema'], 'pending')
+        self.assertEqual(inspect_sqlite(directory / 'failed-state' / self.db.name, self.required)['schema'], 'ready')
+        self.assertEqual((self.media / 'artifact').read_bytes(), b'private artifact')
+        self.assertEqual(self._rollback_run(self._commit_step)['status'], 'verified')
+
+    def test_automatic_restore_rejects_tampered_backup(self):
+        def fail():
+            self._commit_step()
+            backup, = (self.home / 'backups/dev').glob('*/database.sqlite3')
+            backup.write_bytes(b'changed')
+            raise RuntimeError()
+        self._assert_restore_blocked(fail)
+
+    def test_automatic_restore_rejects_changed_private_files(self):
+        def fail():
+            self._commit_step()
+            (self.media / 'artifact').write_bytes(b'new')
+            raise RuntimeError()
+        self._assert_restore_blocked(fail)
+        self.assertEqual((self.media / 'artifact').read_bytes(), b'new')
+        with self.assertRaisesRegex(LauncherError, 'Özel dosyalar yedekle eşleşmiyor'):
+            self.run_migration(maintenance_check=lambda: None, storage=(self.db, self.media))
+
+    def test_automatic_restore_rejects_another_database_at_the_same_path(self):
+        def fail():
+            self._commit_step()
+            original = self.db.with_suffix('.original')
+            self.db.rename(original)
+            self.db.write_bytes(original.read_bytes())
+            secure_path(self.db)
+            raise RuntimeError()
+
+        self._assert_restore_blocked(fail)
+        self.assertEqual(self.db.read_bytes(), self.db.with_suffix('.original').read_bytes())
+
+    def test_automatic_restore_rejects_busy_database(self):
+        with closing(sqlite3.connect(self.db)) as other:
+            def fail():
+                self._commit_step()
+                other.execute('BEGIN IMMEDIATE')
+                raise RuntimeError()
+            self._assert_restore_blocked(fail)
+
+    def test_automatic_restore_rejects_concurrent_write_during_verification(self):
+        from unittest.mock import patch
+        from scripts.manager import database_repair
+        verify = database_repair._verify_interrupted_backup
+
+        def change_after_failure(*args):
+            manifest = verify(*args)
+            with closing(sqlite3.connect(self.db)) as db, db:
+                db.execute('INSERT INTO new_data VALUES (123)')
+            return manifest
+
+        def fail():
+            self._commit_step()
+            raise RuntimeError()
+
+        with patch.object(database_repair, '_verify_interrupted_backup', side_effect=change_after_failure):
+            self._assert_restore_blocked(fail)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('SELECT id FROM new_data').fetchall(), [(123,)])
+
+    def _assert_restore_blocked(self, fail):
+        from scripts.launcher.installation_backup import has_unresolved_migration
+        with self.assertRaisesRegex(LauncherError, 'Geri yükleme doğrulanamadı'):
+            self._rollback_run(fail)
+        self.assertEqual(inspect_sqlite(self.db, self.required)['schema'], 'ready')
+        self.assertTrue(has_unresolved_migration(self.profile, self.db))
+        with self.assertRaisesRegex(LauncherError, 'geri yükleme doğrulanamadı'):
             self.run_migration()
 
     def test_failed_migration_never_automatically_repeats(self):

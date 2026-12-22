@@ -510,6 +510,7 @@ def _verify_interrupted_backup(directory, previous, check):
     if _digest_json(manifest) != previous.get('manifest_sha256'):
         raise LauncherError('Migration manifest verification failed')
     _verify_backup(directory, manifest, check)
+    return manifest
 
 
 def _matches_interruption(inputs, previous, state, binding, *, resuming, maintenance):
@@ -523,6 +524,8 @@ def _matches_interruption(inputs, previous, state, binding, *, resuming, mainten
 
 
 def _validate_interruption(inputs, directory, previous, state, binding, *, maintenance, rehearsal_available):
+    if previous.get('rollback') == 'unverified' and not maintenance:
+        raise LauncherError('Önceki geri yükleme doğrulanamadı. “Veritabanını denetle ve onar” düğmesini kullanın.')
     resuming = maintenance and state['schema'] == 'pending'
     if resuming and not (rehearsal_available and _can_rehearse(state, previous)):
         pending = state.get('migration_plan', {}).get('pending', [])
@@ -536,7 +539,10 @@ def _validate_interruption(inputs, directory, previous, state, binding, *, maint
             raise LauncherError('Önceki migration kaydı açık. Veritabanını denetle ve onar ile '
                                 'uygulanan adımları doğrulayın.')
         raise LauncherError('Incomplete migration requires operator inspection; automatic retry refused')
-    _verify_interrupted_backup(directory, previous, inputs.check)
+    manifest = _verify_interrupted_backup(directory, previous, inputs.check)
+    if previous.get('rollback') == 'unverified' and (
+            not manifest or manifest['media'] != _media_inventory(inputs.media, inputs.check)):
+        raise LauncherError(f'Özel dosyalar yedekle eşleşmiyor. Veritabanı ve dosyaları birlikte inceleyin. Yedek: {directory}')
     return resuming
 
 
@@ -560,6 +566,7 @@ class _MigrationAttempt:
     directory: Path
     receipt: dict
     confirmation_pending: bool = False
+    restore_failed: Callable[[Path, dict], None] | None = None
 
     def mark(self, status):
         self.receipt['status'] = status
@@ -697,6 +704,24 @@ def _complete_migration(inputs, attempt, inspect_backend, postcheck, resume):
     return attempt.receipt
 
 
+def _rollback_failure(attempt, error):
+    """Never turn a failed migration into a successful launch or an automatic retry."""
+    cause = str(error) if isinstance(error, MigrationCommandError) else 'Migration veya son veritabanı kontrolü başarısız.'
+    try:
+        attempt.restore_failed(attempt.directory, attempt.receipt)
+        # The restored DB still has pending migrations. Keep a compatible,
+        # retryable pre-migration receipt, never a completed upgrade marker.
+        attempt.receipt['rollback'] = 'verified'
+        attempt.mark('snapshot_verified')
+    except Exception as recovery_error:
+        detail = str(recovery_error) if isinstance(recovery_error, MigrationCommandError) else (
+            'Yedek bütünlüğünü, dosya izinlerini ve boş disk alanını kontrol edin.')
+        return LauncherError(f'{cause} Geri yükleme doğrulanamadı. {detail} '
+                             f'“Veritabanını denetle ve onar” düğmesini kullanın. Yedek: {attempt.directory}')
+    return LauncherError(f'{cause} Veritabanı işlem öncesi yedekten geri yüklendi ve doğrulandı. '
+                         f'Profil başlatılmadı. Hatayı giderdikten sonra yeniden deneyin. Yedek: {attempt.directory}')
+
+
 @contextlib.contextmanager
 def _record_failures(inputs, attempt, *, maintenance):
     """Keep approval exceptions retryable and every started migration fenced."""
@@ -706,9 +731,14 @@ def _record_failures(inputs, attempt, *, maintenance):
         receipt = attempt.receipt
         if attempt.confirmation_pending or receipt['status'] == 'verified':
             raise
+        restore = attempt.restore_failed and isinstance(error, Exception) and not isinstance(error, OperationCancelled)
+        if restore:
+            receipt['rollback'] = 'unverified'
         attempt.mark('failed' if receipt['status'] == 'started' else 'snapshot_failed')
         if isinstance(error, (KeyboardInterrupt, SystemExit, OperationCancelled)):
             raise
+        if restore:
+            raise _rollback_failure(attempt, error) from None
         if maintenance and receipt['status'] == 'snapshot_failed' and receipt.get('manifest_sha256'):
             inputs.retain_recent()
         if isinstance(error, MigrationCommandError):
@@ -722,15 +752,17 @@ def _record_failures(inputs, attempt, *, maintenance):
 
 def run_backed_up_migrations(project, profile, inspect_backend, migrate, postcheck,
                              progress=None, *, cancelled=None, timeout=120, before_migrate=None, storage=None,
-                             maintenance_check=None, rehearse_pending=None):
+                             maintenance_check=None, rehearse_pending=None, restore_failed=None):
     """Prepare a verified snapshot then invoke zero-argument migration callbacks.
 
     Returns a sanitized receipt dict, with ``backup_directory`` when applicable.
     ``inspect_backend`` returns installation_probe metadata; ``postcheck`` raises
-    on a failed check. Optional ``before_migrate`` runs after snapshot verification,
+    on a failed check. Optional ``rehearse_pending`` tests a verified snapshot for
+    upgrades and interrupted repairs. ``before_migrate`` runs after any rehearsal,
     before the durable migration-start marker; its cancellation propagates intact. Callbacks must themselves enforce cancellation/time bounds.
     Desktop profiles may pass their resolved SQLite and private media paths as ``storage``.
-    No rollback, fake migration, schema repair or secret persistence is performed.
+    Desktop profiles can supply ``restore_failed(directory, receipt)`` for caught
+    live upgrade failures. Cancellation and abrupt interruption stay fenced.
     """
     deadline = time.monotonic() + timeout
 
@@ -750,7 +782,8 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
         maintenance_check()
     _reject_journals(database)
     state = inspect_backend()
-    if maintenance_check and any(item.get('name') == 'schema_columns' for item in state.get('diagnostics', [])):
+    if (maintenance_check or restore_failed) and any(
+            item.get('name') == 'schema_columns' for item in state.get('diagnostics', [])):
         raise LauncherError('Uygulanmış migration kayıtlarına göre beklenen bir tablo veya sütun eksik. '
                             'Şema ve yedeğin birlikte incelenmesi gerekiyor.')
     binding = inputs.binding()
@@ -758,6 +791,11 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
     resume = _recover_interruptions(inputs, state, binding, postcheck, maintenance=maintenance,
                                     rehearsal_available=bool(rehearse_pending))
     fresh = state['schema'] == 'missing' and (not database.exists() or database.stat().st_size == 0)
+    if restore_failed and not maintenance and not fresh and (
+            state['schema'] not in {'ready', 'pending'} or not state.get('auto_migrate_safe')):
+        raise LauncherError('Veritabanı şeması veya migration geçmişi bu sürümle uyumsuz. '
+                            'Veritabanı sekmesinde profil yolunu ve eski sürümün migration geçmişini kontrol edin. '
+                            'Verileri korumak için sıfırlama yapmayın.')
     action = _migration_action(state, maintenance=maintenance, resume=bool(resume), fresh=fresh)
     if action == 'verify':
         postcheck()
@@ -775,8 +813,9 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
     attempt = _begin_snapshot(inputs, binding, state, initializing=action == 'initialize')
     with _record_failures(inputs, attempt, maintenance=maintenance):
         _prepare_migration(inputs, attempt, inspect_backend, before_migrate,
-                           rehearse_pending if action == 'repair' else None)
+                           rehearse_pending if action in {'upgrade', 'repair'} else None)
         if action != 'initialize':
             notify('Yedek doğrulandı; veritabanı güncelleniyor')
+            attempt.restore_failed = restore_failed
         migrate()
         return _complete_migration(inputs, attempt, inspect_backend, postcheck, resume)
