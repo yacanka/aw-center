@@ -114,16 +114,36 @@ class ViewerHandler(BaseHTTPRequestHandler):
         return (self.allowed_host() and origin in (None, self.server.origin)
                 and _matches(self.headers.get('X-Dashboard-Session', ''), self.server.session))
 
+    def _reject_unread(self, status):
+        self.reply(status)
+        if self.command != 'POST':
+            return
+        # Windows can reset the connection if the body arrives as we close.
+        # Discard at most one bounded read after sending the rejection.
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+        except ValueError:
+            return
+        if length <= 0:
+            return
+        self.close_connection = True
+        try:
+            self.connection.settimeout(0.25)
+            self.rfile.read1(min(length, preferences.MAX_BYTES + 1))
+        except (ConnectionError, TimeoutError):
+            # A client may stop sending after seeing the rejection.
+            return
+
     def dashboard_settings(self, slug=None):
         directory = self.server.settings_directory
         if directory is None:
-            return self.reply(404)
+            return self._reject_unread(404)
         if slug is None:
             path = directory / 'theme.json'
         else:
             projects = self.server.source.status().get('projects', [])
             if not any(project['slug'] == slug for project in projects):
-                return self.reply(404)
+                return self._reject_unread(404)
             path = preferences.settings_path(directory, slug)
         try:
             if self.command == 'GET':
@@ -131,7 +151,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
             else:
                 length = int(self.headers.get('Content-Length', '0'))
                 if not 0 < length <= preferences.MAX_BYTES or self.headers.get_content_type() != 'application/json':
-                    return self.reply(400)
+                    return self._reject_unread(400)
                 value = preferences.parse_settings(self.rfile.read(length), theme=slug is None)
                 preferences.write_settings(path, value)
         except ValueError:
@@ -142,12 +162,12 @@ class ViewerHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.allowed_host():
-            return self.reply(403)
+            return self._reject_unread(403)
         if self.path == '/open':
             try:
                 length = int(self.headers.get('Content-Length', '0'))
                 if not 0 < length <= 256:
-                    return self.reply(400)
+                    return self._reject_unread(400)
                 ticket = parse_qs(self.rfile.read(length).decode('ascii')).get('ticket', [''])[0]
             except (ValueError, UnicodeError):
                 return self.reply(400)
@@ -156,14 +176,14 @@ class ViewerHandler(BaseHTTPRequestHandler):
             cookie = f'viewer={self.server.cookie}; Path={self.server.ui_path}; HttpOnly; SameSite=Lax'
             return self.reply(303, headers=[('Set-Cookie', cookie), ('Location', self.server.ui_path)])
         if not self.authorized():
-            return self.reply(403)
+            return self._reject_unread(403)
         if self.path == '/viewer/theme':
             return self.dashboard_settings()
         match = re.fullmatch(r'/viewer/projects/([-\w]+)/settings', self.path)
         if match:
             return self.dashboard_settings(match[1])
         if self.path != '/viewer/refresh':
-            return self.reply(404)
+            return self._reject_unread(404)
         try:
             self.data(self.server.source_payload(self.server.source.refresh()))
         except SourceError as exc:

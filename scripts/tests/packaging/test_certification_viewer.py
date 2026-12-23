@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timezone
 from http.client import HTTPConnection
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -19,7 +20,8 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'backend'))
 
 from scripts.certification_viewer.source import DatabaseSource, SourceError
-from scripts.certification_viewer.server import ViewerServer
+from scripts.certification_viewer import preferences
+from scripts.certification_viewer.server import ViewerHandler, ViewerServer
 from scripts.verify_certification_exe import seed
 
 
@@ -153,6 +155,22 @@ class ViewerTests(unittest.TestCase):
         Path(str(self.file) + '-wal').write_bytes(b'pending')
         with self.assertRaises(SourceError):
             self.source.select(self.file)
+
+    def test_rejected_post_drains_only_a_bounded_body_before_close(self):
+        server = ViewerServer(self.source, self.root, settings_directory=self.root / 'settings')
+        self.addCleanup(server.server_close)
+        limit = preferences.MAX_BYTES + 1
+        for length in (17, limit, limit * 2):
+            with self.subTest(length=length):
+                headers = (f'POST /viewer/theme HTTP/1.1\r\nHost: other.example\r\n'
+                           f'Content-Length: {length}\r\n\r\n').encode()
+                request = Mock()
+                with BytesIO(headers + b'x' * length) as stream, patch.object(stream, 'close'):
+                    request.makefile.return_value = stream
+                    ViewerHandler(request, ('127.0.0.1', 0), server)
+                    self.assertIn(b' 403 ', request.sendall.call_args_list[0].args[0])
+                    self.assertEqual(len(stream.read()), max(0, length - limit))
+        self.assertFalse(server.settings_directory.exists())
 
     def test_dashboard_preferences_survive_port_change_without_touching_source(self):
         original = self.file.read_bytes()
