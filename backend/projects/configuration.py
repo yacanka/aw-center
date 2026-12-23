@@ -3,6 +3,7 @@
 from rest_framework.exceptions import APIException
 
 from orgs.models import CatalogSettings, Project, ProjectConfiguration
+from orgs.project_catalog import ARTWORK_KEY
 
 
 class ProjectConfigurationError(APIException):
@@ -54,7 +55,7 @@ def selection(project):
         "order": project.order, "label": project.label or project.name,
         "group": {"key": group.key, "label": group.label} if group else None,
     }
-    if project.artwork:
+    if ARTWORK_KEY.fullmatch(project.artwork):
         result["artwork"] = project.artwork
     return result
 

@@ -1,3 +1,4 @@
+import { projectImageBase64, projectImageKey } from '../fixtures/projectArtwork'
 import { readFile } from 'node:fs/promises'
 import { dashboardRiskPage, dashboardSummary } from '../fixtures/compdocDashboard.fixtures'
 import { expect, test, type Page } from '@playwright/test'
@@ -142,6 +143,11 @@ for (const theme of ['light', 'dark'] as const) {
         const card = page.locator('.project-card').filter({ hasText: name })
         await expect(card).toBeVisible()
 
+        if (name === 'MMU') {
+          await expect(card.locator('.artwork svg')).toBeVisible()
+          await expect(card.locator('img')).toHaveCount(0)
+          continue
+        }
         const artwork = card.locator('img')
         await expect(artwork).toHaveAttribute('alt', '')
         await expect
@@ -160,7 +166,7 @@ for (const theme of ['light', 'dark'] as const) {
       const bkmPhoto = bkm.locator('img')
       await expect(bkm).toBeVisible()
       await expect(bkmPhoto).toHaveAttribute('alt', '')
-      await expect(bkmPhoto).toHaveAttribute('src', /bkm-.*\.webp$/)
+      await expect(bkmPhoto).toHaveAttribute('src', /^blob:/)
       await expect
         .poll(() => bkmPhoto.evaluate((image: HTMLImageElement) => image.naturalWidth))
         .toBeGreaterThan(0)
@@ -471,6 +477,12 @@ async function routeShellApi(
             ]
       })
     }
+    if (/^\/api\/projects\/items\/[^/]+\/artwork\/$/.test(path)) {
+      return route.fulfill({
+        body: Buffer.from(projectImageBase64, 'base64'),
+        contentType: 'image/webp'
+      })
+    }
     const complianceProject = /^\/api\/projects\/([^/]+)\/compliance-documents\//.exec(path)?.[1]
     if (complianceProject && path.endsWith('/compliance-documents/dashboard/')) {
       return route.fulfill({ json: dashboardSummary(complianceProject) })
@@ -554,19 +566,17 @@ function complianceProjects() {
     ['bkm', 'BKM', []]
   ] as const
   let order = 0
-  const artwork: Record<string, string> = {
-    mmu: 'kaan',
-    gokbey_sivil: 'gokbey',
-    gokbey_jandarma: 'gokbey',
-    ogm_sah_10_ton_gmh: 'ogm',
-    havasoj: 'stc1'
-  }
   return groups.flatMap(([key, title, members]) => {
     const group = members.length ? { key, label: title } : null
     return (members.length ? members : ([[key, title]] as const)).map(([slug, label]) => ({
       slug,
       name: label === 'TC' ? `${title} TC` : label,
-      selection: { order: order++, label, group, artwork: artwork[key] ?? key },
+      selection: {
+        order: order++,
+        label,
+        group,
+        artwork: key === 'mmu' ? undefined : projectImageKey
+      },
       capabilities: ['compliance', 'organization'],
       roles: { compliance: 'viewer', organization: 'viewer', jira: null }
     }))

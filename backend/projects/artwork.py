@@ -32,25 +32,13 @@ def _files():
     }
 
 
-def _bundled():
-    source = Path(settings.REPOSITORY_DIR) / "frontend/src/features/compliance/assets/aircraft"
-    if source.is_dir():
-        return {p.stem for p in source.glob("*.webp") if ARTWORK_KEY.fullmatch(p.stem)}
-    # Packaged installations may only have the Vite output.
-    manifest = Path(settings.FRONTEND_DIST_DIR) / "project-artwork.txt"
-    if not manifest.is_file():
-        return set()
-    return {key for key in manifest.read_text(encoding="utf-8").splitlines() if ARTWORK_KEY.fullmatch(key)}
-
-
 def catalog():
-    labels = {key: key for key in _bundled()}
-    labels.update({key: path.stem for key, path in _files().items()})
+    labels = {key: path.stem for key, path in _files().items()}
     return [{"key": key, "label": label} for key, label in sorted(labels.items(), key=lambda pair: pair[1].casefold())]
 
 
 def validate_artwork(key):
-    if key and key not in _bundled() and key not in _files():
+    if key and key not in _files():
         raise ValidationError("Katalogdan bir görsel seçin.")
     return key
 
@@ -79,7 +67,7 @@ def upload_artwork(request):
     if not label.isprintable() or label.startswith(".") or label != label.strip(" .") or len(label) > 100:
         raise ValidationError("Geçerli bir görsel dosya adı kullanın.")
     key = _key(label)
-    if key in _files() or label.casefold() in _bundled():
+    if key in _files():
         raise ValidationError("Bu adla bir görsel zaten var.")
     storage = FileSystemStorage(location=_directory(), file_permissions_mode=0o600)
     stored = storage.save(label + ".webp", ContentFile(_normalize(upload)))
@@ -88,7 +76,7 @@ def upload_artwork(request):
 
 
 def read_artwork(key):
-    if not key.startswith("img-"):
+    if not ARTWORK_KEY.fullmatch(key):
         return None
     path = _files().get(key)
     if path:

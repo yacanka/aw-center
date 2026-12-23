@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { Document24Regular } from '@vicons/fluent'
+import { Image24Regular } from '@vicons/fluent'
 import { useThemeVars, type UploadFileInfo } from 'naive-ui'
 import { formatApiError } from '@/shared/api/apiError'
-import { bundledArtwork } from '@/features/compliance/models/projectArtwork'
 import {
   artworkPreview,
   fetchArtwork,
@@ -16,6 +15,7 @@ defineProps<{ disabled: boolean }>()
 const emit = defineEmits<{ busy: [boolean] }>()
 const theme = useThemeVars()
 const options = ref<ProjectArtwork[]>([])
+const failedPreviews = ref(new Set<string>())
 const busy = ref(false)
 const error = ref('')
 
@@ -24,6 +24,7 @@ async function load() {
   error.value = ''
   try {
     options.value = await fetchArtwork()
+    failedPreviews.value.clear()
   } catch (cause) {
     error.value = formatApiError(cause)
   } finally {
@@ -70,7 +71,7 @@ onMounted(load)
     >
     <div class="artwork-grid" role="group" aria-label="Proje görseli">
       <n-button
-        v-for="option in [{ key: '', label: 'Belge simgesi' }, ...options]"
+        v-for="option in [{ key: '', label: 'Resim simgesi' }, ...options]"
         :key="option.key"
         :disabled="disabled || busy"
         :aria-pressed="option.key === value"
@@ -79,12 +80,13 @@ onMounted(load)
         @click="value = option.key"
       >
         <img
-          v-if="option.key"
+          v-if="option.key && !failedPreviews.has(option.key)"
+          @error="failedPreviews.add(option.key)"
           alt=""
           loading="lazy"
-          :src="bundledArtwork(option.key) || artworkPreview(option.key)"
+          :src="artworkPreview(option.key)"
         />
-        <n-icon v-else size="40"><Document24Regular /></n-icon>
+        <n-icon v-else size="40"><Image24Regular /></n-icon>
         <n-ellipsis :line-clamp="1">{{ option.label }}</n-ellipsis>
       </n-button>
     </div>

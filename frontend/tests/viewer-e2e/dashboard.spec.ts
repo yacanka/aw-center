@@ -1,3 +1,4 @@
+import { projectImageBase64, projectImageKey } from '../fixtures/projectArtwork'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -37,7 +38,7 @@ for (const [width, theme] of [
           has_tc_certificate: true,
           selection: {
             order: 11,
-            artwork: 'ozgur',
+            artwork: projectImageKey,
             label: 'Blok 30',
             group: { key: 'ozgur', label: 'Özgür' }
           }
@@ -47,7 +48,7 @@ for (const [width, theme] of [
           name: 'AESA',
           selection: {
             order: 14,
-            artwork: 'ozgur',
+            artwork: projectImageKey,
             label: 'AESA',
             group: { key: 'ozgur', label: 'Özgür' }
           }
@@ -55,14 +56,14 @@ for (const [width, theme] of [
         {
           slug: 'bkm',
           name: 'BKM',
-          selection: { order: 17, artwork: 'bkm', label: 'BKM', group: null }
+          selection: { order: 17, label: 'BKM', group: null }
         },
         {
           slug: 'hrj',
           name: 'HRJ',
           selection: {
             order: 1,
-            artwork: 'img-' + 'a'.repeat(28),
+            artwork: projectImageKey,
             label: 'HRJ',
             group: { key: 'hurjet', label: 'Hürjet' }
           }
@@ -70,7 +71,12 @@ for (const [width, theme] of [
         {
           slug: 'ogm_sah_10_ton_gmh',
           name: 'OGM SAH / 10 TON GMH',
-          selection: { order: 10, artwork: 'ogm', label: 'OGM SAH / 10 TON GMH', group: null }
+          selection: {
+            order: 10,
+            artwork: projectImageKey,
+            label: 'OGM SAH / 10 TON GMH',
+            group: null
+          }
         }
       ],
       source_kind: 'backup',
@@ -186,9 +192,13 @@ for (const [width, theme] of [
             if (req.method() === 'POST') savedTheme = req.postDataJSON().theme
             return route.fulfill({ json: { theme: savedTheme } })
           }
-          if (pathname === '/viewer/projects/hrj/artwork')
+          if (pathname === '/viewer/projects/ogm_sah_10_ton_gmh/artwork')
+            return route.fulfill({ status: 404 })
+          if (
+            ['/viewer/projects/hrj/artwork', '/viewer/projects/blok30/artwork'].includes(pathname)
+          )
             return route.fulfill({
-              path: 'src/features/compliance/assets/aircraft/hurjet.webp',
+              body: Buffer.from(projectImageBase64, 'base64'),
               contentType: 'image/webp'
             })
           if (pathname === '/viewer/projects') return route.fulfill({ json: source })
@@ -238,17 +248,14 @@ for (const [width, theme] of [
       'BKM'
     ])
     const bkm = page.getByRole('link', { name: 'BKM', exact: true })
-    const bkmArtwork = bkm.locator('img')
-    await expect(bkmArtwork).toHaveCSS('object-fit', 'contain')
-    await bkmArtwork.evaluate((image: HTMLImageElement) => image.decode())
-    const ogmArtwork = page
-      .getByRole('link', { name: 'OGM SAH / 10 TON GMH', exact: true })
-      .locator('img')
-    await expect(ogmArtwork).toBeVisible()
-    await expect(ogmArtwork).toHaveAttribute('alt', '')
-    await expect(ogmArtwork).toHaveAttribute('src', /ogm-.*\.webp$/)
-    await ogmArtwork.evaluate((image: HTMLImageElement) => image.decode())
+    await expect(bkm.locator('.artwork svg')).toBeVisible()
+    await expect(bkm.locator('img')).toHaveCount(0)
+    const ogm = page.getByRole('link', { name: 'OGM SAH / 10 TON GMH', exact: true })
+    await expect(ogm.locator('.artwork svg')).toBeVisible()
+    await expect(ogm.locator('img')).toHaveCount(0)
     const customArtwork = page.getByRole('button', { name: 'Hürjet', exact: true }).locator('img')
+    await expect(customArtwork).toHaveCSS('object-fit', 'contain')
+    await expect(customArtwork).toHaveAttribute('alt', '')
     await expect(customArtwork).toHaveAttribute('src', /^blob:/)
     await customArtwork.evaluate((image: HTMLImageElement) => image.decode())
     await page.getByRole('button', { name: 'Hürjet', exact: true }).click()
@@ -271,7 +278,9 @@ for (const [width, theme] of [
       .toBeGreaterThan(0)
     expect([...queries].sort()).toEqual([
       'GET /viewer/projects',
+      'GET /viewer/projects/blok30/artwork',
       'GET /viewer/projects/hrj/artwork',
+      'GET /viewer/projects/ogm_sah_10_ton_gmh/artwork',
       'GET /viewer/theme'
     ])
     await expect(page.getByRole('button', { name: 'Yenile', exact: true })).toHaveCount(0)

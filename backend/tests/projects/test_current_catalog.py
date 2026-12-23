@@ -55,11 +55,11 @@ class CurrentProjectCatalogTests(CatalogTestMixin, TestCase):
             [(item["slug"], item["selection"]) for item in payload],
             [
                 ("gokbey_jandarma", {
-                    "order": 8, "label": "TC", "artwork": "gokbey",
+                    "order": 8, "label": "TC",
                     "group": {"key": "gokbey_jandarma", "label": "Gökbey Jandarma"},
                 }),
                 ("gokbey_sivil", {
-                    "order": 6, "label": "TC", "artwork": "gokbey",
+                    "order": 6, "label": "TC",
                     "group": {"key": "gokbey_sivil", "label": "Gökbey Sivil"},
                 }),
             ],

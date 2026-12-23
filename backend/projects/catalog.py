@@ -10,6 +10,7 @@ from rest_framework.exceptions import APIException, ValidationError
 from orgs.models import (
     Project, ProjectCapability, ProjectChange, ProjectComponent, ProjectConfiguration, ProjectGroup,
 )
+from orgs.project_catalog import ARTWORK_KEY
 from .artwork import validate_artwork
 
 from .configuration import (
@@ -118,7 +119,8 @@ def project_data(project):
         "slug": project.slug, "name": project.name, "enabled": project.enabled,
         "capabilities": list(domains(project)), "order": project.order, "label": project.label,
         "group": {"key": project.group.key, "label": project.group.label} if project.group else None,
-        "artwork": project.artwork, **integration_values(project),
+        "artwork": project.artwork if ARTWORK_KEY.fullmatch(project.artwork) else "",
+        **integration_values(project),
     }
 
 
@@ -189,6 +191,9 @@ def _save_components(project, data):
 def save_project(data, actor, *, current=None, version=None, import_id=""):
     """Persist validated values. The version update fences all related changes."""
     before = project_data(current) if current else {}
+    if current:
+        # Include retired bundled keys in the audit when an edit clears them.
+        before["artwork"] = current.artwork
     changed = {k for k in data if before.get(k) != data[k]}
     attrs = {key: data[key] for key in ("name", "enabled", "order", "label", "artwork")}
     attrs["group"] = _group(data["group"], current, actor, bool(import_id))

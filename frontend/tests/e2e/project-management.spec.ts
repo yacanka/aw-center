@@ -1,3 +1,4 @@
+import { projectImageBase64, projectImageKey } from '../fixtures/projectArtwork'
 import { expect, test, type Page } from '@playwright/test'
 
 async function openProjects(
@@ -20,13 +21,10 @@ async function openProjects(
     else if (path === '/api/users/preferences/') json = { theme, has_particles: false }
     else if (path === '/api/projects/' || path === '/api/projects/overview/') json = []
     else if (path === '/api/projects/management/artwork/') {
-      json =
-        request.method() === 'POST'
-          ? { key: 'img-sample', label: 'My aircraft' }
-          : [{ key: 'bkm', label: 'bkm' }]
-    } else if (path === '/api/projects/management/artwork/img-sample/') {
+      json = request.method() === 'POST' ? { key: projectImageKey, label: 'My aircraft' } : []
+    } else if (path === `/api/projects/management/artwork/${projectImageKey}/`) {
       return route.fulfill({
-        path: 'src/features/compliance/assets/aircraft/kaan.webp',
+        body: Buffer.from(projectImageBase64, 'base64'),
         contentType: 'image/webp'
       })
     } else if (path === '/api/projects/management/order/') {
@@ -86,15 +84,21 @@ for (const [width, theme] of [
     await expect(enabled).toHaveAttribute('aria-checked', 'true')
     await enabled.click()
     await expect(enabled).toHaveAttribute('aria-checked', 'false')
-    await form.getByRole('button', { name: 'bkm' }).click()
-    await expect(form.getByRole('button', { name: 'bkm' })).toHaveAttribute('aria-pressed', 'true')
+    const placeholder = form.getByRole('button', { name: 'Resim simgesi' })
+    await expect(placeholder).toHaveAttribute('aria-pressed', 'true')
+    await expect(placeholder.locator('svg')).toBeVisible()
+    await expect(form.locator('.artwork-grid img')).toHaveCount(0)
     await form.locator('input[type="file"]').setInputFiles({
       name: 'My aircraft.webp',
       mimeType: 'image/webp',
-      buffer: Buffer.from('sample')
+      buffer: Buffer.from(projectImageBase64, 'base64')
     })
     const selected = form.getByRole('button', { name: 'My aircraft' })
     await expect(selected).toHaveAttribute('aria-pressed', 'true')
+    await placeholder.click()
+    await expect(placeholder).toHaveAttribute('aria-pressed', 'true')
+    await expect(selected).toHaveAttribute('aria-pressed', 'false')
+    await selected.click()
     await selected.locator('img').evaluate((element: HTMLImageElement) => element.decode())
     await form.getByText('Entegrasyonlar', { exact: true }).click()
     await form.locator('.n-select').filter({ hasText: 'Modül seçin' }).click()
@@ -106,7 +110,7 @@ for (const [width, theme] of [
       name: 'New project',
       slug: 'new-project',
       enabled: false,
-      artwork: 'img-sample',
+      artwork: projectImageKey,
       capabilities: ['jira']
     })
     await page.getByRole('button', { name: 'Dosyadan içe aktar' }).click()

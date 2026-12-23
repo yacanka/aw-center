@@ -1,20 +1,18 @@
 <script setup lang="ts">
-import { Document24Regular } from '@vicons/fluent'
-import { computed, ref, watch } from 'vue'
-import { bundledArtwork } from '../models/projectArtwork'
+import { Image24Regular } from '@vicons/fluent'
+import { ref, watch } from 'vue'
 
 const props = defineProps<{
   artwork?: string
   project: string
   loadArtwork: (project: string, signal: AbortSignal) => Promise<Blob>
 }>()
-const custom = ref('')
-const source = computed(() => bundledArtwork(props.artwork || '') || custom.value)
+const source = ref('')
 watch(
   () => [props.artwork, props.project],
   async (_, __, onCleanup) => {
-    custom.value = ''
-    if (!props.artwork?.startsWith('img-') || bundledArtwork(props.artwork)) return
+    source.value = ''
+    if (!props.artwork?.startsWith('img-')) return
     const controller = new AbortController()
     let url = ''
     onCleanup(() => {
@@ -25,11 +23,11 @@ watch(
       const blob = await props.loadArtwork(props.project, controller.signal)
       if (!controller.signal.aborted && blob.type === 'image/webp') {
         url = URL.createObjectURL(blob)
-        custom.value = url
+        source.value = url
       }
     } catch {
-      // An older offline export may have no matching image. Keep the document icon.
-      if (!controller.signal.aborted) custom.value = ''
+      // An older offline export may have no matching image. Keep the image icon.
+      if (!controller.signal.aborted) source.value = ''
     }
   },
   { immediate: true }
@@ -38,8 +36,8 @@ watch(
 
 <template>
   <span class="artwork" aria-hidden="true">
-    <img v-if="source" :src="source" @error="custom = ''" alt="" decoding="async" />
-    <n-icon v-else size="clamp(1.75rem, 4cqw, 2.75rem)"><Document24Regular /></n-icon>
+    <img v-if="source" :src="source" @error="source = ''" alt="" decoding="async" />
+    <n-icon v-else size="clamp(1.75rem, 4cqw, 2.75rem)"><Image24Regular /></n-icon>
   </span>
 </template>
 

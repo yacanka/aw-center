@@ -1,6 +1,7 @@
 """Exercise an actual personalized onefile on Windows against disposable records."""
 
 from argparse import ArgumentParser
+from base64 import b64decode
 from contextlib import closing
 from html.parser import HTMLParser
 from http.cookiejar import CookieJar
@@ -109,6 +110,10 @@ def publish_backup(database, destination):
 def run(directory, count, share=None, *, legacy=False):
     db = directory / 'Test kaynağı.sqlite3'
     seed(db, count, legacy=legacy)
+    artwork_key = 'img-' + 'a' * 28
+    artwork = b64decode('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==')
+    with closing(sqlite3.connect(db)) as connection, connection:
+        connection.execute('UPDATE orgs_project SET artwork=? WHERE id=1', (artwork_key,))
     selected = share / 'Dashboard yedeği.db' if share else db
     if share:
         publish_backup(db, selected)
@@ -116,7 +121,7 @@ def run(directory, count, share=None, *, legacy=False):
     shutil.copyfile(ROOT / 'packaging/dist' / exe.name, exe)
     pdf = b'%PDF-1.4\n%%EOF\n'
     with exe.open('ab') as stream:
-        stream.writelines(certificate_trailer([('demo_tc', pdf)]))
+        stream.writelines(certificate_trailer([('demo_tc', pdf), (f'artwork:demo_tc:{artwork_key}', artwork)]))
         stream.write(database_path_trailer(str(selected), auto_open_network=bool(share)))
     # Intercept the default browser for automation. Production uses the same local HTML handoff.
     env = {**os.environ, 'TEMP': str(directory), 'TMP': str(directory), 'LOCALAPPDATA': str(directory),
@@ -145,10 +150,13 @@ def run(directory, count, share=None, *, legacy=False):
         with opener.open(origin + page.icon, timeout=10) as icon:
             assert icon.headers.get_content_type() == 'image/vnd.microsoft.icon'
             assert icon.read() == ICON.read_bytes()
-        artwork = next((ROOT / 'frontend/dist-viewer/assets').glob('*.webp'))
-        with opener.open(f'{origin}/assets/{artwork.name}', timeout=10) as image:
+        assert not any((ROOT / 'frontend/dist-viewer/assets').glob('*.webp'))
+        image_request = Request(origin + '/viewer/projects/demo_tc/artwork', headers={
+            'X-Dashboard-Session': page.session,
+        })
+        with opener.open(image_request, timeout=10) as image:
             assert image.headers.get_content_type() == 'image/webp'
-            assert image.read() == artwork.read_bytes()
+            assert image.read() == artwork
 
         def query(path, method='GET'):
             request = Request(origin + '/viewer/' + path, method=method, headers={'X-Dashboard-Session': page.session})
@@ -159,7 +167,8 @@ def run(directory, count, share=None, *, legacy=False):
         assert initial['source_kind'] == ('backup' if share else 'local')
         project = {
             'slug': 'demo_tc', 'name': 'Test project',
-            'selection': {'order': 3, 'label': 'TC', 'group': {'key': 'sample', 'label': 'Sample group'}},
+            'selection': {'order': 3, 'label': 'TC', 'artwork': artwork_key,
+                          'group': {'key': 'sample', 'label': 'Sample group'}},
         }
         assert initial['projects'] == [{**project, 'has_tc_certificate': True}]
         settings_path = 'projects/demo_tc/settings'

@@ -71,7 +71,7 @@ python launcher.py prod --help
 
 **Administration → Projects** ekranını Dashboard ile sınırlanmamış aktif Superuser hesapları kullanabilir. **Users** için mevcut kullanıcı yönetimi izinleri geçerlidir. Projeleri sıralamak için filtreleri temizleyip satırdaki okları kullanın. Aynı katalog başka bir kullanıcı tarafından değiştirildiyse uygulama listeyi yeniler.
 
-**Proje** sekmesindeki görsel kataloğu, uygulamayla gelen `frontend/src/features/compliance/assets/aircraft/*.webp` dosyalarını ve `PRIVATE_MEDIA_ROOT/project-artwork/` altındaki özel görselleri listeler. Görünen ad dosya adından alınır. JPEG, PNG ve WebP yüklemeleri tek kareli olmalı ve 16 megapikseli aşmamalıdır. Sunucu yüklemeyi WebP olarak kaydeder. Görsel hemen ortak kataloğa eklenir ve proje ile ilişkisi **Kaydet** ile kurulur.
+**Administration → Projects** altında projeyi açıp **Proje → Kataloğa yükle** ile görsel ekleyin. Katalog yeni kurulumda boştur. Tek kareli, en fazla 16 megapiksel JPEG, PNG ve WebP dosyaları kabul edilir. Sunucu görseli WebP olarak `PRIVATE_MEDIA_ROOT/project-artwork/` altında saklar ve dosya adıyla ortak katalogda gösterir. Seçimi projeye bağlamak için **Kaydet** düğmesine basın. **Resim simgesi** seçeneği görseli katalogdan silmeden projeden kaldırır. Görsel yoksa veya yüklenemezse web ve Windows Viewer proje kartlarında resim simgesi görünür.
 
 Proje JSON dosyası yalnız görsel anahtarını taşır. Başka bir kuruluma aktarırken özel görselleri önce aynı adlarla yükleyin. Yedeklere özel görsel klasörünü dahil edin. Windows görüntüleyicisi indirildiği anda erişilebilen projelerin özel görsellerini içerir. Görseller değiştiğinde EXE’yi yeniden indirin.
 

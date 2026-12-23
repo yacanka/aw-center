@@ -2,7 +2,7 @@
 
 import re
 
-ARTWORK_KEY = re.compile(r"[a-z0-9_-]{1,32}")
+ARTWORK_KEY = re.compile(r"img-[a-f0-9]{28}")
 MAX_ARTWORK_BYTES = 512 * 1024
 
 

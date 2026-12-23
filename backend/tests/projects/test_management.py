@@ -47,6 +47,7 @@ class ProjectManagementTests(TestCase):
     def test_private_artwork_catalog_and_scope(self):
         url = "/api/projects/management/artwork/"
         with TemporaryDirectory() as directory, override_settings(PRIVATE_MEDIA_ROOT=Path(directory)):
+            self.assertEqual(self.client.get(url).data, [])
             buffer = BytesIO()
             Image.new("RGB", (30, 20)).save(buffer, "PNG")
             def upload(data):
@@ -54,7 +55,7 @@ class ProjectManagementTests(TestCase):
             self.assertEqual(upload(buffer.getvalue()[:16]).status_code, 400)
             result = upload(buffer.getvalue())
             self.assertEqual(result.status_code, 201, result.data)
-            self.assertIn(result.data, self.client.get(url).data)
+            self.assertEqual(self.client.get(url).data, [result.data])
             self.assertEqual(result.data["label"], "Örnek uçak")
             self.assertEqual(upload(buffer.getvalue()).status_code, 400)
             key = result.data["key"]
@@ -73,6 +74,22 @@ class ProjectManagementTests(TestCase):
             ProjectRoleAssignment.objects.create(project=Project.objects.get(slug="first"),
                 user=get_user_model().objects.get(username="observer"), domain="compliance", role="viewer")
             self.assertEqual(self.client.get(path).content, image.content)
+
+    def test_retired_artwork_is_not_offered_and_does_not_block_edits(self):
+        root = "/api/projects/management/"
+        payload = {"slug": "sample", "name": "Sample", "capabilities": ["compliance"]}
+        self.assertEqual(self.client.post(root, {**payload, "artwork": "kaan"}, format="json").status_code, 400)
+        self.assertEqual(self.client.post(root, payload, format="json").status_code, 201)
+        project = Project.objects.get(slug="sample")
+        project.artwork = "kaan"
+        project.save(update_fields=["artwork"])
+        endpoint = root + "items/sample/"
+        self.assertEqual(self.client.get(endpoint).data["artwork"], "")
+        self.assertNotIn("artwork", self.client.get("/api/projects/").data[0]["selection"])
+        response = self.client.patch(endpoint, {"version": project.version, "name": "Updated"}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["artwork"], "")
+        self.assertIn("artwork", project.changes.get(version=project.version + 1).fields)
 
     def test_empty_install_and_create(self):
         self.assertFalse(Project.objects.exists())

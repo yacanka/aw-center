@@ -1,3 +1,4 @@
+import { projectImageBase64, projectImageKey } from '../fixtures/projectArtwork'
 import { expect, test } from '@playwright/test'
 import {
   dashboardAnalytics,
@@ -43,6 +44,11 @@ for (const theme of ['light', 'dark'] as const) {
             }
           }
         else if (path === '/api/users/preferences/') body = { theme, has_particles: false }
+        else if (path === '/api/projects/items/bkm/artwork/')
+          return route.fulfill({
+            body: Buffer.from(projectImageBase64, 'base64'),
+            contentType: 'image/webp'
+          })
         else if (path === '/api/projects/')
           body = [
             {
@@ -50,7 +56,7 @@ for (const theme of ['light', 'dark'] as const) {
               name: 'MMU',
               capabilities: ['compliance'],
               roles: { compliance: 'manager', jira: null, organization: null },
-              selection: { order: 0, artwork: 'kaan', label: 'MMU', group: null },
+              selection: { order: 0, label: 'MMU', group: null },
               has_tc_certificate: hasCertificate
             },
             {
@@ -58,7 +64,7 @@ for (const theme of ['light', 'dark'] as const) {
               name: 'BKM',
               capabilities: ['compliance'],
               roles: { compliance: 'manager', jira: null, organization: null },
-              selection: { order: 17, artwork: 'bkm', label: 'BKM', group: null }
+              selection: { order: 17, artwork: projectImageKey, label: 'BKM', group: null }
             }
           ]
         else if (path === '/api/projects/overview/') {

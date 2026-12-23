@@ -12,7 +12,7 @@
       "order": 0,
       "label": "MMU",
       "group": null,
-      "artwork": "kaan",
+      "artwork": "",
       "dcc_controller": ""
     },
     {
@@ -29,7 +29,7 @@
         "key": "hurjet",
         "label": "Hürjet"
       },
-      "artwork": "hurjet",
+      "artwork": "",
       "dcc_controller": ""
     },
     {
@@ -46,7 +46,7 @@
         "key": "hurjet",
         "label": "Hürjet"
       },
-      "artwork": "hurjet",
+      "artwork": "",
       "dcc_controller": ""
     },
     {
@@ -63,7 +63,7 @@
         "key": "hurjet",
         "label": "Hürjet"
       },
-      "artwork": "hurjet",
+      "artwork": "",
       "dcc_controller": ""
     },
     {
@@ -80,7 +80,7 @@
         "key": "hurkus",
         "label": "Hürkuş-2"
       },
-      "artwork": "hurkus",
+      "artwork": "",
       "dcc_controller": ""
     },
     {
@@ -97,7 +97,7 @@
         "key": "hurkus",
         "label": "Hürkuş-2"
       },
-      "artwork": "hurkus",
+      "artwork": "",
       "dcc_controller": ""
     },
     {
@@ -115,7 +115,7 @@
         "key": "gokbey_sivil",
         "label": "Gökbey Sivil"
       },
-      "artwork": "gokbey",
+      "artwork": "",
       "dcc_controller": "gokbey_variant_dcc"
     },
     {
@@ -132,7 +132,7 @@
         "key": "gokbey_sivil",
         "label": "Gökbey Sivil"
       },
-      "artwork": "gokbey",
+      "artwork": "",
       "dcc_controller": ""
     },
     {
@@ -150,7 +150,7 @@
         "key": "gokbey_jandarma",
         "label": "Gökbey Jandarma"
       },
-      "artwork": "gokbey",
+      "artwork": "",
       "dcc_controller": "gokbey_variant_dcc"
     },
     {
@@ -167,7 +167,7 @@
         "key": "gokbey_jandarma",
         "label": "Gökbey Jandarma"
       },
-      "artwork": "gokbey",
+      "artwork": "",
       "dcc_controller": ""
     },
     {
@@ -181,7 +181,7 @@
       "order": 10,
       "label": "OGM SAH / 10 TON GMH",
       "group": null,
-      "artwork": "ogm",
+      "artwork": "",
       "dcc_controller": ""
     },
     {
@@ -199,7 +199,7 @@
         "key": "ozgur",
         "label": "Özgür"
       },
-      "artwork": "ozgur",
+      "artwork": "",
       "dcc_controller": ""
     },
     {
@@ -217,7 +217,7 @@
         "key": "ozgur",
         "label": "Özgür"
       },
-      "artwork": "ozgur",
+      "artwork": "",
       "dcc_controller": ""
     },
     {
@@ -235,7 +235,7 @@
         "key": "ozgur",
         "label": "Özgür"
       },
-      "artwork": "ozgur",
+      "artwork": "",
       "dcc_controller": "flight_manuals_dcc"
     },
     {
@@ -253,7 +253,7 @@
         "key": "ozgur",
         "label": "Özgür"
       },
-      "artwork": "ozgur",
+      "artwork": "",
       "dcc_controller": ""
     },
     {
@@ -270,7 +270,7 @@
         "key": "havasoj",
         "label": "Havasoj"
       },
-      "artwork": "stc1",
+      "artwork": "",
       "dcc_controller": ""
     },
     {
@@ -287,7 +287,7 @@
         "key": "havasoj",
         "label": "Havasoj"
       },
-      "artwork": "stc1",
+      "artwork": "",
       "dcc_controller": ""
     },
     {
@@ -301,7 +301,7 @@
       "order": 17,
       "label": "BKM",
       "group": null,
-      "artwork": "bkm",
+      "artwork": "",
       "dcc_controller": ""
     },
     {
@@ -316,7 +316,7 @@
       "order": 18,
       "label": "Özgür",
       "group": null,
-      "artwork": "ozgur",
+      "artwork": "",
       "dcc_controller": "flight_manuals_dcc"
     },
     {
@@ -346,7 +346,7 @@
       "order": 20,
       "label": "Havasoj",
       "group": null,
-      "artwork": "stc1",
+      "artwork": "",
       "dcc_controller": ""
     },
     {
@@ -376,7 +376,7 @@
       "order": 22,
       "label": "Hürjet",
       "group": null,
-      "artwork": "hurjet",
+      "artwork": "",
       "dcc_controller": ""
     },
     {
@@ -389,7 +389,7 @@
       "order": 23,
       "label": "Hürkuş",
       "group": null,
-      "artwork": "hurkus",
+      "artwork": "",
       "dcc_controller": "hurkus_dcc"
     },
     {
