@@ -3,6 +3,7 @@ import gc
 import tempfile
 import time
 import unittest
+import weakref
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -53,13 +54,14 @@ class ProfileWindowTests(unittest.TestCase):
     def setUp(self):
         import tkinter as tk
         from scripts.manager import profile_window
+        from scripts.manager.tk_callbacks import WindowCallbacks
 
-        gc.collect()  # Collect prior Tk reference cycles on their owning thread.
         try:
             self.root = tk.Tk()
         except tk.TclError:
             self.skipTest('Tk display unavailable')
-        self.addCleanup(lambda: self.root.destroy() if not self.window._callbacks.closed else None)
+        self.addCleanup(self._release_tk_objects)
+        self.addCleanup(WindowCallbacks.for_window(self.root).destroy)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.source = Path(temporary.name)
@@ -81,12 +83,30 @@ class ProfileWindowTests(unittest.TestCase):
         self.window = profile_window.ProfileWindow(self.root, self.source)
         self._wait_for_python(self.window)
 
+    def _release_tk_objects(self):
+        # Mock calls retain pane callbacks. Drop them after destroy, then finalize
+        # Tk cycles here before a later worker thread can trigger collection.
+        self.run_task = self.discovery = None
+        self.window = self.root = None
+        gc.collect()
+
     def _wait_for_python(self, window):
         deadline = time.monotonic() + 3
         while window.python_scanning and time.monotonic() < deadline:
             window.drain()
             time.sleep(0.01)
         self.assertFalse(window.python_scanning)
+
+    def test_cleanup_releases_tk_objects_before_worker_tests(self):
+        self.window.current.buttons['run'].invoke()
+        self.run_task.assert_called_once()
+        root = weakref.ref(self.root)
+        selected = weakref.ref(self.window.selected)
+
+        self.doCleanups()
+
+        self.assertIsNone(selected())
+        self.assertIsNone(root())
 
     def test_live_controls_keep_sessions_logs_and_errors_separate_until_both_stop(self):
         local, prod = self.window.panels.values()
