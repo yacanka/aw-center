@@ -185,9 +185,9 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(dialog).toHaveCSS('opacity', '1')
       const projectCard = dialog.getByRole('link', { name: 'HYS', exact: true })
       await expect(projectCard).toHaveCSS('border-top-style', 'solid')
-      await expect(projectCard).toHaveAttribute('target', '_blank')
-      await expect(projectCard).toHaveAttribute('rel', 'noopener')
-      await expect(projectCard).toHaveAccessibleDescription('Yeni sekmede açılır.')
+      await expect(projectCard).not.toHaveAttribute('target')
+      await expect(projectCard).not.toHaveAttribute('rel')
+      await expect(projectCard).toHaveAccessibleDescription('')
       const branches = dialog.getByRole('link')
       await expect(branches).toHaveText(['Blok 30', 'Blok 40/50', 'HYS', 'AESA'])
       const rows = await Promise.all((await branches.all()).map((row) => row.boundingBox()))
@@ -200,17 +200,12 @@ for (const theme of ['light', 'dark'] as const) {
         path: testInfo.outputPath('certification-project-picker.png'),
         animations: 'disabled'
       })
-      const [dashboard] = await Promise.all([
-        page.waitForEvent('popup'),
-        projectCard.press('Enter')
-      ])
-      await dashboard.setViewportSize({ width, height: 900 })
-      await expect(page).toHaveURL(/compdocs\/home$/)
-      await expect(dialog).toBeVisible()
-      await expect(dashboard).toHaveURL(/compdocs\/hys\/dashboard$/)
-      expect(await dashboard.evaluate(() => window.opener === null)).toBe(true)
-      const projectSelection = dashboard.getByRole('link', { name: 'Proje seçimi' })
-      const projectDocuments = dashboard.getByRole('link', { name: 'Proje dokümanları' })
+      await projectCard.press('Enter')
+      await expect(page).toHaveURL(/compdocs\/hys\/dashboard$/)
+      await expect(dialog).toBeHidden()
+      expect(page.context().pages()).toHaveLength(1)
+      const projectSelection = page.getByRole('link', { name: 'Proje seçimi' })
+      const projectDocuments = page.getByRole('link', { name: 'Proje dokümanları' })
       await expect(projectSelection).toBeVisible()
       await expect(projectDocuments).toBeVisible()
       if (width === 390) {
@@ -219,37 +214,33 @@ for (const theme of ['light', 'dark'] as const) {
         expect(selectionBounds.height).toBeGreaterThanOrEqual(44)
         expect(Math.abs(selectionBounds.y - documentsBounds.y)).toBeLessThanOrEqual(1)
       }
-      await expect(dashboard.getByText('Panel breakdown', { exact: true })).toBeVisible()
-      await dashboard.screenshot({
+      await expect(page.getByText('Panel breakdown', { exact: true })).toBeVisible()
+      await page.screenshot({
         path: testInfo.outputPath('certification-project-navigation.png'),
         animations: 'disabled'
       })
       await projectDocuments.click()
-      await expect(dashboard).toHaveURL(/compdocs\/hys$/)
-      const projectCharts = dashboard.getByRole('link', { name: 'Project charts' })
+      await expect(page).toHaveURL(/compdocs\/hys$/)
+      const projectCharts = page.getByRole('link', { name: 'Project charts' })
       await expect(projectCharts).toBeVisible()
       if (width === 390) {
         expect((await projectCharts.boundingBox())!.height).toBeGreaterThanOrEqual(44)
       }
-      await expect(dashboard.getByText('No Data', { exact: true })).toBeVisible()
-      await dashboard.screenshot({
+      await expect(page.getByText('No Data', { exact: true })).toBeVisible()
+      await page.screenshot({
         path: testInfo.outputPath('certification-documents-navigation.png'),
         animations: 'disabled'
       })
       await projectCharts.click()
-      await expect(dashboard).toHaveURL(/compdocs\/hys\/dashboard$/)
+      await expect(page).toHaveURL(/compdocs\/hys\/dashboard$/)
       await projectSelection.press('Enter')
-      await expect(dashboard).toHaveURL(/compdocs\/home$/)
-      await dashboard.getByRole('button', { name: 'Hürjet', exact: true }).click()
-      const hrj = dashboard
-        .getByRole('dialog', { name: 'Hürjet' })
-        .getByRole('link', { name: 'HRJ' })
+      await expect(page).toHaveURL(/compdocs\/home$/)
+      await page.getByRole('button', { name: 'Hürjet', exact: true }).click()
+      const hrj = page.getByRole('dialog', { name: 'Hürjet' }).getByRole('link', { name: 'HRJ' })
       await expect(hrj).toHaveAttribute('href', /\/compdocs\/hrj\/dashboard$/)
-      const [hrjDashboard] = await Promise.all([
-        dashboard.waitForEvent('popup'),
-        hrj.press('Enter')
-      ])
-      await expect(hrjDashboard).toHaveURL(/compdocs\/hrj\/dashboard$/)
+      await hrj.press('Enter')
+      await expect(page).toHaveURL(/compdocs\/hrj\/dashboard$/)
+      expect(page.context().pages()).toHaveLength(1)
     })
   }
 }
@@ -258,19 +249,18 @@ for (const [slug, name] of newComplianceProjects) {
   test(`${name} opens its dashboard and compliance documents`, async ({ page }) => {
     await routeShellApi(page, 'light', true)
     await page.goto('/app/compdocs/home')
-    const [dashboard] = await Promise.all([
-      page.waitForEvent('popup'),
-      page.getByRole('link', { name, exact: true }).click()
-    ])
-    await expect(page).toHaveURL('/app/compdocs/home')
-    await expect(dashboard).toHaveURL(`/app/compdocs/${slug}/dashboard`)
+    const link = page.getByRole('link', { name, exact: true })
+    await expect(link).not.toHaveAttribute('target')
+    await link.click()
+    expect(page.context().pages()).toHaveLength(1)
+    await expect(page).toHaveURL(`/app/compdocs/${slug}/dashboard`)
     await expect(
-      dashboard.getByRole('heading', { name: `${name} · Certification Dashboard` })
+      page.getByRole('heading', { name: `${name} · Certification Dashboard` })
     ).toBeVisible()
-    await expect(dashboard.getByText('Panel breakdown', { exact: true })).toBeVisible()
-    await dashboard.getByRole('link', { name: 'Proje dokümanları' }).click()
-    await expect(dashboard).toHaveURL(`/app/compdocs/${slug}`)
-    await expect(dashboard.getByText('No Data', { exact: true })).toBeVisible()
+    await expect(page.getByText('Panel breakdown', { exact: true })).toBeVisible()
+    await page.getByRole('link', { name: 'Proje dokümanları' }).click()
+    await expect(page).toHaveURL(`/app/compdocs/${slug}`)
+    await expect(page.getByText('No Data', { exact: true })).toBeVisible()
   })
 }
 
@@ -594,9 +584,9 @@ test('the two Gökbey cards navigate to distinct TC projects', async ({ page }) 
     const tc = page
       .getByRole('dialog', { name: group })
       .getByRole('link', { name: 'TC', exact: true })
-    const [dashboard] = await Promise.all([page.waitForEvent('popup'), tc.click()])
-    await expect(dashboard).toHaveURL(`/app/compdocs/${slug}/dashboard`)
-    await dashboard.close()
+    await tc.click()
+    await expect(page).toHaveURL('/app/compdocs/' + slug + '/dashboard')
+    expect(page.context().pages()).toHaveLength(1)
   }
 })
 

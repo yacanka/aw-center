@@ -39,7 +39,6 @@ load()
     :load-artwork="downloadArtwork"
     :load-certificate="downloadTcCertificate"
     route-name="certificationProject"
-    new-tab
     :loading="catalog.status === 'loading'"
     :error="catalog.error"
     @retry="load"

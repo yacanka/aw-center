@@ -172,14 +172,11 @@ for (const [theme, width] of [
         () => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1
       )
     ).toBe(true)
-    const [dashboard] = await Promise.all([
-      page.waitForEvent('popup'),
-      page.getByRole('link', { name: 'MMU', exact: true }).click()
-    ])
-    await expect(dashboard).toHaveURL('/app/compdocs/mmu/dashboard')
-    await expect(dashboard.getByText('Panel breakdown', { exact: true })).toBeVisible()
-    await expect(dashboard.locator('html')).toHaveAttribute('data-theme', theme)
-    await dashboard.close()
+    await page.getByRole('link', { name: 'MMU', exact: true }).click()
+    await expect(page).toHaveURL('/app/compdocs/mmu/dashboard')
+    await expect(page.getByText('Panel breakdown', { exact: true })).toBeVisible()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+    expect(page.context().pages()).toHaveLength(1)
 
     await expect(page.getByRole('link', { name: 'Doc Analyzer' })).toHaveCount(0)
     await page.goto('/app/compdocs/coverpagecreator?cover_page_job=dashboard-cover')
