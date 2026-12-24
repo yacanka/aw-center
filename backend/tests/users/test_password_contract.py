@@ -29,6 +29,28 @@ class PasswordContractTests(TestCase):
         user.refresh_from_db()
         self.assertTrue(user.check_password(password))
 
+    def test_change_rejects_seven_characters_then_accepts_common_eight_letter_password(self):
+        self.api.force_authenticate(self.user)
+        for password, expected in (("abcdefg", 400), ("password", 200)):
+            response = self.api.post("/api/users/password/", {
+                "current_password": self.password, "new_password": password,
+                "confirm_password": password,
+            }, format="json")
+            self.assertEqual(response.status_code, expected)
+        self.assert_login(self.user, "password")
+
+    def test_reset_rejects_seven_characters_then_accepts_eight_digits_with_same_token(self):
+        payload = {
+            "uid": urlsafe_base64_encode(force_bytes(self.user.pk)),
+            "token": token_generator.make_token(self.user),
+        }
+        for password, expected in (("1234567", 400), ("12345678", 200)):
+            response = self.api.post("/api/users/password-reset/confirm/", {
+                **payload, "new_password": password,
+            }, format="json")
+            self.assertEqual(response.status_code, expected)
+        self.assert_login(self.user, "12345678")
+
     def test_password_change_preserves_spaces_and_accepts_128_characters(self):
         password = " " + secrets.token_urlsafe(96)[:126] + " "
         self.api.force_authenticate(self.user)

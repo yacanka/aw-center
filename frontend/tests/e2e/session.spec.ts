@@ -217,7 +217,9 @@ test('login rejects usernames outside the six-character format', async ({ page }
   expect(loginRequests).toBe(0)
 })
 
-test('invitation registration validates the username before submitting', async ({ page }) => {
+test('invitation registration validates username and password length before submitting', async ({
+  page
+}) => {
   let acceptanceRequests = 0
   await routeSessionBootstrap(page)
   await page.route('**/api/users/invitations/inspect/', (route) =>
@@ -240,8 +242,19 @@ test('invitation registration validates the username before submitting', async (
   await page.getByPlaceholder('U12345').fill('Ç12345')
   await page.locator('.n-form-item').nth(2).locator('input').fill('Invited')
   await page.locator('.n-form-item').nth(3).locator('input').fill('User')
-  await page.locator('.n-form-item').nth(4).locator('input').fill('StrongInvite!123')
-  await page.locator('.n-form-item').nth(5).locator('input').fill('StrongInvite!123')
+  const passwords = page.locator('input[type="password"]')
+  for (const [value, message] of [
+    ['1234567', 'Enter at least 8 characters.'],
+    ['a'.repeat(129), 'Enter at most 128 characters.']
+  ]) {
+    await passwords.first().fill(value)
+    await passwords.last().fill(value)
+    await page.getByRole('button', { name: 'Create account' }).click()
+    await expect(page.getByText(message, { exact: true })).toBeVisible()
+    expect(acceptanceRequests).toBe(0)
+  }
+  await passwords.first().fill('12345678')
+  await passwords.last().fill('12345678')
   await page.getByRole('button', { name: 'Create account' }).click()
   await expect.poll(() => acceptanceRequests).toBe(1)
 })

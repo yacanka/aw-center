@@ -82,6 +82,7 @@ import {
   type InvitationContext
 } from '@/features/session/api/userInvitations'
 import { useSessionStore } from '@/features/session/stores/session'
+import { newPasswordRules } from '@/features/session/services/passwordPolicy'
 import { USERNAME_MESSAGE, USERNAME_PATTERN } from '@/features/session/services/usernamePolicy'
 
 const route = useRoute()
@@ -112,7 +113,7 @@ const rules: FormRules = {
   ],
   first_name: [{ required: true, message: 'First name is required.' }],
   last_name: [{ required: true, message: 'Last name is required.' }],
-  password: [{ required: true, min: 8, message: 'Enter at least 8 characters.' }],
+  password: newPasswordRules,
   password_confirm: [
     { required: true, message: 'Confirm your password.' },
     {

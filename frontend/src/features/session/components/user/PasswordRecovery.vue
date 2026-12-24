@@ -78,6 +78,7 @@ import type { FormInst, FormRules } from 'naive-ui'
 import { validateForm } from '@/shared/composables/forms'
 import { formatApiError } from '@/shared/api/apiError'
 import { useSessionStore } from '@/features/session/stores/session'
+import { newPasswordRules } from '@/features/session/services/passwordPolicy'
 
 type Status = 'error' | 'default' | 'success' | 'warning'
 const props = defineProps<{ userId: string; userToken: string }>()
@@ -95,7 +96,7 @@ const requestRules: FormRules = {
   ]
 }
 const confirmationRules: FormRules = {
-  password: [{ required: true, message: 'Password required', trigger: 'blur' }],
+  password: newPasswordRules,
   passwordConfirm: [
     { required: true, message: 'Password confirmation required', trigger: 'blur' },
     { validator: validateConfirmation, trigger: ['blur', 'input'] }

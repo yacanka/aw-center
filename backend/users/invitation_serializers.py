@@ -1,12 +1,11 @@
 from django.contrib.auth import get_user_model
-from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
 
 from .email_policy import normalize_email_identity
 from .invitation_management import invitation_status
 from .invitation_service import inspect_invitation
 from .models import UserInvitation
-from .password_policy import MAX_PASSWORD_LENGTH
+from .password_policy import MAX_PASSWORD_LENGTH, new_password_field
 from .username_policy import validate_username_format
 
 User = get_user_model()
@@ -83,7 +82,7 @@ class InvitationAcceptSerializer(InvitationTokenSerializer):
     )
     first_name = serializers.CharField(max_length=150)
     last_name = serializers.CharField(max_length=150)
-    password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=MAX_PASSWORD_LENGTH)
+    password = new_password_field()
     password_confirm = serializers.CharField(
         write_only=True, trim_whitespace=False, max_length=MAX_PASSWORD_LENGTH
     )
@@ -96,18 +95,11 @@ class InvitationAcceptSerializer(InvitationTokenSerializer):
         return value
 
     def validate(self, attrs):
-        """Validate token state, matching passwords, and Django password policy."""
+        """Check the confirmation and verify that the invitation is still usable."""
 
         if attrs["password"] != attrs["password_confirm"]:
             raise serializers.ValidationError({"password_confirm": "Passwords do not match."})
-        invitation = inspect_invitation(attrs["token"])
-        candidate = User(
-            username=attrs["username"],
-            email=invitation.email,
-            first_name=attrs["first_name"],
-            last_name=attrs["last_name"],
-        )
-        validate_password(attrs["password"], user=candidate)
+        inspect_invitation(attrs["token"])
         return attrs
 
     def account_data(self):

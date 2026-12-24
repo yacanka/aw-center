@@ -123,21 +123,33 @@ class UserInvitationTests(TestCase):
         self.assertEqual(first.data["code"], "INVITATION_REVOKED")
         self.assertEqual(second.status_code, 200)
 
-    def test_invalid_token_and_weak_password_do_not_consume_invitation(self):
+    def test_invalid_token_and_invalid_password_length_do_not_consume_invitation(self):
         """Failed authorization or validation never changes invitation state."""
 
         _, token = self._create_invitation()
         invalid = APIClient().post(
             "/api/users/invitations/inspect/", {"token": secrets.token_urlsafe(32)}, format="json"
         )
-        weak_payload = self._accept_payload(token)
-        weak_payload["password"] = weak_payload["password_confirm"] = "password"
-        weak = APIClient().post("/api/users/invitations/accept/", weak_payload, format="json")
-
         self.assertEqual(invalid.status_code, 404)
         self.assertEqual(invalid.data["code"], "INVITATION_INVALID")
-        self.assertEqual(weak.status_code, 400)
-        self.assertIsNone(UserInvitation.objects.get().used_at)
+        payload = self._accept_payload(token)
+        for length in (7, 129):
+            with self.subTest(length=length):
+                payload["password"] = payload["password_confirm"] = "a" * length
+                response = APIClient().post("/api/users/invitations/accept/", payload, format="json")
+                self.assertEqual(response.status_code, 400)
+                self.assertIsNone(UserInvitation.objects.get().used_at)
+                self.assertFalse(User.objects.filter(username=payload["username"]).exists())
+
+    def test_registration_accepts_eight_digits_even_when_common_and_matching_user_data(self):
+        _, token = self._create_invitation()
+        payload = self._accept_payload(token)
+        payload["first_name"] = payload["password"] = payload["password_confirm"] = "12345678"
+        response = APIClient().post("/api/users/invitations/accept/", payload, format="json")
+        self.assertEqual(response.status_code, 201)
+        user = User.objects.get(username=payload["username"])
+        self.assertTrue(user.check_password(payload["password"]))
+        self.assertEqual(UserInvitation.objects.get().used_by, user)
 
     def test_authenticated_session_cannot_accept_another_users_invitation(self):
         """Recipients must accept from an anonymous browser session."""

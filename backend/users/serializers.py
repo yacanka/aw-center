@@ -13,7 +13,7 @@ from .models import UserPreferences
 from .email_policy import accounts_for_email, email_identity_write, validate_email_identity
 from .password_reset_notifications import enqueue_password_reset
 from .password_reset_tokens import token_generator
-from .password_policy import MAX_PASSWORD_LENGTH
+from .password_policy import MAX_PASSWORD_LENGTH, new_password_field
 from .username_policy import validate_username_format
 
 User = get_user_model()
@@ -284,7 +284,7 @@ class UserAdministrationSerializer(UserSerializer):
 
 class PasswordChangeSerializer(Serializer):
     current_password = CharField(write_only=True, max_length=MAX_PASSWORD_LENGTH, trim_whitespace=False)
-    new_password = CharField(write_only=True, max_length=MAX_PASSWORD_LENGTH, trim_whitespace=False)
+    new_password = new_password_field()
     confirm_password = CharField(write_only=True, max_length=MAX_PASSWORD_LENGTH, trim_whitespace=False)
 
     def validate(self, data):
@@ -295,7 +295,6 @@ class PasswordChangeSerializer(Serializer):
         if data["new_password"] != data["confirm_password"]:
             raise serializers.ValidationError("New passwords do not match.")
 
-        validate_password(data["new_password"], user=user)
         return data
 
 
@@ -316,8 +315,7 @@ class PasswordResetRequestSerializer(serializers.Serializer):
 class PasswordResetConfirmSerializer(serializers.Serializer):
     uid = serializers.CharField(max_length=128)
     token = serializers.CharField(max_length=128)
-    new_password = serializers.CharField(min_length=8, max_length=MAX_PASSWORD_LENGTH,
-                                         write_only=True, trim_whitespace=False)
+    new_password = new_password_field()
 
     def validate(self, attrs):
         uid = attrs["uid"]
@@ -332,7 +330,6 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
         if not token_generator.check_token(user, token):
             raise serializers.ValidationError({"detail": "Token is invalid or has expired."})
 
-        validate_password(attrs["new_password"], user=user)
         attrs["user"] = user
         return attrs
 

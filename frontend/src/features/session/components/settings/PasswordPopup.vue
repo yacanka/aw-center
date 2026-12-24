@@ -45,6 +45,7 @@ import { ref } from 'vue'
 import { validateForm } from '@/shared/composables/forms'
 import { FormRules } from 'naive-ui'
 import { useSessionStore } from '@/features/session/stores/session'
+import { newPasswordRules } from '@/features/session/services/passwordPolicy'
 
 interface IChangePassword {
   current_password: string
@@ -70,7 +71,7 @@ const formRef = ref()
 
 const rules: FormRules = {
   current_password: [{ required: true, trigger: 'blur' }],
-  new_password: [{ required: true, trigger: 'blur' }],
+  new_password: newPasswordRules,
   confirm_password: [
     { required: true, trigger: 'blur' },
     {
