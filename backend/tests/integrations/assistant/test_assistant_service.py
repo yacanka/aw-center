@@ -59,6 +59,18 @@ class AssistantServiceTests(TestCase):
                                                   "path": "/compare", "description": "Compare old/new Word, Excel or PDF content."}])
         self.assertEqual(result["sources"], [{"id": "compare", "title": "Compare", "path": "/compare"}])
 
+    def test_fenced_json_resolves_authorized_cards(self):
+        payload = json.dumps({
+            "answer": "Help ```", "application_ids": ["compare", "users"], "source_ids": ["compare"],
+        }, indent=2)
+        for fence, label in (("```", "json"), ("‘’’", "json"), ("'''", " JSON "), ("```", "")):
+            with self.subTest(fence=fence, label=label):
+                self.post.return_value = provider_response(content=f" \n{fence}{label}\r\n{payload}\r\n{fence}  ")
+                result = self.call()
+                self.assertEqual(result["answer"], "Help ```")
+                for key in ("applications", "sources"):
+                    self.assertEqual([item["id"] for item in result[key]], ["compare"])
+
     def test_invalid_model_schema_fails_safely(self):
         valid = {"answer": "Help", "application_ids": [], "source_ids": []}
         invalid = [None, [], {}, {**valid, "answer": 2}, {**valid, "answer": " "},
@@ -75,7 +87,8 @@ class AssistantServiceTests(TestCase):
 
     def test_plain_text_is_returned_without_navigation_cards(self):
         for content in ('Merhaba, nasıl yardımcı olabilirim?', 'broken', 'x' * 8000,
-                        '<a href="https://untrusted.test">Help</a> /users'):
+                        '<a href="https://untrusted.test">Help</a> /users', '```text\nHelp\n```',
+                        'Example\n```json\n{}\n```'):
             with self.subTest(content=content[:40]):
                 self.post.return_value = provider_response(content=content)
                 self.assertEqual(self.call(), {"answer": content, "applications": [], "sources": []})
@@ -88,7 +101,9 @@ class AssistantServiceTests(TestCase):
             self.assertEqual(raised.exception.code, "AI_RESPONSE_INVALID")
 
     def test_malformed_provider_json_is_rejected(self):
-        for content in ('{"answer":', '{"answer":"one","answer":"two"}'):
+        for content in ('{"answer":', '{"answer":"one","answer":"two"}',
+                        '```json\n{"answer":\n```', '```json\n{}', '‘’’json\n{}\n‘’’',
+                        '```json\n{}\n```\n```json\n{}\n```'):
             self.post.return_value = provider_response(content=content)
             with self.assertRaises(AIServiceError) as raised:
                 self.call()

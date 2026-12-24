@@ -53,13 +53,30 @@ def _validate_result(result):
             raise invalid_response()
 
 
+def _unwrap_json_block(content: str) -> str:
+    """Unwrap a single JSON block, including smart-quoted apostrophe fences."""
+    text = content.strip()
+    fence = text[:3]
+    if fence not in ("```", "'''", "‘’’", "’’’", "‘‘‘"):
+        return content
+    label, _, rest = text[3:].partition("\n")
+    label = label.strip().lower()
+    if label != "json" and (label or not rest.lstrip().startswith(("{", "["))):
+        return content
+    body, separator, closing = rest.rpartition("\n")
+    if not separator or closing.strip() != fence:
+        raise invalid_response()
+    return body
+
+
 def _parse_reply(content):
     """Accept prose without cards; keep structured replies strictly validated."""
+    payload = _unwrap_json_block(content)
     try:
-        return parse_json(content)
+        return parse_json(payload)
     except (ValueError, TypeError, RecursionError, OverflowError):
         # A broken structured reply must not bypass schema validation as prose.
-        if content.lstrip().startswith(("{", "[")):
+        if payload != content or content.lstrip().startswith(("{", "[")):
             raise invalid_response() from None
         return {"answer": content, "application_ids": [], "source_ids": []}
 
