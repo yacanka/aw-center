@@ -1,0 +1,290 @@
+{
+  "schema_version": 1,
+  "projects": [
+    {
+      "slug": "mmu",
+      "name": "MMU",
+      "enabled": true,
+      "capabilities": [
+        "compliance",
+        "organization"
+      ],
+      "order": 0,
+      "label": "MMU",
+      "group": null,
+      "dcc_controller": ""
+    },
+    {
+      "slug": "hrj",
+      "name": "HRJ",
+      "enabled": true,
+      "capabilities": [
+        "compliance",
+        "organization"
+      ],
+      "order": 1,
+      "label": "HRJ",
+      "group": {
+        "key": "hurjet",
+        "label": "Hürjet"
+      },
+      "dcc_controller": ""
+    },
+    {
+      "slug": "hsp",
+      "name": "HSP",
+      "enabled": true,
+      "capabilities": [
+        "compliance",
+        "organization"
+      ],
+      "order": 2,
+      "label": "HSP",
+      "group": {
+        "key": "hurjet",
+        "label": "Hürjet"
+      },
+      "dcc_controller": ""
+    },
+    {
+      "slug": "navy",
+      "name": "Navy",
+      "enabled": true,
+      "capabilities": [
+        "compliance",
+        "organization"
+      ],
+      "order": 3,
+      "label": "Navy",
+      "group": {
+        "key": "hurjet",
+        "label": "Hürjet"
+      },
+      "dcc_controller": ""
+    },
+    {
+      "slug": "hurkus_2_tc",
+      "name": "Hürkuş-2 TC",
+      "enabled": true,
+      "capabilities": [
+        "compliance",
+        "organization"
+      ],
+      "order": 4,
+      "label": "TC",
+      "group": {
+        "key": "hurkus",
+        "label": "Hürkuş-2"
+      },
+      "dcc_controller": ""
+    },
+    {
+      "slug": "hyeu",
+      "name": "HYEU",
+      "enabled": true,
+      "capabilities": [
+        "compliance",
+        "organization"
+      ],
+      "order": 5,
+      "label": "HYEU",
+      "group": {
+        "key": "hurkus",
+        "label": "Hürkuş-2"
+      },
+      "dcc_controller": ""
+    },
+    {
+      "slug": "gokbey_sivil",
+      "name": "Gökbey Sivil TC",
+      "enabled": true,
+      "capabilities": [
+        "jira",
+        "compliance",
+        "organization"
+      ],
+      "order": 6,
+      "label": "TC",
+      "group": {
+        "key": "gokbey_sivil",
+        "label": "Gökbey Sivil"
+      },
+      "dcc_controller": "gokbey_variant_dcc"
+    },
+    {
+      "slug": "gokbey_sivil_mc_hems",
+      "name": "Gökbey Sivil MC HEMS",
+      "enabled": true,
+      "capabilities": [
+        "compliance",
+        "organization"
+      ],
+      "order": 7,
+      "label": "MC HEMS",
+      "group": {
+        "key": "gokbey_sivil",
+        "label": "Gökbey Sivil"
+      },
+      "dcc_controller": ""
+    },
+    {
+      "slug": "gokbey_jandarma",
+      "name": "Gökbey Jandarma TC",
+      "enabled": true,
+      "capabilities": [
+        "jira",
+        "compliance",
+        "organization"
+      ],
+      "order": 8,
+      "label": "TC",
+      "group": {
+        "key": "gokbey_jandarma",
+        "label": "Gökbey Jandarma"
+      },
+      "dcc_controller": "gokbey_variant_dcc"
+    },
+    {
+      "slug": "gokbey_jandarma_mc_tei",
+      "name": "Gökbey Jandarma MC TEI",
+      "enabled": true,
+      "capabilities": [
+        "compliance",
+        "organization"
+      ],
+      "order": 9,
+      "label": "MC TEI",
+      "group": {
+        "key": "gokbey_jandarma",
+        "label": "Gökbey Jandarma"
+      },
+      "dcc_controller": ""
+    },
+    {
+      "slug": "ogm_sah_10_ton_gmh",
+      "name": "OGM SAH / 10 TON GMH",
+      "enabled": true,
+      "capabilities": [
+        "compliance",
+        "organization"
+      ],
+      "order": 10,
+      "label": "OGM SAH / 10 TON GMH",
+      "group": null,
+      "dcc_controller": ""
+    },
+    {
+      "slug": "blok30",
+      "name": "Blok 30",
+      "enabled": true,
+      "capabilities": [
+        "jira",
+        "compliance",
+        "organization"
+      ],
+      "order": 11,
+      "label": "Blok 30",
+      "group": {
+        "key": "ozgur",
+        "label": "Özgür"
+      },
+      "dcc_controller": ""
+    },
+    {
+      "slug": "blok4050",
+      "name": "Blok 40/50",
+      "enabled": true,
+      "capabilities": [
+        "jira",
+        "compliance",
+        "organization"
+      ],
+      "order": 12,
+      "label": "Blok 40/50",
+      "group": {
+        "key": "ozgur",
+        "label": "Özgür"
+      },
+      "dcc_controller": ""
+    },
+    {
+      "slug": "hys",
+      "name": "HYS",
+      "enabled": true,
+      "capabilities": [
+        "jira",
+        "compliance",
+        "organization"
+      ],
+      "order": 13,
+      "label": "HYS",
+      "group": {
+        "key": "ozgur",
+        "label": "Özgür"
+      },
+      "dcc_controller": "flight_manuals_dcc"
+    },
+    {
+      "slug": "aesa",
+      "name": "AESA",
+      "enabled": true,
+      "capabilities": [
+        "jira",
+        "compliance",
+        "organization"
+      ],
+      "order": 14,
+      "label": "AESA",
+      "group": {
+        "key": "ozgur",
+        "label": "Özgür"
+      },
+      "dcc_controller": ""
+    },
+    {
+      "slug": "havasoj_stc1",
+      "name": "Havasoj STC1",
+      "enabled": true,
+      "capabilities": [
+        "compliance",
+        "organization"
+      ],
+      "order": 15,
+      "label": "STC1",
+      "group": {
+        "key": "havasoj",
+        "label": "Havasoj"
+      },
+      "dcc_controller": ""
+    },
+    {
+      "slug": "havasoj_stc2",
+      "name": "Havasoj STC2",
+      "enabled": true,
+      "capabilities": [
+        "compliance",
+        "organization"
+      ],
+      "order": 16,
+      "label": "STC2",
+      "group": {
+        "key": "havasoj",
+        "label": "Havasoj"
+      },
+      "dcc_controller": ""
+    },
+    {
+      "slug": "bkm",
+      "name": "BKM",
+      "enabled": true,
+      "capabilities": [
+        "compliance",
+        "organization"
+      ],
+      "order": 17,
+      "label": "BKM",
+      "group": null,
+      "dcc_controller": ""
+    }
+  ]
+}
