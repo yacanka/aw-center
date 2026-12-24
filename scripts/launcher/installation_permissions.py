@@ -134,7 +134,28 @@ def require_private(path: Path) -> None:
         raise LauncherError('Installation storage must be a regular file or directory')
 
 
-def ensure_maintenance_private(path, progress):
+def require_private_media_entry(path: Path) -> None:
+    """Check a live media child after validating the private root and each parent.
+
+    Django creates children with inherited NTFS permissions. Only the exact
+    owner-only grant may be inherited. This check never modifies live files,
+    even during maintenance. Roots and snapshots still use require_private.
+    """
+    if os.name != 'nt':
+        require_private(path)
+        information = path.stat()
+        if stat.S_ISREG(information.st_mode) and information.st_nlink != 1:
+            raise PermissionCheckError('path_links')
+        return
+    require_unlinked(path)
+    acl = _WindowsAcl(configuration_file=False, maintenance=False)
+    with acl.open(path, apply=False, repair_inheritance=False, file_descriptor=None) as information:
+        acl.require_single_target(path, information)
+        dacl, protected = acl.read_acl()
+        acl.verify_private(dacl, protected, media_entry=True)
+
+
+def ensure_maintenance_private(path, progress, *, include_path=True):
     """Verify first; request WRITE_DAC only for an inherited Windows ACL."""
     require_unlinked(path)
     if os.name != 'nt':
@@ -148,8 +169,10 @@ def ensure_maintenance_private(path, progress):
             if error.permission_code != 'acl_inheritance':
                 raise
         if _windows_permissions(path, apply=False, repair_inheritance=True, maintenance=True):
-            progress(f'Devralınan izinler kullanıcıya özel olarak düzenlendi. {path}')
+            progress('Devralınan izinler kullanıcıya özel olarak düzenlendi.' + (f' {path}' if include_path else ''))
     except PermissionCheckError as error:
+        if not include_path:
+            raise
         raise LauncherError(f'{error} Dosya veya klasör: {path}') from None
 
 
@@ -336,15 +359,18 @@ class _WindowsAcl:
             read_only = self.maintenance and not (ace.mask & ~0x1200a9)
             _checked(trusted or read_only, 'acl_recovery_unsafe', api=False)
 
-    def require_write_target(self, path, information):
+    def require_single_target(self, path, information):
         _checked(self.directory or information.links == 1, 'path_links', api=False)
         _require_windows_handle_path(self.kernel, self.handle, path)
 
-    def verify_private(self, dacl, protected):
-        _checked(protected, 'acl_inheritance', api=False)
+    def verify_private(self, dacl, protected, *, media_entry=False):
+        _checked(protected or media_entry, 'acl_inheritance', api=False)
         _checked(self.ace_count(dacl) == 1, 'acl_entries', api=False)
         ace, sid = self.read_ace(dacl, 0)
-        _checked(ace.kind == 0 and ace.flags == (3 if self.directory else 0) and ace.mask == 0x1f01ff, 'ace_permissions', api=False)
+        flags = 3 if self.directory else 0
+        if not protected:
+            flags |= 0x10  # INHERITED_ACE
+        _checked(ace.kind == 0 and ace.flags == flags and ace.mask == 0x1f01ff, 'ace_permissions', api=False)
         _checked(self.advapi.EqualSid(sid, self.user_sid), 'ace_owner', api=False)
 
 
@@ -357,12 +383,12 @@ def _windows_permissions(path: Path, *, apply: bool, repair_inheritance: bool = 
                   file_descriptor=file_descriptor) as information:
         dacl, protected = acl.read_acl(initializing=apply)
         if apply:
-            acl.require_write_target(path, information)
+            acl.require_single_target(path, information)
             acl.set_acl(include_owner=True)
             dacl, protected = acl.read_acl()
         repaired = repair_inheritance and not protected
         if repaired:
-            acl.require_write_target(path, information)
+            acl.require_single_target(path, information)
             if configuration_file or maintenance:
                 acl.check_configuration_acl(dacl)
             acl.set_acl(include_owner=False)

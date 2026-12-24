@@ -367,6 +367,42 @@ class InheritedPermissionRecoveryTests(unittest.TestCase):
         self.native.api.SetSecurityInfo.assert_not_called()
         self.assertEqual(self.native.kernel.CreateFileW.call_args.args[1], 0x20000)
 
+    def test_live_media_accepts_only_exact_private_or_inherited_owner_access_without_writes(self):
+        artifact = self.path / 'artifact'
+        artifact.touch()
+        for path, protected, flags in ((self.path, True, 3), (artifact, True, 0),
+                                       (self.path, False, 0x13), (artifact, False, 0x10)):
+            with self.subTest(protected=protected, flags=flags):
+                self.native = WindowsAcl(directory=path.is_dir(), protected=protected)
+                self.native.ace.flags = flags
+                permissions.require_private_media_entry(path)
+                self.assertEqual(self.native.kernel.CreateFileW.call_args.args[1], 0x20000)
+                self.native.api.SetSecurityInfo.assert_not_called()
+                if not protected:
+                    with self.assertRaises(permissions.PermissionCheckError):
+                        permissions.require_private(path)
+
+    def test_live_media_refuses_untrusted_or_redirected_files_without_repair(self):
+        path = self.path / 'artifact'
+        path.touch()
+        for attribute, value, code in (
+            ('owner_matches', False, 'owner_mismatch'), ('ace_owner_matches', False, 'ace_owner'),
+            ('ace_count', 2, 'acl_entries'), ('kind', 1, 'ace_permissions'),
+            ('mask', 0x1200a9, 'ace_permissions'), ('flags', 0, 'ace_permissions'),
+            ('flags', 0x13, 'ace_permissions'), ('protected', True, 'ace_permissions'),
+            ('attributes', 0x480, 'path_reparse'), ('links', 2, 'path_links'),
+            ('final_path', str(self.path / 'other'), 'path_identity'),
+        ):
+            with self.subTest(attribute=attribute, value=value):
+                self.native = WindowsAcl(directory=False)
+                self.native.ace.flags = 0x10
+                target = self.native.ace if attribute in {'kind', 'mask', 'flags'} else self.native
+                setattr(target, attribute, value)
+                with self.assertRaises(permissions.PermissionCheckError) as caught:
+                    permissions.require_private_media_entry(path)
+                self.assertEqual(caught.exception.permission_code, code)
+                self.native.api.SetSecurityInfo.assert_not_called()
+
     def test_foreign_owner_is_rejected_before_any_acl_write(self):
         self.native.owner_matches = False
         with self.assertRaises(permissions.PermissionCheckError) as caught:
@@ -434,6 +470,36 @@ class PrivateStorageTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
         self.home = self.root / 'AWCenter'
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows ACL inheritance')
+    def test_native_media_children_remain_inherited_after_read_only_validation(self):
+        root = self.state.private_directory(self.home / 'private_media')
+        nested = root / 'jobs' / 'outputs'
+        nested.mkdir(parents=True)
+        artifact = nested / 'artifact'
+        artifact.write_bytes(b'fixture')
+        permissions.require_private(root)
+        for path in (nested.parent, nested, artifact):
+            permissions.require_private_media_entry(path)
+            with self.assertRaises(permissions.PermissionCheckError) as caught:
+                permissions.require_private(path)
+            self.assertEqual(caught.exception.permission_code, 'acl_inheritance')
+        self.assertEqual(artifact.read_bytes(), b'fixture')
+
+    def test_media_entry_rejects_multiple_links_and_redirected_ancestors(self):
+        from scripts.tests.launcher_test_support import directory_link
+        root = self.state.private_directory(self.home / 'private_media')
+        artifact = root / 'file'
+        artifact.touch()
+        permissions.secure_path(artifact)
+        permissions.require_private_media_entry(artifact)
+        directory_link(self.home / 'redirect', root)
+        with self.assertRaises(permissions.LauncherError):
+            permissions.require_private_media_entry(self.home / 'redirect' / 'file')
+        os.link(artifact, root / 'alias')
+        with self.assertRaises(permissions.PermissionCheckError) as caught:
+            permissions.require_private_media_entry(artifact)
+        self.assertEqual(caught.exception.permission_code, 'path_links')
 
     def test_every_new_ancestor_is_private_after_nested_directory_creation(self):
         path = self.home / 'cache' / 'packages' / 'python'
