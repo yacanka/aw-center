@@ -117,6 +117,19 @@ def secure_path(path: Path, *, file_descriptor: int | None = None) -> None:
     require_private(path)
 
 
+def uses_windows_data_permissions(profile_name: str | None) -> bool:
+    """Only Local live data uses Windows access directly. Manager-owned copies stay private."""
+    return os.name == 'nt' and profile_name == 'dev'
+
+
+def create_database_file(path: Path, profile_name: str | None) -> None:
+    """Create a new live database without changing an existing file or its permissions."""
+    require_unlinked(path)
+    path.touch(mode=0o600, exist_ok=False)
+    if not uses_windows_data_permissions(profile_name):
+        secure_path(path)
+
+
 def require_private(path: Path) -> None:
     """Verify existing storage without silently repairing unsafe permissions."""
     require_unlinked(path)

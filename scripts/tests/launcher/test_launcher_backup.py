@@ -342,7 +342,7 @@ class BackupTests(unittest.TestCase):
             migrate, postcheck, storage=(self.db, self.media),
             rehearse_pending=lambda *_: None, before_migrate=lambda: None,
             restore_failed=lambda directory, receipt: restore_failed_migration(
-                self.db, self.media, directory, receipt))
+                self.db, self.media, directory, receipt, profile_name=self.profile['name']))
 
     def _commit_step(self):
         with closing(sqlite3.connect(self.db)) as db, db:
@@ -638,10 +638,39 @@ class BackupTests(unittest.TestCase):
         migrate.assert_not_called()
 
     @unittest.skipUnless(os.name == 'nt', 'Windows ACL inheritance')
+    def test_local_windows_uses_existing_access_for_repair_upgrade_and_restore(self):
+        import subprocess
+        from unittest.mock import Mock
+        from scripts.launcher.installation_permissions import require_private
+
+        paths = (self.db, self.media, self.media / 'artifact')
+        for path in paths:
+            subprocess.run(['icacls', str(path), '/grant', '*S-1-1-0:R'], check=True, capture_output=True)
+
+        def permissions():
+            return [subprocess.check_output(['icacls', str(path)]) for path in paths]
+
+        before = permissions()
+        result = self.run_migration(maintenance_check=Mock(), storage=(self.db, self.media))
+        self.assertEqual(result['status'], 'pending')
+        with self.assertRaisesRegex(LauncherError, 'geri yüklendi'):
+            self._rollback_run(self._commit_step, Mock(side_effect=RuntimeError('after commit')))
+        self.assertEqual(inspect_sqlite(self.db, self.required)['schema'], 'pending')
+        self.assertEqual(permissions(), before)
+        receipt = self._rollback_run(self._commit_step)
+        self.assertEqual(receipt['status'], 'verified')
+        self.assertEqual(permissions(), before)
+        backup = Path(receipt['backup_directory'])
+        require_private(backup / 'database.sqlite3')
+        require_private(backup / 'private_media' / 'artifact')
+        self.assertEqual((backup / 'private_media' / 'artifact').read_bytes(), paths[-1].read_bytes())
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows ACL inheritance')
     def test_trusted_system_grants_on_live_media_survive_repair_and_upgrade(self):
         import subprocess
         from unittest.mock import Mock
         from scripts.launcher.installation_permissions import require_private, PermissionCheckError
+        self.profile['name'] = 'prod'
         artifact = self.media / 'artifact'
         for path in (self.media, artifact):
             subprocess.run(['icacls', str(path), '/grant', '*S-1-5-18:F', '*S-1-5-32-544:F'],
@@ -663,6 +692,7 @@ class BackupTests(unittest.TestCase):
     def test_untrusted_additional_media_grant_blocks_upgrade_with_actionable_diagnostic(self):
         import subprocess
         from unittest.mock import Mock
+        self.profile['name'] = 'prod'
         artifact = self.media / 'artifact'
         subprocess.run(['icacls', str(artifact), '/grant', '*S-1-1-0:R'], check=True, capture_output=True)
         migrate = Mock()
@@ -677,6 +707,7 @@ class BackupTests(unittest.TestCase):
     def test_repair_can_isolate_managed_media_root_but_never_arbitrary_directories(self):
         from unittest.mock import Mock
         from scripts.launcher.installation_permissions import PermissionCheckError, require_private
+        self.profile['name'] = 'prod'
         external = self.home / 'other'
         external.mkdir()
         with self.assertRaisesRegex(LauncherError, 'Özel dosya.*izin'):
@@ -789,6 +820,16 @@ class BackupTests(unittest.TestCase):
         with self.assertRaises(LauncherError):
             self.run_migration(initialize_then_crash)
         self.assertEqual(self.run_migration(lambda: self.fail('repeated'))['status'], 'verified')
+
+    def test_local_upgrade_rejects_hard_links_to_live_data(self):
+        from unittest.mock import Mock
+        migrate = Mock()
+        for source in (self.media / 'artifact', self.db):
+            with self.subTest(source=source.name), tempfile.TemporaryDirectory(dir=self.root) as temp:
+                os.link(source, Path(temp) / source.name)
+                with self.assertRaisesRegex(LauncherError, 'Bağlantı|hard link'):
+                    self.run_migration(migrate, storage=(self.db, self.media))
+        migrate.assert_not_called()
 
     def test_symlinked_artifact_never_copied(self):
         try:

@@ -21,7 +21,7 @@ from scripts.launcher.installation_backup import (
 from scripts.launcher.installation_env import read_application_environment
 from scripts.launcher.installation_local_config import IDENTITY_KEYS, _database_identity, _identity_file, _read_keys
 from scripts.launcher.installation_permissions import (
-    repair_profile_permissions, require_local_ntfs, require_unlinked, secure_path,
+    create_database_file, repair_profile_permissions, require_local_ntfs, require_unlinked,
 )
 from scripts.launcher.installation_readiness import probe_http
 from scripts.launcher.installation_state import installation_lock, private_directory, process_environment
@@ -283,8 +283,7 @@ def _initialize_database(project, database, settings, ask, notify, profile, *, r
     # A sibling temp directory keeps the atomic link on the same filesystem.
     with tempfile.TemporaryDirectory(prefix='.awcenter-init-', dir=database.parent) as temp:
         stage = Path(temp) / 'db.sqlite3'
-        stage.touch(mode=0o600)
-        secure_path(stage)
+        create_database_file(stage, profile['name'] if profile else None)
         env = {**settings, 'DATABASE_URL': _sqlite_url(stage)}
         if reset is not None:
             env['PRIVATE_MEDIA_ROOT'] = (stage.parent / 'private_media').as_posix()
@@ -358,7 +357,7 @@ def _migrate_existing_database(project, profile, database, settings, notify, ask
         from .database_repair import check_and_recover
         from scripts.launcher.resource_locks import discard_idle_windows_locks
         discard_idle_windows_locks(Path(profile['installation_home']))
-        check_and_recover(database, recovery_root(), notify)
+        check_and_recover(database, recovery_root(), notify, profile_name=profile['name'])
 
     def rehearse_pending(snapshot, inventory, check):
         nonlocal rehearsed
@@ -393,7 +392,7 @@ def _migrate_existing_database(project, profile, database, settings, notify, ask
         if snapshot != rehearsed:
             raise MigrationCommandError('Yedek ile prova klasörü eşleşmiyor.')
         notify('phase', 'Güncelleme başarısız. Otomatik geri yükleme için yedek ve veri yolları doğrulanıyor.')
-        restore_failed_migration(database, media, snapshot, receipt)
+        restore_failed_migration(database, media, snapshot, receipt, profile_name=profile['name'])
 
     def postcheck():
         try:

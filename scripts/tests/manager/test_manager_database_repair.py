@@ -93,6 +93,9 @@ os._exit(0)
         subprocess.run(['icacls', str(self.db), '/inheritance:e'], check=True, capture_output=True)
         with self.assertRaises(PermissionCheckError):
             require_private(self.db)
+        before = subprocess.check_output(['icacls', str(self.db)])
+        check_and_recover(self.db, self.root / 'recovery', Mock(), profile_name='dev')
+        self.assertEqual(subprocess.check_output(['icacls', str(self.db)]), before)
         self.repair()
         require_private(self.db)
         with closing(sqlite3.connect(self.db)) as db:

@@ -10,9 +10,12 @@ import time
 import shutil
 
 from scripts.launcher.installation_backup import (
-    _copy_media, _digest_json, _hash, _identity, _media_inventory, _publish, _read_receipt, _verify_interrupted_backup,
+    _copy_media, _digest_json, _hash, _identity, _media_inventory, _publish, _read_receipt, _require_database_file,
+    _verify_interrupted_backup,
 )
-from scripts.launcher.installation_permissions import ensure_maintenance_private, require_private, require_unlinked, secure_path
+from scripts.launcher.installation_permissions import (
+    ensure_maintenance_private, require_private, require_unlinked, secure_path, uses_windows_data_permissions,
+)
 from scripts.launcher.installation_state import private_directory
 from scripts.launcher.migration_diagnostics import MigrationCommandError, migration_error_code, migration_error_detail
 from scripts.launcher.model import LauncherError
@@ -187,8 +190,8 @@ def rehearse_migrations(project, work, snapshot, inventory, check):
         raise MigrationCommandError(f'{failure} {migration_error_detail(error)}', code=migration_error_code(error)) from None
 
 
-def _require_restore_target(database, identity):
-    require_private(database)
+def _require_restore_target(database, identity, profile_name):
+    _require_database_file(database, profile_name)
     if _identity(database) != identity or database.stat().st_nlink != 1:
         raise MigrationCommandError('Seçili veritabanının dosya kimliği değişti. '
                                     'Profilin ilk denemedeki SQLite dosyasını kullandığını kontrol edin.')
@@ -199,7 +202,7 @@ def _require_restore_target(database, identity):
             raise MigrationCommandError('SQLite günlükleri mevcut. Önce açık bağlantıları kapatın.')
 
 
-def _restore_locked(database, media, directory, manifest, failed_digest, check):
+def _restore_locked(database, media, directory, manifest, failed_digest, check, profile_name):
     backup = directory / 'database.sqlite3'
     with closing(sqlite3.connect(database.as_uri() + '?mode=rw', uri=True, timeout=1)) as live, \
          closing(sqlite3.connect(backup.as_uri() + '?mode=ro', uri=True, timeout=1)) as source:
@@ -212,15 +215,15 @@ def _restore_locked(database, media, directory, manifest, failed_digest, check):
         source.execute('BEGIN')
         history = 'SELECT app, name FROM django_migrations ORDER BY app, name'
         expected = source.execute(history).fetchall()
-        _require_restore_target(database, manifest['database_identity'])
+        _require_restore_target(database, manifest['database_identity'], profile_name)
         if _hash(database, check) != failed_digest:
             raise MigrationCommandError('Doğrulama sırasında veritabanı değişti. Diğer bağlantıları kapatın.')
         _copy_media(database.parent, directory / 'failed-state', {database.name: failed_digest}, check)
-        if _media_inventory(media, check) != manifest['media']:
+        if _media_inventory(media, check, live_profile=profile_name) != manifest['media']:
             raise MigrationCommandError('Özel dosyalar değişti. Veritabanı ve özel dosyaları birlikte inceleyin.')
         if _hash(backup, check) != manifest['database_sha256']:
             raise MigrationCommandError('Yedek dosyası değişti. Kopyayı kullanmadan önce yedek bütünlüğünü kontrol edin.')
-        _require_restore_target(database, manifest['database_identity'])
+        _require_restore_target(database, manifest['database_identity'], profile_name)
 
         def progress(status, remaining, total):
             check()
@@ -235,7 +238,7 @@ def _restore_locked(database, media, directory, manifest, failed_digest, check):
             raise MigrationCommandError('Geri yüklenen veritabanının bütünlüğü veya migration kayıtları uyuşmuyor.')
 
 
-def restore_failed_migration(database, media, directory, receipt):
+def restore_failed_migration(database, media, directory, receipt, *, profile_name='prod'):
     """Restore only this attempt's verified SQLite snapshot under the profile lease."""
     deadline = time.monotonic() + 1800
 
@@ -253,15 +256,15 @@ def restore_failed_migration(database, media, directory, receipt):
             raise MigrationCommandError('Güncelleme kaydı seçili yedekle eşleşmiyor. '
                                         'Kayıt ve yedeğin aynı denemeye ait olduğunu kontrol edin.')
         failure = 'Geri yükleme öncesinde hedef veritabanı doğrulanamadı.'
-        _require_restore_target(database, receipt['database_identity'])
+        _require_restore_target(database, receipt['database_identity'], profile_name)
         failed_digest = _hash(database, check)
         failure = 'Geri yükleme için yedek içeriği denetlenirken hata oluştu.'
         manifest = _verify_interrupted_backup(directory, receipt, check)
         failure = 'SQLite geri yükleme işlemi tamamlanamadı.'
-        _restore_locked(database, media, directory, manifest, failed_digest, check)
+        _restore_locked(database, media, directory, manifest, failed_digest, check, profile_name)
         failure = 'Geri yükleme sonrası veritabanı ve özel dosyalar doğrulanamadı.'
-        _require_restore_target(database, receipt['database_identity'])
-        if _media_inventory(media, check) != manifest['media']:
+        _require_restore_target(database, receipt['database_identity'], profile_name)
+        if _media_inventory(media, check, live_profile=profile_name) != manifest['media']:
             raise MigrationCommandError('Özel dosyalar yedekle eşleşmiyor. Veritabanı ve dosyaları birlikte inceleyin.')
     except (OperationCancelled, MigrationCommandError):
         raise
@@ -271,7 +274,7 @@ def restore_failed_migration(database, media, directory, receipt):
         raise MigrationCommandError(f'{failure} {migration_error_detail(error)}', code=migration_error_code(error)) from None
 
 
-def check_and_recover(database, recovery_root, notify):
+def check_and_recover(database, recovery_root, notify, *, profile_name='prod'):
     deadline = time.monotonic() + 1800
 
     def check():
@@ -284,7 +287,8 @@ def check_and_recover(database, recovery_root, notify):
         raise LauncherError('Seçili profilde denetlenecek bir SQLite veritabanı bulunamadı.')
     if database.stat().st_nlink != 1:
         raise LauncherError('Veritabanının birden fazla dosya bağlantısı var.')
-    ensure_maintenance_private(database, lambda message: notify('phase', message))
+    if not uses_windows_data_permissions(profile_name):
+        ensure_maintenance_private(database, lambda message: notify('phase', message))
     for suffix in ('-shm', '-wal', '-journal'):
         sidecar = Path(str(database) + suffix)
         require_unlinked(sidecar)

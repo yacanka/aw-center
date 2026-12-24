@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from scripts.launcher.installation_permissions import secure_path
 from scripts.launcher.model import LauncherError
 from scripts.tests.launcher_test_support import create_project
 from scripts.manager import profile_runtime as runner
@@ -108,7 +109,6 @@ class ProfileRuntimeTests(unittest.TestCase):
             pass
 
     def _reset_fixture(self):
-        from scripts.launcher.installation_permissions import secure_path
         db = self.project.backend / 'db.sqlite3'
         with closing(sqlite3.connect(db)) as conn:
             conn.executescript("CREATE TABLE django_migrations(app, name); CREATE TABLE orgs_project(id);"
@@ -327,6 +327,22 @@ class ProfileRuntimeTests(unittest.TestCase):
         self.assertEqual(runner.effective_connection(values)['frontend_port'], 5173)
         with self.assertRaisesRegex(LauncherError, 'IPV4_ADDRESS'):
             runner.execute('run', values, self.notify, self.ask)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows ACL inheritance')
+    def test_new_local_database_keeps_windows_inheritance_and_prod_is_private(self):
+        from scripts.launcher.installation_permissions import PermissionCheckError, require_private
+
+        with patch.object(runner, '_django'), patch.object(runner, '_command'):
+            for name in ('dev', 'prod'):
+                database = self.root / (name + '.sqlite3')
+                profile = {'name': name, 'installation_home': str(self.home)}
+                runner._first_database(self.project, database, {}, self.ask, self.notify, profile)
+                if name == 'prod':
+                    require_private(database)
+                else:
+                    with self.assertRaises(PermissionCheckError) as failure:
+                        require_private(database)
+                    self.assertEqual(failure.exception.permission_code, 'acl_inheritance')
 
     def test_failed_first_admin_keeps_final_database_absent_and_retryable(self):
         database = self.project.backend / 'new.sqlite3'
@@ -720,7 +736,7 @@ class ProfileFirstStartIntegrationTests(unittest.TestCase):
             home = root / 'installation'
             db = root / 'data.sqlite3'
             db.touch()
-            runner.secure_path(db)
+            secure_path(db)
             media = runner.private_directory(root / 'media')
             env = root / 'selected.env'
             env.write_text(f'DATABASE_URL={runner._sqlite_url(db)}\nPRIVATE_MEDIA_ROOT="{media.as_posix()}"\n'
@@ -819,11 +835,11 @@ class ProfileFirstStartIntegrationTests(unittest.TestCase):
             home = root / 'installation'
             database = root / 'db.sqlite3'
             database.touch()
-            runner.secure_path(database)
+            secure_path(database)
             media = runner.private_directory(root / 'private_media')
             artifact = media / 'test.docx'
             artifact.write_bytes(b'original')
-            runner.secure_path(artifact)
+            secure_path(artifact)
             env = root / 'selected.env'
             env.write_text('SECRET_KEY=fixture\n')
             values = dict(profile='dev', source_root=str(source), data_dir=str(root),
@@ -882,11 +898,11 @@ class ProfileFirstStartIntegrationTests(unittest.TestCase):
             home = root / 'installation'
             database = root / 'existing data.sqlite3'
             database.touch()
-            runner.secure_path(database)
+            secure_path(database)
             media = runner.private_directory(root / 'private files')
             artifact = media / 'template.docx'
             artifact.write_bytes(b'fixture')
-            runner.secure_path(artifact)
+            secure_path(artifact)
             env = root / 'selected.env'
             env.write_text(f'DATABASE_URL={runner._sqlite_url(database)}\n'
                            f'PRIVATE_MEDIA_ROOT="{media.as_posix()}"\nSECRET_KEY=fixture\n')
@@ -903,6 +919,10 @@ class ProfileFirstStartIntegrationTests(unittest.TestCase):
                     db.execute("INSERT INTO orgs_project (id, name, slug, enabled) VALUES (112, 'Example', 'example', 1)")
                     db.execute("INSERT INTO orgs_panel (id, name, name_key, project_id, discipline, ata) "
                                "VALUES (22, 'Panel', 'panel', 112, '', '')")
+                if os.name == 'nt':
+                    for path in (database, media, artifact):
+                        subprocess.run(['icacls', str(path), '/grant', '*S-1-1-0:R'], check=True, capture_output=True)
+                    original_permissions = subprocess.check_output(['icacls', str(database)])
                 approve = Mock(return_value=True)
                 runner.execute('run', values, Mock(), approve)
                 approve.assert_called_once()
@@ -919,12 +939,14 @@ class ProfileFirstStartIntegrationTests(unittest.TestCase):
                 receipt_path.write_text(json.dumps(receipt))
                 ask = Mock()
                 runner.execute('repair', values, Mock(), ask)
+                if os.name == 'nt':
+                    self.assertEqual(subprocess.check_output(['icacls', str(database)]), original_permissions)
                 # A historical column really missing from a copy is different from a pending AddField.
                 damaged = root / 'damaged.sqlite3'
                 with closing(sqlite3.connect(database)) as db, closing(sqlite3.connect(damaged)) as copy:
                     db.backup(copy)
                     copy.execute('ALTER TABLE orgs_project RENAME COLUMN artwork TO changed_name')
-                runner.secure_path(damaged)
+                secure_path(damaged)
                 altered = dict(settings, DATABASE_URL=runner._sqlite_url(damaged))
                 profile = dict(name='dev', installation_home=str(home), source_root=str(source))
                 with self.assertRaisesRegex(LauncherError, 'orgs_project.artwork sütunu eksik') as failure:

@@ -23,8 +23,8 @@ import time
 import uuid
 
 from .installation_permissions import (
-    PermissionCheckError, ensure_maintenance_private, require_private, require_private_media_entry, require_unlinked,
-    secure_path,
+    PermissionCheckError, create_database_file, ensure_maintenance_private, require_private, require_private_media_entry,
+    require_unlinked, secure_path, uses_windows_data_permissions,
 )
 from .installation_profiles import read_profile_environment
 from .migration_diagnostics import (
@@ -202,11 +202,16 @@ def has_unresolved_migration(profile, database=None):
     return False
 
 
-def _hash(path, check):
+def _single_file_stat(path):
     require_unlinked(path)
-    before = path.stat()
-    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         raise MigrationCheckError('link')
+    return info
+
+
+def _hash(path, check):
+    before = _single_file_stat(path)
     digest = hashlib.sha256()
     with path.open('rb') as stream:
         while True:
@@ -221,15 +226,19 @@ def _hash(path, check):
     return digest.hexdigest()
 
 
-def _media_inventory(root, check, *, strict=False, repair_inheritance=None):
+def _media_inventory(root, check, *, live_profile=None, repair_inheritance=None):
+    """Without a live profile the inventory must verify a private backup."""
     def verify(path):
+        if live_profile is None:
+            require_private(path)
+            return
+        if uses_windows_data_permissions(live_profile):
+            require_unlinked(path)
+            return
         try:
-            if strict:
-                require_private(path)
-            else:
-                require_private_media_entry(path, root=path == root)
+            require_private_media_entry(path, root=path == root)
         except PermissionCheckError as error:
-            if not strict and error.permission_code in {'media_foreign', 'media_unsupported', 'acl_entries'}:
+            if error.permission_code in {'media_foreign', 'media_unsupported', 'acl_entries'}:
                 item = 'PRIVATE_MEDIA_ROOT klasörü' if path == root else (
                     'Özel dosya alt klasörü' if path.is_dir() else 'Özel dosya')
                 raise MigrationCommandError(
@@ -321,9 +330,16 @@ def _reject_journals(database, *, maintenance=False):
                                 'Açık SQLite bağlantılarını kapatıp Manager’da “Veritabanını denetle ve onar” düğmesini kullanın.')
 
 
-def _verify_database(database, check):
+def _require_database_file(database, live_profile):
+    if uses_windows_data_permissions(live_profile):
+        _single_file_stat(database)
+    else:
+        require_private(database)
+
+
+def _verify_database(database, check, *, live_profile=None):
     """Require both SQLite integrity and intact relationships before trusting the file."""
-    require_private(database)
+    _require_database_file(database, live_profile)
     try:
         with contextlib.closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=1)) as connection:
             connection.set_progress_handler(lambda: (check() or 0), 1000)
@@ -345,7 +361,7 @@ def _verify_backup(directory, manifest, check):
     if _hash(database, check) != manifest['database_sha256']:
         raise MigrationCheckError('backup')
     _verify_database(database, check)
-    media = _media_inventory(directory / 'private_media', check, strict=True)
+    media = _media_inventory(directory / 'private_media', check)
     version = manifest.get('format_version', 1)
     if version not in (1, 2):
         raise MigrationCommandError('Yedek biçimi desteklenmiyor. Yedeği oluşturan Manager sürümünü kontrol edin.')
@@ -455,6 +471,10 @@ class _MigrationInputs:
         # An arbitrary PRIVATE_MEDIA_ROOT in an environment file never grants permission to rewrite its ACLs.
         return (self.explicit_storage and self.database.name == 'db.sqlite3'
                 and self.media == self.database.with_name('private_media'))
+
+    def media_inventory(self, *, repair_inheritance=None):
+        return _media_inventory(self.media, self.check, live_profile=self.profile['name'],
+                                repair_inheritance=repair_inheritance if self.managed_media() else None)
 
     def environment_hash(self):
         file_hash = _hash(self.environment_file, self.check) if self.environment_file is not None else None
@@ -603,7 +623,7 @@ def _validate_interruption(inputs, directory, previous, state, binding, *, maint
         raise LauncherError('Önceki migration tamamlanmamış. Yedekle işlem kaydını birlikte doğrulayın.')
     manifest = _verify_interrupted_backup(directory, previous, inputs.check)
     if previous.get('rollback') == 'unverified' and (
-            not manifest or manifest['media'] != _media_inventory(inputs.media, inputs.check)):
+            not manifest or manifest['media'] != inputs.media_inventory()):
         raise LauncherError(f'Özel dosyalar yedekle eşleşmiyor. Veritabanı ve dosyaları birlikte inceleyin. Yedek: {directory}')
     return resuming
 
@@ -629,7 +649,7 @@ def _recover_interruptions(inputs, state, binding, postcheck, *, maintenance, re
             resume.append((receipt_path, previous))
             continue
         postcheck()
-        _verify_database(inputs.database, inputs.check)
+        _verify_database(inputs.database, inputs.check, live_profile=inputs.profile['name'])
         previous['status'] = 'verified'
         _write_json(receipt_path, previous)
         if maintenance:
@@ -661,9 +681,8 @@ class _MigrationAttempt:
 def _begin_snapshot(inputs, binding, state, *, initializing):
     database = inputs.database
     if initializing and not database.exists():
-        database.touch(mode=0o600)
-        secure_path(database)
-    require_private(database)
+        create_database_file(database, inputs.profile['name'])
+    _require_database_file(database, inputs.profile['name'])
     for path in (inputs.backups.parent, inputs.backups):
         require_unlinked(path)
         if not path.exists():
@@ -698,7 +717,7 @@ def _copy_database(database, directory, check):
 
 
 def _source_changed(inputs, manifest, original_hash):
-    return (manifest['media'] != _media_inventory(inputs.media, inputs.check)
+    return (manifest['media'] != inputs.media_inventory()
             or original_hash != _hash(inputs.database, inputs.check)
             or _identity(inputs.database) != manifest['database_identity'])
 
@@ -709,7 +728,7 @@ def _create_verified_backup(inputs, attempt):
     original_hash = _hash(inputs.database, inputs.check)
     attempt.stage = 'media_read'
     try:
-        inventory = _media_inventory(inputs.media, inputs.check)
+        inventory = inputs.media_inventory()
     except PermissionCheckError as error:
         if inputs.managed_media() and error.permission_code in {'acl_inheritance', 'acl_entries', 'ace_permissions'}:
             raise MigrationCommandError(f'{error} Profili durdurup “Veritabanını denetle ve onar” ile '
@@ -794,7 +813,7 @@ def _complete_migration(inputs, attempt, inspect_backend, postcheck, resume):
             or _identity(inputs.database) != attempt.receipt['database_identity']):
         raise MigrationCheckError('result')
     postcheck()
-    _verify_database(inputs.database, inputs.check)
+    _verify_database(inputs.database, inputs.check, live_profile=inputs.profile['name'])
     attempt.stage = 'complete'
     attempt.mark('verified')
     for old_path, old_receipt in resume:
@@ -888,8 +907,7 @@ def _check_pending_media(inputs):
         repaired += 1
 
     with _preparation_step(STAGES['media_read']):
-        _media_inventory(inputs.media, inputs.check,
-                         repair_inheritance=count_repair if inputs.managed_media() else None)
+        inputs.media_inventory(repair_inheritance=count_repair)
     if repaired:
         inputs.notify(f'Özel dosya alanında {repaired} öğenin devralınan izinleri kullanıcıya özel olarak düzenlendi.')
 
