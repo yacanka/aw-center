@@ -13,6 +13,7 @@ import {
 import { moduleLabels, moduleOptions } from '../models/management'
 import type { ProjectCapability } from '../models/projectRegistry'
 import { useProjectCatalogStore } from '../stores/projectCatalog'
+import ProjectActionButton from './ProjectActionButton.vue'
 import ProjectEditor from './ProjectEditor.vue'
 import ProjectImport from './ProjectImport.vue'
 import ProjectSettingsEditor from './ProjectSettingsEditor.vue'
@@ -169,23 +170,27 @@ onMounted(() => load())
 
 <template>
   <n-card title="Projeler">
-    <template #header-extra
-      ><n-button :loading="loading" @click="load(true)">Yenile</n-button></template
-    >
+    <template #header-extra>
+      <ProjectActionButton action="refresh" :loading="loading" @click="load(true)" />
+    </template>
     <n-space vertical size="large">
       <n-flex>
         <n-button type="primary" :disabled="loading || !!error" @click="edit()"
           >Yeni proje</n-button
         >
-        <n-button :disabled="loading || !!error" @click="dialog = 'import'"
-          >Dosyadan içe aktar</n-button
-        >
-        <n-button
-          :disabled="!projects.length || loading || !!error"
-          :loading="exporting"
-          @click="download"
-          >Tümünü dışa aktar</n-button
-        >
+        <n-flex :size="4" :wrap="false">
+          <ProjectActionButton
+            action="import"
+            :disabled="loading || !!error"
+            @click="dialog = 'import'"
+          />
+          <ProjectActionButton
+            action="export"
+            :disabled="!projects.length || loading || !!error"
+            :loading="exporting"
+            @click="download"
+          />
+        </n-flex>
         <n-button @click="dialog = 'settings'">Ortak ayarlar</n-button>
       </n-flex>
       <n-alert v-if="error" type="error" role="alert">{{ error }}</n-alert>

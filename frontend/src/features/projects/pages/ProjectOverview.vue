@@ -1,19 +1,10 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useSessionStore } from '@/features/session/stores/session'
+import ProjectActionButton from '../components/ProjectActionButton.vue'
 import ProjectManagement from '../components/ProjectManagement.vue'
 import { moduleLabels as services } from '../models/management'
-import {
-  NAlert,
-  NButton,
-  NCard,
-  NCollapse,
-  NCollapseItem,
-  NEmpty,
-  NSpace,
-  NSpin,
-  NTag
-} from 'naive-ui'
+import { NAlert, NCard, NCollapse, NCollapseItem, NEmpty, NSpace, NSpin, NTag } from 'naive-ui'
 import {
   fetchProjectOverview,
   fieldLabels,
@@ -60,15 +51,7 @@ function changeTab(value: string) {
     <n-tab-pane name="overview" tab="Genel bakış">
       <n-card title="Projects">
         <template #header-extra>
-          <n-button
-            aria-label="Yenile"
-            :aria-busy="loading"
-            :loading="loading"
-            :disabled="loading"
-            @click="load(true)"
-          >
-            Yenile
-          </n-button>
+          <ProjectActionButton action="refresh" :loading="loading" @click="load(true)" />
         </template>
         <n-spin v-if="loading && !projects.length" aria-label="Projeler yükleniyor" />
         <n-alert v-else-if="error" type="error" role="alert">{{ error }}</n-alert>

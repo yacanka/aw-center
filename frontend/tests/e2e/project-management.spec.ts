@@ -39,6 +39,8 @@ async function openProjects(
         project = { ...request.postDataJSON(), version: 1, has_tc_certificate: false }
         json = project
       } else json = project ? [project] : items
+    } else if (path === '/api/projects/export/') {
+      json = { schema_version: 1, projects: project ? [project] : items }
     } else if (path === '/api/projects/imports/preview/') {
       json = {
         confirmation_token: 'preview',
@@ -76,6 +78,22 @@ for (const [width, theme] of [
     await page.setViewportSize({ width, height: 900 })
     const api = await openProjects(page, true, theme)
     await expect(page.getByText(/Henüz proje yok/)).toBeVisible()
+    const importButton = page.getByRole('button', { name: 'Dosyadan içe aktar' })
+    const exportButton = page.getByRole('button', { name: 'Tümünü dışa aktar' })
+    const refreshButton = page.getByRole('button', { name: 'Yenile', exact: true })
+    for (const button of [importButton, exportButton, refreshButton]) {
+      await expect(button).toHaveText('')
+      await expect(button.locator('svg')).toBeVisible()
+    }
+    await refreshButton.focus()
+    await expect(page.getByText('Yenile', { exact: true })).toBeVisible()
+    await Promise.all([
+      page.waitForResponse('**/api/projects/management/'),
+      page.waitForResponse('**/api/projects/'),
+      refreshButton.press('Enter')
+    ])
+    await expect(refreshButton).toHaveAttribute('aria-busy', 'false')
+    await expect(exportButton).toBeDisabled()
     await page.getByRole('button', { name: 'Yeni proje' }).click()
     const form = page.locator('.n-drawer-content')
     await form.locator('input').first().fill('New project')
@@ -113,7 +131,17 @@ for (const [width, theme] of [
       artwork: projectImageKey,
       capabilities: ['jira']
     })
-    await page.getByRole('button', { name: 'Dosyadan içe aktar' }).click()
+    await exportButton.hover()
+    await expect(page.getByText('Tümünü dışa aktar', { exact: true })).toBeVisible()
+    const download = page.waitForEvent('download')
+    await exportButton.click()
+    expect((await download).suggestedFilename()).toBe('aw-center-projects.v1.json')
+    await page.mouse.move(0, 0)
+    await page.getByRole('button', { name: 'Yeni proje' }).focus()
+    await page.keyboard.press('Tab')
+    await expect(importButton).toBeFocused()
+    await expect(page.getByText('Dosyadan içe aktar', { exact: true })).toBeVisible()
+    await importButton.press('Enter')
     await form.locator('input[type="file"]').setInputFiles({
       name: 'projects.json',
       mimeType: 'application/json',
