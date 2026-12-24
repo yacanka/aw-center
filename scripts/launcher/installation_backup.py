@@ -224,11 +224,18 @@ def _hash(path, check):
 def _media_inventory(root, check, *, strict=False, repair_inheritance=None):
     def verify(path):
         try:
-            if strict or path == root:
+            if strict:
                 require_private(path)
             else:
-                require_private_media_entry(path)
+                require_private_media_entry(path, root=path == root)
         except PermissionCheckError as error:
+            if not strict and error.permission_code in {'media_foreign', 'media_unsupported', 'acl_entries'}:
+                item = 'PRIVATE_MEDIA_ROOT klasörü' if path == root else (
+                    'Özel dosya alt klasörü' if path.is_dir() else 'Özel dosya')
+                raise MigrationCommandError(
+                    f'{item} için izinler doğrulanamadı. {error} '
+                    'Özellikler → Güvenlik → Gelişmiş bölümünde izin kayıtlarını BT ile kontrol edin. '
+                    'Dosyaları silmeyin.', code='permissions') from None
             if not repair_inheritance or error.permission_code not in {'acl_inheritance', 'acl_entries', 'ace_permissions'}:
                 raise
             # Recheck ownership, writers and link count on the handle before changing an inherited ACL.

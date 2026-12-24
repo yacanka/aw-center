@@ -638,6 +638,42 @@ class BackupTests(unittest.TestCase):
         migrate.assert_not_called()
 
     @unittest.skipUnless(os.name == 'nt', 'Windows ACL inheritance')
+    def test_trusted_system_grants_on_live_media_survive_repair_and_upgrade(self):
+        import subprocess
+        from unittest.mock import Mock
+        from scripts.launcher.installation_permissions import require_private, PermissionCheckError
+        artifact = self.media / 'artifact'
+        for path in (self.media, artifact):
+            subprocess.run(['icacls', str(path), '/grant', '*S-1-5-18:F', '*S-1-5-32-544:F'],
+                           check=True, capture_output=True)
+            with self.assertRaises(PermissionCheckError):
+                require_private(path)
+        storage = self.db, self.media
+        result = self.run_migration(maintenance_check=Mock(), storage=storage)
+        self.assertEqual(result['status'], 'pending')
+        receipt = self.run_migration(storage=storage)
+        copy = Path(receipt['backup_directory']) / 'private_media' / 'artifact'
+        require_private(copy)
+        self.assertEqual(copy.read_bytes(), artifact.read_bytes())
+        for path in (self.media, artifact):
+            with self.assertRaises(PermissionCheckError):
+                require_private(path)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows ACL inheritance')
+    def test_untrusted_additional_media_grant_blocks_upgrade_with_actionable_diagnostic(self):
+        import subprocess
+        from unittest.mock import Mock
+        artifact = self.media / 'artifact'
+        subprocess.run(['icacls', str(artifact), '/grant', '*S-1-1-0:R'], check=True, capture_output=True)
+        migrate = Mock()
+        for maintenance in (None, Mock()):
+            with self.assertRaisesRegex(LauncherError, 'dosya.*başka.*Güvenlik') as failure:
+                self.run_migration(migrate, maintenance_check=maintenance, storage=(self.db, self.media))
+            self.assertNotIn('denetle ve onar', str(failure.exception))
+            self.assertNotIn('artifact', str(failure.exception))
+        migrate.assert_not_called()
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows ACL inheritance')
     def test_repair_can_isolate_managed_media_root_but_never_arbitrary_directories(self):
         from unittest.mock import Mock
         from scripts.launcher.installation_permissions import PermissionCheckError, require_private

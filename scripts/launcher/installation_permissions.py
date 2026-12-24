@@ -30,6 +30,8 @@ def repair_profile_permissions(home, profile, progress):
 
 
 PERMISSION_CHECK_LABELS = {
+    'media_foreign': 'Özel dosya alanında başka bir hesaba veya gruba erişim verilmiş',
+    'media_unsupported': 'Özel dosya alanında desteklenmeyen bir izin türü bulundu',
     'path_open': 'Dosya / klasör izin denetimi için açılamadı',
     'path_information': 'Dosya / klasör türünü okuma',
     'path_reparse': 'Bağlantı / reparse noktası kurulum alanı olarak kullanılamaz',
@@ -134,13 +136,8 @@ def require_private(path: Path) -> None:
         raise LauncherError('Installation storage must be a regular file or directory')
 
 
-def require_private_media_entry(path: Path) -> None:
-    """Check a live media child after validating the private root and each parent.
-
-    Django creates children with inherited NTFS permissions. Only the exact
-    owner-only grant may be inherited. This check never modifies live files,
-    even during maintenance. Roots and snapshots still use require_private.
-    """
+def require_private_media_entry(path: Path, *, root=False) -> None:
+    """Read live media ACLs without changing them. Only children may inherit."""
     if os.name != 'nt':
         require_private(path)
         information = path.stat()
@@ -148,11 +145,14 @@ def require_private_media_entry(path: Path) -> None:
             raise PermissionCheckError('path_links')
         return
     require_unlinked(path)
-    acl = _WindowsAcl(configuration_file=False, maintenance=False)
+    acl = _WindowsAcl(configuration_file=False, maintenance=False, live_media=True)
     with acl.open(path, apply=False, repair_inheritance=False, file_descriptor=None) as information:
         acl.require_single_target(path, information)
         dacl, protected = acl.read_acl()
-        acl.verify_private(dacl, protected, media_entry=True)
+        if acl.ace_count(dacl) > 1:
+            acl.verify_media_grants(dacl, protected, root=root)
+        else:
+            acl.verify_private(dacl, protected, media_entry=not root)
 
 
 def ensure_maintenance_private(path, progress, *, include_path=True):
@@ -236,8 +236,8 @@ def _checked(value, code, *, api=True):
 class _WindowsAcl:
     """Own one token, one file handle and their native buffers for a single permission check."""
 
-    def __init__(self, *, configuration_file, maintenance):
-        self.advapi, self.kernel = permission_apis(check_well_known_sids=configuration_file or maintenance)
+    def __init__(self, *, configuration_file, maintenance, live_media=False):
+        self.advapi, self.kernel = permission_apis(check_well_known_sids=configuration_file or maintenance or live_media)
         self.configuration_file = configuration_file
         self.maintenance = maintenance
         self.token = wintypes.HANDLE()
@@ -362,6 +362,23 @@ class _WindowsAcl:
     def require_single_target(self, path, information):
         _checked(self.directory or information.links == 1, 'path_links', api=False)
         _require_windows_handle_path(self.kernel, self.handle, path)
+
+    def verify_media_grants(self, dacl, protected, *, root):
+        """Accept one owner grant plus only the built-in principals that control the host."""
+        _checked(protected or not root, 'acl_inheritance', api=False)
+        owner_grants = 0
+        for index in range(self.ace_count(dacl)):
+            ace, sid = self.read_ace(dacl, index)
+            allowed_flags = 0x13 if self.directory else 0x10
+            _checked(ace.kind == 0 and not ace.flags & ~allowed_flags, 'media_unsupported', api=False)
+            if self.advapi.EqualSid(sid, self.user_sid):
+                flags = (3 if self.directory else 0) | (0 if protected else 0x10)
+                _checked(ace.flags == flags and ace.mask == 0x1f01ff, 'media_unsupported', api=False)
+                owner_grants += 1
+            else:
+                # WinLocalSystemSid and WinBuiltinAdministratorsSid, independent of Windows language.
+                _checked(any(self.advapi.IsWellKnownSid(sid, kind) for kind in (22, 26)), 'media_foreign', api=False)
+        _checked(owner_grants == 1, 'acl_entries', api=False)
 
     def verify_private(self, dacl, protected, *, media_entry=False):
         _checked(protected or media_entry, 'acl_inheritance', api=False)
