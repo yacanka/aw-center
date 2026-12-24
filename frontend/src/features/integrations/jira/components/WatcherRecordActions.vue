@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { NIcon, type DropdownOption } from 'naive-ui'
 import { MoreHorizontal20Regular } from '@vicons/fluent'
 import type { IJiraTrackedIssue } from '../models/records'
-const props = defineProps<{ record: IJiraTrackedIssue; canEdit: boolean; busy: boolean }>()
+const props = defineProps<{ record: IJiraTrackedIssue; busy: boolean }>()
 const emit = defineEmits<{ details: []; reminder: []; check: []; remove: [] }>()
 const menuOpen = ref(false)
 function nodeProps(option: DropdownOption) {
@@ -12,7 +12,7 @@ function nodeProps(option: DropdownOption) {
 const options = computed(() => [
   { label: 'Check status', key: 'check', disabled: props.busy },
   { type: 'divider', key: 'divider' },
-  { label: 'Remove', key: 'remove', disabled: !props.canEdit }
+  { label: 'Remove', key: 'remove' }
 ])
 function select(key: string): void {
   if (key === 'check') emit('check')
@@ -22,9 +22,7 @@ function select(key: string): void {
 <template>
   <div class="record-actions">
     <n-button secondary type="primary" @click="emit('details')">Details</n-button>
-    <n-button :disabled="!canEdit" aria-label="Send reminder" @click="emit('reminder')"
-      >Remind</n-button
-    >
+    <n-button aria-label="Send reminder" @click="emit('reminder')">Remind</n-button>
     <n-dropdown
       v-model:show="menuOpen"
       trigger="click"

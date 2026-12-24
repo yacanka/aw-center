@@ -7,7 +7,8 @@ from integrations.jira.contracts import MAX_FIELD_TEXT_LENGTH
 from integrations.jira.field_values import option_label, option_token
 from integrations.jira.sessions import jira_connector_for
 
-from .access_policy import OPERATOR, require_projects_role
+from .permissions import SUBTASKS
+from .access_policy import require_project_scope
 from .document_fields import field
 from .document_snapshot import DccSnapshotError, extract_issue_key, resolve_enabled_projects, validate_parent_issue
 from .services.project_resolver import DccProjectResolutionError, resolve_projects_from_jira_components
@@ -34,7 +35,7 @@ def inspect_subtask_target(actor, issue_reference, *, include_summary=False):
             "DCC_PROJECT_INVALID",
         ) from error
     projects = sorted(resolve_enabled_projects(definitions), key=lambda project: project.pk)
-    require_projects_role(actor, projects, OPERATOR)
+    require_project_scope(actor, projects, SUBTASKS)
     metadata = sanitize_subtask_fields(connector.get_subtask_fields(), include_summary=include_summary)
     return connector, issue_key, projects, metadata
 

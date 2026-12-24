@@ -10,8 +10,8 @@ from jobs.artifacts import materialize_job_input, temporary_output
 from jobs.contracts import JobExecutionFailure, JobExecutionResult, JobExecutionUncertain
 from jobs.execution import cancellation_requested, update_progress
 
-from .access_policy import OPERATOR, enabled_projects_by_ids, require_projects_role
-from .subtask_jobs import JOB_KIND
+from .access_policy import enabled_projects_by_ids, require_project_scope
+from .subtask_jobs import JOB_KIND, batch_application
 
 
 def execute_jira_subtask_batch(job):
@@ -104,6 +104,7 @@ def load_payload(path, job):
     expected = {
         "schema_version": job.parameters.get("schema_version"),
         "operation_id": job.parameters.get("operation_id"),
+        "meeting": job.parameters.get("meeting", False),
         "issue_key": job.parameters.get("issue_key"),
         "project_ids": job.parameters.get("project_ids"),
         "item_count": job.parameters.get("item_count"),
@@ -111,6 +112,7 @@ def load_payload(path, job):
     actual = {
         "schema_version": payload.get("schema_version"),
         "operation_id": payload.get("operation_id"),
+        "meeting": payload.get("meeting", False),
         "issue_key": payload.get("issue_key"),
         "project_ids": payload.get("project_ids"),
         "item_count": len(payload.get("items", ())) if isinstance(payload.get("items"), list) else -1,
@@ -121,13 +123,16 @@ def load_payload(path, job):
 
 
 def validate_authorization(job, payload):
+    if not job.owner.is_active:
+        # Preserve credential invalidation and the reconnect error for disabled accounts.
+        ensure_session(job)
     try:
         projects = enabled_projects_by_ids(payload["project_ids"])
-        require_projects_role(job.owner, projects, OPERATOR)
+        require_project_scope(job.owner, projects, batch_application(job.parameters))
     except Exception as error:
         raise JobExecutionFailure(
-            "The operator role is no longer available for every project.",
-            "DCC_PROJECT_ROLE_REQUIRED",
+            "JIRA application access or project scope is no longer available.",
+            "JIRA_APPLICATION_REQUIRED",
         ) from error
 
 

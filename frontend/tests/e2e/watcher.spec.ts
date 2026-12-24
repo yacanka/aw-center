@@ -51,7 +51,14 @@ async function shell(page: Page, theme: string) {
     if (path === '/api/session/')
       body = {
         state: 'authenticated',
-        user: { id: 7, username: 'operator', permissions: [], is_superuser: false }
+        user: {
+          id: 7,
+          username: 'operator',
+          permissions: [
+            { codename: 'use_jira_watcher', content_type: { app_label: 'integrations' } }
+          ],
+          is_superuser: false
+        }
       }
     else if (path === '/api/users/preferences/') body = { theme, has_particles: false }
     else if (path === '/api/integrations/jira/watcher/preferences/') {
@@ -62,7 +69,7 @@ async function shell(page: Page, theme: string) {
           state.preferences.detail_fields[patch.project_slug] = patch.detail_field_ids
       }
       body = state.preferences
-    } else if (path === '/api/projects/')
+    } else if (path === '/api/integrations/jira/projects/')
       body = [
         {
           slug: 'hys',
@@ -333,13 +340,13 @@ test('filters, retries and keyboard details work in landscape with reduced motio
   expect(dimensions.scroll).toBeLessThanOrEqual(dimensions.width + 1)
 })
 
-test('viewers can inspect records without mutation controls', async ({ page }) => {
+test('Watcher grant allows mutations regardless of a project viewer role', async ({ page }) => {
   const state = await shell(page, 'light')
   state.role = 'viewer'
   state.records = [state.seed]
   await page.goto('/app/jira')
-  await expect(page.getByRole('button', { name: 'Add JIRA issue', exact: true })).toBeDisabled()
-  await expect(page.getByRole('button', { name: 'Send reminder', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Add JIRA issue', exact: true })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Send reminder', exact: true })).toBeEnabled()
   await page.getByRole('button', { name: 'Details', exact: true }).click()
   await expect(page.getByText('Safety review', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Close details' }).click()
@@ -347,7 +354,7 @@ test('viewers can inspect records without mutation controls', async ({ page }) =
   await expect(page.getByRole('menuitem', { name: 'Edit', exact: true })).toHaveCount(0)
   await expect(page.getByRole('menuitem', { name: 'Remove', exact: true })).toHaveAttribute(
     'aria-disabled',
-    'true'
+    'false'
   )
 })
 

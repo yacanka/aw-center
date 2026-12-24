@@ -7,8 +7,9 @@ from unittest.mock import patch
 from django.core.files.base import ContentFile
 
 from jobs.models import Job, JobStatus
+from tests.fixtures.jira_access import grant_jira
 from tests.jobs.base import JobTestCase
-from orgs.models import Project, ProjectRoleAssignment
+from orgs.models import Project
 
 from integrations.jira.issue_draft_models import JiraIssueDraft, JiraIssueDraftStatus
 from tests.fixtures.workflow import CatalogTestMixin
@@ -20,18 +21,6 @@ class JiraIssueDraftApiTests(CatalogTestMixin, JobTestCase):
         self.source_job = create_meeting_job(self.user)
         self.first = Project.objects.get(slug="hys")
         self.second = Project.objects.get(slug="gokbey_jandarma")
-
-    def grant(self, user, project, role):
-        return ProjectRoleAssignment.objects.create(
-            user=user,
-            project=project,
-            domain=ProjectRoleAssignment.Domain.JIRA,
-            role=role,
-        )
-
-    def grant_all(self, user, role):
-        self.grant(user, self.first, role)
-        self.grant(user, self.second, role)
 
     def create_draft(self, *, assigned_users=()):
         response = self.client.post(
@@ -57,7 +46,7 @@ class JiraIssueDraftApiTests(CatalogTestMixin, JobTestCase):
         return response.data
 
     def test_draft_creation_requires_a_verified_meeting_source(self):
-        self.grant_all(self.user, ProjectRoleAssignment.Role.OPERATOR)
+        grant_jira(self.user, "minutes")
         data = {
             "source_job_id": str(self.source_job.pk),
             "project_key": "CHN",
@@ -72,17 +61,17 @@ class JiraIssueDraftApiTests(CatalogTestMixin, JobTestCase):
         self.assertEqual(self.client.post(url, data, format="json").status_code, 404)
         self.assertFalse(JiraIssueDraft.objects.exists())
 
-    def test_job_reference_observes_revocation_on_every_project(self):
-        self.grant_all(self.user, ProjectRoleAssignment.Role.OPERATOR)
+    def test_job_reference_observes_application_revocation(self):
+        grant_jira(self.user, "minutes")
         draft_id = self.create_draft().data["id"]
         url = f"/api/jobs/{self.source_job.pk}/"
         self.assertEqual(self.client.get(url).data["jira_draft"]["id"], draft_id)
-        ProjectRoleAssignment.objects.filter(user=self.user, project=self.second).delete()
+        self.user.user_permissions.clear()
+        self.client.force_authenticate(type(self.user).objects.get(pk=self.user.pk))
         self.assertIsNone(self.client.get(url).data["jira_draft"])
         self.assertIsNone(self.client.get("/api/jobs/").data["results"][0]["jira_draft"])
 
-    def test_create_requires_operator_on_every_project_and_is_exactly_replayable(self):
-        self.grant(self.user, self.first, ProjectRoleAssignment.Role.OPERATOR)
+    def test_create_requires_minutes_access_and_is_exactly_replayable(self):
         blocked = self.client.post(
             "/api/integrations/jira/issue-drafts/",
             {
@@ -91,7 +80,7 @@ class JiraIssueDraftApiTests(CatalogTestMixin, JobTestCase):
             },
             format="json",
         )
-        self.grant(self.user, self.second, ProjectRoleAssignment.Role.OPERATOR)
+        self.client.force_authenticate(grant_jira(self.user, "minutes"))
         first = self.create_draft()
         replay = self.create_draft()
 
@@ -115,35 +104,31 @@ class JiraIssueDraftApiTests(CatalogTestMixin, JobTestCase):
             },
         )
 
-    def test_assigned_viewer_must_hold_viewer_role_on_every_project(self):
-        self.grant_all(self.user, ProjectRoleAssignment.Role.OPERATOR)
+    def test_assigned_user_requires_minutes_access(self):
+        grant_jira(self.user, "minutes")
         draft = self.create_draft(assigned_users=[self.other_user]).data
-        self.grant(self.other_user, self.first, ProjectRoleAssignment.Role.VIEWER)
         self.client.force_authenticate(self.other_user)
         url = f"/api/integrations/jira/issue-drafts/{draft['id']}/"
 
         blocked = self.client.get(url)
-        self.grant(self.other_user, self.second, ProjectRoleAssignment.Role.VIEWER)
+        self.client.force_authenticate(grant_jira(self.other_user, "minutes"))
         allowed = self.client.get(url)
 
         self.assertEqual(blocked.status_code, 403)
         self.assertEqual(allowed.status_code, 200)
-        self.assertFalse(any(allowed.data["allowed_actions"].values()))
+        self.assertEqual(allowed.data["allowed_actions"], {
+            "edit": True, "approve": True, "preflight": False, "publish": False,
+        })
 
-    def test_preflight_requires_current_version_and_publisher_on_every_project(self):
-        self.grant(self.user, self.first, ProjectRoleAssignment.Role.PUBLISHER)
-        self.grant(self.user, self.second, ProjectRoleAssignment.Role.OPERATOR)
+    def test_preflight_requires_current_version_and_publish_permission(self):
+        self.client.force_authenticate(grant_jira(self.user, "minutes"))
         draft = self.create_draft().data
         blocked = self.client.post(
             f"/api/integrations/jira/issue-drafts/{draft['id']}/preflight/",
             {"version": draft["version"]},
             format="json",
         )
-        assignment = ProjectRoleAssignment.objects.get(
-            user=self.user, project=self.second, domain=ProjectRoleAssignment.Domain.JIRA
-        )
-        assignment.role = ProjectRoleAssignment.Role.PUBLISHER
-        assignment.save()
+        self.client.force_authenticate(grant_jira(self.user, "publish"))
         with patch("integrations.jira.issue_draft_views.jira_connector_for") as connector_for:
             connector_for.return_value.get_create_fields.return_value = create_metadata()
             allowed = self.client.post(
@@ -157,7 +142,7 @@ class JiraIssueDraftApiTests(CatalogTestMixin, JobTestCase):
         self.assertFalse(allowed.data["ready"])
 
     def test_patch_updates_only_supplied_draft_fields(self):
-        self.grant_all(self.user, ProjectRoleAssignment.Role.OPERATOR)
+        grant_jira(self.user, "minutes")
         draft = self.create_draft().data
 
         response = self.client.patch(
@@ -172,7 +157,7 @@ class JiraIssueDraftApiTests(CatalogTestMixin, JobTestCase):
         self.assertEqual(response.data["project_key"], draft["project_key"])
 
     def test_publish_enqueues_credential_free_fenced_job_and_never_calls_jira(self):
-        self.grant_all(self.user, ProjectRoleAssignment.Role.PUBLISHER)
+        grant_jira(self.user, "minutes", "publish")
         approved = self.approve(self.create_draft().data)
         self.assertTrue(approved["allowed_actions"]["publish"])
         url = f"/api/integrations/jira/issue-drafts/{approved['id']}/publish/"
@@ -206,7 +191,7 @@ class JiraIssueDraftApiTests(CatalogTestMixin, JobTestCase):
             self.assertNotIn(credential_name.encode(), stored_input)
 
     def test_publish_idempotency_replays_same_job_after_state_reservation(self):
-        self.grant_all(self.user, ProjectRoleAssignment.Role.PUBLISHER)
+        grant_jira(self.user, "minutes", "publish")
         approved = self.approve(self.create_draft().data)
         url = f"/api/integrations/jira/issue-drafts/{approved['id']}/publish/"
         headers = {"HTTP_IDEMPOTENCY_KEY": "publish-draft-request-2"}
@@ -220,12 +205,12 @@ class JiraIssueDraftApiTests(CatalogTestMixin, JobTestCase):
         self.assertEqual(Job.objects.filter(kind="dcc.publish_jira_draft").count(), 1)
 
     def test_assigned_publisher_can_enqueue_but_unassigned_publisher_cannot(self):
-        self.grant_all(self.user, ProjectRoleAssignment.Role.OPERATOR)
+        grant_jira(self.user, "minutes")
         draft = self.create_draft(assigned_users=[self.other_user]).data
         approved = self.approve(draft)
-        self.grant_all(self.other_user, ProjectRoleAssignment.Role.PUBLISHER)
+        grant_jira(self.other_user, "minutes", "publish")
         outsider = type(self.user).objects.create_user("unassigned-publisher")
-        self.grant_all(outsider, ProjectRoleAssignment.Role.PUBLISHER)
+        grant_jira(outsider, "minutes", "publish")
         url = f"/api/integrations/jira/issue-drafts/{approved['id']}/publish/"
 
         self.client.force_authenticate(outsider)
@@ -248,7 +233,7 @@ class JiraIssueDraftApiTests(CatalogTestMixin, JobTestCase):
         self.assertEqual(Job.objects.get(pk=queued.data["id"]).owner, self.other_user)
 
     def test_raw_session_fields_are_rejected_not_persisted(self):
-        self.grant_all(self.user, ProjectRoleAssignment.Role.PUBLISHER)
+        grant_jira(self.user, "minutes", "publish")
         approved = self.approve(self.create_draft().data)
 
         response = self.client.post(
@@ -273,6 +258,7 @@ class JiraIssueDraftApiTests(CatalogTestMixin, JobTestCase):
         self.assertFalse(Job.objects.filter(kind="dcc.publish_jira_draft").exists())
 
     def test_projectless_draft_fails_closed(self):
+        grant_jira(self.user, "minutes")
         draft = direct_draft(self.user, self.source_job)
         self.client.force_authenticate(self.user)
 

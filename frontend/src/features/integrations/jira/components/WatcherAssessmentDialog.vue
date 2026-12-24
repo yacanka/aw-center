@@ -2,12 +2,11 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { UploadFileInfo } from 'naive-ui'
-import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
-import { hasProjectJiraRole } from '@/features/projects/models/projectRegistry'
+import type { JiraProject } from '../api/jiraProjects'
 import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
 import { assessWatcherPdf } from '../api/watcher'
 
-const catalog = useProjectCatalogStore()
+const props = defineProps<{ projects: JiraProject[] }>()
 const router = useRouter()
 const visible = ref(false)
 const busy = ref(false)
@@ -28,9 +27,7 @@ watch(
   { deep: true }
 )
 const options = computed(() =>
-  catalog.jiraProjects
-    .filter((project) => hasProjectJiraRole(project.roles.jira, 'operator'))
-    .map((project) => ({ label: project.name, value: project.slug }))
+  props.projects.map((project) => ({ label: project.name, value: project.slug }))
 )
 function open(): void {
   selectedProjects.value = options.value.length === 1 ? [options.value[0].value] : []

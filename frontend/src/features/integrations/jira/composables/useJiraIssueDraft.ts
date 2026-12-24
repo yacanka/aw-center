@@ -15,11 +15,11 @@ import {
   type JiraIssueDraftPreflight
 } from '@/features/integrations/jira/api/jiraIssueDrafts'
 import { useJiraStore } from '@/features/integrations/jira/stores/jira'
-import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
-import { hasProjectJiraRole } from '@/features/projects/models/projectRegistry'
+import { useSessionStore } from '@/features/session/stores/session'
+import { fetchJiraProjects } from '../api/jiraProjects'
 
 function lostDraftAccess(error: unknown) {
-  return ['DCC_PROJECT_ROLE_REQUIRED', 'FORBIDDEN', 'NOT_FOUND', 'NOT_AUTHENTICATED'].includes(
+  return ['JIRA_APPLICATION_REQUIRED', 'FORBIDDEN', 'NOT_FOUND', 'NOT_AUTHENTICATED'].includes(
     getApiErrorCode(error) || ''
   )
 }
@@ -27,7 +27,7 @@ function lostDraftAccess(error: unknown) {
 /** Coordinate the owner-visible JIRA draft review lifecycle for one selected job. */
 export function useJiraIssueDraft(selectedJob: () => Job) {
   const jiraStore = useJiraStore()
-  const projectCatalog = useProjectCatalogStore()
+  const session = useSessionStore()
   const draft = ref<JiraIssueDraft | null>(null)
   const busy = ref(false)
   const preflight = ref<JiraIssueDraftPreflight | null>(null)
@@ -45,7 +45,11 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
     description: '',
     extra_fields: {} as Record<string, JiraFieldValue>
   })
-  const eligible = computed(() => supportsJiraIssueDraft(selectedJob()))
+  const eligible = computed(
+    () =>
+      supportsJiraIssueDraft(selectedJob()) &&
+      session.hasEffectiveRole('integrations', 'use_jira_minutes')
+  )
   const locked = computed(() => ['publishing', 'published'].includes(draft.value?.status || ''))
   const publishable = computed(() =>
     ['approved', 'failed', 'reconciliation_required'].includes(draft.value?.status || '')
@@ -310,11 +314,12 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
   async function loadProjectOptions(isCurrent: () => boolean): Promise<void> {
     projectsLoading.value = true
     try {
-      await projectCatalog.load()
+      const projects = await fetchJiraProjects()
       if (!isCurrent()) return
-      projectOptions.value = projectCatalog.jiraProjects
-        .filter((project) => hasProjectJiraRole(project.roles.jira, 'operator'))
-        .map((project) => ({ label: project.name, value: project.slug }))
+      projectOptions.value = projects.map((project) => ({
+        label: project.name,
+        value: project.slug
+      }))
       if (projectOptions.value.length === 1) {
         selectedProjectSlugs.value = [projectOptions.value[0].value]
       }

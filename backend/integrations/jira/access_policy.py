@@ -1,12 +1,14 @@
-"""JIRA ownership and project-role authorization policy."""
+"""JIRA application access, resource ownership and enabled project scope."""
 
 from django.db.models import Count, F, Q, Subquery
 from rest_framework.exceptions import PermissionDenied
 
-from orgs.access_policy import (
-    authorized_project_ids, common_project_roles, enabled_for_module, has_role_for_all_projects,
-)
+from orgs.access_policy import enabled_for_module
 from orgs.models import ProjectRoleAssignment
+
+from .issue_draft_models import JiraIssueDraft
+from .permissions import MINUTES, PUBLISH_MINUTES, WATCHER, can_use, require_application
+from .workflow_models import JiraTrackedIssue
 
 JIRA_DOMAIN = ProjectRoleAssignment.Domain.JIRA
 VIEWER = ProjectRoleAssignment.Role.VIEWER
@@ -24,42 +26,43 @@ def is_subject(user, resource):
     return resource.assigned_users.filter(pk=user.pk).exists()
 
 
-def resource_projects(resource):
-    projects = list(resource.projects.all().order_by("pk"))
-    if any(not project.enabled for project in projects):
-        return []
-    return projects
+def enabled_scope(projects):
+    """A tool grant never enables a disabled project or a missing JIRA module."""
+    ids = {project.pk for project in projects}
+    return bool(ids) and enabled_for_module(JIRA_DOMAIN).filter(pk__in=ids).count() == len(ids)
+
+
+def resource_application(model):
+    return {JiraTrackedIssue: WATCHER, JiraIssueDraft: MINUTES}[model]
 
 
 def resource_roles(user, resource) -> tuple[str, ...]:
-    """Resolve all JIRA actions from the same subject and project membership check."""
-    if not user or not user.is_authenticated or not is_subject(user, resource):
+    """Both owner/assignment and application access are required for a record."""
+    application = resource_application(type(resource))
+    if not can_use(user, application) or not is_subject(user, resource):
         return ()
-    return common_project_roles(user, resource_projects(resource), JIRA_DOMAIN)
-
-
-def has_resource_role(user, resource, minimum_role):
-    return minimum_role in resource_roles(user, resource)
+    if not enabled_scope(resource.projects.all()):
+        return ()
+    if application == MINUTES and can_use(user, PUBLISH_MINUTES):
+        return (VIEWER, OPERATOR, PUBLISHER)
+    return (VIEWER, OPERATOR)
 
 
 def require_resource_role(user, resource, minimum_role):
-    if not has_resource_role(user, resource, minimum_role):
-        raise PermissionDenied(
-            detail={
-                "detail": "You do not have the required JIRA project role.",
-                "code": "DCC_PROJECT_ROLE_REQUIRED",
-            }
-        )
+    if minimum_role not in resource_roles(user, resource):
+        raise PermissionDenied({
+            "detail": "You do not have access to this JIRA action.",
+            "code": "JIRA_APPLICATION_REQUIRED",
+        })
 
 
-def require_projects_role(user, projects, minimum_role):
-    if not has_role_for_all_projects(user, projects, JIRA_DOMAIN, minimum_role):
-        raise PermissionDenied(
-            detail={
-                "detail": "You do not have the required JIRA project role.",
-                "code": "DCC_PROJECT_ROLE_REQUIRED",
-            }
-        )
+def require_project_scope(user, projects, application):
+    require_application(user, application)
+    if not enabled_scope(projects):
+        raise PermissionDenied({
+            "detail": "Select enabled JIRA projects.",
+            "code": "DCC_PROJECT_REQUIRED",
+        })
 
 
 def project_records_for_user(user):
@@ -71,9 +74,11 @@ def project_records_for_user(user):
 def readable_resources(user, queryset):
     """Restrict JIRA resources to subjects with current access to all projects."""
 
+    if not can_use(user, resource_application(queryset.model)):
+        return queryset.none()
     if not user.is_superuser:
         queryset = queryset.filter(Q(owner=user) | Q(assigned_users=user))
-    allowed_projects = authorized_project_ids(user, JIRA_DOMAIN, VIEWER)
+    allowed_projects = enabled_for_module(JIRA_DOMAIN).values("pk")
     return queryset.annotate(
         dcc_project_count=Count("projects", distinct=True),
         dcc_allowed_project_count=Count(
@@ -98,6 +103,3 @@ def enabled_projects_by_ids(project_ids):
             }
         )
     return projects
-
-
-from .workflow_models import JiraTrackedIssue  # noqa: E402

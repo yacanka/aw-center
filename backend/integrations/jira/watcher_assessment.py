@@ -12,9 +12,10 @@ from awcenter.file_security import PDF_POLICY, validate_request_upload
 from automations.ecr_parser import EcrPdfParseError, parse_ecr_pdf
 from integrations.assessment import AssessmentServiceError, request_assessment
 
+from .permissions import WATCHER, application_access
 from .serializers import JiraProjectSlugs
 from .session_http import reject_jira_credentials
-from .access_policy import OPERATOR, require_projects_role
+from .access_policy import require_project_scope
 
 PANELS = (
     "Structural Panel Assessment", "Software Panel Assessment", "Systems Engineering Assessment",
@@ -52,12 +53,12 @@ def assessment_prompt(snapshot):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, application_access(WATCHER)])
 @reject_jira_credentials
 def assess_watcher_pdf(request):
     serializer = AssessmentUploadSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
-    require_projects_role(request.user, serializer.validated_data["projects"], OPERATOR)
+    require_project_scope(request.user, serializer.validated_data["projects"], WATCHER)
     upload = validate_request_upload(request, "file", PDF_POLICY)
     try:
         snapshot = parse_ecr_pdf(upload)

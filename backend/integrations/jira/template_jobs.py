@@ -21,6 +21,7 @@ from jobs.services import (
     require_idempotency_key,
 )
 
+from .permissions import DOCUMENTS, require_job_access
 from .template_catalog import jira_server_id, read_source
 from .template_docx import INVALID_XML_CHAR, MAX_FIELDS, MAX_VALUE_LENGTH, render_docx
 from .template_issue import ISSUE_KEY, read_template_issue, template_issue_key
@@ -165,6 +166,7 @@ def _read_snapshot(job):
 def execute_template_document(job):
     """Render using only the verified snapshot under the worker's current execution lease."""
 
+    require_job_access(job, DOCUMENTS)
     update_progress(job.id, 10, "Verifying document snapshot.")
     template, issue, values = _read_snapshot(job)
     try:

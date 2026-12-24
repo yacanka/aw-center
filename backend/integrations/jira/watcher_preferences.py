@@ -8,7 +8,8 @@ from django.shortcuts import get_object_or_404
 
 from orgs.access_policy import enabled_for_module
 from users.models import get_user_preferences
-from .access_policy import VIEWER, require_projects_role, project_records_for_user
+from .permissions import WATCHER, application_access
+from .access_policy import require_project_scope, project_records_for_user
 from .watcher_fields import MAX_DETAIL_FIELDS, is_detail_field_id
 from .preferences import normalize_jira_preferences, update_jira_preferences
 from .serializers import validate_jira_project_slug
@@ -38,7 +39,7 @@ class WatcherPreferencesSerializer(serializers.Serializer):
 
 
 @api_view(["GET", "PATCH"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, application_access(WATCHER)])
 def watcher_preferences(request):
     if request.method == "GET":
         return Response(normalize_jira_preferences(
@@ -55,5 +56,5 @@ def watcher_preferences(request):
             raise serializers.ValidationError("No tracked issue has the selected component. Reload components.")
     if "project_slug" in values:
         projects = list(enabled_for_module("jira").filter(slug=values["project_slug"]))
-        require_projects_role(request.user, projects, VIEWER)
+        require_project_scope(request.user, projects, WATCHER)
     return Response(update_jira_preferences(request.user, values))

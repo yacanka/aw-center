@@ -2,12 +2,16 @@
 
 import logging
 
+from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from awcenter.api_errors import error_response
 
+from orgs.access_policy import enabled_for_module
+
+from .permissions import MINUTES, WATCHER, application_access
 from .serializers import JiraSessionConnectSerializer
 from .session_http import jira_session_error_response
 from .sessions import (
@@ -20,6 +24,14 @@ from .sessions import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated, application_access(WATCHER, MINUTES)])
+def project_options(request):
+    """Expose only labels and identifiers for JIRA selections, never project settings."""
+    projects = enabled_for_module("jira").order_by("name", "slug").values("name", "slug")
+    return Response(list(projects), headers={"Cache-Control": "private, no-store"})
 
 
 class JiraSessionView(APIView):

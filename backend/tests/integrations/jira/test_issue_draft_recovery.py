@@ -10,6 +10,7 @@ from jobs.contracts import JobExecutionFailure, JobLeaseLost
 from jobs.execution import bind_execution
 from jobs.models import Job, JobStatus
 from jobs.retention import cleanup_expired_jobs
+from tests.fixtures.jira_access import grant_jira
 from tests.jobs.base import JobTestCase
 from jobs.worker import claim_next_job, execute_claimed_job
 from orgs.models import Project, ProjectRoleAssignment
@@ -25,6 +26,7 @@ from tests.fixtures.workflow import CatalogTestMixin
 class JiraDraftPublicationExecutorTests(CatalogTestMixin, JobTestCase):
     def setUp(self):
         super().setUp()
+        grant_jira(self.user, "minutes", "publish")
         self.project = Project.objects.get(slug="hys")
         self.assignment = ProjectRoleAssignment.objects.create(
             user=self.user,
@@ -133,14 +135,14 @@ class JiraDraftPublicationExecutorTests(CatalogTestMixin, JobTestCase):
 
     def test_worker_rechecks_publisher_role_before_provider_access(self):
         job, draft_id = self.queued_publication()
-        self.assignment.role = ProjectRoleAssignment.Role.VIEWER
-        self.assignment.save()
+        self.user.user_permissions.clear()
+        grant_jira(self.user, "minutes")
 
         with patch("integrations.jira.publication_executor.jira_connector_for") as connector_for:
             with self.assertRaises(JobExecutionFailure) as raised:
                 self.execute_reserved(job)
 
-        self.assertEqual(raised.exception.code, "DCC_PROJECT_ROLE_REQUIRED")
+        self.assertEqual(raised.exception.code, "JIRA_APPLICATION_REQUIRED")
         connector_for.assert_not_called()
         self.assertEqual(
             JiraIssueDraft.objects.get(pk=draft_id).status,

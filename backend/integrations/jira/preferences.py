@@ -1,7 +1,6 @@
 """JIRA display preference service; separate from user-created JIRA content."""
 
-from orgs.access_policy import authorized_project_ids
-from orgs.models import Project
+from orgs.access_policy import enabled_for_module
 from users.preference_service import mutate_extra_settings
 from .watcher_fields import MAX_DETAIL_FIELDS, is_detail_field_id
 
@@ -32,9 +31,7 @@ def normalize_jira_preferences(extra_settings, *, user):
     preferences = _stored_preferences(extra_settings)
     fields = preferences["detail_fields"]
     if fields:
-        visible = Project.objects.filter(
-            pk__in=authorized_project_ids(user, "jira", "viewer"), slug__in=fields,
-        ).values_list("slug", flat=True)
+        visible = enabled_for_module("jira").filter(slug__in=fields).values_list("slug", flat=True)
         preferences["detail_fields"] = {slug: fields[slug] for slug in visible}
     return preferences
 

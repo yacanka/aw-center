@@ -20,6 +20,7 @@ from jobs.worker import claim_next_job, execute_claimed_job
 from orgs.models import Project, ProjectRoleAssignment
 from projects.registry import get_project_integration_definition
 
+from tests.fixtures.jira_access import grant_jira
 from tests.fixtures.policy import private_dcc_policy
 
 from tests.jobs.base import JobTestCase
@@ -32,6 +33,7 @@ class DccSnapshotTests(CatalogTestMixin, JobTestCase):
     @patch("integrations.jira.job_views.jira_connector_for")
     def test_preview_and_confirmation_reject_query_string_credentials(self, connector_for):
         """JIRA credentials cannot be smuggled through durable DCC job URLs."""
+        grant_jira(self.user, "dcc")
 
         preview = self.client.post(
             "/api/integrations/jira/jobs/create-document/preview/?JSESSIONID=never-in-a-url",
@@ -151,6 +153,10 @@ class DccSnapshotTests(CatalogTestMixin, JobTestCase):
 
 class DccDocumentExecutorTests(CatalogTestMixin, JobTestCase):
     """Exercise real DOCX rendering, validation, and private artifact persistence."""
+
+    def setUp(self):
+        super().setUp()
+        grant_jira(self.user, "dcc")
 
     def test_verified_document_completes_when_windows_rejects_directory_open(self):
         """Windows directory-open restrictions must not fail a rendered DCC job."""

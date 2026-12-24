@@ -5,6 +5,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from .permissions import SUBTASKS, application_access
 from .user_content import get_saved_lists, replace_saved_lists
 
 
@@ -19,7 +20,7 @@ class SavedListsSerializer(serializers.Serializer):
 
 
 @api_view(["GET", "PUT"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, application_access(SUBTASKS)])
 def saved_lists(request):
     if request.method == "GET":
         return Response(get_saved_lists(request.user))

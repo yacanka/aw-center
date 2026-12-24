@@ -7,6 +7,7 @@ from rest_framework.views import APIView
 
 from awcenter.pagination import StandardResultsSetPagination
 
+from .permissions import WATCHER, application_access
 from .access_policy import (
     VIEWER,
     project_records_for_user,
@@ -24,7 +25,7 @@ from .record_serializers import (
 
 
 class JiraTrackedIssueCollectionView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, application_access(WATCHER)]
 
     def get(self, request):
         records = project_records_for_user(request.user)
@@ -46,7 +47,7 @@ class JiraTrackedIssueCollectionView(APIView):
 
 
 class JiraTrackedIssueDetailView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, application_access(WATCHER)]
 
     def get_record(self, record_id):
         return get_object_or_404(

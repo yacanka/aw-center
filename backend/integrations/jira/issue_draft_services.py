@@ -7,7 +7,8 @@ from django.http import Http404
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from .access_policy import OPERATOR, require_projects_role, require_resource_role
+from .permissions import MINUTES
+from .access_policy import OPERATOR, require_project_scope, require_resource_role
 from .issue_draft_builder import build_draft_content
 from integrations.jira.contracts import normalize_project_key
 
@@ -20,7 +21,7 @@ def create_issue_draft(owner, source_job, project_key, projects, assigned_users=
 
     project_list = list(projects)
     assigned_list = list(assigned_users)
-    require_projects_role(owner, project_list, OPERATOR)
+    require_project_scope(owner, project_list, MINUTES)
     normalized_key = normalize_project_key(project_key)
     existing = JiraIssueDraft.objects.filter(source_job=source_job).first()
     if existing:
@@ -78,7 +79,7 @@ def update_issue_draft(draft_id, actor, values, expected_version):
         validate_version(draft.version, expected_version)
         ensure_editable(draft)
         projects = list(values.pop("projects", draft.projects.all()))
-        require_projects_role(actor, projects, OPERATOR)
+        require_project_scope(actor, projects, MINUTES)
         assigned_users = values.pop("assigned_users", None)
         apply_edit(draft, values)
         draft.projects.set(projects)

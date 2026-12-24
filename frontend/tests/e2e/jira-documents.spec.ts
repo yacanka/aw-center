@@ -38,6 +38,11 @@ async function shell(page: Page, theme: string, publisher = false) {
         user: {
           id: 7,
           username: 'document-user',
+          permissions: [
+            { codename: 'use_jira_documents', content_type: { app_label: 'integrations' } },
+            { codename: 'use_jira_watcher', content_type: { app_label: 'integrations' } },
+            { codename: 'use_jira_minutes', content_type: { app_label: 'integrations' } }
+          ],
           is_active: true,
           group_details: publisher
             ? [
@@ -56,7 +61,7 @@ async function shell(page: Page, theme: string, publisher = false) {
         }
       }
     else if (path === '/api/users/preferences/') body = preferences
-    else if (path === '/api/projects/') body = []
+    else if (path === '/api/projects/' || path === '/api/integrations/jira/projects/') body = []
     else if (path === '/api/integrations/jira/session/')
       body = {
         state: 'connected',
@@ -114,11 +119,39 @@ test('hides all tools until connected and opens the library without a project ro
   connected = true
   await page.goto(documentsUrl)
   await expect(page.getByText('Documents', { exact: true })).toBeVisible()
-  await expect(page.getByText('Watcher', { exact: true })).toHaveCount(0)
-  await expect(page.getByText('DCC Creator', { exact: true })).toHaveCount(0)
+  for (const name of ['Watcher', 'DCC Creator', 'Meeting Minutes', 'Subtasks']) {
+    await expect(page.getByRole('link', { name, exact: true })).toBeVisible()
+  }
   await page.getByText('Template library', { exact: true }).click()
   await expect(page.getByText('No published templates.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'New template' })).toHaveCount(0)
+})
+
+test('connected user without grants sees every tool but sends no tool requests', async ({
+  page
+}) => {
+  await shell(page, 'light')
+  await page.route('**/api/session/', (route) =>
+    route.fulfill({
+      json: {
+        state: 'authenticated',
+        user: { id: 7, username: 'connected', is_active: true, permissions: [] }
+      }
+    })
+  )
+  const calls: string[] = []
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname
+    if (path.startsWith('/api/integrations/jira/') && !path.endsWith('/session/')) calls.push(path)
+  })
+  await page.goto('/app/jira?jira_tab=excelSubtask')
+  for (const name of ['Subtasks', 'Watcher', 'DCC Creator', 'Meeting Minutes', 'Documents']) {
+    await page.getByRole('link', { name, exact: true }).click()
+    await expect(
+      page.getByText('Ask an administrator to grant access to ' + name, { exact: false })
+    ).toBeVisible()
+  }
+  expect(calls).toEqual([])
 })
 
 test('keyboard navigation reaches Jira tools and document subtabs', async ({ page }) => {
@@ -151,10 +184,10 @@ test('keyboard navigation reaches Jira tools and document subtabs', async ({ pag
   await expect(page.getByRole('tabpanel', { name: 'Template library' })).toBeVisible()
 })
 
-test('retrying a failed project catalog restores the role-gated Jira tools', async ({ page }) => {
+test('Watcher can retry project options without losing tool navigation', async ({ page }) => {
   await shell(page, 'light')
   let available = false
-  await page.route('**/api/projects/', (route) => {
+  await page.route('**/api/integrations/jira/projects/', (route) => {
     if (!available) return route.fulfill({ status: 503, json: { detail: 'Catalog unavailable' } })
     return route.fulfill({
       json: [
@@ -177,7 +210,7 @@ test('retrying a failed project catalog restores the role-gated Jira tools', asy
   await expect(retry).toHaveCount(0)
 })
 
-test('switches between role-gated tools and Documents using one JIRA connection', async ({
+test('switches between permitted tools and Documents using one JIRA connection', async ({
   page
 }) => {
   await shell(page, 'light')

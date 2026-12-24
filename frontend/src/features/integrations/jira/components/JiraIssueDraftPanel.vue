@@ -4,6 +4,9 @@
       <n-alert type="info" :bordered="false">
         Choose the projects for the meeting task, then prepare a draft for review.
       </n-alert>
+      <n-alert v-if="!projectsLoading && !projectOptions.length" type="warning">
+        No JIRA projects are available. Ask an administrator to check the project configuration.
+      </n-alert>
       <n-select
         v-model:value="selectedProjectSlugs"
         aria-label="Project scope for the JIRA draft"

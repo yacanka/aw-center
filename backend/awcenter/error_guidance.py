@@ -17,6 +17,7 @@ class ErrorGuidance:
 
 
 _EXACT_GUIDANCE = {
+    "JIRA_APPLICATION_REQUIRED": ErrorGuidance(False, "Ask an administrator to check JIRA application access in Users."),
     "DOORS_OPEN_MODULE": ErrorGuidance(False, "Check the formal module path, the current DOORS database, and your read permission."),
     "DOORS_DXL_FAILED": ErrorGuidance(False, "Check the DOORS DXL output and client readiness, then submit again."),
     "RECONCILIATION_REQUIRED": ErrorGuidance(False, "Verify the external system before deciding whether to submit a new write."),

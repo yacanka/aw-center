@@ -13,7 +13,10 @@ async function shell(page: Page, theme = 'light') {
         user: {
           id: 7,
           username: 'operator',
-          permissions: [],
+          permissions: [
+            { codename: 'use_jira_watcher', content_type: { app_label: 'integrations' } },
+            { codename: 'use_jira_documents', content_type: { app_label: 'integrations' } }
+          ],
           is_superuser: false,
           preferences: { theme, has_particles: false }
         }

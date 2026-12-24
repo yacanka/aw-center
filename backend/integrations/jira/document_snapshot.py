@@ -6,7 +6,8 @@ import re
 from orgs.access_policy import enabled_for_module
 from projects.registry import GOKBEY_DCC_CONTROLLER
 
-from .access_policy import OPERATOR, require_projects_role
+from .permissions import DCC
+from .access_policy import require_project_scope
 from .document_fields import field, main_issue_fields, panel_fields
 from .service.text_parsing import classify_dcc
 from .services.project_resolver import resolve_projects_from_jira_components
@@ -52,7 +53,7 @@ def capture_dcc_snapshot(connector, issue_reference, actor):
             "DCC_PROJECT_AMBIGUOUS",
         )
     projects = resolve_enabled_projects(definitions)
-    require_projects_role(actor, projects, OPERATOR)
+    require_project_scope(actor, projects, DCC)
     snapshot = build_snapshot(connector, issue, issue_key, definitions, projects)
     validate_snapshot_size(snapshot)
     return snapshot

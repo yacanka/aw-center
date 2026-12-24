@@ -10,6 +10,7 @@ from awcenter.api_errors import error_response
 from integrations.jira.client import JiraSubtaskLimitExceeded
 from integrations.jira.sessions import JiraSessionError
 
+from .permissions import WATCHER, application_access
 from .session_http import jira_session_error_response, reject_jira_credentials
 from .document_snapshot import DccSnapshotError
 from .access_policy import project_records_for_user
@@ -18,7 +19,7 @@ from .reminder_service import enqueue_dcc_reminder
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, application_access(WATCHER)])
 @reject_jira_credentials
 def create_dcc_reminder(request, record_id):
     """Queue a reminder; the web process never receives SMTP credentials."""

@@ -6,19 +6,20 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from jira import JIRAError
 from rest_framework.response import Response
-from rest_framework.decorators import api_view
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.exceptions import ValidationError
 
 from awcenter.api_errors import error_response
 from awcenter.file_security import WORD_DOCUMENT_POLICY, validate_request_upload
 from jobs.api import job_creation_response
 from jobs.models import Job, JobStatus
 from jobs.services import calculate_upload_sha256, create_job, find_idempotent_job
-from orgs.access_policy import authorized_project_ids
 from orgs.models import Person
 
 from .session_http import jira_session_error_response, reject_jira_credentials
-from .access_policy import JIRA_DOMAIN, OPERATOR, require_resource_role
+from .access_policy import OPERATOR, require_resource_role
+from .permissions import MINUTES, application_access
 from .issue_draft_builder import load_draft_report
 from .issue_draft_models import JiraIssueDraft, JiraIssueDraftStatus
 from .meeting_jobs import MEETING_JOB_KIND
@@ -29,11 +30,9 @@ from .subtask_serializers import SubtaskBatchSerializer
 
 
 @api_view(["POST"])
+@permission_classes([IsAuthenticated, application_access(MINUTES)])
 @reject_jira_credentials
 def read_minutes(request):
-    allowed = authorized_project_ids(request.user, JIRA_DOMAIN, OPERATOR)
-    if not allowed.exists():
-        raise PermissionDenied("A JIRA operator role is required.")
     file = validate_request_upload(request, "file", WORD_DOCUMENT_POLICY)
     digest = calculate_upload_sha256(file)
     previous = Job.objects.filter(
@@ -51,6 +50,7 @@ def read_minutes(request):
 
 
 @api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated, application_access(MINUTES)])
 @reject_jira_credentials
 def meeting_actions(request, draft_id):
     draft = get_object_or_404(
@@ -87,7 +87,7 @@ def meeting_actions(request, draft_id):
     # A published meeting accepts one immutable action plan, including across reloads.
     job, created = enqueue_subtask_batch(
         request.user, draft.jira_issue_key, draft.projects.all(), serializer.validated_data["items"],
-        operation_key, getattr(request, "request_id", ""),
+        operation_key, getattr(request, "request_id", ""), meeting=True,
     )
     return job_creation_response(job, created)
 

@@ -9,12 +9,14 @@ from django.db import OperationalError, ProgrammingError
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import serializers
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from awcenter.api_errors import error_response
 from awcenter.file_security import WORD_DOCUMENT_POLICY, validate_request_upload
+from .permissions import DOCUMENTS, application_access
 from .session_http import jira_session_error_response
 from .sessions import JiraSessionError
 from .template_catalog import PUBLIC_FIELDS, inspect_template, jira_server_id, read_source, save_template
@@ -57,6 +59,7 @@ def is_missing_template_table(error):
 
 def template_api(methods):
     def decorate(function):
+        @permission_classes([IsAuthenticated, application_access(DOCUMENTS)])
         @wraps(function)
         def handle(request, **kwargs):
             try:

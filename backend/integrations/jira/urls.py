@@ -21,10 +21,11 @@ from .watcher_assessment import assess_watcher_pdf
 from .watcher_preferences import watcher_preferences
 
 from . import meeting_views, template_views
-from .views import JiraSessionView
+from .views import JiraSessionView, project_options
 from .user_content_views import saved_lists
 
 urlpatterns = [
+    path("projects/", project_options),
     path("meeting-minutes/jobs/", meeting_views.read_minutes),
     path("meeting-minutes/<uuid:draft_id>/actions/", meeting_views.meeting_actions),
     path("document-templates/", template_views.document_templates),

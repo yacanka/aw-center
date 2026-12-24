@@ -62,11 +62,38 @@
           </div>
         </n-form-item-gi>
       </n-grid>
+      <section v-if="canManageAccess && jiraGrants.length" aria-label="JIRA applications">
+        <h4>JIRA applications</h4>
+        <n-space vertical>
+          <n-text depth="3">
+            All tools are visible after connecting. Select the tools this user can use. Publishing
+            meeting tasks also requires Meeting Minutes. Managing templates also requires Documents.
+          </n-text>
+          <n-text v-if="user.is_superuser">Superusers have access to every tool.</n-text>
+          <n-flex v-else :size="[20, 10]">
+            <n-checkbox
+              v-for="grant in jiraGrants"
+              :key="grant.id"
+              :checked="user.user_permissions?.includes(grant.id)"
+              :disabled="!permissionsReady || saving"
+              @update:checked="(checked: boolean) => togglePermission(grant.id, checked)"
+              >{{ grant.label }}
+              <n-tag v-if="inheritedIds.has(grant.id)" size="small" :bordered="false"
+                >Via role</n-tag
+              >
+            </n-checkbox>
+          </n-flex>
+          <n-text v-if="jiraGrants.some((grant) => inheritedIds.has(grant.id))" depth="3">
+            Checkboxes control direct grants. Access via a role stays active until the role is
+            changed.
+          </n-text>
+        </n-space>
+      </section>
       <n-collapse v-if="canManageAccess" :key="user.id" class="direct-permissions">
         <n-collapse-item name="permissions">
           <template #header="{ collapsed }">
             <n-button text :aria-expanded="!collapsed"
-              >Direct permissions ({{ user.user_permissions?.length || 0 }})</n-button
+              >Direct permissions ({{ otherGrantCount }})</n-button
             >
           </template>
           <div class="permission-editor">
@@ -76,8 +103,8 @@
               clearable
             />
             <n-text depth="3"
-              >{{ user.user_permissions?.length || 0 }} direct permissions selected. Role
-              permissions remain active when a direct assignment is removed.</n-text
+              >{{ otherGrantCount }} other direct permissions selected. Role permissions remain
+              active when a direct assignment is removed.</n-text
             >
             <div class="permission-options">
               <div v-for="section in permissionSections" :key="section.module">
@@ -180,6 +207,7 @@ import { computed, ref } from 'vue'
 import { NCheckbox, NAlert, useThemeVars } from 'naive-ui'
 import ProjectAccess from './ProjectAccess.vue'
 import PermissionLabel from './PermissionLabel.vue'
+import { jiraPermissions } from '@/features/session/models/jiraAccess'
 import type { IPermission } from '@/features/session/models/auth'
 import { IUser } from '@/features/session/models/auth'
 import { useUserAdministrationController } from '@/features/session/composables/userAdministrationController'
@@ -214,10 +242,24 @@ const inheritedIds = computed(
         .flatMap((group) => (group.permissions || []).map((permission) => Number(permission.id)))
     )
 )
+const jiraGrants = computed(() =>
+  jiraPermissions.flatMap(({ label, permission }) => {
+    const match = store.getPermissions.find(
+      (item) => item.content_type?.app_label === 'integrations' && item.codename === permission
+    )
+    return match?.id ? [{ label, id: Number(match.id) }] : []
+  })
+)
+const otherGrantCount = computed(
+  () =>
+    user.value.user_permissions?.filter((id) => !jiraGrants.value.some((grant) => grant.id === id))
+      .length ?? 0
+)
 const permissionSections = computed(() => {
   const sections = new Map<string, IPermission[]>()
   const search = permissionSearch.value.trim().toLowerCase()
   for (const permission of store.getPermissions) {
+    if (jiraGrants.value.some((grant) => grant.id === Number(permission.id))) continue
     const module = permission.content_type?.app_label || 'Other'
     if (!`${module} ${permission.name} ${permission.codename}`.toLowerCase().includes(search))
       continue

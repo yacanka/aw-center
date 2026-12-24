@@ -5,6 +5,7 @@ import json
 from jobs.artifacts import materialize_job_input, temporary_output
 from jobs.contracts import JobExecutionFailure, JobExecutionResult
 
+from .permissions import MINUTES, require_job_access
 from .meeting_minutes import MinutesParseError, parse_minutes_document
 from .subtask_serializers import MAX_SUBTASKS_PER_BATCH
 
@@ -31,6 +32,7 @@ def minutes_report(data):
 
 
 def execute_meeting_minutes(job):
+    require_job_access(job, MINUTES)
     source = materialize_job_input(job)
     try:
         report = minutes_report(parse_minutes_document(source))

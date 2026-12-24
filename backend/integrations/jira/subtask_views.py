@@ -14,6 +14,7 @@ from awcenter.file_security import EXCEL_POLICY, validate_request_upload
 from integrations.jira.sessions import JiraSessionError
 from jobs.api import job_creation_response
 
+from .permissions import MINUTES, SUBTASKS, application_access
 from .session_http import jira_session_error_response, reject_jira_credentials
 from .document_snapshot import DccSnapshotError
 from .subtask_contracts import inspect_subtask_target, validate_item_field_contract
@@ -30,7 +31,7 @@ MAX_WORKBOOK_COLUMNS = 100
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, application_access(SUBTASKS)])
 @reject_jira_credentials
 def inspect_subtask_fields(request):
     """Return the live, sanitized subtask create contract for one parent issue."""
@@ -58,7 +59,7 @@ def inspect_subtask_fields(request):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, application_access(SUBTASKS)])
 @reject_jira_credentials
 def inspect_subtask_workbook(request):
     """Return bounded first-sheet column names without retaining the workbook."""
@@ -69,7 +70,7 @@ def inspect_subtask_workbook(request):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, application_access(SUBTASKS)])
 @reject_jira_credentials
 def create_subtask_job(request):
     """Validate a manual or workbook batch and enqueue one external-write job."""
@@ -105,7 +106,7 @@ def create_subtask_job(request):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, application_access(SUBTASKS, MINUTES)])
 @reject_jira_credentials
 def resume_subtask_job(request, job_id):
     """Explicitly reconcile markers and continue an interrupted subtask batch."""

@@ -9,6 +9,7 @@ from docx import Document
 
 from awcenter.job_executors import resolve_job_executor
 from jobs.models import Job, JobStatus
+from tests.fixtures.jira_access import grant_jira
 from tests.jobs.base import JobTestCase
 from jobs.worker import claim_next_job, execute_claimed_job
 from orgs.models import Person, Project, ProjectRoleAssignment
@@ -47,6 +48,7 @@ def word_bytes(with_table=True):
 class MeetingMinutesTests(CatalogTestMixin, JobTestCase):
     def setUp(self):
         super().setUp()
+        grant_jira(self.user, "minutes", "publish")
         self.project = Project.objects.get(slug="hys")
         ProjectRoleAssignment.objects.create(
             user=self.user, project=self.project, domain="jira", role="publisher",
@@ -154,5 +156,5 @@ class MeetingMinutesTests(CatalogTestMixin, JobTestCase):
             self.assertEqual(self.execute(SUBTASK_KIND).status, JobStatus.SUCCEEDED)
         connector.set_issue.assert_called_with("CHN-42")
         connector.create_subtask_from_fields.assert_called_once()
-        self.client.force_authenticate(self.other_user)
+        self.client.force_authenticate(grant_jira(self.other_user, "minutes"))
         self.assertEqual(self.client.get(actions_url).status_code, 404)

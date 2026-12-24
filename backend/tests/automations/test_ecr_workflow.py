@@ -23,6 +23,7 @@ from jobs.contracts import JobExecutionFailure, JobExecutionUncertain, JobLeaseL
 from jobs.execution import bind_execution
 from jobs.models import Job, JobStatus
 from jobs.services import set_job_state
+from tests.fixtures.jira_access import grant_jira
 from tests.jobs.base import JobTestCase
 from orgs.models import Project, ProjectRoleAssignment
 from rest_framework.exceptions import PermissionDenied
@@ -424,6 +425,7 @@ class EcrWorkflowApiTests(CatalogTestMixin, JobTestCase):
 class EcrPublicationExecutorTests(CatalogTestMixin, JobTestCase):
     def setUp(self):
         super().setUp()
+        grant_jira(self.user, "watcher")
         cache.clear()
         self.project = Project.objects.get(slug="hys")
         self.assignment = grant_publisher(self.user, self.project)

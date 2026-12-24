@@ -13,6 +13,7 @@ from openpyxl import Workbook
 
 from jobs.execution import bind_execution
 from jobs.models import Job, JobStatus
+from tests.fixtures.jira_access import grant_jira
 from tests.jobs.base import JobTestCase
 from jobs.worker import claim_next_job, execute_claimed_job
 from orgs.models import Project, ProjectRoleAssignment
@@ -30,6 +31,7 @@ from tests.fixtures.workflow import CatalogTestMixin
 class JiraSubtaskJobTests(CatalogTestMixin, JobTestCase):
     def setUp(self):
         super().setUp()
+        grant_jira(self.user, "subtasks")
         self.project = Project.objects.get(slug="hys")
         ProjectRoleAssignment.objects.create(
             user=self.user,
@@ -324,6 +326,23 @@ class JiraSubtaskJobTests(CatalogTestMixin, JobTestCase):
         with resumed.input_file.open("rb") as stored:
             payload = json.load(stored)
         self.assertEqual(payload["operation_id"], source.parameters["operation_id"])
+
+    @patch("integrations.jira.subtask_jobs.require_jira_session")
+    def test_minutes_grant_cannot_resume_a_standalone_subtask_plan(self, require_session):
+        source, _ = enqueue_subtask_batch(
+            self.user, "CHN-42", [self.project], [{"summary": "Review"}], "standalone-plan-001",
+        )
+        source.status = JobStatus.RECONCILIATION_REQUIRED
+        source.save(update_fields=("status",))
+        self.user.user_permissions.clear()
+        self.client.force_authenticate(grant_jira(self.user, "minutes"))
+        response = self.client.post(
+            f"/api/integrations/jira/subtasks/jobs/{source.pk}/resume/", {}, format="json",
+            HTTP_IDEMPOTENCY_KEY="standalone-resume-001",
+        )
+        self.assertEqual(response.status_code, 403)
+        require_session.assert_not_called()
+        self.assertEqual(Job.objects.filter(kind=JOB_KIND).count(), 1)
 
     def test_original_dynamic_builtin_fields_are_available_without_target_overrides(self):
         metadata = sanitize_subtask_fields([

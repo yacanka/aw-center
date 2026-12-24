@@ -16,6 +16,7 @@ from integrations.jira.workflow_models import JiraTrackedIssue, JiraReminderDeli
 from integrations.jira.reminder_notifications import (
     claim_dcc_reminders, deliver_dcc_reminder, finish_failure, finish_success, process_dcc_reminder_deliveries,
 )
+from tests.fixtures.jira_access import grant_jira
 from tests.fixtures.workflow import CatalogTestMixin
 
 
@@ -25,6 +26,7 @@ class DccReminderTests(CatalogTestMixin, TestCase):
         from django.contrib.auth import get_user_model
 
         self.user = get_user_model().objects.create_user("reminder-owner", password="pass")
+        grant_jira(self.user, "watcher")
         self.project = Project.objects.get(slug="hys")
         ProjectRoleAssignment.objects.create(
             user=self.user,
@@ -170,7 +172,7 @@ class DccReminderTests(CatalogTestMixin, TestCase):
         from django.contrib.auth import get_user_model
 
         outsider = get_user_model().objects.create_user("reminder-outsider", password="pass")
-        self.client.force_authenticate(outsider)
+        self.client.force_authenticate(grant_jira(outsider, "watcher"))
 
         response = self.client.post(
             f"/api/integrations/jira/records/{self.record.id}/reminders/",

@@ -423,10 +423,10 @@
     "steps": [
       "Connect your JIRA account in Integration Hub, then open JIRA.",
       "Open Documents to browse templates or generate a document from an issue.",
-      "For project tools, select the tool and an authorized project."
+      "Select a tool and choose an enabled project if the workflow requires one."
     ],
     "limitations": [
-      "Watcher requires a JIRA project role. Meeting Minutes, DCC and subtasks require an operator or publisher role.",
+      "All tools are visible after connecting. A superuser grants individual tool access in Administration → Users → Manage → JIRA applications. Publishing a meeting task requires an additional permission.",
       "Document generation requires issue access and a published template matching the project and issue type.",
       "Managing templates requires the template publisher permission.",
       "Never put credentials in assistant chat."

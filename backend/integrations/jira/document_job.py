@@ -16,6 +16,7 @@ from projects.registry import UnknownProjectDefinitionError, get_project_integra
 from projects.policies.gokbey import DccPolicyConfigurationError
 from projects.configuration import ProjectConfigurationError
 
+from .permissions import DCC, require_job_access
 from .job_parameters import revisions_match
 from .services.render_controllers import apply_project_dcc_controller
 from .services.template_resolver import DccTemplateResolutionError, resolve_dcc_template_path
@@ -31,6 +32,7 @@ LEGACY_PANEL_FIELD_PATTERN = re.compile(
 def execute_dcc_document_creation(job):
     """Render a stored credential-free JIRA snapshot into a DCC document."""
 
+    require_job_access(job, DCC)
     input_path = materialize_job_input(job)
     output_path = temporary_output(".docx")
     result_ready = False

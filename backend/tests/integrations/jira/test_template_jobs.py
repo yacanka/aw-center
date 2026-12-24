@@ -14,6 +14,7 @@ from rest_framework.exceptions import PermissionDenied
 
 from awcenter.job_executors import resolve_job_executor
 from jobs.models import Job, JobStatus
+from tests.fixtures.jira_access import grant_jira
 from tests.jobs.base import JobTestCase
 from jobs.worker import claim_next_job, execute_claimed_job
 
@@ -30,6 +31,7 @@ READ = "integrations.jira.template_jobs.read_template_issue"
 class TemplateDocumentJobTests(JobTestCase):
     def setUp(self):
         super().setUp()
+        grant_jira(self.user, "documents")
         document = Document()
         document.add_paragraph("{{Title}} / {{Note}} / {{Blank}} / {{Missing}}")
         source = BytesIO()

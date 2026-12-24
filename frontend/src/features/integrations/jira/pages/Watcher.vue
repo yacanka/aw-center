@@ -21,8 +21,7 @@ import WatcherSettings from '../components/WatcherSettings.vue'
 import WatcherRecordActions from '../components/WatcherRecordActions.vue'
 import WatcherStatusSummary from '../components/WatcherStatusSummary.vue'
 import WatcherAssessmentDialog from '../components/WatcherAssessmentDialog.vue'
-import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
-import { hasProjectJiraRole } from '@/features/projects/models/projectRegistry'
+import { fetchJiraProjects, type JiraProject } from '../api/jiraProjects'
 
 const router = useRouter()
 const watcherElement = ref<HTMLElement | null>(null)
@@ -97,14 +96,17 @@ const { preferences, preferencesLoading, applyPreferences, loadPreferences, save
   useWatcherPreferences()
 const reminderDialog = ref<InstanceType<typeof DccReminderDialog> | null>(null)
 const assessmentDialog = ref<InstanceType<typeof WatcherAssessmentDialog> | null>(null)
-const projectCatalog = useProjectCatalogStore()
-const canOperate = computed(
-  () =>
-    projectCatalog.status === 'ready' &&
-    projectCatalog.jiraProjects.some((project) =>
-      hasProjectJiraRole(project.roles.jira, 'operator')
-    )
-)
+const projects = ref<JiraProject[]>([])
+const projectError = ref(false)
+async function loadProjects() {
+  projectError.value = false
+  try {
+    projects.value = await fetchJiraProjects()
+  } catch {
+    projectError.value = true
+  }
+}
+onMounted(loadProjects)
 const settingsVisible = ref(false)
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
@@ -195,7 +197,6 @@ const columns = computed<DataTableColumns<IJiraTrackedIssue>>(() => [
     render: (row) =>
       h(WatcherRecordActions, {
         record: row,
-        canEdit: canEdit(row),
         busy: syncing.value || syncingIds.value.includes(row.id),
         onDetails: () => openDetails(row),
         onReminder: () => reminderDialog.value?.open(row),
@@ -205,24 +206,16 @@ const columns = computed<DataTableColumns<IJiraTrackedIssue>>(() => [
   }
 ])
 function openTool(tool: string) {
-  if (!canOperate.value) return
   if (tool === 'assessment') assessmentDialog.value?.open()
   if (tool === 'ecr') void router.push({ name: 'ecrTask' })
 }
 function projectName(slug: string): string {
-  return projectCatalog.projects.find((project) => project.slug === slug)?.name || slug
+  return projects.value.find((project) => project.slug === slug)?.name || slug
 }
 function openDetails(row: IJiraTrackedIssue): void {
   selectedRecord.value = row
   detailsVisible.value = true
   if (!statuses.value[row.id]) void syncRow(row)
-}
-function canEdit(row: IJiraTrackedIssue): boolean {
-  return (
-    projectCatalog.status === 'ready' &&
-    row.project_slugs.length > 0 &&
-    row.project_slugs.every((slug) => projectCatalog.hasJiraRole(slug, 'operator'))
-  )
 }
 function rowProps(row: IJiraTrackedIssue) {
   return {
@@ -246,12 +239,7 @@ onMounted(() => {
         <p>Track JIRA issues and follow up on open subtasks.</p>
       </div>
       <n-flex :size="8">
-        <n-button
-          v-if="showListTools || listError"
-          type="primary"
-          size="large"
-          :disabled="!canOperate"
-          @click="openImport"
+        <n-button v-if="showListTools || listError" type="primary" size="large" @click="openImport"
           >Add JIRA issue</n-button
         >
         <n-button
@@ -278,6 +266,10 @@ onMounted(() => {
         :on-preferences-saved="applyPreferences"
       />
     </n-modal>
+    <n-alert v-if="projectError" type="warning" role="alert">
+      Project names and assessment options are unavailable.
+      <n-button text type="primary" @click="loadProjects">Retry project catalog</n-button>
+    </n-alert>
     <div class="watcher-toolbar">
       <n-flex :size="8">
         <n-button
@@ -288,11 +280,11 @@ onMounted(() => {
           >Sync this page</n-button
         >
         <n-dropdown
-          v-if="compactLayout && canOperate"
+          v-if="compactLayout"
           v-model:show="toolsOpen"
           trigger="click"
           :options="[
-            { key: 'assessment', label: 'Assessment' },
+            { key: 'assessment', label: 'Assessment', disabled: !projects.length },
             { key: 'ecr', label: 'Create from ECR' }
           ]"
           :node-props="() => ({ role: 'menuitem' })"
@@ -302,16 +294,12 @@ onMounted(() => {
           <n-button aria-haspopup="menu" :aria-expanded="toolsOpen">More tools</n-button>
         </n-dropdown>
         <template v-else-if="!compactLayout">
-          <n-button :disabled="!canOperate" @click="assessmentDialog?.open()">Assessment</n-button>
-          <router-link
-            v-if="canOperate"
-            :to="{ name: 'ecrTask' }"
-            custom
-            v-slot="{ href, navigate }"
+          <n-button :disabled="!projects.length" @click="assessmentDialog?.open()"
+            >Assessment</n-button
           >
+          <router-link :to="{ name: 'ecrTask' }" custom v-slot="{ href, navigate }">
             <n-button tag="a" :href="href" @click="navigate">Create from ECR</n-button>
           </router-link>
-          <n-button v-else disabled>Create from ECR</n-button>
         </template>
         <n-button
           v-if="showListTools"
@@ -387,11 +375,9 @@ onMounted(() => {
             ><n-text>{{
               hasFilters
                 ? 'Try a different issue key or title, or clear the filters.'
-                : canOperate
-                  ? 'Add an existing JIRA issue to follow its progress here.'
-                  : 'Issues added by a project operator will appear here.'
+                : 'Add an existing JIRA issue to follow its progress here.'
             }}</n-text
-            ><n-button v-if="!hasFilters && canOperate" type="primary" @click="openImport"
+            ><n-button v-if="!hasFilters" type="primary" @click="openImport"
               >Add JIRA issue</n-button
             ></n-space
           ></template
@@ -446,7 +432,6 @@ onMounted(() => {
             />
             <WatcherRecordActions
               :record="row"
-              :can-edit="canEdit(row)"
               :busy="syncing || syncingIds.includes(row.id)"
               @details="openDetails(row)"
               @reminder="reminderDialog?.open(row)"
@@ -511,7 +496,7 @@ onMounted(() => {
       </n-drawer-content>
     </n-drawer>
     <DccReminderDialog ref="reminderDialog" />
-    <WatcherAssessmentDialog ref="assessmentDialog" />
+    <WatcherAssessmentDialog ref="assessmentDialog" :projects="projects" />
     <n-modal
       v-model:show="importVisible"
       preset="dialog"

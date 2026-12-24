@@ -7,6 +7,7 @@ from rest_framework.test import APIClient
 from orgs.models import Project, ProjectRoleAssignment
 
 from integrations.jira.workflow_models import JiraTrackedIssue
+from tests.fixtures.jira_access import grant_jira
 from tests.fixtures.workflow import CatalogTestMixin
 
 
@@ -30,12 +31,8 @@ class JiraTrackedIssueApiTests(CatalogTestMixin, TestCase):
             role=role,
         )
 
-    def grant_all(self, user, role):
-        self.grant(user, self.first, role)
-        self.grant(user, self.second, role)
-
     def create_record(self):
-        self.grant_all(self.owner, ProjectRoleAssignment.Role.OPERATOR)
+        grant_jira(self.owner, "watcher")
         response = self.client.post(
             "/api/integrations/jira/records/",
             {
@@ -86,7 +83,7 @@ class JiraTrackedIssueApiTests(CatalogTestMixin, TestCase):
 
     def test_new_project_is_available_in_filters_and_mutations_without_restart(self):
         project = Project.objects.create(slug="late-added", name="New recording project")
-        self.grant(self.owner, project, ProjectRoleAssignment.Role.OPERATOR)
+        grant_jira(self.owner, "watcher")
         url = "/api/integrations/jira/records/"
         data = {"title": "New project", "project_slugs": [project.slug], "issue": "DCC-82"}
         self.assertEqual(self.client.post(url, data, format="json").status_code, 400)
@@ -114,14 +111,14 @@ class JiraTrackedIssueApiTests(CatalogTestMixin, TestCase):
                 self.assertEqual(self.client.get(url).data["count"], 0)
                 self.assertEqual(self.client.get(f"{url}{created.data['id']}/").status_code, 403)
 
-    def test_assigned_viewer_must_hold_role_for_every_project(self):
+    def test_assignee_requires_watcher_access(self):
         response = self.create_record()
         detail_url = f"/api/integrations/jira/records/{response.data['id']}/"
         self.grant(self.assignee, self.first, ProjectRoleAssignment.Role.VIEWER)
         self.client.force_authenticate(self.assignee)
 
         blocked = self.client.get(detail_url)
-        self.grant(self.assignee, self.second, ProjectRoleAssignment.Role.VIEWER)
+        self.client.force_authenticate(grant_jira(self.assignee, "watcher"))
         allowed = self.client.get(detail_url)
 
         self.assertEqual(blocked.status_code, 403)
@@ -129,7 +126,7 @@ class JiraTrackedIssueApiTests(CatalogTestMixin, TestCase):
 
     def test_assigned_operator_can_version_checked_update_and_delete(self):
         response = self.create_record()
-        self.grant_all(self.assignee, ProjectRoleAssignment.Role.OPERATOR)
+        grant_jira(self.assignee, "watcher")
         self.client.force_authenticate(self.assignee)
         detail_url = f"/api/integrations/jira/records/{response.data['id']}/"
 
@@ -153,7 +150,7 @@ class JiraTrackedIssueApiTests(CatalogTestMixin, TestCase):
         self.assertEqual(stale.status_code, 409)
         self.assertEqual(deleted.status_code, 204)
 
-    def test_owner_without_operator_on_every_project_cannot_create(self):
+    def test_project_operator_without_watcher_access_cannot_create(self):
         self.grant(self.owner, self.first, ProjectRoleAssignment.Role.OPERATOR)
         response = self.client.post(
             "/api/integrations/jira/records/",
@@ -169,6 +166,7 @@ class JiraTrackedIssueApiTests(CatalogTestMixin, TestCase):
         self.assertFalse(JiraTrackedIssue.objects.exists())
 
     def test_projectless_record_fails_closed_even_for_its_owner(self):
+        grant_jira(self.owner, "watcher")
         record = JiraTrackedIssue.objects.create(
             issue="DCC-44",
             title="Invalid legacy row",

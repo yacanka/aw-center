@@ -13,6 +13,7 @@ from django.test import override_settings
 from docx import Document
 from rest_framework.test import APIClient
 
+from tests.fixtures.jira_access import grant_jira
 from tests.jobs.base import JobTestCase
 from orgs.models import Project, ProjectRoleAssignment
 from integrations.jira.template_models import JiraDocumentTemplate
@@ -41,6 +42,8 @@ def upload(*names):
 class DocumentTemplateCatalogTests(CatalogTestMixin, JobTestCase):
     def setUp(self):
         super().setUp()
+        grant_jira(self.user, "documents")
+        grant_jira(self.other_user, "documents")
         self.user.user_permissions.add(Permission.objects.get(
             content_type__app_label="integrations", codename="manage_jira_document_templates"
         ))

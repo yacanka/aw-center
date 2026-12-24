@@ -3,6 +3,7 @@
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
+from tests.fixtures.jira_access import grant_jira
 
 
 URL = "/api/integrations/jira/subtasks/saved-lists/"
@@ -11,6 +12,7 @@ URL = "/api/integrations/jira/subtasks/saved-lists/"
 class JiraUserContentTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user("saved-lists-owner")
+        grant_jira(self.user, "subtasks")
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 
@@ -30,7 +32,7 @@ class JiraUserContentTests(TestCase):
 
     def test_lists_are_owner_scoped(self):
         self.client.put(URL, {"lists": [{"title": "Private", "list": []}], "version": 0}, format="json")
-        self.client.force_authenticate(get_user_model().objects.create_user("another-owner"))
+        self.client.force_authenticate(grant_jira(get_user_model().objects.create_user("another-owner"), "subtasks"))
         self.assertEqual(self.client.get(URL).status_code, 200)
         self.assertEqual(self.client.get(URL).data, {"lists": [], "version": 0})
 

@@ -38,6 +38,14 @@ class JiraTrackedIssue(models.Model):
 
     class Meta:
         db_table = "dcc_dccrecord"
+        permissions = [
+            ("use_jira_watcher", "Use JIRA Watcher"),
+            ("use_jira_subtasks", "Use JIRA Subtasks (List and Excel)"),
+            ("use_jira_minutes", "Use JIRA Meeting Minutes"),
+            ("publish_jira_minutes", "Publish reviewed JIRA meeting tasks"),
+            ("use_jira_dcc", "Use JIRA DCC Creator"),
+            ("use_jira_documents", "Use JIRA Documents"),
+        ]
         ordering = ["-updated_at", "issue", "id"]
         indexes = [models.Index(fields=["owner", "active", "updated_at"], name="dcc_dccreco_owner_i_e7e434_idx")]
 

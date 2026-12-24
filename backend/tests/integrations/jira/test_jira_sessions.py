@@ -30,6 +30,7 @@ from integrations.jira.sessions import (
 )
 from integrations.jira.client import validated_session_id
 from integrations.jira.credential_models import JiraSavedToken
+from tests.fixtures.jira_access import grant_jira
 from tests.fixtures.workflow import CatalogTestMixin
 
 TEST_FERNET_KEY = Fernet.generate_key().decode("ascii")
@@ -48,6 +49,7 @@ class JiraSessionTests(CatalogTestMixin, TestCase):
     def setUp(self):
         cache.clear()
         self.user = get_user_model().objects.create_user("jira-owner", password="pass")
+        grant_jira(self.user, "minutes", "watcher", "subtasks", "dcc")
         self.other_user = get_user_model().objects.create_user("jira-other", password="pass")
         self.client = APIClient()
         self.client.force_authenticate(self.user)

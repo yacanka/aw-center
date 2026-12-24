@@ -9,6 +9,7 @@ from rest_framework.test import APIClient
 
 from orgs.models import Project, ProjectRoleAssignment
 from integrations.jira.workflow_models import JiraTrackedIssue
+from tests.fixtures.jira_access import grant_jira
 from tests.fixtures.workflow import CatalogTestMixin
 
 
@@ -16,6 +17,7 @@ from tests.fixtures.workflow import CatalogTestMixin
 class WatcherTests(CatalogTestMixin, TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user("watcher-owner")
+        grant_jira(self.user, "watcher")
         self.project = Project.objects.get(slug="hys")
         ProjectRoleAssignment.objects.create(user=self.user, project=self.project,
             domain="jira", role="operator")
@@ -50,12 +52,13 @@ class WatcherTests(CatalogTestMixin, TestCase):
         factory.return_value.set_issue.assert_called_with("CHN-42")
 
     @patch("integrations.jira.watcher_service.jira_connector_for")
-    def test_import_requires_all_project_roles_and_parent_task(self, factory):
+    def test_import_requires_watcher_access_and_parent_task(self, factory):
         factory.return_value.get_issue.return_value = self.issue(subtask=True)
         response = self.client.post("/api/integrations/jira/records/import/", {"issue": "CHN-42"})
         self.assertEqual(response.status_code, 400)
         factory.return_value.get_issue.return_value = self.issue()
-        ProjectRoleAssignment.objects.all().delete()
+        self.user.user_permissions.clear()
+        self.client.force_authenticate(type(self.user).objects.get(pk=self.user.pk))
         response = self.client.post("/api/integrations/jira/records/import/", {"issue": "CHN-42"})
         self.assertEqual(response.status_code, 403)
         self.assertFalse(JiraTrackedIssue.objects.exists())
@@ -76,7 +79,7 @@ class WatcherTests(CatalogTestMixin, TestCase):
     @patch("integrations.jira.watcher_service.jira_connector_for")
     def test_outsider_cannot_trigger_jira_lookup(self, factory):
         record = self.record()
-        self.client.force_authenticate(get_user_model().objects.create_user("outsider"))
+        self.client.force_authenticate(grant_jira(get_user_model().objects.create_user("outsider"), "watcher"))
         response = self.client.post(f"/api/integrations/jira/records/{record.id}/status/", {})
         self.assertEqual(response.status_code, 404)
         factory.assert_not_called()
@@ -192,7 +195,8 @@ class WatcherTests(CatalogTestMixin, TestCase):
             "file": SimpleUploadedFile("ecr.pdf", b"not a pdf", content_type="application/pdf"),
         }, format="multipart")
         self.assertEqual(response.status_code, 400)
-        ProjectRoleAssignment.objects.all().delete()
+        self.user.user_permissions.clear()
+        self.client.force_authenticate(type(self.user).objects.get(pk=self.user.pk))
         response = self.client.post("/api/integrations/jira/assessments/", {"project_slugs": ["hys"]}, format="multipart")
         self.assertEqual(response.status_code, 403)
         parse.assert_not_called()
@@ -303,7 +307,7 @@ class WatcherTests(CatalogTestMixin, TestCase):
         self.assertEqual(preferences.extra_settings["other"], {"keep": True})
         self.assertEqual(self.client.get(url).data["detail_fields"], {"hys": []})
         other = get_user_model().objects.create_user("other-preferences")
-        self.client.force_authenticate(other)
+        self.client.force_authenticate(grant_jira(other, "watcher"))
         self.assertEqual(self.client.get(url).data, {"outstanding_only": False, "detail_fields": {}, "component_fields": {}})
 
     def test_dormant_project_preferences_survive_unrelated_edits(self):
@@ -327,7 +331,7 @@ class WatcherTests(CatalogTestMixin, TestCase):
                         {"project_slug": "hys", "detail_field_ids": ["priority"] * 201}):
             self.assertEqual(self.client.patch(url, payload, format="json").status_code, 400)
         self.assertEqual(self.client.patch(url, {"project_slug": "gokbey_jandarma", "detail_field_ids": []},
-                                          format="json").status_code, 403)
+                                          format="json").status_code, 200)
         client = APIClient(enforce_csrf_checks=True)
         client.force_login(self.user)
         self.assertEqual(client.patch(url, {"outstanding_only": True}, format="json").status_code, 403)
@@ -377,7 +381,7 @@ class WatcherTests(CatalogTestMixin, TestCase):
         record.refresh_from_db()
         self.assertEqual(record.components, [])
         self.assertEqual(self.client.get("/api/integrations/jira/records/").data["results"][0]["components"], [])
-        ProjectRoleAssignment.objects.filter(user=self.user).delete()
+        self.project.module_links.filter(domain="jira").delete()
         self.assertEqual(self.client.post(f"/api/integrations/jira/records/{record.pk}/status/", {}).status_code, 404)
 
     @patch("integrations.jira.watcher_service.jira_connector_for")
@@ -395,7 +399,7 @@ class WatcherTests(CatalogTestMixin, TestCase):
         self.assertEqual(self.client.get(url).data["component_fields"], {"component:HYS": ["priority"]})
         self.client.post("/api/users/preferences/reset/")
         self.assertEqual(self.client.get(url).data["component_fields"], {})
-        self.client.force_authenticate(get_user_model().objects.create_user("component-outsider"))
+        self.client.force_authenticate(grant_jira(get_user_model().objects.create_user("component-outsider"), "watcher"))
         self.assertEqual(self.client.patch(url, payload, format="json").status_code, 404)
 
     @patch("integrations.jira.watcher_service.jira_connector_for")

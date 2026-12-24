@@ -33,6 +33,7 @@ class JiraApplicationBoundaryTests(TestCase):
 
     def test_canonical_watcher_route_is_under_jira_integration(self):
         user = get_user_model().objects.create_user("boundary-user")
+        user.user_permissions.add(Permission.objects.get(codename="use_jira_watcher"))
         client = APIClient()
         client.force_authenticate(user)
         response = client.get("/api/integrations/jira/watcher/preferences/")

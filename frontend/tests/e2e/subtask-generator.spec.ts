@@ -872,7 +872,17 @@ async function jiraShell(
   await page.route('**/api/session/', (route) =>
     json(route, {
       state: 'authenticated',
-      user: { id: 7, username: 'operator', permissions: [], is_superuser: false }
+      user: {
+        id: 7,
+        username: 'operator',
+        permissions: [
+          { codename: 'use_jira_watcher', content_type: { app_label: 'integrations' } },
+          { codename: 'use_jira_subtasks', content_type: { app_label: 'integrations' } },
+          { codename: 'use_jira_dcc', content_type: { app_label: 'integrations' } },
+          { codename: 'use_jira_documents', content_type: { app_label: 'integrations' } }
+        ],
+        is_superuser: false
+      }
     })
   )
   await page.route('**/api/users/preferences/', (route) => json(route, { theme: 'system' }))

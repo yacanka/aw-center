@@ -13,7 +13,7 @@ from .issue_draft_services import record_event
 
 
 def validate_publication_fence(job):
-    """Recheck job ownership, project roles, and the reserved draft version."""
+    """Recheck job ownership, application access, and the reserved draft version."""
 
     with transaction.atomic():
         job = lock_active_execution(current_execution_lease(job.id))

@@ -14,6 +14,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 
+
 from awcenter.api_errors import error_response
 from integrations.jira.sessions import JiraSessionError, jira_connector_for
 from jobs.api import job_creation_response
@@ -21,6 +22,7 @@ from jobs.confirmation import create_confirmation_job
 from jobs.models import Job
 from jobs.services import IdempotencyConflict, find_idempotent_job, require_idempotency_key
 
+from .permissions import DCC, application_access
 from .session_http import jira_session_error_response, reject_jira_credentials
 from .document_preview import prepare_dcc_preview
 from .document_snapshot import (
@@ -30,7 +32,7 @@ from .job_error_responses import (
     jira_unavailable_response, snapshot_error_response, unexpected_capture_response,
 )
 from .job_parameters import build_preview_parameters
-from .access_policy import OPERATOR, require_projects_role
+from .access_policy import require_project_scope
 from .access_policy import enabled_projects_by_ids
 from .preview_confirmation import confirm_dcc_preview
 from .services.project_resolver import DccProjectResolutionError
@@ -40,7 +42,7 @@ JOB_KIND = "dcc.create_document"
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, application_access(DCC)])
 @reject_jira_credentials
 def preview_dcc_document_job(request):
     """Capture and dry-render a private snapshot without exposing it to workers."""
@@ -95,7 +97,7 @@ def replay_snapshot_preview(actor, existing, issue_key):
     if existing.parameters.get("issue_key") != issue_key:
         raise IdempotencyConflict()
     projects = enabled_projects_by_ids(existing.parameters.get("project_ids", ()))
-    require_projects_role(actor, projects, OPERATOR)
+    require_project_scope(actor, projects, DCC)
     return job_creation_response(existing, False)
 
 
@@ -113,7 +115,7 @@ def persist_snapshot_preview(request, issue_key, parameters, snapshot, key):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, application_access(DCC)])
 @reject_jira_credentials
 def confirm_dcc_document_job(request, job_id):
     """Queue the exact owned snapshot after an explicit, time-bounded confirmation."""
@@ -125,7 +127,7 @@ def confirm_dcc_document_job(request, job_id):
         if job is None:
             return error_response("DCC preview was not found.", code="DCC_PREVIEW_NOT_FOUND", response_status=404)
         projects = enabled_projects_by_ids(job.parameters.get("project_ids", ()))
-        require_projects_role(request.user, projects, OPERATOR)
+        require_project_scope(request.user, projects, DCC)
         try:
             return confirm_dcc_preview(job, request.data, projects=projects)
         except DccSnapshotError as error:

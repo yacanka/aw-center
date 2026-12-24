@@ -9,6 +9,7 @@ from rest_framework.exceptions import ValidationError
 
 from integrations.jira.field_values import encode_value
 from jobs.models import Job
+from tests.fixtures.jira_access import grant_jira
 from tests.jobs.base import JobTestCase
 from orgs.models import Project
 
@@ -74,6 +75,10 @@ class WorkbookFieldTests(SimpleTestCase):
 
 @override_settings(JIRA_URL="https://jira.example.test")
 class WorkbookMappingApiTests(CatalogTestMixin, JobTestCase):
+    def setUp(self):
+        super().setUp()
+        grant_jira(self.user, "subtasks")
+
     @patch("integrations.jira.subtask_views.inspect_subtask_target")
     def test_field_inspection_requests_live_summary_for_workbook_only(self, inspect_target):
         inspect_target.return_value = (Mock(), "CHN-42", [], [field("summary", "string")])

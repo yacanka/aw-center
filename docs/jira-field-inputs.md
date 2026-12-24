@@ -24,9 +24,23 @@ JIRA izinleri, workflow validator'ları veya metadata dışındaki eklenti kural
 uzak sunucuda yine hata üretebilir; yerel tip doğrulaması bu kuralları garanti etmez.
 Referans: https://developer.atlassian.com/server/jira/platform/jira-rest-api-examples/
 
+## Uygulama izinleri
+
+`integrations/0002_jira_application_permissions` migration’ı sonrasında Superuser, **Administration → Users → Manage → JIRA applications** bölümünde kullanıcıya izin verir ve **Save changes** ile kaydeder. Mevcut proje rolleri otomatik olarak uygulama iznine dönüştürülmez. Bağlantı kuran herkes sekmeleri görür. İzin değiştiğinde açık sayfayı yenileyin. **Via role** işaretli erişimi kaldırmak için ilgili ortak rolü veya üyeliği de düzenleyin.
+
+| Araç | Django izni |
+| --- | --- |
+| Watcher | `integrations.use_jira_watcher` |
+| Subtasks (List ve Excel) | `integrations.use_jira_subtasks` |
+| Meeting Minutes | `integrations.use_jira_minutes` |
+| DCC Creator | `integrations.use_jira_dcc` |
+| Documents | `integrations.use_jira_documents` |
+
+Toplantı görevi yayımlamak için Meeting Minutes iznine ek olarak `integrations.publish_jira_minutes` gerekir. Toplantı aksiyonları Meeting Minutes kapsamındadır. Proje eşlemesi veya şablon kullanan işlemler için ilgili yapılandırma geçerli olmalıdır.
+
 ## Word şablonlarında JIRA alanlarını kullanma
 
-**JIRA → Documents** sekmesi `/app/jira?jira_tab=documents` adresindedir. JIRA hesabınızı **Integration Hub** üzerinden bağladıktan sonra sekme açılır. Şablon yayımlayacak kullanıcıya veya gruba `integrations.manage_jira_document_templates` iznini verin. Belge üretmek için bağlı hesabın ilgili JIRA kaydını okuyabilmesi gerekir.
+**JIRA → Documents** sekmesi `/app/jira?jira_tab=documents` adresindedir. JIRA hesabınızı **Integration Hub** üzerinden bağladıktan sonra sekme açılır. Şablon yayımlayacak kullanıcıya veya gruba Documents iznine ek olarak `integrations.manage_jira_document_templates` iznini verin. Belge üretmek için bağlı hesabın ilgili JIRA kaydını okuyabilmesi gerekir.
 
 Şablon tablosunu `integrations/0001_baseline` migration'ı oluşturur. Tablo hazır ve katalog boşsa **No published templates** görünür. Kütüphane veritabanı güncellemesi istiyorsa, yöneticinin çalışan profilin veritabanındaki bekleyen migration'ları uygulaması gerekir.
 

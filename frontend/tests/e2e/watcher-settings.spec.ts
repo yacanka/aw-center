@@ -219,7 +219,9 @@ async function shell(page: Page, theme: 'light' | 'dark') {
             is_active: true,
             is_staff: false,
             is_superuser: false,
-            permissions: [],
+            permissions: [
+              { codename: 'use_jira_watcher', content_type: { app_label: 'integrations' } }
+            ],
             group_details: []
           }
         }
@@ -231,7 +233,7 @@ async function shell(page: Page, theme: 'light' | 'dark') {
     if (path === '/api/integrations/jira/session/') {
       return route.fulfill({ json: { state: 'connected', expires_at: '2027-01-01T00:00:00Z' } })
     }
-    if (path === '/api/projects/') {
+    if (path === '/api/integrations/jira/projects/') {
       return route.fulfill({
         json: [
           {

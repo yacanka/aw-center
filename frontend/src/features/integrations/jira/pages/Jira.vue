@@ -25,15 +25,8 @@ import MeetingMinutes from './MeetingMinutes.vue'
 import Watcher from '@/features/integrations/jira/pages/Watcher.vue'
 import SubtaskGenerator from '@/features/integrations/jira/pages/SubtaskGenerator.vue'
 import ExcelSubtaskGenerator from '@/features/integrations/jira/pages/ExcelSubtaskGenerator.vue'
-import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
-import { hasProjectJiraRole } from '@/features/projects/models/projectRegistry'
+import { jiraApplications as sections } from '@/features/session/models/jiraAccess'
 
-const operatorTabs = [
-  { name: 'minutes', label: 'Meeting Minutes' },
-  { name: 'jira', label: 'DCC Creator' },
-  { name: 'subtask', label: 'Subtask Generator (List)' },
-  { name: 'excelSubtask', label: 'Subtask Generator (Excel)' }
-]
 const documentTabs = [
   { name: 'generate', label: 'Generate document' },
   { name: 'library', label: 'Template library' }
@@ -47,38 +40,28 @@ const jobTabs = [
 const route = useRoute()
 const router = useRouter()
 const themeVars = useThemeVars()
-const projectCatalog = useProjectCatalogStore()
 const jira = useJiraStore()
 const { openJiraConnection } = useJiraConnectionNavigation()
 const initializing = ref(true)
 const connectionError = ref('')
-const canUseWatcher = computed(() => projectCatalog.hasAnyRole('jira'))
-const canCreateDcc = computed(
-  () =>
-    canUseWatcher.value &&
-    projectCatalog.jiraProjects.some((project) =>
-      hasProjectJiraRole(project.roles.jira, 'operator')
-    )
-)
+const session = useSessionStore()
+const canUse = (tool: (typeof sections)[number]) =>
+  session.hasEffectiveRole('integrations', tool.permission)
+
 function resolveTab(query: LocationQuery) {
   const requestedTab = query.jira_tab
   if (requestedTab === 'documents' && query.jira_document_tab === 'library')
     return 'templateLibrary'
   if (requestedTab === 'documents' || requestedTab === 'templateLibrary') return requestedTab
-  if (requestedTab === 'watcher' && canUseWatcher.value) return 'watcher'
   if (
-    canCreateDcc.value &&
     typeof requestedTab === 'string' &&
-    operatorTabs.some((tab) => tab.name === requestedTab)
+    (requestedTab === 'excelSubtask' || sections.some((tool) => tool.value === requestedTab))
   ) {
     return requestedTab
   }
   if (typeof query.document_job === 'string') return 'documents'
-  if (canCreateDcc.value) {
-    const jobTab = jobTabs.find(([key]) => typeof query[key] === 'string')
-    if (jobTab) return jobTab[1]
-  }
-  return canUseWatcher.value ? 'watcher' : 'documents'
+  const jobTab = jobTabs.find(([key]) => typeof query[key] === 'string')
+  return jobTab?.[1] ?? sections.find(canUse)?.value ?? sections[0].value
 }
 
 const activeTab = computed(() => resolveTab(route.query))
@@ -107,18 +90,7 @@ const section = computed(() => {
   if (activeTab.value === 'templateLibrary') return 'documents'
   return activeTab.value === 'excelSubtask' ? 'subtask' : activeTab.value
 })
-const sections = computed(() => [
-  ...(canUseWatcher.value ? [{ label: 'Watcher', value: 'watcher' }] : []),
-  ...(canCreateDcc.value
-    ? [
-        { label: 'Subtasks', value: 'subtask' },
-        { label: 'Meeting Minutes', value: 'minutes' },
-        { label: 'DCC Creator', value: 'jira' }
-      ]
-    : []),
-  { label: 'Documents', value: 'documents' }
-])
-const session = useSessionStore()
+const currentTool = computed(() => sections.find((tool) => tool.value === section.value)!)
 const publisher = computed(() =>
   session.hasEffectiveRole('integrations', 'manage_jira_document_templates')
 )
@@ -141,19 +113,12 @@ function startTemplate(issue: ResolvedDocumentIssue) {
 
 async function initialize(): Promise<void> {
   try {
-    const connection = await jira.restoreJiraConnection()
-    if (connection.state === 'connected') {
-      await loadProjects()
-    }
+    await jira.restoreJiraConnection()
   } catch (error) {
     connectionError.value = formatApiError(error)
   } finally {
     initializing.value = false
   }
-}
-
-async function loadProjects(): Promise<void> {
-  await projectCatalog.load().catch(() => undefined)
 }
 
 function toolLocation(tab: string) {
@@ -220,14 +185,6 @@ onMounted(initialize)
         }}</span>
       </n-button>
     </header>
-    <n-alert v-if="projectCatalog.status === 'error'" type="warning" role="alert">
-      <n-space vertical size="small">
-        <n-text
-          >Project catalog unavailable. Tools that require a project role are disabled.</n-text
-        >
-        <n-button text type="primary" @click="loadProjects">Retry project catalog</n-button>
-      </n-space>
-    </n-alert>
     <n-select
       v-if="compact"
       filterable
@@ -255,7 +212,10 @@ onMounted(initialize)
       </router-link>
     </nav>
     <div class="jira-panel">
-      <Watcher v-if="section === 'watcher'" />
+      <n-alert v-if="!canUse(currentTool)" type="info" role="status" :title="currentTool.label">
+        Ask an administrator to grant access to {{ currentTool.label }} in Administration → Users.
+      </n-alert>
+      <Watcher v-else-if="section === 'watcher'" />
       <MeetingMinutes v-else-if="section === 'minutes'" />
       <DCCCreator v-else-if="section === 'jira'" />
       <template v-else-if="section === 'subtask'">

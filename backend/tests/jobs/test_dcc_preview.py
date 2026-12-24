@@ -7,6 +7,7 @@ from django.core.management import call_command
 from django.utils import timezone
 
 from jobs.models import Job, JobStatus
+from tests.fixtures.jira_access import grant_jira
 from tests.jobs.base import JobTestCase
 from jobs.worker import claim_next_job
 from orgs.models import Project, ProjectRoleAssignment
@@ -20,6 +21,8 @@ PREVIEW_URL = "/api/integrations/jira/jobs/create-document/preview/"
 class DccPreviewApiTests(CatalogTestMixin, JobTestCase):
     def setUp(self):
         super().setUp()
+        grant_jira(self.user, "dcc")
+        grant_jira(self.other_user, "dcc")
         self.project = Project.objects.get(slug="hys")
         self.assignment = ProjectRoleAssignment.objects.create(
             user=self.user,
@@ -76,15 +79,14 @@ class DccPreviewApiTests(CatalogTestMixin, JobTestCase):
         self.assertEqual(blocked.data["code"], "DCC_PROJECT_CHANGED")
         self.assertEqual(Job.objects.get(pk=preview.data["id"]).status, JobStatus.AWAITING_CONFIRMATION)
 
-    def test_confirmation_rechecks_operator_role(self):
+    def test_confirmation_rechecks_dcc_access(self):
         preview = self.preview("dcc-preview-request-2")
         url = f"/api/integrations/jira/jobs/create-document/{preview.data['id']}/confirm/"
-        self.assignment.role = ProjectRoleAssignment.Role.VIEWER
-        self.assignment.save()
+        self.user.user_permissions.clear()
+        self.client.force_authenticate(type(self.user).objects.get(pk=self.user.pk))
 
         blocked = self.client.post(url, {}, format="json")
-        self.assignment.role = ProjectRoleAssignment.Role.OPERATOR
-        self.assignment.save()
+        self.client.force_authenticate(grant_jira(self.user, "dcc"))
         confirmed = self.client.post(url, {}, format="json")
 
         self.assertEqual(blocked.status_code, 403)

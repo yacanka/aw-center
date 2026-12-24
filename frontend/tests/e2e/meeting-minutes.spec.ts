@@ -37,7 +37,14 @@ for (const [theme, width] of [
     const responses: Record<string, unknown> = {
       'session/': {
         state: 'authenticated',
-        user: { id: 7, username: 'operator', permissions: [], is_superuser: false }
+        user: {
+          id: 7,
+          username: 'operator',
+          permissions: [
+            { codename: 'use_jira_minutes', content_type: { app_label: 'integrations' } }
+          ],
+          is_superuser: false
+        }
       },
       'users/preferences/': { theme: 'system' },
       'projects/': [

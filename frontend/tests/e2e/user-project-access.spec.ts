@@ -6,6 +6,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width, height: 900 })
       await page.emulateMedia({ colorScheme: theme })
       let assignedRoles: number[] | undefined
+      let granted: number[] | undefined
       await page.route('**/api/**', async (route) => {
         const path = new URL(route.request().url()).pathname
         if (!path.startsWith('/api/')) return route.fallback()
@@ -19,6 +20,26 @@ for (const theme of ['light', 'dark'] as const) {
           body = { theme, has_particles: false }
         } else if (path === '/api/projects/') {
           body = []
+        } else if (path === '/api/users/permissions/') {
+          body = {
+            count: 2,
+            next: null,
+            previous: null,
+            results: [
+              {
+                id: 31,
+                name: 'Use JIRA Watcher',
+                codename: 'use_jira_watcher',
+                content_type: { app_label: 'integrations' }
+              },
+              {
+                id: 32,
+                name: 'Use JIRA Documents',
+                codename: 'use_jira_documents',
+                content_type: { app_label: 'integrations' }
+              }
+            ]
+          }
         } else if (path === '/api/users/groups/') {
           body = {
             count: 1,
@@ -29,6 +50,7 @@ for (const theme of ['light', 'dark'] as const) {
         } else if (path === '/api/users/2/' && route.request().method() === 'PATCH') {
           const update = route.request().postDataJSON()
           assignedRoles = update.groups
+          granted = update.user_permissions
           body = { id: 2, ...update }
         } else if (path === '/api/users/') {
           body = {
@@ -96,6 +118,9 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(modal.getByText('Direct assignment · viewer')).toBeVisible()
       await expect(modal.getByText('Via role: Reviewers · manager')).toBeVisible()
       await expect(modal.getByText('Project disabled', { exact: true })).toBeVisible()
+      const jira = modal.getByRole('region', { name: 'JIRA applications' })
+      await jira.getByRole('checkbox', { name: 'Watcher' }).click()
+      await expect(jira.getByRole('checkbox', { name: 'Documents' })).not.toBeChecked()
       const direct = modal.getByRole('button', { name: 'Direct permissions (0)' })
       await direct.press('Enter')
       await expect(direct).toHaveAttribute('aria-expanded', 'true')
@@ -117,6 +142,7 @@ for (const theme of ['light', 'dark'] as const) {
       await save.click()
       await expect(modal).not.toBeVisible()
       expect(assignedRoles).toEqual([10])
+      expect(granted).toEqual([31])
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1

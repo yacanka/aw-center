@@ -494,7 +494,7 @@ bu kontroller bugünkü Windows env dosyasının yerine geçmez. Ayrıntılı g�
 JIRA uç noktaları ortak oturum kontrolleri için `integrations.jira.session_http`
 modülünü kullanır. `@reject_jira_credentials` dekoratörü, DRF kimlik doğrulamasının
 ardından ve iş akışı başlamadan önce gövde ve sorgu parametrelerini denetler.
-JIRA destekleyen projeler `orgs.ProjectCapability` üzerinden sorgulanır. Etkin proje ve kullanıcı rolü kontrolleri ayrıca uygulanır.
+JIRA ekranı bağlantı kurulduğunda beş aracı da gösterir. Her aracın API’si `integrations.jira.permissions` içindeki Django uygulama izinlerini denetler. JIRA proje rolleri bu araçlara erişim sağlamaz. Proje gerektiren işlemlerde etkinlik ve `orgs.ProjectCapability` kontrolü, kayıt sahibi ve atanan kullanıcı sınırları korunur. Watcher ve Meeting Minutes için `/api/integrations/jira/projects/` yalnız etkin JIRA projelerinin adını ve slug değerini verir. Ayrı ECR iş akışı kendi proje rollerini kullanır.
 
 JIRA client/session ve business akışları `integrations/jira/` içindedir; model discovery `integrations/models.py`, signal wiring `IntegrationsConfig.ready` üzerinden yapılır. Proje capability ve erişim domain'i `jira` değeridir. 18.12.2026 fresh-only baseline’ında eski `dcc` migration-only app’i yoktur. JIRA tabloları ve M2M ilişkileri doğrudan `integrations/0001_baseline` ile oluşturulur; mevcut fiziksel tablo adları korunur. DCC doküman formatı ve persist edilmiş job-kind kimlikleri bu uygulama adından bağımsızdır.
 

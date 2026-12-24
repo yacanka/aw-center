@@ -14,6 +14,7 @@ from integrations.jira.sessions import JiraSessionError, jira_connector_for
 from jobs.api import job_creation_response
 from jobs.models import Job
 
+from .permissions import MINUTES, application_access
 from .session_http import jira_session_error_response, reject_jira_credentials
 from .access_policy import OPERATOR, PUBLISHER, VIEWER, require_resource_role
 from .issue_draft_contracts import validate_version
@@ -45,7 +46,7 @@ def subject_draft(user, draft_id):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, application_access(MINUTES)])
 @reject_jira_credentials
 def issue_draft_create(request):
     serializer = JiraIssueDraftCreateSerializer(data=request.data)
@@ -73,7 +74,7 @@ def issue_draft_create(request):
 
 
 @api_view(["GET", "PATCH"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, application_access(MINUTES)])
 @reject_jira_credentials
 def issue_draft_detail(request, draft_id):
     draft = subject_draft(request.user, draft_id)
@@ -90,7 +91,7 @@ def issue_draft_detail(request, draft_id):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, application_access(MINUTES)])
 @reject_jira_credentials
 def issue_draft_approve(request, draft_id):
     draft = subject_draft(request.user, draft_id)
@@ -106,7 +107,7 @@ def issue_draft_approve(request, draft_id):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, application_access(MINUTES)])
 @reject_jira_credentials
 def issue_draft_publish(request, draft_id):
     draft = subject_draft(request.user, draft_id)
@@ -125,7 +126,7 @@ def issue_draft_publish(request, draft_id):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, application_access(MINUTES)])
 @reject_jira_credentials
 def issue_draft_preflight(request, draft_id):
     draft = subject_draft(request.user, draft_id)

@@ -99,8 +99,8 @@ def validate_worker_authorization(job):
     except PermissionDenied as error:
         fail_and_raise(
             job,
-            "DCC_PROJECT_ROLE_REQUIRED",
-            "The publisher role is no longer available for every draft project.",
+            "JIRA_APPLICATION_REQUIRED",
+            "JIRA meeting publication access or project scope is no longer available.",
             cause=error,
         )
 

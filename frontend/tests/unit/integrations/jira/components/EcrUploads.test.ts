@@ -49,6 +49,7 @@ async function screen(kind: 'assessment' | 'workflow') {
   })
   await router.push('/')
   const wrapper = mount(kind === 'assessment' ? WatcherAssessmentDialog : EcrTask, {
+    ...(kind === 'assessment' ? { props: { projects: [{ slug: 'hys', name: 'HYS' }] } } : {}),
     attachTo: document.body,
     global: { plugins: [pinia, router, naiveUi] }
   })

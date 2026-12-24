@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { flushPromises, mount } from '@vue/test-utils'
+import { useSessionStore } from '@/features/session/stores/session'
 import { createPinia } from 'pinia'
 import { defineComponent, h, type PropType } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -25,20 +26,18 @@ vi.mock('@/features/integrations/jira/api/jiraSession', () => ({
     expires_at: null
   })
 }))
-vi.mock('@/features/projects/api/projectRegistry', () => ({
-  fetchProjectRegistry: vi.fn().mockResolvedValue([
+vi.mock('@/features/integrations/jira/api/jiraProjects', () => ({
+  fetchJiraProjects: vi.fn().mockResolvedValue([
     {
       slug: 'ozgur',
-      name: 'Özgür',
-      capabilities: ['jira'],
-      roles: { jira: 'operator', organization: null, compliance: null }
+      name: 'Özgür'
     }
   ])
 }))
 
 import * as api from '@/features/integrations/jira/api/jiraIssueDrafts'
 import { fetchJiraConnection } from '@/features/integrations/jira/api/jiraSession'
-import { fetchProjectRegistry } from '@/features/projects/api/projectRegistry'
+import { fetchJiraProjects } from '@/features/integrations/jira/api/jiraProjects'
 import JobDetailDrawer from '@/features/jobs/components/JobDetailDrawer.vue'
 import { useJiraIssueDraft } from '@/features/integrations/jira/composables/useJiraIssueDraft'
 import { useJiraStore } from '@/features/integrations/jira/stores/jira'
@@ -46,6 +45,14 @@ import { create } from 'naive-ui'
 import { NAIVE_UI_COMPONENTS } from '@/app/plugins/naiveUi'
 import { NAIVE_UI_FEATURE_COMPONENTS } from '@/app/plugins/naiveUiFeatures'
 import JiraIssueDraftPanel from '@/features/integrations/jira/components/JiraIssueDraftPanel.vue'
+
+function minutesPinia() {
+  const pinia = createPinia()
+  useSessionStore(pinia).user = {
+    permissions: [{ codename: 'use_jira_minutes', content_type: { app_label: 'integrations' } }]
+  }
+  return pinia
+}
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -135,7 +142,7 @@ function panel(selectedJob = job('A')) {
         return () => h('output', state.draft.value?.summary || 'No draft')
       }
     }),
-    { props: { job: selectedJob }, global: { plugins: [createPinia()] } }
+    { props: { job: selectedJob }, global: { plugins: [minutesPinia()] } }
   )
   wrappers.push(wrapper)
   return { state, wrapper }
@@ -173,7 +180,7 @@ describe('JIRA draft selection ownership', () => {
       },
       global: {
         plugins: [
-          createPinia(),
+          minutesPinia(),
           router,
           create({ components: [...NAIVE_UI_COMPONENTS, ...NAIVE_UI_FEATURE_COMPONENTS] })
         ]
@@ -185,7 +192,7 @@ describe('JIRA draft selection ownership', () => {
     await wrapper.setProps({ job: { ...job('meeting'), status: 'running' } })
     expect(wrapper.findComponent(JiraIssueDraftPanel).exists()).toBe(false)
     expect(fetchJiraConnection).not.toHaveBeenCalled()
-    expect(fetchProjectRegistry).not.toHaveBeenCalled()
+    expect(fetchJiraProjects).not.toHaveBeenCalled()
     expect(api.fetchJiraIssueDraft).not.toHaveBeenCalled()
 
     await wrapper.setProps({ job: job('meeting') })
@@ -210,7 +217,7 @@ describe('JIRA draft selection ownership', () => {
     await wrapper.setProps({ job: job('meeting', false) })
     await flushPromises()
     expect(fetchJiraConnection).toHaveBeenCalledOnce()
-    expect(fetchProjectRegistry).toHaveBeenCalledOnce()
+    expect(fetchJiraProjects).toHaveBeenCalledOnce()
     expect(state.canPrepare.value).toBe(true)
   })
 
@@ -554,7 +561,7 @@ describe('JIRA draft selection ownership', () => {
       props: { job: job('A') },
       global: {
         plugins: [
-          createPinia(),
+          minutesPinia(),
           create({ components: [...NAIVE_UI_COMPONENTS, ...NAIVE_UI_FEATURE_COMPONENTS] })
         ]
       }
@@ -593,7 +600,7 @@ describe('JIRA draft selection ownership', () => {
       props: { job: job('A') },
       global: {
         plugins: [
-          createPinia(),
+          minutesPinia(),
           create({ components: [...NAIVE_UI_COMPONENTS, ...NAIVE_UI_FEATURE_COMPONENTS] })
         ]
       }
@@ -629,7 +636,7 @@ describe('JIRA draft selection ownership', () => {
       props: { job: job('A') },
       global: {
         plugins: [
-          createPinia(),
+          minutesPinia(),
           create({ components: [...NAIVE_UI_COMPONENTS, ...NAIVE_UI_FEATURE_COMPONENTS] })
         ]
       }

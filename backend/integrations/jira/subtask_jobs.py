@@ -12,15 +12,22 @@ from jobs.artifacts import materialize_job_input
 from jobs.models import Job, JobStatus
 from jobs.services import create_job, require_idempotency_key
 
-from .access_policy import OPERATOR, enabled_projects_by_ids, require_projects_role
+from .permissions import MINUTES, SUBTASKS
+from .access_policy import enabled_projects_by_ids, require_project_scope
 
 JOB_KIND = "dcc.create_jira_subtasks"
 
 
-def enqueue_subtask_batch(actor, issue_key, projects, items, idempotency_key, request_id=""):
+def batch_application(parameters):
+    # Only the meeting endpoint sets the origin. Older plans belong to Subtasks.
+    return MINUTES if parameters.get("meeting") is True else SUBTASKS
+
+
+def enqueue_subtask_batch(actor, issue_key, projects, items, idempotency_key, request_id="", *, meeting=False):
     """Persist an immutable, credential-free subtask plan."""
 
     key = require_idempotency_key(idempotency_key)
+    require_project_scope(actor, projects, MINUTES if meeting else SUBTASKS)
     operation_id = operation_identifier(actor.pk, key)
     payload = {
         "schema_version": 1,
@@ -28,6 +35,7 @@ def enqueue_subtask_batch(actor, issue_key, projects, items, idempotency_key, re
         "issue_key": issue_key,
         "project_ids": sorted(project.pk for project in projects),
         "items": serialize_items(items),
+        "meeting": meeting,
     }
     parameters = job_parameters(payload, mode="create")
     return create_job(
@@ -57,7 +65,7 @@ def enqueue_subtask_resume(actor, source_job_id, idempotency_key, request_id="")
     if source.status not in {JobStatus.FAILED, JobStatus.RECONCILIATION_REQUIRED}:
         raise ValidationError({"job": "Only a failed or uncertain subtask job can be resumed."})
     projects = enabled_projects_by_ids(source.parameters.get("project_ids", ()))
-    require_projects_role(actor, projects, OPERATOR)
+    require_project_scope(actor, projects, batch_application(source.parameters))
     require_jira_session(actor)
     input_path = materialize_job_input(source)
     try:
@@ -106,6 +114,7 @@ def job_parameters(payload, *, mode, resume_of=None):
         "project_ids": payload["project_ids"],
         "item_count": len(payload["items"]),
         "mode": mode,
+        "meeting": payload.get("meeting", False),
         "resume_of": str(resume_of) if resume_of else None,
     }
 

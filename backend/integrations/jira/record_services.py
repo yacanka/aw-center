@@ -5,7 +5,8 @@ from django.contrib.auth import get_user_model
 from django.http import Http404
 from rest_framework.exceptions import APIException
 
-from .access_policy import OPERATOR, require_projects_role, require_resource_role
+from .permissions import WATCHER, can_use
+from .access_policy import OPERATOR, require_project_scope, require_resource_role
 from .workflow_models import JiraTrackedIssue
 
 
@@ -18,7 +19,7 @@ class JiraTrackedIssueVersionConflict(APIException):
 def create_record(actor, values):
     projects = list(values.pop("projects"))
     assigned_users = list(values.pop("assigned_users", ()))
-    require_projects_role(actor, projects, OPERATOR)
+    require_project_scope(actor, projects, WATCHER)
     with transaction.atomic():
         record = JiraTrackedIssue.objects.create(owner=actor, **values)
         record.projects.set(projects)
@@ -27,7 +28,9 @@ def create_record(actor, values):
 
 
 def track_published_issue(actor, issue, title, projects):
-    """Track a confirmed publication once without overwriting an existing watch."""
+    """ECR completion must not depend on the optional Watcher application."""
+    if not can_use(actor, WATCHER):
+        return None
     with transaction.atomic():
         get_user_model().objects.select_for_update().get(pk=actor.pk)
         existing = JiraTrackedIssue.objects.filter(owner=actor, issue=issue).first()
@@ -44,7 +47,7 @@ def update_record(record_id, actor, values):
         if record.version != expected_version:
             raise JiraTrackedIssueVersionConflict()
         projects = list(values.pop("projects", record.projects.all()))
-        require_projects_role(actor, projects, OPERATOR)
+        require_project_scope(actor, projects, WATCHER)
         assigned_users = values.pop("assigned_users", None)
         if "issue" in values and values["issue"] != record.issue:
             record.components = None

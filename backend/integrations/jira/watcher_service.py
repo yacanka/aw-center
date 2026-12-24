@@ -1,4 +1,4 @@
-"""Project-authorized Watcher import and bounded live JIRA status projection."""
+"""Watcher import and bounded live JIRA status projection."""
 
 import re
 from urllib.parse import urlsplit
@@ -12,7 +12,8 @@ from rest_framework.exceptions import APIException
 
 from integrations.jira.sessions import jira_connector_for
 from integrations.jira.client import is_completed_status
-from .access_policy import OPERATOR, VIEWER, require_projects_role, require_resource_role
+from .permissions import WATCHER
+from .access_policy import VIEWER, require_project_scope, require_resource_role
 from .document_fields import field
 from .document_snapshot import DccSnapshotError, resolve_enabled_projects, validate_parent_issue
 from .workflow_models import JiraTrackedIssue
@@ -68,7 +69,7 @@ def import_watcher_record(actor, reference):
     """Resolve trusted metadata; serialize same-owner imports without holding locks over I/O."""
     key = watcher_issue_key(reference)
     issue, projects = read_issue(actor, key)
-    require_projects_role(actor, projects, OPERATOR)
+    require_project_scope(actor, projects, WATCHER)
     # JIRA may redirect an old key after moving an issue to another project.
     key = watcher_issue_key(str(field(issue, "key") or ""))
     title = str(field(issue.fields, "summary") or "").strip()
@@ -87,7 +88,7 @@ def live_watcher_status(actor, record):
     issue, projects = read_issue(actor, record.issue, include_field_names=True,
                                 fallback_projects=record.projects.all())
     components = component_names(issue)
-    require_projects_role(actor, projects, VIEWER)
+    require_project_scope(actor, projects, WATCHER)
     if {project.pk for project in projects} != set(record.projects.values_list("pk", flat=True)):
         raise DccSnapshotError("The record projects no longer match the JIRA task.",
                                "DCC_PROJECT_MISMATCH", 409)

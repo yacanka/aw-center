@@ -9,6 +9,7 @@ from rest_framework.response import Response
 
 from awcenter.api_errors import error_response
 from integrations.jira.sessions import JiraSessionError
+from .permissions import WATCHER, application_access
 from .session_http import jira_session_error_response, reject_jira_credentials
 from .access_policy import project_records_for_user
 from .document_snapshot import DccSnapshotError
@@ -30,7 +31,7 @@ def watcher_response(operation):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, application_access(WATCHER)])
 @reject_jira_credentials
 def import_watcher_issue(request):
     serializer = SubtaskTargetSerializer(data=request.data)
@@ -40,7 +41,7 @@ def import_watcher_issue(request):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, application_access(WATCHER)])
 @reject_jira_credentials
 def watcher_status(request, record_id):
     record = get_object_or_404(project_records_for_user(request.user), pk=record_id)
