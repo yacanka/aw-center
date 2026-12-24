@@ -274,6 +274,7 @@ class ProfilePane:
         self.task = self.admin = self.archive_dialog = None
         self.archive_available = self.stopping = False
         self.archive_summary = self.ready_url = self.last_error = self.env_error = ''
+        self.repair_summary = None
         self.run_options = None
         self.owns_doors = False
         self.locked, self.fields, self.buttons, self.pickers = {}, {}, {}, {}
@@ -550,6 +551,7 @@ class ProfilePane:
         self.error_details.grid_remove()
         self.last_error = ''
         self.archive_summary = ''
+        self.repair_summary = '' if action == 'repair' else None
         try:
             if action == 'run':
                 self._reserve_run(values)
@@ -744,7 +746,8 @@ class ProfilePane:
         message = safe_text(value)
         if self.archive_dialog and not self.owner.closing:
             self.archive_dialog.complete(self.last_error or (message if stopped else ''))
-        self.status.set((self.last_error or self.archive_summary or message or 'İşlem tamamlandı.').partition('\n')[0][:180])
+        summary = self.archive_summary or (self.repair_summary if not stopped else '')
+        self.status.set((self.last_error or summary or message or 'İşlem tamamlandı.').partition('\n')[0][:180])
         self.owner.finish_close()
 
     def _show_message(self, kind, value):
@@ -754,3 +757,5 @@ class ProfilePane:
             self.activity.set('Hata')
             self.last_error = message
             self.error_details.grid()
+        elif self.repair_summary is not None:
+            self.repair_summary = message

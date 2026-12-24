@@ -4,16 +4,17 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
+import subprocess
 import tempfile
 import time
 import shutil
 
 from scripts.launcher.installation_backup import (
-    MigrationCommandError, _copy_media, _digest_json, _hash, _identity, _media_inventory, _publish,
-    _read_receipt, _verify_interrupted_backup,
+    _copy_media, _digest_json, _hash, _identity, _media_inventory, _publish, _read_receipt, _verify_interrupted_backup,
 )
 from scripts.launcher.installation_permissions import ensure_maintenance_private, require_private, require_unlinked, secure_path
 from scripts.launcher.installation_state import private_directory
+from scripts.launcher.migration_diagnostics import MigrationCommandError, migration_error_code, migration_error_detail
 from scripts.launcher.model import LauncherError
 from scripts.launcher.process import OperationCancelled, check_cancelled
 
@@ -130,9 +131,9 @@ def _verify(database, check):
             db.execute('PRAGMA locking_mode=EXCLUSIVE')
             db.execute('BEGIN EXCLUSIVE')
             if db.execute('PRAGMA integrity_check(1)').fetchone() != ('ok',):
-                raise LauncherError('SQLite bütünlük kontrolü başarısız. Veritabanı ve günlük dosyalarını saklayın.')
+                raise MigrationCommandError('SQLite bütünlük kontrolü başarısız. Veritabanı ve günlük dosyalarını saklayın.')
             if db.execute('PRAGMA foreign_key_check').fetchone():
-                raise LauncherError('Veritabanında eksik bir kayda başvuru bulundu. İlişkili kayıtlar incelenmeli.')
+                raise MigrationCommandError('Veritabanında eksik bir kayda başvuru bulundu. İlişkili kayıtlar incelenmeli.')
             # A cold rollback journal may persist even after a successful read.
             # A real transaction in DELETE mode lets SQLite retire it atomically.
             if Path(str(database) + '-journal').exists() and db.execute('PRAGMA journal_mode').fetchone() == ('delete',):
@@ -142,13 +143,10 @@ def _verify(database, check):
             if db.execute('PRAGMA journal_mode').fetchone() == ('wal',):
                 busy, _, _ = db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
                 if busy:
-                    raise LauncherError('WAL başka bir işlem tarafından kullanılıyor. Profili ve SQLite araçlarını kapatın.')
+                    raise MigrationCommandError('WAL başka bir işlem tarafından kullanılıyor. Profili ve SQLite araçlarını kapatın.')
     except sqlite3.Error as error:
         check()
-        primary_code = getattr(error, 'sqlite_errorcode', 0) & 255
-        if primary_code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
-            raise LauncherError('Veritabanı kullanımda. Profili ve açık SQLite araçlarını kapatıp yeniden deneyin.') from None
-        raise LauncherError('SQLite denetimi tamamlanamadı. Dosya bütünlüğünü, erişim izinlerini ve boş disk alanını kontrol edin.') from None
+        raise MigrationCommandError(migration_error_detail(error), code=migration_error_code(error)) from None
 
 
 def rehearse_migrations(project, work, snapshot, inventory, check):
@@ -158,35 +156,42 @@ def rehearse_migrations(project, work, snapshot, inventory, check):
     from .profile_diagnostics import migration_failure
     from .profile_state import sqlite_url
 
-    with tempfile.TemporaryDirectory(dir=work) as temp:
-        clone = Path(temp)
-        secure_path(clone)
-        env = rehearsal_environment(clone)
-        database = clone / 'db' / 'database.sqlite3'
-        files = {database.name: _hash(snapshot / database.name, check)}
-        _copy_media(snapshot, database.parent, files, check)
-        env['DATABASE_URL'] = sqlite_url(database)
-        _copy_media(snapshot / 'private_media', clone / 'private_media', inventory, check)
-        for option in ('--noinput', '--check'):
-            check()
-            result = process.controlled_run(
-                [str(project.python), str(project.manage_py), 'migrate', option],
-                cwd=project.backend, env=env, capture_output=True, text=True, encoding='utf-8',
-                errors='replace', timeout=1800)
-            if result.returncode:
-                raise MigrationCommandError('Kopyada migration başarısız oldu. ' + migration_failure(result, env))
-        try:
+    failure = 'Prova klasörü hazırlanamadı.'
+    try:
+        with tempfile.TemporaryDirectory(dir=work) as temp:
+            clone = Path(temp)
+            secure_path(clone)
+            env = rehearsal_environment(clone)
+            database = clone / 'db' / 'database.sqlite3'
+            failure = 'Prova için veritabanı kopyalanamadı.'
+            files = {database.name: _hash(snapshot / database.name, check)}
+            _copy_media(snapshot, database.parent, files, check)
+            env['DATABASE_URL'] = sqlite_url(database)
+            failure = 'Prova için özel dosyalar kopyalanamadı.'
+            _copy_media(snapshot / 'private_media', clone / 'private_media', inventory, check)
+            for option in ('--noinput', '--check'):
+                failure = f'Kopyada migration başarısız oldu (migrate {option}).'
+                check()
+                result = process.controlled_run(
+                    [str(project.python), str(project.manage_py), 'migrate', option],
+                    cwd=project.backend, env=env, capture_output=True, text=True, encoding='utf-8',
+                    errors='replace', timeout=1800)
+                if result.returncode:
+                    raise MigrationCommandError(migration_failure(result, env), code='django')
+            failure = 'Kopya doğrulanamadı.'
             _verify(database, check)
-        except OperationCancelled:
-            raise
-        except LauncherError as error:
-            raise MigrationCommandError(f'Kopya doğrulanamadı. {error}') from None
+            failure = 'Geçici prova klasörü temizlenemedi.'
+    except OperationCancelled:
+        raise
+    except (OSError, subprocess.SubprocessError, LauncherError, sqlite3.Error) as error:
+        raise MigrationCommandError(f'{failure} {migration_error_detail(error)}', code=migration_error_code(error)) from None
 
 
 def _require_restore_target(database, identity):
     require_private(database)
     if _identity(database) != identity or database.stat().st_nlink != 1:
-        raise MigrationCommandError('Seçili veritabanının dosya kimliği değişti.')
+        raise MigrationCommandError('Seçili veritabanının dosya kimliği değişti. '
+                                    'Profilin ilk denemedeki SQLite dosyasını kullandığını kontrol edin.')
     for suffix in ('-wal', '-shm', '-journal'):
         path = Path(str(database) + suffix)
         require_unlinked(path)
@@ -201,7 +206,7 @@ def _restore_locked(database, media, directory, manifest, failed_digest, check):
         # sqlite3_backup needs a destination outside a transaction. EXCLUSIVE
         # locking mode retains the write lock after COMMIT until this handle closes.
         if live.execute('PRAGMA locking_mode=EXCLUSIVE').fetchone() != ('exclusive',):
-            raise MigrationCommandError('Veritabanı geri yükleme için kilitlenemedi.')
+            raise MigrationCommandError('Veritabanı geri yükleme için kilitlenemedi. Açık SQLite araçlarını kapatın.')
         live.execute('BEGIN EXCLUSIVE')
         live.commit()
         source.execute('BEGIN')
@@ -214,7 +219,7 @@ def _restore_locked(database, media, directory, manifest, failed_digest, check):
         if _media_inventory(media, check) != manifest['media']:
             raise MigrationCommandError('Özel dosyalar değişti. Veritabanı ve özel dosyaları birlikte inceleyin.')
         if _hash(backup, check) != manifest['database_sha256']:
-            raise MigrationCommandError('Yedek dosyası değişti.')
+            raise MigrationCommandError('Yedek dosyası değişti. Kopyayı kullanmadan önce yedek bütünlüğünü kontrol edin.')
         _require_restore_target(database, manifest['database_identity'])
 
         def progress(status, remaining, total):
@@ -239,23 +244,31 @@ def restore_failed_migration(database, media, directory, receipt):
         if time.monotonic() >= deadline:
             raise MigrationCommandError('Geri yükleme süresi doldu.')
 
-    check()
-    if (receipt.get('status') != 'failed' or receipt.get('initialized') is not False
-            or str(directory) != receipt['backup_directory']
-            or _read_receipt(directory / 'receipt.json') != receipt):
-        raise MigrationCommandError('Güncelleme kaydı seçili yedekle eşleşmiyor.')
-    _require_restore_target(database, receipt['database_identity'])
-    failed_digest = _hash(database, check)
-    manifest = _verify_interrupted_backup(directory, receipt, check)
+    failure = 'Geri yükleme için işlem kaydı denetlenirken hata oluştu.'
     try:
+        check()
+        if (receipt.get('status') != 'failed' or receipt.get('initialized') is not False
+                or str(directory) != receipt['backup_directory']
+                or _read_receipt(directory / 'receipt.json') != receipt):
+            raise MigrationCommandError('Güncelleme kaydı seçili yedekle eşleşmiyor. '
+                                        'Kayıt ve yedeğin aynı denemeye ait olduğunu kontrol edin.')
+        failure = 'Geri yükleme öncesinde hedef veritabanı doğrulanamadı.'
+        _require_restore_target(database, receipt['database_identity'])
+        failed_digest = _hash(database, check)
+        failure = 'Geri yükleme için yedek içeriği denetlenirken hata oluştu.'
+        manifest = _verify_interrupted_backup(directory, receipt, check)
+        failure = 'SQLite geri yükleme işlemi tamamlanamadı.'
         _restore_locked(database, media, directory, manifest, failed_digest, check)
-    except sqlite3.Error as error:
-        if (getattr(error, 'sqlite_errorcode', 0) & 255) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
-            raise MigrationCommandError('SQLite kullanımda. Diğer bağlantıları kapatın.') from None
-        raise MigrationCommandError('SQLite dosyasını, erişim izinlerini ve boş disk alanını kontrol edin.') from None
-    _require_restore_target(database, receipt['database_identity'])
-    if _media_inventory(media, check) != manifest['media']:
-        raise MigrationCommandError('Özel dosyalar yedekle eşleşmiyor.')
+        failure = 'Geri yükleme sonrası veritabanı ve özel dosyalar doğrulanamadı.'
+        _require_restore_target(database, receipt['database_identity'])
+        if _media_inventory(media, check) != manifest['media']:
+            raise MigrationCommandError('Özel dosyalar yedekle eşleşmiyor. Veritabanı ve dosyaları birlikte inceleyin.')
+    except (OperationCancelled, MigrationCommandError):
+        raise
+    except (ValueError, KeyError, TypeError):
+        raise MigrationCommandError(f'{failure} Yedekteki receipt.json ve manifest.json kayıtlarını kontrol edin.') from None
+    except (OSError, sqlite3.Error, LauncherError) as error:
+        raise MigrationCommandError(f'{failure} {migration_error_detail(error)}', code=migration_error_code(error)) from None
 
 
 def check_and_recover(database, recovery_root, notify):

@@ -105,10 +105,13 @@ def inspect_backend(*, startup_only=False) -> dict:
                 if not meta.can_migrate(connection):
                     continue
                 columns = {row[0] for row in db.execute('SELECT name FROM pragma_table_xinfo(?)', (meta.db_table,))}
-                if any(field.column not in columns for field in meta.local_concrete_fields):
+                missing = next((field.column for field in meta.local_concrete_fields if field.column not in columns), None)
+                if missing:
                     result['schema'] = 'error'
                     result['auto_migrate_safe'] = False
-                    result['diagnostics'].append({'name': 'schema_columns', 'status': 'error'})
+                    # Report only identifiers from the installed historical model, never raw SQLite output.
+                    result['diagnostics'].append({'name': 'schema_columns', 'status': 'error',
+                                                  'table': meta.db_table, 'column': missing if columns else None})
                     break
         result['atomic_resume_safe'] = (result['auto_migrate_safe'] and not loader.detect_conflicts()
                                         and all(loader.disk_migrations[key].atomic for key in required - applied))

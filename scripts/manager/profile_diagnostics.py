@@ -32,8 +32,10 @@ _CHECK_SETTINGS = {
 
 
 _MIGRATION_ERRORS = {
-    'no such column': 'Beklenen sütun eksik. “Veritabanını denetle ve onar” ile şemayı kontrol edin.',
-    'no such table': 'Beklenen tablo eksik. Seçili veri yolunu kontrol edip “Veritabanını denetle ve onar”ı çalıştırın.',
+    'no such column': 'Beklenen sütun eksik. Yedek kopyadaki şemayı son migration adımıyla karşılaştırın.',
+    'no such table': 'Beklenen tablo eksik. Seçili veri yolunu ve şemanın migration sırasıyla uyumunu kontrol edin.',
+    'database disk image is malformed': 'SQLite bütünlük hatası verdi. Dosya ve günlükleri koruyup yedeği kontrol edin.',
+    'Conflicting migrations detected': 'Migration geçmişi dallanmış. Çakışmayı gideren uygulama sürümünü kullanın.',
     'InconsistentMigrationHistory': 'Tutarsız migration geçmişi. Yedekle eşleşen proje sürümünü ve bağımlılık sırasını kontrol edin.',
     'NodeNotFoundError': 'Bir migration bağımlılığı eksik. Aynı sürümün eksiksiz kaynak paketini kullanın.',
     'UNIQUE constraint failed': 'Benzersiz olması gereken alanda yinelenen kayıtlar var. Yedek kopyada tekrarları inceleyin.',

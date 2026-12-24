@@ -33,7 +33,20 @@ Bu işlem eski kullanıcılar, projeler ve kayıtlar yerine boş katalog ve yeni
 1. Profili durdurun ve SQLite araçlarını kapatın. Veri yolunu, Python sürümünü ve paketleri doğrulayın. Ortam dosyanızı ve anahtarlarınızı ayrıca güvenli bir yerde saklayın. **Veritabanını denetle ve onar** ile bekleyen adım sayısını görebilirsiniz.
 2. Local veya Prod için **Sunucu → İsteğe bağlı ayarlar → Bekleyen migration’ları uygula** seçeneğini işaretleyip **Çalıştır** düğmesine basın. Manager tanınan bir şemada bekleyen migration varsa SQLite dosyasını ve özel dosyaları `%LOCALAPPDATA%\AWCenter\backups\<dev veya prod>\` altında yedekler ve doğrular.
 3. Manager yedeğin ayrı bir kopyasında migration’ları çalıştırır. Bekleyen adım kalmadığını, SQLite bütünlüğünü ve yabancı anahtar ilişkilerini denetler. Prova başarısız olursa asıl veritabanına migration uygulanmaz ve profil başlamaz.
-4. Başarılı provadan sonra profil adını, migration sayısını, veritabanı ve yedek yollarını kontrol edin. **Hayır** işlemi durdurur ve doğrulanan yedeği korur. **Evet** seçildiğinde Manager verileri, yedeği, yapılandırmayı ve migration planını tekrar doğrular. Bunlar değişmediyse migration’ları asıl veritabanına uygular ve sonucu kontrol eder.
+4. Başarılı provadan sonra profil adını, migration sayısını, veritabanı ve yedek yollarını kontrol edin. **Hayır** işlemi durdurur ve doğrulanan yedeği korur. **Evet** seçildiğinde Manager verileri, yedeği, yapılandırmayı ve migration planını tekrar doğrular. Bunlar değişmediyse migration’ları asıl veritabanına uygular. Profili başlatmadan önce güncel şemayı, migration kayıtlarını, SQLite bütünlüğünü ve tablolar arasındaki ilişkileri kontrol eder.
+
+### Güncelleme başlamadan durursa
+
+**Hata ayrıntıları** bölümünde hangi adımın durduğunu, belirlenebilen nedeni ve neyi kontrol etmeniz gerektiğini okuyun. **Asıl veritabanına migration uygulanmadı** mesajında mevcut kayıtlarınızla devam edebilirsiniz. İşlem klasöründe henüz tamamlanmamış bir yedek bulunabilir. Bu klasörü koruyun. Doğrulanmamış kopyayı asıl dosyanın üzerine yazmayın.
+
+- **SQLite yazma kilidi** alınamadıysa profili ve aynı dosyayı açan diğer araçları kapatın.
+- **Özel dosyaların denetimi** izin kalıtımında durduysa Manager’ın önerdiği durumlarda **Veritabanını denetle ve onar** işlemini çalıştırın. İşlem çıktısı dosyaların artık okunabildiğini bildirirse güncellemeyi yeniden başlatın. Okunamayan klasörler yedek dışında bırakılmaz.
+- **SQLite yedeği**, **özel dosyaların yedeklenmesi** veya **prova** sırasında yeterli disk alanı yoksa profil ve yedek sürücülerinde yer açın. Profil dosyalarını ve kurtarma kayıtlarını silmeyin.
+- **Kopyada migration provası** Django hatasıyla durduysa bildirilen son migration adımını ve uygulama sürümünü kontrol edin. Şema veya veri uyuşmazlıkları için düzeltmeyi önce ayrı bir kopyada sınayın.
+
+**Veritabanını denetle ve onar**, bekleyen güncelleme varsa özel dosyaları da denetler. Aynı veritabanı ve aynı plana ait son hazırlık hatasını veya doğrulanmış geri almayı işlem çıktısında gösterir. Önceki Manager sürümlerinin kaydetmediği nedenler sonradan belirlenemez. Geçmişteki hazırlık hatası tek başına asıl veritabanına güncelleme uygulama yetkisi vermez.
+
+Şema veya migration geçmişi seçili sürümle uyumsuzsa **Veritabanını sıfırla** seçeneğini kullanmayın. Önce veritabanı yolunu, kaynak sürümünü ve eksik migration dosyalarını kontrol edin. 18.12.2026 öncesindeki geliştirme şemaları için doğrudan yükseltme yolu yoktur. Bu durumda asıl veriyi koruyun ve aktarımı bir kopya üzerinde planlayın.
 
 ### Migration hatasında geri yükleme
 
@@ -63,6 +76,8 @@ SQLite günlük kurtarması aynı girdiler için saklanan kopyayı yeniden kulla
 Otomatik yedek temizliği bu sürümle oluşturulan kopyalar için geçerlidir. Önceki sürümlerde oluşturulmuş yedeklerin kaldırılması ayrı bir operatör kararıdır.
 
 Windows’ta bakım işlemi, seçili SQLite dosyasında ve denetim sırasında okuduğu yönetilen profil dosyalarında üst klasörden devralınan izinleri gerektiğinde otomatik olarak kullanıcıya özel hale getirir. İşlem çıktısında düzenlenen yol görünür. Başka bir hesap dosyanın sahibiyse veya güvenilmeyen bir hesaba yazma izni verilmişse Manager ilgili yolu bildirir.
+
+Manager, kullanıcıya özel kök klasörün altındaki dosyalar yalnızca aynı Windows hesabına tam erişim veren izni devralmışsa bunları izinlerini değiştirmeden yedekler. Bekleyen güncelleme sırasında **Veritabanını denetle ve onar**, yalnızca `db.sqlite3` ile aynı dizindeki `private_media` ağacında uygun devralınmış izinleri düzeltebilir. Çıktıda değişiklik sayısı gösterilir. Diğer özel dosya yollarının izinleri değiştirilmez. Farklı sahip, güvenilmeyen yazma yetkisi veya bağlantı saptandığında işlem durur.
 
 **Veritabanını denetle ve onar** düğmesi durdurulmuş Local veya Prod profilinde çalışır. Seçili profilin SQLite dosyasını kullanan diğer araçları kapatın. İşlem çıktısı SQLite bütünlük ve ilişki kontrollerini, bekleyen migration durumunu ve tamamlanmış bir migration kaydının doğrulama sonucunu gösterir. Günlük bulunursa Manager ana veritabanını ve işlem günlüklerini `%LOCALAPPDATA%\AWCenter\recovery\<profil>\<işlem>\original` altında saklar ve SQLite kurtarmasını önce ayrı bir kopyada dener. Daha önce elle taşınmış bir günlüğü veritabanının yanına geri koymayın.
 

@@ -39,6 +39,7 @@ MANAGER_SOURCE_FILES = (
     'scripts/launcher/resource_locks.py', 'scripts/launcher/windows_security.py',
     'scripts/launcher/production_build.py',
     'scripts/launcher/installation_backup.py', 'scripts/launcher/installation_connection.py',
+    'scripts/launcher/migration_diagnostics.py',
     *(f'scripts/manager/{name}.py' for name in (
         '__init__', 'main', 'controller', 'worker', 'transport', 'payload', 'view', 'view_model', 'view_theme',
         'profile_diagnostics', 'profile_state', 'profile_tasks', 'profile_window', 'profile_runtime', 'profile_resources',

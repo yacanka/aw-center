@@ -139,11 +139,14 @@ class PayloadTests(unittest.TestCase):
             self.payload.prepare_source_payload(self.project, self.root / 'invalid')
 
     def test_desktop_entry_and_source_diagnostics_are_in_verified_portable_payload(self):
+        diagnostic = Path('scripts/launcher/migration_diagnostics.py')
+        (self.source / diagnostic).write_text('# migration diagnostics\n')
         for name in ('source_probe', 'source_packages', 'desktop', 'desktop_startup'):
             path = self.source / 'scripts' / 'manager' / (name + '.py')
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('# reviewed source diagnostic module\n', encoding='utf-8')
         target = self.prepare()
+        self.assertEqual((target / diagnostic).read_text(), '# migration diagnostics\n')
         for name in ('source_probe', 'source_packages', 'desktop', 'desktop_startup'):
             self.assertEqual((target / 'scripts' / 'manager' / (name + '.py')).read_text(),
                              '# reviewed source diagnostic module\n')

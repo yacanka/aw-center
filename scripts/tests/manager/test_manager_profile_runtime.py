@@ -441,7 +441,8 @@ class ProfileRuntimeTests(unittest.TestCase):
             ('OperationalError: attempt to write a readonly database', 'yazma izni'),
             ('OperationalError: database or disk is full', 'disk'),
             ('OperationalError: disk I/O error', 'disk'),
-            ('OperationalError: no such column: private-value', 'sütun.*denetle ve onar'),
+            ('OperationalError: no such column: private-value', 'sütun.*şema.*migration'),
+            ('OperationalError: no such table: private-value', 'tablo.*şema.*migration'),
             ('InconsistentMigrationHistory: private-value', 'migration geçmişi.*sürüm'),
             ('IntegrityError: UNIQUE constraint failed: private-value', 'yinelenen'),
             ('IntegrityError: FOREIGN KEY constraint failed', 'ilişkili'),
@@ -453,6 +454,7 @@ class ProfileRuntimeTests(unittest.TestCase):
                     with self.assertRaisesRegex(LauncherError, expected) as failure:
                         runner._django(self.project, {}, ['migrate', '--noinput'])
                     self.assertNotIn('private-value', str(failure.exception))
+                    self.assertNotIn('denetle ve onar', str(failure.exception))
                     self.assertNotIn('migration geçmişini', str(failure.exception))
 
     def test_migration_error_reports_only_the_last_step_and_exit_code(self):
@@ -896,6 +898,11 @@ class ProfileFirstStartIntegrationTests(unittest.TestCase):
                  patch.object(runner.runtime, 'require_port'), patch.object(runner, '_serve') as serve:
                 settings, *_ = runner._settings(project, values, runner.effective_connection(values), runner._selected(values))
                 runner._django(project, settings, ['migrate', 'users', '0001', '--noinput'])
+                runner._django(project, settings, ['migrate', 'compliance', '0002', '--noinput'])
+                with closing(sqlite3.connect(database)) as db, db:
+                    db.execute("INSERT INTO orgs_project (id, name, slug, enabled) VALUES (112, 'Example', 'example', 1)")
+                    db.execute("INSERT INTO orgs_panel (id, name, name_key, project_id, discipline, ata) "
+                               "VALUES (22, 'Panel', 'panel', 112, '', '')")
                 approve = Mock(return_value=True)
                 runner.execute('run', values, Mock(), approve)
                 approve.assert_called_once()
@@ -912,6 +919,17 @@ class ProfileFirstStartIntegrationTests(unittest.TestCase):
                 receipt_path.write_text(json.dumps(receipt))
                 ask = Mock()
                 runner.execute('repair', values, Mock(), ask)
+                # A historical column really missing from a copy is different from a pending AddField.
+                damaged = root / 'damaged.sqlite3'
+                with closing(sqlite3.connect(database)) as db, closing(sqlite3.connect(damaged)) as copy:
+                    db.backup(copy)
+                    copy.execute('ALTER TABLE orgs_project RENAME COLUMN artwork TO changed_name')
+                runner.secure_path(damaged)
+                altered = dict(settings, DATABASE_URL=runner._sqlite_url(damaged))
+                profile = dict(name='dev', installation_home=str(home), source_root=str(source))
+                with self.assertRaisesRegex(LauncherError, 'orgs_project.artwork sütunu eksik') as failure:
+                    runner._migrate_existing_database(project, profile, damaged, altered, Mock(), ask, repair=True)
+                self.assertNotIn('denetle ve onar', str(failure.exception))
 
             ask.assert_not_called()
             serve.assert_called_once()
@@ -922,6 +940,17 @@ class ProfileFirstStartIntegrationTests(unittest.TestCase):
             with closing(sqlite3.connect(database)) as updated, closing(sqlite3.connect(directory / 'database.sqlite3')) as backup:
                 self.assertEqual(updated.execute(query).fetchone()[0], 1)
                 self.assertEqual(backup.execute(query).fetchone()[0], 0)
+                linked = ('SELECT p.id, p.name, p.slug, a.id, a.name FROM orgs_project p '
+                          'JOIN orgs_panel a ON a.project_id = p.id WHERE p.id = 112')
+                for db in (updated, backup):
+                    self.assertEqual(db.execute(linked).fetchall(), [(112, 'Example', 'example', 22, 'Panel')])
+                    self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
+                    self.assertEqual(db.execute('PRAGMA integrity_check').fetchall(), [('ok',)])
+                self.assertEqual(updated.execute('SELECT version FROM orgs_project WHERE id=112').fetchone(), (1,))
+                self.assertNotIn('version', [row[1] for row in backup.execute('PRAGMA table_info(orgs_project)')])
+                targets = "SELECT name FROM sqlite_master WHERE type='table' AND name='compliance_certificationtargetrevision'"
+                self.assertIsNotNone(updated.execute(targets).fetchone())
+                self.assertIsNone(backup.execute(targets).fetchone())
 
     def test_actual_migrations_initial_admin_ipc_reopen_and_tls_pair(self):
         from scripts.manager.profile_resources import ProfileProject

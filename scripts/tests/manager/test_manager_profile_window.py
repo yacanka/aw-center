@@ -340,9 +340,13 @@ class ProfileWindowTests(unittest.TestCase):
             self.assertEqual((action, values['profile']), ('repair', profile))
             self.assertEqual(self.window.current.tabs.select(), str(self.window.current.resources_tab))
             self.assertTrue(self.window.current.buttons['run'].instate(['disabled']))
+            summary = 'Bekleyen migration sayısı 1. SQLite yedeği için boş disk alanını kontrol edin.'
+            self.window.current.events.put(('status', summary))
             self.window.current.events.put(('done', 'Tamamlandı.'))
             self.window.drain()
             self.assertFalse(self.window.current.buttons['run'].instate(['disabled']))
+            self.assertEqual(self.window.current.status.get(), summary)
+            self.assertIn(summary, self.window.current.log.get('1.0', 'end'))
 
     def test_env_overlay_never_replaces_manual_draft(self):
         self.window.select('dev')

@@ -321,7 +321,12 @@ def _initialize_database(project, database, settings, ask, notify, profile, *, r
 def _migrate_existing_database(project, profile, database, settings, notify, ask, *, repair=False):
     from scripts.launcher.installation import backend_inspection
 
-    media = (project.backend / settings['PRIVATE_MEDIA_ROOT']).resolve()
+    media = project.backend / settings['PRIVATE_MEDIA_ROOT']
+    try:
+        require_unlinked(media)
+    except LauncherError:
+        raise LauncherError('Özel dosya yolu bir bağlantı içeriyor. PRIVATE_MEDIA_ROOT için bağlantısız yerel bir klasör seçin.') from None
+    media = media.resolve()
     inspection_env = {**settings, **process.non_notification_environment(), 'AWCENTER_MANAGER_SCHEMA_CHECK': '1'}
     inspection = None
     rehearsed = None
@@ -335,6 +340,8 @@ def _migrate_existing_database(project, profile, database, settings, notify, ask
                 raise MigrationCommandError('Django başlatılamadı. Seçili Python ortamını, paketleri ve .env ayarlarını kontrol edin.')
             if 'database' in failures:
                 raise MigrationCommandError('SQLite okunamadı. Veri yolunu ve izinleri kontrol edip açık bağlantıları kapatın.')
+            if 'schema_columns' not in failures:
+                raise MigrationCommandError('Django şema denetiminden sonuç alınamadı. Python ortamını ve proje sürümünü kontrol edin.')
         return inspection
 
     def cancelled():
@@ -344,7 +351,7 @@ def _migrate_existing_database(project, profile, database, settings, notify, ask
     def recovery_root():
         root = Path(profile['installation_home']) / 'recovery' / profile['name']
         if database.is_relative_to(root.parent) or root.is_relative_to(media) or media.is_relative_to(root):
-            raise LauncherError('Kurtarma klasörü veritabanı ve özel dosya alanından ayrı olmalıdır.')
+            raise MigrationCommandError('Kurtarma klasörü veritabanı ve özel dosya alanından ayrı olmalıdır.')
         return root
 
     def maintenance_check():
@@ -379,7 +386,7 @@ def _migrate_existing_database(project, profile, database, settings, notify, ask
         except process.OperationCancelled:
             raise
         except LauncherError as error:
-            raise MigrationCommandError(f'Veritabanı güncellenemedi. {error}') from None
+            raise MigrationCommandError(f'Veritabanı güncellenemedi. {error}', code='django') from None
 
     def restore_failed(snapshot, receipt):
         from .database_repair import restore_failed_migration
@@ -394,7 +401,7 @@ def _migrate_existing_database(project, profile, database, settings, notify, ask
         except process.OperationCancelled:
             raise
         except LauncherError as error:
-            raise MigrationCommandError(f'Son migration kontrolü başarısız. {error}') from None
+            raise MigrationCommandError(f'Son migration kontrolü başarısız. {error}', code='django') from None
 
     notify('phase', 'Veritabanı migration durumu denetleniyor.')
     result = run_backed_up_migrations(

@@ -1,6 +1,8 @@
 """Real disposable SQLite tests for Manager migration snapshots."""
 from contextlib import closing
+import errno
 import json
+import os
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -374,6 +376,51 @@ class BackupTests(unittest.TestCase):
             raise RuntimeError()
         self._assert_restore_blocked(fail)
 
+    def test_invalid_committed_relationship_triggers_rollback_before_success(self):
+        def broken_step():
+            self._commit_step()
+            with closing(sqlite3.connect(self.db)) as db, db:
+                db.execute('CREATE TABLE parent(id INTEGER PRIMARY KEY)')
+                db.execute('CREATE TABLE child(parent_id INTEGER REFERENCES parent(id))')
+                db.execute('INSERT INTO child VALUES(123)')
+
+        with self.assertRaisesRegex(LauncherError, 'Güncelleme sonrası.*ilişki.*geri yüklendi'):
+            self._rollback_run(broken_step)
+        self.assertEqual(inspect_sqlite(self.db, self.required)['schema'], 'pending')
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
+            self.assertIsNone(db.execute("SELECT name FROM sqlite_master WHERE name='child'").fetchone())
+
+    def test_committed_but_interrupted_upgrade_cannot_bypass_relationship_check(self):
+        from scripts.launcher.process import OperationCancelled
+        from scripts.launcher.installation_backup import has_unresolved_migration
+
+        def interrupted():
+            self._commit_step()
+            with closing(sqlite3.connect(self.db)) as db, db:
+                db.execute('CREATE TABLE parent(id INTEGER PRIMARY KEY)')
+                db.execute('CREATE TABLE child(parent_id INTEGER REFERENCES parent(id))')
+                db.execute('INSERT INTO child VALUES(123)')
+            raise OperationCancelled()
+
+        with self.assertRaises(OperationCancelled):
+            self._rollback_run(interrupted)
+        with self.assertRaisesRegex(LauncherError, 'ilişki'):
+            self._rollback_run(lambda: self.fail('migration repeated'))
+        self.assertTrue(has_unresolved_migration(self.profile, self.db))
+
+    def test_unwritable_first_receipt_does_not_block_retry(self):
+        from unittest.mock import Mock, patch
+        from scripts.launcher.installation_backup import has_unresolved_migration
+
+        migrate = Mock()
+        with patch('scripts.launcher.installation_backup._write_json', side_effect=OSError(errno.ENOSPC, 'private')), \
+             self.assertRaisesRegex(LauncherError, 'işlem kaydı.*disk'):
+            self.run_migration(migrate)
+        migrate.assert_not_called()
+        self.assertFalse(has_unresolved_migration(self.profile, self.db))
+        self.assertEqual(self.run_migration()['status'], 'verified')
+
     def test_automatic_restore_rejects_changed_private_files(self):
         def fail():
             self._commit_step()
@@ -448,9 +495,34 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(json.loads(receipts[0].read_text())['status'], 'failed')
 
     def test_maintenance_reports_pending_plan_without_applying_it(self):
-        result = self.run_migration(maintenance_check=lambda: None)
+        messages = []
+        result = self.run_migration(maintenance_check=lambda: None, progress=messages.append)
         self.assertEqual(result['status'], 'pending')
+        self.assertIn('sample.0002_next', messages[-1])
+        self.assertIn('Bekleyen migration’ları uygula', messages[-1])
         self.assertEqual(inspect_sqlite(self.db, self.required)['schema'], 'pending')
+
+    def test_maintenance_handles_legacy_and_untrusted_failure_details_without_replaying_them(self):
+        from unittest.mock import Mock
+        with self.assertRaises(LauncherError) as failure:
+            self.run_migration(rehearse_pending=Mock(side_effect=RuntimeError('private-value')))
+        self.assertNotIn('private-value', str(failure.exception))
+        path, = (self.home / 'backups/dev').glob('*/receipt.json')
+        record = json.loads(path.read_text())
+        for key in ('failure_stage', 'failure_code'):
+            record.pop(key)
+        for diagnostic, reason in (({}, 'Eski kayıtta hata nedeni yok'),
+                                   ({'failure_stage': 'private-value', 'failure_code': 'private-value'},
+                                    'İlk denemenin hata ayrıntılarını')):
+            path.write_text(json.dumps({**record, **diagnostic}))
+            messages, migrate, approve = [], Mock(), Mock()
+            result = self.run_migration(migrate, maintenance_check=Mock(), before_migrate=approve, progress=messages.append)
+            self.assertEqual(result['status'], 'pending')
+            self.assertIn(reason, messages[-1])
+            self.assertNotIn('private-value', messages[-1])
+            self.assertNotIn('Bekleyen migration’ları uygula', messages[-1])
+            migrate.assert_not_called()
+            approve.assert_not_called()
 
     def test_repair_without_interrupted_receipt_never_starts_an_atomic_upgrade(self):
         from unittest.mock import Mock
@@ -513,8 +585,99 @@ class BackupTests(unittest.TestCase):
     def test_concurrent_writer_blocks_snapshot(self):
         with closing(sqlite3.connect(self.db)) as writer, writer:
             writer.execute('BEGIN IMMEDIATE')
-            with self.assertRaises(LauncherError):
+            with self.assertRaisesRegex(LauncherError, 'kilit.*bağlantı') as failure:
                 self.run_migration()
+        self.assertNotIn('denetle ve onar', str(failure.exception))
+        self.assertIn('Asıl veritabanına migration uygulanmadı', str(failure.exception))
+
+    def test_copy_failure_reports_stage_and_repair_keeps_actionable_reason(self):
+        from unittest.mock import Mock, patch
+        before = self.db.read_bytes()
+        migrate, messages = Mock(), []
+        with patch('scripts.launcher.installation_backup._copy_database',
+                   side_effect=OSError(errno.ENOSPC, 'private-value')), self.assertRaises(LauncherError) as failure:
+            self.run_migration(migrate)
+        message = str(failure.exception)
+        self.assertIn('SQLite yedeği', message)
+        self.assertIn('disk', message)
+        self.assertIn('alan', message)
+        self.assertNotIn('denetle ve onar', message)
+        self.assertNotIn('private-value', message)
+        receipt, = (self.home / 'backups/dev').glob('*/receipt.json')
+        self.assertNotIn('private-value', receipt.read_text())
+        self.assertEqual(json.loads(receipt.read_text())['status'], 'snapshot_failed')
+        result = self.run_migration(migrate, maintenance_check=Mock(), progress=messages.append)
+        self.assertEqual(result['status'], 'pending')
+        self.assertIn('SQLite yedeği', messages[-1])
+        self.assertIn('disk', messages[-1])
+        self.assertNotIn('seçeneğiyle profili çalıştırın', messages[-1])
+        self.assertEqual(self.db.read_bytes(), before)
+        migrate.assert_not_called()
+        self.assertEqual(self.run_migration()['status'], 'verified')
+
+    def test_inaccessible_private_subtree_stops_upgrade_and_maintenance(self):
+        from unittest.mock import Mock, patch
+        original = os.scandir
+        hidden = self.media / 'confidential-name'
+        hidden.mkdir()
+        secure_path(hidden)
+
+        def scan(path):
+            if path == hidden or str(path) == str(hidden):
+                raise PermissionError(errno.EACCES, 'private-value', str(hidden))
+            return original(path)
+
+        migrate = Mock()
+        for maintenance in (None, Mock()):
+            with self.subTest(maintenance=bool(maintenance)), patch('os.scandir', side_effect=scan), \
+                 self.assertRaisesRegex(LauncherError, 'Özel dosya.*erişim') as failure:
+                self.run_migration(migrate, maintenance_check=maintenance)
+            self.assertNotIn('confidential-name', str(failure.exception))
+            self.assertNotIn('private-value', str(failure.exception))
+            self.assertNotIn('denetle ve onar', str(failure.exception))
+        migrate.assert_not_called()
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows ACL inheritance')
+    def test_repair_can_isolate_managed_media_root_but_never_arbitrary_directories(self):
+        from unittest.mock import Mock
+        from scripts.launcher.installation_permissions import PermissionCheckError, require_private
+        external = self.home / 'other'
+        external.mkdir()
+        with self.assertRaisesRegex(LauncherError, 'Özel dosya.*izin'):
+            self.run_migration(maintenance_check=Mock(), storage=(self.db, external))
+        with self.assertRaises(PermissionCheckError):
+            require_private(external)
+        import subprocess
+        subprocess.run(['icacls', str(self.media), '/inheritance:e'], check=True, capture_output=True)
+        new_file = self.media / 'application-created'
+        new_file.write_bytes(b'keep')
+        before = self.db.read_bytes()
+        with self.assertRaisesRegex(LauncherError, 'Özel dosya.*denetle ve onar'):
+            self.run_migration(storage=(self.db, self.media))
+        with self.assertRaises(PermissionCheckError):
+            require_private(self.media)
+        messages = []
+        result = self.run_migration(maintenance_check=Mock(), storage=(self.db, self.media), progress=messages.append)
+        require_private(self.media)
+        self.assertEqual(result['status'], 'pending')
+        self.assertEqual(self.db.read_bytes(), before)
+        self.assertIn('düzenlendi', ' '.join(messages))
+        receipt = self.run_migration(storage=(self.db, self.media))
+        self.assertEqual(receipt['status'], 'verified')
+        self.assertEqual((Path(receipt['backup_directory']) / 'private_media' / new_file.name).read_bytes(), b'keep')
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows ACL inheritance')
+    def test_windows_application_created_private_files_upgrade_and_restore(self):
+        from unittest.mock import Mock
+        folder = self.media / 'jobs'
+        folder.mkdir()
+        (folder / 'new.data').write_bytes(b'new job')
+        with self.assertRaisesRegex(LauncherError, 'geri yüklendi'):
+            self._rollback_run(self._commit_step, Mock(side_effect=RuntimeError('after commit')))
+        receipt = self._rollback_run(self._commit_step)
+        backup = Path(receipt['backup_directory']) / 'private_media/jobs/new.data'
+        self.assertEqual(backup.read_bytes(), b'new job')
+        self.assertEqual((folder / 'new.data').read_bytes(), b'new job')
 
     def test_media_changes_abort_before_migration(self):
         from unittest.mock import patch
@@ -674,8 +837,12 @@ class BackupTests(unittest.TestCase):
         state = inspect_sqlite(self.db, self.required)
         self.assertEqual(state['schema'], 'ready')
         self.assertFalse(state['auto_migrate_safe'])
-        with self.assertRaises(LauncherError):
-            self.run_migration(lambda: self.fail('unexpected migration'))
+        before = self.db.read_bytes()
+        for maintenance in (None, lambda: None):
+            with self.assertRaisesRegex(LauncherError, 'tanımadığı migration.*sıfırlama yapmayın') as failure:
+                self.run_migration(lambda: self.fail('unexpected migration'), maintenance_check=maintenance)
+            self.assertNotIn('legacy', str(failure.exception))
+            self.assertEqual(self.db.read_bytes(), before)
 
     def test_media_cannot_enclose_backup_namespace(self):
         self.env.write_text(f'DATABASE_URL=sqlite:///{self.db}\nPRIVATE_MEDIA_ROOT={self.home / "backups"}\n')
