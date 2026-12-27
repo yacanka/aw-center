@@ -1,5 +1,6 @@
 import { projectImageBase64, projectImageKey } from '../fixtures/projectArtwork'
 import { expect, test } from '@playwright/test'
+import { checkDashboardDownloads } from './dashboardPng'
 import {
   dashboardAnalytics,
   dashboardRiskPage,
@@ -268,7 +269,11 @@ for (const theme of ['light', 'dark'] as const) {
       await page.getByRole('switch', { name: 'TC hedef tarihini göster', exact: true }).click()
       await page.getByRole('switch', { name: 'Bugün kalan dokümanları göster' }).click()
       await page.keyboard.press('Escape')
+      // The settings dialog restores focus when its leave transition finishes.
+      await expect(toggle).toBeHidden()
+      await expect(page.getByRole('button', { name: 'Ayarlar', exact: true })).toBeFocused()
       await expect(labels).toHaveText(['7 (%100)', '7 (%100)'])
+      if (width !== 1280) await checkDashboardDownloads(page, testInfo, theme, width)
       expect(await radius()).toBe(originalRadius)
       await chart.dispose()
       await page.reload()
@@ -417,6 +422,11 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(catCard.locator('.status-row')).toContainText('A3100%')
       await expect(labels).toHaveText(['3 (%100)', '3 (%100)'])
       await expect(catCard.locator('.moc-distribution')).toContainText('Unspecified3100%')
+      if (width === 1280) {
+        await checkDashboardDownloads(page, testInfo, theme, width)
+        await expect(rows.first()).toHaveAttribute('aria-selected', 'true')
+        await expect(labels).toHaveText(['3 (%100)', '3 (%100)'])
+      }
       await rows.first().dblclick()
       await expect(page.locator('.metrics .n-statistic').first()).toContainText('7')
       await rows.first().focus()

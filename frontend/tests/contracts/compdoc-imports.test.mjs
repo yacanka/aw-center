@@ -552,10 +552,15 @@ test('dashboard isolates paginated table state and stale project responses', asy
   assert.match(dashboard, /focusedAnalytics\.total/)
   assert.doesNotMatch(dashboard, /focusedAnalytics\.overdue/)
   assert.doesNotMatch(dashboard, /summary\.archived/)
-  assert.match(dashboard, /focusedAnalytics\.chart_status_counts/)
+  assert.match(dashboard, /:focused-analytics="focusedAnalytics"/)
+  const charts = await readFile(
+    new URL('../../src/features/compliance/components/DashboardCharts.vue', import.meta.url),
+    'utf8'
+  )
+  assert.match(charts, /focusedAnalytics\.chart_status_counts/)
   assert.match(dashboard, /CompDocRiskDashboard/)
-  assert.match(dashboard, /focusedAnalytics\.timeline/)
-  assert.match(dashboard, /focusedAnalytics\.pending_days/)
+  assert.match(charts, /focusedAnalytics\.timeline/)
+  assert.match(charts, /focusedAnalytics\.pending_days/)
   assert.match(dashboard, /focusedAnalytics\.data_quality/)
   assert.doesNotMatch(composable, /useCompdocController|fetchCompdocs/)
 })

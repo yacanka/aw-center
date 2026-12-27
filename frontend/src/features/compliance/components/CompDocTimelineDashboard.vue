@@ -1,6 +1,9 @@
 <template>
   <div class="timeline-stack">
-    <n-card class="chart-card" :bordered="false">
+    <n-card v-if="!capture || capture.card === 'burndown'" class="chart-card" :bordered="false">
+      <template #header-extra>
+        <DashboardPngButton card="burndown" title="Schedule and delivery burndown" />
+      </template>
       <template #header>
         <n-flex align="center" justify="space-between" :size="[12, 8]">
           <div class="burndown-heading">
@@ -47,7 +50,15 @@
       </div>
     </n-card>
 
-    <n-card class="metric-card" title="Document release status" :bordered="false">
+    <n-card
+      v-if="!capture || capture.card === 'release'"
+      class="metric-card"
+      title="Document release status"
+      :bordered="false"
+    >
+      <template #header-extra>
+        <DashboardPngButton card="release" title="Document release status" />
+      </template>
       <div v-for="item in metrics" :key="item.key" class="metric">
         <n-flex justify="space-between" align="center">
           <span>{{ item.label }}</span>
@@ -86,6 +97,8 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import DashboardPngButton from './DashboardPngButton.vue'
+import type { CardCapture } from '../models/dashboardPng'
 import { useThemeVars } from 'naive-ui'
 import { Bar, Line } from 'vue-chartjs'
 import type {
@@ -112,6 +125,7 @@ import { formatTurkishDate } from '@/shared/utils/time'
 const SHOW_PENDING_DAYS = false
 
 const props = defineProps<{
+  capture?: CardCapture
   themeName: ThemeName
   display?: TimelineDisplay
   targets?: CertificationTargets
@@ -179,7 +193,7 @@ const comparisonLabel = computed(() => {
 })
 const chartOptions = computed(() => {
   const comparison = scheduleComparison.value
-  return createTimelineChartOptions(
+  const options = createTimelineChartOptions(
     props.themeName,
     props.timeline.today[0]?.x,
     props.documentCount,
@@ -191,6 +205,12 @@ const chartOptions = computed(() => {
       : undefined,
     { tc: tc.value, stc: stc.value, monthInterval: props.display?.monthInterval }
   )
+  if (props.capture) {
+    options.devicePixelRatio = props.capture.scale
+    options.animation = false
+    options.events = []
+  }
+  return options
 })
 const pendingChartData = computed(() => createPendingChartData(props.pendingDays))
 const pendingChartOptions = computed(() => createPendingChartOptions(props.themeName))

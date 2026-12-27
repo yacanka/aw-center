@@ -605,6 +605,13 @@ test('desktop catalog keeps all eight services in three rows and marks the offli
   await expect(page.getByText('6 / 8 available')).toBeVisible()
   const cards = page.locator('.integration-card')
   await expect(cards).toHaveCount(8)
+  const serviceTags = cards.filter({ hasText: 'DocProof' }).getByRole('status').locator('.n-tag')
+  await expect(serviceTags).toHaveText(['Configured', 'Connected', 'Available'])
+  const [configured, connected, available] = await serviceTags.evaluateAll((tags) =>
+    tags.map((tag) => tag.getBoundingClientRect().toJSON())
+  )
+  expect(configured.right).toBeLessThanOrEqual(connected.left)
+  expect(connected.right).toBeLessThanOrEqual(available.left)
   await expect(cards.getByRole('button', { name: /^Disconnect from/ })).toHaveCount(4)
   await expect(cards.getByRole('button', { name: /^Open / })).toHaveCount(4)
   const chat = cards.filter({ hasText: 'AI Chat Service' })
@@ -666,6 +673,11 @@ for (const theme of ['light', 'dark']) {
       const jiraStatus = jira.getByRole('status')
       await expect(jiraStatus.getByText('Configured', { exact: true })).toBeVisible()
       await expect(jiraStatus.getByText('Connection required', { exact: true })).toBeVisible()
+      await expect(jiraStatus.locator('.n-tag')).toHaveText(['Configured', 'Connection required'])
+      const [setup, connection] = await jiraStatus
+        .locator('.n-tag')
+        .evaluateAll((tags) => tags.map((tag) => tag.getBoundingClientRect().toJSON()))
+      expect(setup.bottom <= connection.top || setup.right <= connection.left).toBe(true)
       for (const card of [jira, teamcenter, office, doors]) {
         const description = (await card.locator('.integration-description').boundingBox())!
         const firstTag = (await card.getByRole('status').locator('.n-tag').first().boundingBox())!

@@ -51,50 +51,22 @@
           </router-link>
         </n-flex>
       </n-alert>
-      <div class="dashboard-grid">
-        <div class="dashboard-column">
-          <CompDocStatusDashboard
-            :show-slice-labels="showSliceLabels"
-            :theme-name="themeName"
-            :statuses="summary.statuses"
-            :counts="focusedAnalytics.chart_status_counts"
-            :groups="publicationGroups"
-            :slice-route="deliverySliceRoute"
-            subtitle="Delivery status · percentages of all documents"
-          />
-          <CompDocStatusDashboard
-            :show-slice-labels="showSliceLabels"
-            :theme-name="themeName"
-            title="Document CAT"
-            subtitle="Category distribution"
-            empty-description="No CAT data"
-            :counts="focusedAnalytics.cat_counts"
-            :rows="catRows"
-            :slice-route="catSliceRoute"
-          >
-            <template #distribution-extra>
-              <section class="moc-distribution">
-                <h3 class="distribution-heading">Not issued by MoC</h3>
-                <div v-for="item in mocRows" :key="item.value" class="moc-row">
-                  <span>{{ item.label }}</span>
-                  <strong>{{ item.count }}</strong>
-                  <n-text depth="3">{{ item.percentage }}%</n-text>
-                </div>
-                <n-text v-if="!mocRows.length" depth="3">No unissued documents</n-text>
-              </section>
-            </template>
-          </CompDocStatusDashboard>
-        </div>
-        <CompDocTimelineDashboard
-          :display="timelineDisplay"
-          :targets="summary.certification_targets"
-          :theme-name="themeName"
-          :document-count="focusedAnalytics.total"
-          :timeline="focusedAnalytics.timeline"
-          :performance="focusedAnalytics.performance"
-          :pending-days="focusedAnalytics.pending_days"
+      <DashboardPngExport
+        :theme-name="themeName"
+        :scope="focusedAnalytics"
+        v-slot="{ theme, capture }"
+      >
+        <DashboardCharts
+          :theme-name="theme"
+          :capture="capture"
+          :focused-analytics="focusedAnalytics"
+          :summary="summary"
+          :show-slice-labels="showSliceLabels"
+          :timeline-display="timelineDisplay"
+          :delivery-slice-route="deliverySliceRoute"
+          :cat-slice-route="catSliceRoute"
         />
-      </div>
+      </DashboardPngExport>
       <CompDocPanelDashboard
         v-model:mode="breakdownMode"
         :has-ata="breakdowns.ata.length > 0"
@@ -123,10 +95,6 @@ import { computed } from 'vue'
 import { ChevronRight20Regular } from '@vicons/fluent'
 import { useThemeVars } from 'naive-ui'
 import type { RouteLocationRaw } from 'vue-router'
-import {
-  createCatChartRows,
-  createStatusChartRows
-} from '@/features/compliance/api/compdocChartData'
 import type { TimelineDisplay } from '../composables/dashboardSettings'
 import type { ThemeName } from '@/app/services/theme'
 import type { DashboardRiskLoader, DashboardRiskScope } from '../models/compdocDashboard'
@@ -138,17 +106,8 @@ import {
 import { isoToTurkishDateTime } from '@/shared/utils/time'
 import CompDocPanelDashboard from './CompDocPanelDashboard.vue'
 import CompDocRiskDashboard from './CompDocRiskDashboard.vue'
-import CompDocStatusDashboard from './CompDocStatusDashboard.vue'
-import CompDocTimelineDashboard from './CompDocTimelineDashboard.vue'
-
-// Match STATUS_FILLS in the Compliance Documents Excel export.
-const excelStatusFills = new Map([
-  ['authority_approved', '#E2F2E8'],
-  ['authority_review', '#FFF0CA'],
-  ['airworthiness_review', '#FCE8DA'],
-  ['to_be_updated', '#E4EEFC'],
-  ['to_be_re-submitted', '#E4EEFC']
-])
+import DashboardCharts from './DashboardCharts.vue'
+import DashboardPngExport from './DashboardPngExport.vue'
 
 const props = defineProps<{
   project: string
@@ -189,54 +148,6 @@ const riskScope = computed<DashboardRiskScope>(() => {
   return breakdownMode.value !== 'ata' ? { panel: panel.panel } : { panel_id: panel.id }
 })
 const themeVars = useThemeVars()
-const catRows = computed(() => {
-  const colors = themeVars.value
-  return createCatChartRows(
-    focusedAnalytics.value?.cat_counts ?? {},
-    [
-      colors.primaryColor,
-      colors.infoColor,
-      colors.warningColor,
-      colors.successColor,
-      colors.errorColor
-    ],
-    colors.textColor3
-  )
-})
-const publicationGroups = computed(() => {
-  const analytics = focusedAnalytics.value
-  if (!analytics) return []
-  return (['issued', 'not_issued'] as const).map((key) => {
-    const group = analytics.publication[key]
-    const options =
-      key === 'issued'
-        ? summary.value?.statuses
-        : [
-            { value: 'delayed', label: 'Delayed' },
-            { value: 'expected', label: 'Expected' },
-            { value: 'missing_target', label: 'Target date missing' }
-          ]
-    return {
-      key,
-      label: key === 'issued' ? 'Issued' : 'Not issued',
-      total: group.total,
-      rows: createStatusChartRows(group.status_counts, options, themeVars.value.textColor3).map(
-        (row) => ({
-          ...row,
-          color: excelStatusFills.get(row.value) ?? row.color,
-          percentage: analytics.total ? Math.round((row.count / analytics.total) * 100) : 0
-        })
-      )
-    }
-  })
-})
-const mocRows = computed(() =>
-  createCatChartRows(
-    focusedAnalytics.value?.unissued_moc_counts ?? {},
-    [],
-    themeVars.value.textColor3
-  ).map((row) => ({ ...row, label: row.value ? `MoC ${row.value}` : row.label }))
-)
 const formattedGeneratedAt = computed(() =>
   summary.value ? isoToTurkishDateTime(summary.value.generated_at) : ''
 )
@@ -274,25 +185,6 @@ function sliceRoute(query: Record<string, string>): RouteLocationRaw {
 </script>
 
 <style scoped>
-.moc-distribution {
-  border-top: 1px solid v-bind('themeVars.dividerColor');
-  padding-top: 12px;
-}
-
-.distribution-heading {
-  margin: 0 0 10px;
-  font-size: 15px;
-  color: v-bind('themeVars.textColor1');
-}
-
-.moc-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 34px 42px;
-  gap: 8px;
-  align-items: center;
-  margin-top: 8px;
-}
-
 .summary-meta {
   margin: 8px 0 16px;
 }
@@ -333,20 +225,6 @@ function sliceRoute(query: Record<string, string>): RouteLocationRaw {
   outline-offset: 2px;
 }
 
-.dashboard-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-  margin-bottom: 16px;
-}
-
-.dashboard-column {
-  display: grid;
-  gap: 16px;
-  min-width: 0;
-}
-
 .metrics {
   margin: 4px 0 16px;
 }
@@ -358,11 +236,5 @@ function sliceRoute(query: Record<string, string>): RouteLocationRaw {
   border-radius: 10px;
   background: v-bind('themeVars.cardColor');
   font-variant-numeric: tabular-nums;
-}
-
-@container certification-dashboard (min-width: 960px) {
-  .dashboard-grid {
-    grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
-  }
 }
 </style>

@@ -1,5 +1,8 @@
 <template>
   <n-card class="dashboard-card" :bordered="false">
+    <template #header-extra v-if="card">
+      <DashboardPngButton :card="card" :title="title" />
+    </template>
     <template #header>
       <n-flex align="center" justify="space-between">
         <div>
@@ -102,6 +105,7 @@
 
 <script setup lang="ts">
 import { ChevronRight20Regular } from '@vicons/fluent'
+import DashboardPngButton from './DashboardPngButton.vue'
 import { useThemeVars } from 'naive-ui'
 import type { CompdocOption } from '@/features/compliance/api/compdocCatalog'
 import { computed, shallowRef } from 'vue'
@@ -124,6 +128,8 @@ import {
 const props = withDefaults(
   defineProps<{
     themeName: ThemeName
+    card?: 'status' | 'cat'
+    scale?: number
     showSliceLabels?: boolean
     counts: Record<string, number>
     statuses?: CompdocOption[]
@@ -226,6 +232,11 @@ const labelPlugin: Plugin<'doughnut'> = {
 }
 const chartOptions = computed<ChartOptions<'doughnut'>>(() => {
   const options = createStatusChartOptions(props.themeName)
+  if (props.scale) {
+    options.devicePixelRatio = props.scale
+    options.animation = false
+    options.events = []
+  }
   if (props.showSliceLabels) options.animation = false
   if (!props.sliceRoute) return options
   return {

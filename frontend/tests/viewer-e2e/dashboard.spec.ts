@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
+import { checkDashboardDownloads } from '../e2e/dashboardPng'
 import { dashboardRiskPage, dashboardSummary } from '../fixtures/compdocDashboard.fixtures'
 import type { ViewerDocument } from '../../src/viewer/api'
 
@@ -425,6 +426,7 @@ for (const [width, theme] of [
     await page.keyboard.press('Escape')
     await expect(toggle).toBeHidden()
     await expect(labels).toHaveCount(10)
+    await checkDashboardDownloads(page, testInfo, theme, width)
     expect(await canvasSizes()).toEqual(before)
     for (const chart of await distributions.locator('.chart-stage').all()) {
       const bounds = (await chart.boundingBox())!

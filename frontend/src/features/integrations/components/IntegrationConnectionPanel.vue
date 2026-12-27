@@ -37,11 +37,16 @@ const healthIcons = {
     <div role="status">
       <component :is="hub ? 'div' : NCard" :class="{ 'hub-status': hub }" size="small" embedded>
         <n-flex align="center" :size="[8, 8]">
-          <n-tag v-if="hub?.health" :type="hub.health.type" size="small" :bordered="false">
+          <n-tag
+            v-if="hub && (state || !hub.configured || hub.health?.type !== 'success')"
+            :type="hub.configured ? 'success' : 'warning'"
+            size="small"
+            :bordered="false"
+          >
             <template #icon>
-              <n-icon :component="healthIcons[hub.health.type]" />
+              <n-icon :component="Settings16Regular" aria-hidden="true" />
             </template>
-            {{ hub.health.label }}
+            {{ hub.configured ? 'Configured' : 'Needs configuration' }}
           </n-tag>
           <n-tag
             v-if="state"
@@ -65,16 +70,11 @@ const healthIcons = {
             }}</template>
             <template v-else>Connection required</template>
           </n-tag>
-          <n-tag
-            v-if="hub && (state || !hub.configured || hub.health?.type !== 'success')"
-            :type="hub.configured ? 'success' : 'warning'"
-            size="small"
-            :bordered="false"
-          >
+          <n-tag v-if="hub?.health" :type="hub.health.type" size="small" :bordered="false">
             <template #icon>
-              <n-icon :component="Settings16Regular" aria-hidden="true" />
+              <n-icon :component="healthIcons[hub.health.type]" />
             </template>
-            {{ hub.configured ? 'Configured' : 'Needs configuration' }}
+            {{ hub.health.label }}
           </n-tag>
         </n-flex>
         <div v-if="hub?.diagnostic" class="connection-info">

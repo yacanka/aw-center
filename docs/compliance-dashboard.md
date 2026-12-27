@@ -17,6 +17,21 @@ For DOORS imports, a Dashboard User with Compliance edit access can use modules
 already mapped to their projects. DocProof lookups use document numbers from
 projects the user can read.
 
+## Download a dashboard card
+
+Use the download icon at the top right of **Document status**, **Document CAT**,
+**Schedule and delivery burndown** or **Document release status**. The website
+and the Windows viewer both create the PNG locally. The file includes the
+whole card with its current filters, visible labels and counts.
+
+Choose **Açık** (light) or **Koyu** (dark). Leave **Şeffaf arka plan** on to
+place the graphic over a slide background. Choose a theme with enough text
+contrast for that slide. Turn transparency off to include the card background.
+These choices only affect the download.
+
+**PNG indir · 3×** renders at three times the displayed width and height.
+For unusually large cards, the dialog offers 2× when it fits the size limit.
+
 ## Importing ATA chapters
 
 The Compliance Documents workbook import accepts an ATA chapter on its own or
