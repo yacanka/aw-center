@@ -18,18 +18,21 @@
             disabled
           />
         </n-form-item-gi>
-        <n-form-item-gi span="0:12 640:5" path="panel" label="Panel">
+        <n-form-item-gi span="0:12 640:5" path="panel" label="Panel (optional)">
           <n-select
             v-model:value="person.panel"
             @update:value="person.ata_chapter = null"
             :options="panelOptions"
-            placeholder="Select Panel"
+            clearable
+            placeholder="Project-wide"
           />
         </n-form-item-gi>
         <n-form-item-gi span="0:12 640:3" path="responsibility_role" label="Role">
           <n-select
-            v-model:value="person.responsibility_role"
-            :options="titleOptions"
+            :value="person.responsibility_role || null"
+            @update:value="person.responsibility_role = $event"
+            aria-label="Assignment role"
+            :options="roleOptions"
             placeholder="Select role"
           />
         </n-form-item-gi>
@@ -39,7 +42,7 @@
             :options="chapterOptions"
             clearable
             :disabled="!person.panel"
-            placeholder="Panel-wide"
+            :placeholder="person.panel ? 'Panel-wide' : 'Project-wide'"
           />
         </n-form-item-gi>
         <n-form-item-gi span="12" path="person_id" label="Person">
@@ -52,6 +55,13 @@
         </n-form-item-gi>
       </n-grid>
     </n-form>
+    <n-alert v-if="popupMode === 'update' && originalPerson !== person.person_id" type="warning">{{
+      assignmentRemovalNotice
+    }}</n-alert>
+    <n-text v-else depth="3"
+      >Leave the panel empty for a project-wide assignment. A linked account gets automatic read
+      access.</n-text
+    >
 
     <template #action
       ><n-flex justify="end"
@@ -64,12 +74,20 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { type FormInst, type FormRules } from 'naive-ui'
-import type { IResponsible, IPerson } from '../models/orgs'
+import {
+  assignmentRemovalNotice,
+  roleOptions,
+  type IResponsible,
+  type IPerson
+} from '../models/orgs'
+import { useRefreshAccess } from '../composables/useOrganizationData'
 import { useOrganizationController } from '../composables/organizationController'
 import { validateForm } from '@/shared/composables/forms'
 import NSearch from './NSearch.vue'
 
 const orgsStore = useOrganizationController()
+const refreshAccess = useRefreshAccess()
+const originalPerson = ref('')
 const emit = defineEmits<{ saved: [] }>()
 const saving = ref(false)
 const showModal = ref(false)
@@ -77,7 +95,6 @@ const popupMode = ref<'new' | 'update'>('new')
 const formRef = ref<FormInst | null>(null)
 const requiredRule = { required: true, trigger: 'blur' } as const
 const rules = ref<FormRules>({
-  panel: [{ ...requiredRule, type: 'number' }],
   responsibility_role: [requiredRule],
   person_id: [requiredRule]
 })
@@ -99,16 +116,6 @@ const chapterOptions = computed(
       ) ?? []
 )
 
-const titleOptions = [
-  { value: 'AS', label: 'AS' },
-  { value: 'CVE', label: 'CVE' },
-  { value: 'IPT', label: 'IPT' },
-  { value: 'SSB', label: 'SSB' },
-  { value: 'Air Force', label: 'Air Force' },
-  { value: 'PSK', label: 'PSK' },
-  { value: 'PCE', label: 'PCE' }
-]
-
 function selectDirectoryPerson(selectedPerson: IPerson | null): void {
   person.value.person_id = selectedPerson?.person_id ?? ''
 }
@@ -116,6 +123,7 @@ function selectDirectoryPerson(selectedPerson: IPerson | null): void {
 function openModal(value: IResponsible, mode: 'new' | 'update') {
   popupMode.value = mode
   person.value = { ...value }
+  originalPerson.value = value.person_id
   if (mode === 'new' && !value.panel && panelOptions.value.length === 1)
     person.value.panel = panelOptions.value[0].value
   personSearchText.value = value.name
@@ -129,6 +137,7 @@ async function save() {
     if (popupMode.value === 'new') await orgsStore.createResponsible(person.value)
     else if (person.value.id !== undefined)
       await orgsStore.updateResponsible(person.value.id, person.value)
+    refreshAccess()
     showModal.value = false
     emit('saved')
   } catch {

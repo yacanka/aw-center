@@ -3,8 +3,7 @@
 from django.db.models.deletion import ProtectedError
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied
 
-from orgs.access_policy import require_project_role
-from orgs.models import ProjectRoleAssignment
+from orgs.access_policy import require_compliance_permission
 
 from .models import (
     ComplianceDocument,
@@ -32,10 +31,7 @@ def purge_document(*, project, document_id, expected_version, operator, reason):
         raise DocumentPurgeError("Reason must contain between 3 and 255 characters.")
 
     with lock_status_project(project):
-        require_project_role(
-            operator, project, ProjectRoleAssignment.Domain.COMPLIANCE,
-            ProjectRoleAssignment.Role.MANAGER,
-        )
+        require_compliance_permission(operator, project, "delete")
         try:
             document = ComplianceDocument.objects.select_for_update().get(
                 pk=document_id, project=project,

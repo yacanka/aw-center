@@ -13,6 +13,7 @@ from django.core import signing
 from django.db import IntegrityError
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
+from orgs.access_policy import has_compliance_permission, require_compliance_permission
 from orgs.models import normalize_panel_name
 
 from awcenter.file_security import calculate_upload_sha256
@@ -112,6 +113,7 @@ class PlannedRow:
     source_rows: tuple[int, ...] = ()
     positions: tuple = ()
     source_version: int | None = None
+    revises_cover: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +129,7 @@ class ImportPlan:
 
     total_rows: int = 0
     cover_snapshot: tuple = ()
+    skipped: tuple[dict, ...] = ()
 
     @property
     def counts(self):
@@ -136,6 +139,7 @@ class ImportPlan:
             "updated_count": counts["update"],
             "unchanged_count": counts["unchanged"],
             "rejected_count": len(self.errors),
+            "skipped_count": len(self.skipped),
         }
 
 
@@ -369,6 +373,7 @@ def _resolve_cover(data, target, covers, group):
     elif current is not None and not number:
         # Detaching this document leaves its former shared cover and siblings intact.
         data.setdefault("issue", current.issue)
+    return cover is not None and cover_changed(cover, data)
 
 
 def _merge_fields(parts, target, *, editable=False):
@@ -500,7 +505,7 @@ def _prepare_candidates(parts, project, request, errors, *, lock_existing, edita
                     for field in MODEL_FIELDS & payload.keys():
                         if payload[field] is None and getattr(target, field) == "":
                             payload[field] = ""
-            _resolve_cover(cover, target, covers, group)
+            revises_cover = _resolve_cover(cover, target, covers, group)
             serializer = ComplianceDocumentSerializer(
                 target, data=payload, partial=target is not None,
                 context={"request": request, "project": project, "import_identity_ids": identities},
@@ -518,6 +523,7 @@ def _prepare_candidates(parts, project, request, errors, *, lock_existing, edita
             planned.append((PlannedRow(
                 location["row"], payload, workflow, target, _resolve_action(target, direct, workflow),
                 None, status, label, tuple(location["source_rows"]), tuple(location["positions"]), source_version,
+                revises_cover=revises_cover,
             ), selection))
         except ImportRowProblem as error:
             errors.append({**error.at(location["row"]), **location})
@@ -563,8 +569,51 @@ def _plan_panel_states(panels, candidates, errors):
     return (), ()
 
 
+def _permission_skips(rows, *, can_add, can_edit):
+    """Check the source requesting a shared revision, before assigning its writer."""
+    skipped = []
+    for row in rows:
+        permission = None
+        if row.action == "create" and not can_add:
+            permission = "add"
+        elif (row.action == "update" or row.revises_cover) and not can_edit:
+            permission = "edit"
+        if permission:
+            skipped.append({
+                "row": row.row_number, "source_rows": list(row.source_rows),
+                "positions": list(row.positions), "code": "IMPORT_PERMISSION_REQUIRED",
+                "fields": {"permission": permission},
+                "company": row.payload.get("company", ""),
+                "document_name": row.payload["document_name"],
+                "document_no": row.payload.get("document_no"),
+            })
+    return skipped
+
+
+def _plan_authorized_rows(candidates, project, panels, errors, *, lock_existing, can_add, can_edit):
+    """Remove invalid groups first. Rebuild shared cover and ATA evidence after each exclusion."""
+    skipped = []
+    while True:
+        panel_errors = []
+        rows, panel_warnings = _plan_panel_states(panels, candidates, panel_errors)
+        planned, cover_errors, cover_warnings, snapshot = plan_covers(rows, project, lock_existing=lock_existing)
+        if cover_errors:
+            errors.extend(cover_errors)
+            excluded = cover_errors
+        else:
+            errors.extend(panel_errors)
+            denied = _permission_skips(rows, can_add=can_add, can_edit=can_edit)
+            if not denied:
+                return planned, panel_warnings + cover_warnings, snapshot, tuple(skipped)
+            skipped.extend(denied)
+            excluded = panel_errors + denied
+        rejected = {(item["row"], item["positions"][0]["line"]) for item in excluded}
+        candidates = [(row, selection) for row, selection in candidates
+                      if (row.row_number, row.positions[0]["line"]) not in rejected]
+
+
 def prepare_tabular_plan(
-    source_rows, project, request, *, mapping, lock_existing=False,
+    source_rows, project, request, *, mapping, lock_existing=False, doors=False,
 ) -> ImportPlan:
     """Validate, match and plan an immutable source before applying any writes."""
     report_import_progress(request, "matching")
@@ -587,23 +636,18 @@ def prepare_tabular_plan(
             cover_labels[cover] = min(label, cover_labels.get(cover, label))
     candidates = _prepare_candidates(parts, project, request, errors, lock_existing=lock_existing, editable=editable)
     report_import_progress(request, "checking")
-    while True:
-        panel_errors = []
-        planned, panel_warnings = _plan_panel_states(panels, candidates, panel_errors)
-        planned, cover_errors, cover_warnings, snapshot = plan_covers(planned, project, lock_existing=lock_existing)
-        if not cover_errors:
-            errors.extend(panel_errors)
-            break
-        errors.extend(cover_errors)
-        # A rejected cover group can no longer supply panel evidence. Reconsider
-        # provisional panel conflicts against the remaining groups.
-        rejected = {(error["row"], error["positions"][0]["line"]) for error in cover_errors}
-        candidates = [(row, selection) for row, selection in candidates
-                      if (row.row_number, row.positions[0]["line"]) not in rejected]
+    if lock_existing:
+        require_compliance_permission(request.user, project, "read")
+        require_compliance_permission(request.user, project, "integrate" if doors else "add")
+    planned, warnings, snapshot, skipped = _plan_authorized_rows(
+        candidates, project, panels, errors, lock_existing=lock_existing,
+        can_add=has_compliance_permission(request.user, project, "add"),
+        can_edit=has_compliance_permission(request.user, project, "edit"),
+    )
     repeated = tuple({"row": min(numbers), "source_rows": sorted(numbers), "code": "IMPORT_SHARED_COVER_NUMBER",
                       "fields": {"cover_page_no": cover_labels[cover]}}
                      for cover, numbers in sorted(cover_sources.items()) if len(numbers) > 1)
-    warnings = panel_warnings + cover_warnings + repeated
+    warnings += repeated
     existing_statuses = set(DocumentStatus.objects.filter(project=project).values_list("value", flat=True))
     requested_statuses = {}
     for row in planned:
@@ -618,7 +662,7 @@ def prepare_tabular_plan(
         planned, tuple(sorted(errors, key=lambda item: item["row"])), mapping,
         panels.changes(row.panel_state for row in planned), panels.snapshot, changes,
         tuple(sorted({number for row in planned if row.status_value == "unknown" for number in row.source_rows})),
-        warnings, source_count, snapshot,
+        warnings, source_count, snapshot, skipped,
     )
 
 
@@ -790,7 +834,7 @@ def plan_fingerprint(plan: ImportPlan) -> str:
         {
             "rows": state, "panels": plan.panel_snapshot, "panel_changes": plan.panel_changes,
             "errors": plan.errors, "warnings": plan.warnings, "covers": plan.cover_snapshot,
-            "total_rows": plan.total_rows,
+            "total_rows": plan.total_rows, "skipped": plan.skipped,
         },
         sort_keys=True, separators=(",", ":"), default=str,
     ).encode()
@@ -931,13 +975,14 @@ def _finish_plan_audit(audit, plan):
     for field, value in counts.items():
         setattr(audit, field, value)
     audit.error_summary = list(plan.errors)[:100]
+    audit.skipped_summary = list(plan.skipped)[:100]
     audit.warning_count = len(plan.warnings)
     audit.warning_summary = list(plan.warnings)[:100]
     audit.status = (
         ImportAudit.Status.PARTIAL
-        if plan.errors and plan.rows
+        if (plan.errors or plan.skipped) and plan.rows
         else ImportAudit.Status.FAILED
-        if plan.errors
+        if plan.errors or plan.skipped
         else ImportAudit.Status.SUCCESS
     )
     audit.completed_at = timezone.now()

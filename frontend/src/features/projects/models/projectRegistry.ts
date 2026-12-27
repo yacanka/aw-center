@@ -17,7 +17,22 @@ export interface ProjectSelection {
   group: { key: string; label: string } | null
 }
 
+export const COMPLIANCE_PERMISSIONS = ['read', 'edit', 'add', 'delete', 'integrate'] as const
+export type CompliancePermission = (typeof COMPLIANCE_PERMISSIONS)[number]
+
+/** Standard role projections are compact. A custom grant overrides the preset completely. */
+export function hasCompliancePermission(
+  project: ProjectRegistryItem | undefined,
+  action: CompliancePermission
+) {
+  if (!project?.roles.compliance || !project.capabilities.includes('compliance')) return false
+  if (project.compliance_permissions) return project.compliance_permissions.includes(action)
+  const role = project.roles.compliance
+  return role === 'manager' || (role === 'editor' && action !== 'delete') || action === 'read'
+}
+
 export interface ProjectRegistryItem {
+  compliance_permissions?: CompliancePermission[]
   slug: string
   name: string
   capabilities: ProjectCapability[]

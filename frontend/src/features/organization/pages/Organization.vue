@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, provide, ref } from 'vue'
 import { useThemeVars } from 'naive-ui'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import Unauthorized from '@/features/session/pages/Unauthorized.vue'
@@ -7,6 +7,11 @@ import type { PersonAssignment } from '../api/organizationPeople'
 import People from './People.vue'
 import Responsibles from './Responsibles.vue'
 import Panels from './Panels.vue'
+import ContactsAccess from './ContactsAccess.vue'
+import MailSettings from './MailSettings.vue'
+import { fetchDirectory } from '../api/directory'
+import { useOrganizationData } from '../composables/useOrganizationData'
+import { organizationProjectsKey } from '../composables/organizationController'
 
 import { viewPreferences } from '@/shared/utils/viewPreferences'
 import { useSessionStore } from '@/features/session/stores/session'
@@ -14,32 +19,52 @@ const prefs = viewPreferences(useSessionStore().getUser.id, 'organization')
 const previous = prefs.read()
 const catalog = useProjectCatalogStore()
 const theme = useThemeVars()
-const sections = ['People', 'Responsibles', 'Panels'] as const
-type Section = (typeof sections)[number]
-const section = ref<Section>(sections.find((s) => s === previous.section) || 'People')
+const basicSections = ['People', 'Responsibles', 'Panels'] as const
+const allSections = [...basicSections, 'Permissions', 'Email'] as const
+type Section = (typeof allSections)[number]
+const selectedSection = ref<Section>(allSections.find((s) => s === previous.section) || 'People')
 const chosen = ref('')
 const recent = ref(previous.recent)
 const initialPanel = ref<number | null>(null)
-const projects = computed(() =>
-  catalog.projects.filter((p) => p.capabilities.includes('organization') && p.roles.organization)
-)
+const { data, loading, error, load } = useOrganizationData(async () => {
+  const [directory] = await Promise.all([fetchDirectory(), catalog.load()])
+  return directory.projects ?? []
+})
+const projects = computed(() => {
+  const readable = new Set(
+    catalog.projects
+      .filter((p) => p.capabilities.includes('organization') && p.roles.organization)
+      .map((p) => p.slug)
+  )
+  return (
+    data.value?.filter((p) => p.can_manage || p.can_manage_access || readable.has(p.slug)) ?? []
+  )
+})
+provide(organizationProjectsKey, projects)
 const project = computed(() =>
   projects.value.length === 1
     ? projects.value[0]
     : projects.value.find((p) => p.slug === chosen.value)
 )
 const suggestion = computed(() => projects.value.find((p) => p.slug === recent.value))
+const sections = computed<readonly Section[]>(() =>
+  project.value?.can_manage_access ? allSections : basicSections
+)
+const section = computed(() =>
+  sections.value.includes(selectedSection.value) ? selectedSection.value : 'People'
+)
 const options = computed(() => projects.value.map((p) => ({ label: p.name, value: p.slug })))
 
 function selectProject(slug: string) {
   initialPanel.value = null
   chosen.value = slug
+  selectedSection.value = section.value
   recent.value = slug
   prefs.save({ recent: slug, section: section.value })
 }
 function selectSection(value: Section) {
   initialPanel.value = null
-  section.value = value
+  selectedSection.value = value
   prefs.save({ recent: suggestion.value?.slug, section: value })
 }
 function openAssignment(item: PersonAssignment) {
@@ -47,28 +72,15 @@ function openAssignment(item: PersonAssignment) {
   selectSection('Responsibles')
   initialPanel.value = item.panel
 }
-function load() {
-  void catalog.load().catch(() => {
-    /* The catalog publishes its error state. */
-  })
-}
-onMounted(load)
 </script>
 <template>
-  <n-spin
-    v-if="catalog.status === 'unknown' || catalog.status === 'loading'"
-    aria-label="Loading organization projects"
-  />
-  <n-result
-    v-else-if="catalog.status === 'error'"
-    status="warning"
-    title="Project catalog unavailable"
-  >
+  <n-spin v-if="loading" aria-label="Loading organization projects" />
+  <n-result v-else-if="error" status="warning" title="Project catalog unavailable">
     <template #footer><n-button @click="load">Retry</n-button></template>
   </n-result>
   <section v-else-if="projects.length" class="organization">
     <header class="workspace-heading">
-      <h1>Organization</h1>
+      <h1>Contact admin</h1>
       <label class="project-picker"
         >Project
         <n-select
@@ -108,7 +120,15 @@ onMounted(load)
           :project="project.slug"
           :initial-panel="initialPanel"
         />
-        <Panels v-else :project="project.slug" />
+        <Panels v-else-if="section === 'Panels'" :project="project.slug" />
+        <ContactsAccess
+          v-else-if="section === 'Permissions' && project.can_manage_access"
+          :project="project.slug"
+        />
+        <MailSettings
+          v-else-if="section === 'Email' && project.can_manage_access"
+          :project="project"
+        />
       </div>
     </template>
   </section>
@@ -117,6 +137,7 @@ onMounted(load)
 <style scoped>
 .organization {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   min-width: 0;
 }
@@ -139,6 +160,12 @@ h1 {
   color: v-bind('theme.textColor2');
 }
 @media (max-width: 600px) {
+  .organization :deep(.n-radio-group) {
+    display: flex;
+    height: auto;
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
   .organization :deep(.n-radio-button) {
     padding-inline: 8px;
   }

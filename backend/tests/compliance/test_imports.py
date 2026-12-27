@@ -284,6 +284,55 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
             format="multipart",
         )
 
+    def test_add_only_skips_updates_without_creating_their_panel_or_status(self):
+        header = ["Document Name", "Document No", "Cover Page Number", "Notes", "Panel", "Status"]
+        initial = [[f"Document {n}", f"D-{n}", f"CP-{n}", "same", "", ""] for n in range(15)]
+        seed = workbook_bytes([("Data", [header, *initial])])
+        self.assertEqual(self.confirm(seed, self.preview(seed).data["confirmation_token"]).data["created_count"], 15)
+        for row in initial[:5]:
+            row[3:] = ["updated", "Skipped panel", "Skipped status"]
+        rows = initial + [[f"New {n}", f"N-{n}", f"NEW-{n}", "new", "", ""] for n in range(20)]
+        content = workbook_bytes([("Data", [header, *rows])])
+        grants = ProjectRoleAssignment.objects.filter(project=self.project, user=self.user)
+        original = self.preview(content).data
+        self.assertEqual(original["updated_count"], 5)
+        grants.update(can_edit=False)
+        self.assertEqual(self.confirm(content, original["confirmation_token"]).status_code, 409)
+        preview = self.preview(content).data
+        confirmed = self.confirm(content, preview["confirmation_token"])
+        self.assertEqual(confirmed.status_code, 201, confirmed.data)
+        for result in (preview, confirmed.data):
+            self.assertEqual((result["created_count"], result["updated_count"], result["unchanged_count"]), (20, 0, 10))
+            self.assertEqual((result["skipped_count"], result["rejected_count"]), (5, 0))
+            self.assertEqual({item["fields"]["permission"] for item in result["skipped_summary"]}, {"edit"})
+        audit = ImportAudit.objects.get(pk=confirmed.data["audit_id"])
+        self.assertEqual((audit.skipped_count, audit.status), (5, ImportAudit.Status.PARTIAL))
+        self.assertEqual(audit.skipped_summary, preview["skipped_summary"])
+        self.assertFalse(Panel.objects.filter(name="Skipped panel").exists())
+        self.assertFalse(DocumentStatus.objects.filter(label="Skipped status").exists())
+        self.assertEqual(ComplianceDocument.objects.filter(notes="same", version=1).count(), 15)
+        grants.update(can_edit=True, can_add=False)
+        self.assertEqual(self.preview(content).status_code, 403)
+
+    def test_add_only_cannot_change_shared_revision_from_new_document(self):
+        cover = CoverPage.objects.create(project=self.project, number="CP-1", issue="A")
+        existing = ComplianceDocument.objects.create(project=self.project, cover_page=cover, document_name="Existing")
+        ProjectRoleAssignment.objects.filter(user=self.user).update(can_edit=False)
+        content = workbook_bytes([("Data", [
+            ["Document Name", "Cover Page Number", "Cover Page Issue"],
+            # A mapped blank also requests a change (clearing the existing revision).
+            ["Unauthorized", "CP-1", "B"], ["Clear", "CP-1", None], ["Allowed", "CP-2", "A"],
+        ])])
+        preview = self.preview(content).data
+        self.assertEqual((preview["created_count"], preview["skipped_count"]), (1, 2))
+        self.assertEqual({entry["document_name"] for entry in preview["skipped_summary"]}, {"Unauthorized", "Clear"})
+        response = self.confirm(content, preview["confirmation_token"])
+        self.assertEqual(response.status_code, 201, response.data)
+        existing.refresh_from_db()
+        self.assertEqual((existing.cover_page.issue, existing.version), ("A", 1))
+        self.assertFalse(ComplianceDocument.objects.filter(document_name__in=["Unauthorized", "Clear"]).exists())
+        self.assertTrue(ComplianceDocument.objects.filter(document_name="Allowed", cover_page__number="CP-2").exists())
+
     def manual_request(self, content, mapping, token=None):
         action = "confirm" if token is not None else "preview"
         data = {"file": self.upload(content), "mapping": json.dumps(mapping)}

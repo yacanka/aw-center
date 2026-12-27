@@ -5,6 +5,7 @@ import re
 from django.db import transaction
 from rest_framework import serializers
 
+from orgs.access_policy import require_compliance_permission
 from orgs.models import Panel
 
 from .cover_changes import (
@@ -344,6 +345,9 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
             return CoverPage.objects.create(project=project, number=change.number, issue=change.issue)
         if change.revise:
             user = self.context["request"].user
+            # Adding a document cannot silently revise an existing shared cover.
+            if self.instance is None:
+                require_compliance_permission(user, project, "edit")
             cover.number = change.number
             cover.issue = change.issue
             cover.version += 1
@@ -454,6 +458,8 @@ class ImportAuditSerializer(serializers.ModelSerializer):
             "created_count",
             "updated_count",
             "unchanged_count",
+            "skipped_count",
+            "skipped_summary",
             "rejected_count",
             "error_summary",
             "warning_count",

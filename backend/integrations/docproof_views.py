@@ -34,8 +34,9 @@ def search(request):
     if not str(document_number or "").strip():
         return error_response("Document number required.", "DOCPROOF_NUMBER_REQUIRED", response_status=400)
     normalized = normalize_document_number(document_number)
-    if is_dashboard_user(request.user) and not dashboard_can_search_document(
-        request.user, document_number, normalized,
+    project_slug = request.query_params.get("project_slug")
+    if (project_slug is not None or is_dashboard_user(request.user)) and not dashboard_can_search_document(
+        request.user, document_number, normalized, project_slug,
     ):
         return error_response(
             "The document is unavailable in your compliance projects.",

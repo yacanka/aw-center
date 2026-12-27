@@ -23,12 +23,13 @@ from integrations.numarator.client import (
 from jobs.artifacts import temporary_output
 from jobs.contracts import JobCancelled, JobExecutionFailure, JobExecutionResult, JobExecutionUncertain
 from jobs.execution import cancellation_requested, current_execution_lease, lock_active_execution, update_progress
-from orgs.access_policy import has_project_role
-from orgs.models import Panel, PanelAtaChapter, ProjectRoleAssignment
+from orgs.access_policy import has_compliance_permission
+from orgs.models import Panel, PanelAtaChapter
 
 from .models import ComplianceDocument, CoverPage, CoverPageNumberAllocation
 from .identity import identity_value
 from .serializers import ComplianceDocumentSerializer
+from .numbering import allocation_permission
 from .numbering_formats import validate_format_context
 from .status_catalog import lock_status_project
 
@@ -144,31 +145,29 @@ def _load_authorized_allocation(job):
         raise JobExecutionFailure(
             "This cover page allocation attempt is stale.", "NUMARATOR_ALLOCATION_STALE"
         )
-    if not _actor_can_edit_allocation(allocation):
+    if not _actor_can_number(allocation):
         raise JobExecutionFailure(
-            "The requester can no longer edit this project.", "PROJECT_ROLE_REQUIRED"
+            "The requester can no longer number this document.", "PROJECT_ROLE_REQUIRED"
         )
     return allocation
 
 
-def _actor_can_edit_allocation(allocation):
+def _actor_can_number(allocation):
     return (
         allocation.project.enabled
         and allocation.actor.is_active
-        and has_project_role(
-            allocation.actor,
-            allocation.project,
-            ProjectRoleAssignment.Domain.COMPLIANCE,
-            ProjectRoleAssignment.Role.EDITOR,
-        )
+        and has_compliance_permission(allocation.actor, allocation.project, "read")
+        and has_compliance_permission(allocation.actor, allocation.project, "integrate")
+        and has_compliance_permission(allocation.actor, allocation.project, allocation_permission(allocation))
     )
 
 
 def _bound_credential(job, allocation):
     if cancellation_requested(job.id):
         raise JobCancelled()
-    if not _actor_can_edit_allocation(allocation):
-        raise JobExecutionFailure("The requester can no longer edit this project.", "PROJECT_ROLE_REQUIRED")
+    allocation.actor.refresh_from_db(fields=["is_active", "is_superuser"])
+    if not _actor_can_number(allocation):
+        raise JobExecutionFailure("The requester can no longer number this document.", "PROJECT_ROLE_REQUIRED")
     if (
         not is_configured(allocation.project.slug)
         or allocation.format_code not in project_format_codes(allocation.project.slug)
@@ -240,9 +239,9 @@ def _record_remote_allocation(job, allocation_id, generated):
 @transaction.atomic
 def _bind_document(job, allocation_id):
     allocation = _lock(job, allocation_id)
-    if not _actor_can_edit_allocation(allocation):
+    if not _actor_can_number(allocation):
         raise JobExecutionFailure(
-            "The requester can no longer edit this project.", "PROJECT_ROLE_REQUIRED"
+            "The requester can no longer number this document.", "PROJECT_ROLE_REQUIRED"
         )
     with lock_status_project(allocation.project):
         if allocation.document_id:
@@ -285,6 +284,7 @@ def _bind_new_document(allocation):
 
 def _allocation_document_payload(allocation):
     payload = dict(allocation.document_snapshot)
+    payload.pop("_creating_document", None)
     if "panel_assignments" not in payload and payload.get("panel") is not None:
         legacy_chapter = PanelAtaChapter.objects.filter(
             project=allocation.project, legacy_panel_id=payload["panel"],

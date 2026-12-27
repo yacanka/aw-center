@@ -103,11 +103,19 @@ export async function updatePerson(
 }
 
 /** Delete a directory person. */
-export async function deletePerson(state: OrganizationState, id: number): Promise<void> {
-  await runOrganizationRequest<void>(state, axios.delete(peoplePath(state, id)), () => {
-    state.people = state.people.filter((person) => person.id !== id)
-    notifySuccess('Deleted successfully.')
-  })
+export async function deletePerson(
+  state: OrganizationState,
+  id: number,
+  version: number
+): Promise<void> {
+  await runOrganizationRequest<void>(
+    state,
+    axios.delete(peoplePath(state, id), { params: { version } }),
+    () => {
+      state.people = state.people.filter((person) => person.id !== id)
+      notifySuccess('Deleted successfully.')
+    }
+  )
 }
 
 /** Import people from a validated workbook. */
@@ -200,14 +208,20 @@ function peoplePath(state: OrganizationState, personId?: number): string {
 }
 
 function personPayload(person: IPerson) {
-  return { person_id: person.person_id, name: person.name, email: person.email }
+  return {
+    person_id: person.person_id,
+    name: person.name,
+    email: person.email,
+    ...(person.version !== undefined ? { version: person.version } : {})
+  }
 }
 
 export interface PersonAssignment {
   id: number
+  version: number
   project: string
   project_name: string
-  panel: number
+  panel: number | null
   panel_name: string
   panel_ata?: string
   role: string
@@ -223,5 +237,8 @@ export async function fetchPersonAssignments(project: string, person: number, pa
 }
 
 export async function removePersonAssignment(assignment: PersonAssignment) {
-  await axios.delete(organizationPath(assignment.project, 'responsible-assignments', assignment.id))
+  await axios.delete(
+    organizationPath(assignment.project, 'responsible-assignments', assignment.id),
+    { params: { version: assignment.version } }
+  )
 }

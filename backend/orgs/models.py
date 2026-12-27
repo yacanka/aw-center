@@ -6,7 +6,7 @@ from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.db.models import Q
 from django.db.models.deletion import ProtectedError
-from django.db.models.signals import pre_delete
+from django.db.models.signals import post_delete, pre_delete
 from django.dispatch import receiver
 
 
@@ -275,6 +275,11 @@ def protect_pending_numbering(sender, instance, **kwargs):
 class Person(models.Model):
     """Global employee directory entry referenced by project assignments."""
 
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="directory_person", editable=False,
+    )
+    version = models.PositiveIntegerField(default=1, editable=False)
     person_id = models.CharField(unique=True, max_length=32, db_index=True)
     name = models.CharField(max_length=255, db_index=True)
     email = models.EmailField(db_index=True)
@@ -290,10 +295,12 @@ class Person(models.Model):
 
 
 class ResponsibleAssignment(models.Model):
-    """Assign a directory person to a responsibility within one panel."""
+    """Assign one responsibility to a whole project, a panel or one chapter."""
 
+    version = models.PositiveIntegerField(default=1, editable=False)
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="contact_assignments")
     panel = models.ForeignKey(
-        Panel,
+        Panel, null=True, blank=True,
         on_delete=models.CASCADE,
         related_name="responsible_assignments",
     )
@@ -312,8 +319,17 @@ class ResponsibleAssignment(models.Model):
     )
 
     class Meta:
-        ordering = ["panel__project__name", "panel__ata", "person__name", "id"]
+        ordering = ["project__name", "panel__ata", "person__name", "id"]
         constraints = [
+            models.UniqueConstraint(
+                fields=["project", "person", "responsibility_role"],
+                condition=Q(panel__isnull=True),
+                name="orgs_unique_projectwide_assignment",
+            ),
+            models.CheckConstraint(
+                condition=Q(panel__isnull=False) | Q(ata_chapter__isnull=True),
+                name="orgs_chapter_requires_panel",
+            ),
             models.UniqueConstraint(
                 fields=["panel", "person", "responsibility_role"],
                 condition=Q(ata_chapter__isnull=True),
@@ -326,29 +342,71 @@ class ResponsibleAssignment(models.Model):
             ),
         ]
 
-    @property
-    def project(self):
-        return self.panel.project
-
     def clean(self):
         super().clean()
+        if self.panel_id and self.panel.project_id != self.project_id:
+            raise ValidationError({"panel": "Panel must belong to this project."})
         if self.ata_chapter_id and self.ata_chapter.panel_id != self.panel_id:
             raise ValidationError({"ata_chapter": "ATA chapter must belong to the selected panel."})
 
     @transaction.atomic
     def save(self, *args, **kwargs):
+        previous = type(self).objects.select_for_update().order_by("pk").filter(pk=self.pk).first() if self.pk else None
+        if self.panel_id:
+            self.panel = Panel.objects.select_for_update().get(pk=self.panel_id)
+            if not self.project_id:
+                self.project_id = self.panel.project_id
         if self.ata_chapter_id:
-            Panel.objects.select_for_update().only("pk").get(pk=self.panel_id)
             self.ata_chapter = PanelAtaChapter.objects.select_for_update().get(pk=self.ata_chapter_id)
         self.clean()
+        person_ids = {self.person_id}
+        if previous:
+            person_ids.add(previous.person_id)
+        list(Person.objects.select_for_update().filter(pk__in=person_ids).order_by("pk"))
         super().save(*args, **kwargs)
+        if previous and (previous.project_id, previous.person_id) != (self.project_id, self.person_id):
+            revoke_last_assignment(previous)
 
     def __str__(self):
         return f"{self.person} — {self.get_responsibility_role_display()}"
 
 
+COMPLIANCE_PERMISSIONS = ("read", "edit", "add", "delete", "integrate")
+ROLE_PERMISSIONS = {
+    "viewer": ("read",),
+    "editor": ("read", "edit", "add", "integrate"),
+    "manager": COMPLIANCE_PERMISSIONS,
+}
+
+
+def permission_flags(permissions):
+    return {f"can_{key}": key in permissions for key in COMPLIANCE_PERMISSIONS}
+
+
+class ProjectGrantQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        # Existing role-based writers must also replace the associated flags on downgrade.
+        if isinstance(kwargs.get("role"), str):
+            for field, enabled in permission_flags(ROLE_PERMISSIONS.get(kwargs["role"], ())).items():
+                kwargs.setdefault(field, enabled)
+            kwargs.setdefault("version", models.F("version") + 1)
+        return super().update(**kwargs)
+
+
 class ProjectRoleAssignment(models.Model):
     """Grant one domain role to either a user or a group for one project."""
+
+    objects = ProjectGrantQuerySet.as_manager()
+    version = models.PositiveIntegerField(default=1, editable=False)
+    can_read = models.BooleanField(default=False, editable=False)
+    can_edit = models.BooleanField(default=False, editable=False)
+    can_add = models.BooleanField(default=False, editable=False)
+    can_delete = models.BooleanField(default=False, editable=False)
+    can_integrate = models.BooleanField(default=False, editable=False)
+
+    @property
+    def permissions(self):
+        return [key for key in COMPLIANCE_PERMISSIONS if getattr(self, f"can_{key}")]
 
     class Domain(models.TextChoices):
         COMPLIANCE = "compliance", "Compliance documents"
@@ -416,7 +474,26 @@ class ProjectRoleAssignment(models.Model):
         if self.role not in self.VALID_ROLES.get(self.domain, set()):
             raise ValidationError({"role": "This role is not valid for the selected domain."})
 
-    def save(self, *args, **kwargs):
+    @transaction.atomic
+    def save(self, *args, permissions=None, **kwargs):
+        if self.domain == self.Domain.COMPLIANCE:
+            if permissions is None:
+                # A normal admin save must not replace custom flags with a preset.
+                previous = None
+                if not self._state.adding:
+                    previous = type(self).objects.select_for_update().order_by("pk").get(pk=self.pk)
+                    self.version = previous.version
+                if previous and (previous.domain, previous.role) == (self.domain, self.role):
+                    permissions = previous.permissions
+                else:
+                    permissions = ROLE_PERMISSIONS.get(self.role, ())
+            flags = permission_flags(permissions)
+            for field, enabled in flags.items():
+                setattr(self, field, enabled)
+            if self.pk:
+                self.version += 1
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = set(kwargs["update_fields"]) | set(flags) | {"version"}
         self.full_clean()
         return super().save(*args, **kwargs)
 
@@ -426,3 +503,38 @@ class ProjectRoleAssignment(models.Model):
 
     def __str__(self):
         return f"{self.project.slug}:{self.domain}:{self.role}:{self.subject}"
+
+
+class ProjectMailSettings(models.Model):
+    project = models.OneToOneField(Project, on_delete=models.CASCADE, related_name="mail_settings")
+    version = models.PositiveIntegerField(default=1)
+    config = models.JSONField(default=dict)
+
+
+class ContactChange(models.Model):
+    """Record scope and action without retaining contact addresses or message content."""
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    action = models.CharField(max_length=64)
+    details = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+def revoke_personal_access(project_ids, user_id):
+    if user_id:
+        ProjectRoleAssignment.objects.filter(
+            user_id=user_id, project_id__in=project_ids, domain="compliance",
+        ).delete()
+
+
+def revoke_last_assignment(assignment):
+    person = Person.objects.select_for_update().filter(pk=assignment.person_id).first()
+    if person and person.user_id and not person.responsible_assignments.filter(project_id=assignment.project_id).exists():
+        revoke_personal_access([assignment.project_id], person.user_id)
+
+
+@receiver(post_delete, sender=ResponsibleAssignment)
+def remove_orphaned_grant(sender, instance, **kwargs):
+    # Also covers cascades from panel removal and queryset deletes.
+    revoke_last_assignment(instance)

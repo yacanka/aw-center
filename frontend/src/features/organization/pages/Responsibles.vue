@@ -4,12 +4,14 @@ import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiErro
 import { useSessionStore } from '@/features/session/stores/session'
 import { viewPreferences } from '@/shared/utils/viewPreferences'
 import { provideOrganizationDirectory } from '../composables/organizationController'
-import type { IResponsible } from '../models/orgs'
+import { assignmentRemovalNotice, type IResponsible } from '../models/orgs'
+import { useRefreshAccess } from '../composables/useOrganizationData'
 import OrganizationDirectory from '../components/OrganizationDirectory.vue'
 import ResponsiblePopup from '../components/ResponsiblePopup.vue'
 
 const props = defineProps<{ project: string; initialPanel: number | null }>()
 const store = provideOrganizationDirectory(props.project)
+const refreshAccess = useRefreshAccess()
 const canManage = computed(() => store.canManageProject(props.project))
 const editor = ref<InstanceType<typeof ResponsiblePopup>>()
 const panel = ref(props.initialPanel)
@@ -80,16 +82,17 @@ function add() {
   )
 }
 function remove(item: IResponsible) {
-  if (item.id === undefined) return
-  const id = item.id
+  const { id, version } = item
+  if (id === undefined || version === undefined) return
   window.$dialog.warning({
     title: 'Remove assignment?',
-    content: `Remove ${item.name} as ${item.responsibility_role} from ${item.panel_name}?`,
+    content: `Remove ${item.name} as ${item.responsibility_role} from ${item.panel_name || 'this project'}? ${assignmentRemovalNotice}`,
     positiveText: 'Remove assignment',
     negativeText: 'Cancel',
     onPositiveClick: async () => {
       try {
-        await store.deleteResponsible(id)
+        await store.deleteResponsible(id, version)
+        refreshAccess()
         if (!store.getResponsibles.length && page.value > 1) page.value--
         else await load()
       } catch {
@@ -103,7 +106,7 @@ onMounted(initialize)
 <template>
   <OrganizationDirectory
     title="Responsibles"
-    description="See who is responsible for each panel and ATA chapter."
+    description="See responsibilities across the project, panels and ATA chapters."
     :count="store.getResponsibles.length"
     :error="error"
     :loading="loading"
@@ -111,7 +114,7 @@ onMounted(initialize)
     @retry="initialize"
   >
     <template v-if="canManage" #actions
-      ><n-button type="primary" :disabled="!options.length" @click="add"
+      ><n-button type="primary" :disabled="loading || !!error" @click="add"
         >New assignment</n-button
       ></template
     >
@@ -133,8 +136,10 @@ onMounted(initialize)
         </div>
         <div>
           <n-tag size="small" :bordered="false">{{ item.responsibility_role }}</n-tag>
-          {{ item.panel_name
-          }}<small>{{ item.panel_ata ? 'ATA ' + item.panel_ata : 'Panel-wide' }}</small>
+          {{ item.panel_name || 'Project-wide'
+          }}<small v-if="item.panel">{{
+            item.panel_ata ? 'ATA ' + item.panel_ata : 'Panel-wide'
+          }}</small>
         </div>
         <n-flex v-if="canManage" size="small"
           ><n-button size="small" @click="editor?.openModal({ ...item, project }, 'update')"

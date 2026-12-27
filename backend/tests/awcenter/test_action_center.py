@@ -64,6 +64,20 @@ class ActionCenterTests(CatalogTestMixin, TestCase):
         self.assertEqual(allowed.data["items"][1]["id"], f"import:{audit.pk}")
         self.assertIn(f"audit={audit.pk}", allowed.data["items"][1]["action_path"])
 
+    def test_import_permission_skips_are_distinct_from_rejected_rows(self):
+        audit = create_partial_audit()
+        grant_project_role(self.user, audit.project, "compliance", "viewer")
+        for status, skipped, rejected in [(ImportAudit.Status.PARTIAL, 2, 1), (ImportAudit.Status.FAILED, 4, 0)]:
+            with self.subTest(status=status):
+                audit.status = status
+                audit.created_count = audit.total_rows - skipped - rejected
+                audit.skipped_count = skipped
+                audit.rejected_count = rejected
+                audit.save()
+                item = self.client.get("/api/attention/").data["items"][0]
+                self.assertIn(f"{skipped} of 4 rows skipped due to project permissions", item["detail"])
+                self.assertEqual("rejected due to errors" in item["detail"], bool(rejected))
+
     def test_only_invitation_managers_see_links_approaching_expiry(self):
         """Invitation warnings mirror the staff and add-user permission boundary."""
 

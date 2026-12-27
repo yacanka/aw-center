@@ -567,7 +567,7 @@ class DoorsDesktopLifecycleTests(SimpleTestCase):
                     patch.dict("integrations.doors.job_executor.DOORS_TASKS", {"doors.run_dxl": task}),
                     self.assertRaises(JobExecutionFailure) as raised,
                 ):
-                    execute_doors_job(SimpleNamespace(kind="doors.run_dxl", reconcile_on_lease_loss=False))
+                    execute_doors_job(SimpleNamespace(kind="doors.run_dxl", parameters={}, reconcile_on_lease_loss=False))
                 expected = code if code in CONNECTION_FAILURES else "DOORS_CONNECTION_FAILED"
                 self.assertEqual(raised.exception.code, expected)
                 self.assertEqual(str(raised.exception), CONNECTION_FAILURES[expected])
@@ -630,7 +630,7 @@ class DoorsResultIntegrityTests(SimpleTestCase):
                         patch.dict("integrations.doors.job_executor.DOORS_TASKS", {kind: Mock(side_effect=error)}),
                         self.assertRaises(JobExecutionUncertain if writing else JobExecutionFailure) as raised,
                     ):
-                        execute_doors_job(SimpleNamespace(kind=kind, reconcile_on_lease_loss=writing))
+                        execute_doors_job(SimpleNamespace(kind=kind, parameters={}, reconcile_on_lease_loss=writing))
                     if not writing:
                         self.assertEqual(raised.exception.code, "DOORS_DXL_FAILED")
                         self.assertEqual(str(raised.exception), error.public_message)

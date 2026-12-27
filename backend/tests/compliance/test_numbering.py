@@ -134,6 +134,56 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
         self.assertEqual(CoverPageNumberAllocation.objects.count(), 1)
         self.assertEqual(Job.objects.count(), 1)
 
+    @patch("compliance.numbering_executor.NumaratorClient")
+    def test_creation_needs_integrate_and_add_through_worker_completion(self, client_class):
+        grants = ProjectRoleAssignment.objects.filter(user=self.editor, project=self.project)
+        grants.update(can_integrate=False)
+        self.assertEqual(self.client.post(self.url, self.payload(), format="json").status_code, 403)
+        grants.update(can_add=False, can_integrate=True)
+        self.assertEqual(self.client.post(self.url, self.payload(), format="json").status_code, 403)
+        grants.update(can_add=True, can_edit=False)
+        target = ComplianceDocument.objects.create(
+            project=self.project, document_name="Waiting", panel=self.panel,
+            cover_page=CoverPage.objects.create(project=self.project, number=""),
+        )
+        edit = {**self.payload(name=target.document_name), "document_id": str(target.pk)}
+        self.assertEqual(self.client.post(self.url, edit, format="json").status_code, 403)
+        pending = self.client.post(self.url, self.payload(), format="json")
+        self.assertEqual(pending.status_code, 202, pending.data)
+        client = client_class.return_value
+        client.generate_number.return_value = GeneratedNumber(41, "CP-41", "COVER_PAGE", "active", "request-1")
+        client.mark_used.return_value = GeneratedNumber(41, "CP-41", "COVER_PAGE", "used", "request-2")
+        execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
+        allocation = CoverPageNumberAllocation.objects.get(pk=pending.data["id"])
+        self.assertEqual(allocation.status, CoverPageNumberAllocation.Status.COMPLETED)
+        self.assertEqual(allocation.document.cover_page.number, "CP-41")
+
+    @patch("compliance.numbering_executor.NumaratorClient")
+    def test_permission_revoked_after_remote_allocation_preserves_number_without_binding(self, client_class):
+        grants = ProjectRoleAssignment.objects.filter(user=self.editor, project=self.project)
+
+        def revoke(**kwargs):
+            grants.update(can_integrate=False)
+            return GeneratedNumber(42, "CP-42", "COVER_PAGE", "active", "request-1")
+
+        client = client_class.return_value
+        client.generate_number.side_effect = revoke
+        pending = self.client.post(self.url, self.payload(), format="json")
+        execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
+        allocation = CoverPageNumberAllocation.objects.get(pk=pending.data["id"])
+        self.assertEqual(allocation.remote_id, 42)
+        self.assertEqual(allocation.current_job.error_code, "PROJECT_ROLE_REQUIRED")
+        self.assertFalse(ComplianceDocument.objects.exists())
+        resume = f"{self.url}{allocation.pk}/resume/"
+        self.assertEqual(self.client.post(resume, {"version": allocation.version}, format="json").status_code, 403)
+        grants.update(can_integrate=True)
+        self.assertEqual(self.client.post(resume, {"version": allocation.version}, format="json").status_code, 202)
+        client.mark_used.return_value = GeneratedNumber(42, "CP-42", "COVER_PAGE", "used", "request-2")
+        execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
+        client.generate_number.assert_called_once()
+        allocation.refresh_from_db()
+        self.assertEqual(allocation.status, CoverPageNumberAllocation.Status.COMPLETED)
+
     def test_confirmed_disconnect_cancels_unsent_work_and_requires_the_original_key(self):
         created = self.client.post(self.url, self.payload(), format="json")
         allocation = CoverPageNumberAllocation.objects.get(pk=created.data["id"])
@@ -440,6 +490,7 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
 
     @patch("compliance.numbering_executor.NumaratorClient")
     def test_worker_assigns_number_to_existing_unnumbered_document(self, client_class):
+        ProjectRoleAssignment.objects.filter(user=self.editor).update(can_add=False)
         cover_page = CoverPage.objects.create(project=self.project, number="", issue="A")
         document = ComplianceDocument.objects.create(
             project=self.project,

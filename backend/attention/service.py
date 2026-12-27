@@ -162,7 +162,12 @@ def import_item(audit):
     failed = audit.status == ImportAudit.Status.FAILED
     detail = f"{audit.rejected_count} of {audit.total_rows} rows rejected."
     guidance = "Review the recorded row errors, correct the source file, and import again."
-    if failed:
+    if audit.skipped_count:
+        detail = f"{audit.skipped_count} of {audit.total_rows} rows skipped due to project permissions."
+        if audit.rejected_count:
+            detail += f" {audit.rejected_count} rejected due to errors."
+        guidance = "Review the skipped rows and check the required project permissions before retrying."
+    elif failed:
         first = next(iter(audit.error_summary or []), {})
         if isinstance(first, dict) and first.get("code") in ("IMPORT_TARGET_CONFLICT", "VERSION_CONFLICT"):
             detail = "The import targets changed after preview."

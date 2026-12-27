@@ -21,7 +21,8 @@ const themeVars = useThemeVars()
           size="small"
           :bordered="false"
         >
-          {{ access.project_name }} · {{ access.application }} · {{ access.role
+          {{ access.project_name }} · {{ access.application }} ·
+          {{ access.permissions?.join(', ') || access.role
           }}{{ access.project_enabled ? '' : ' (project disabled)' }}
         </n-tag>
       </template>
@@ -32,8 +33,8 @@ const themeVars = useThemeVars()
     <template v-else>
       <h3>Project &amp; application access</h3>
       <p>
-        Roles are scoped to one project and application. The strongest direct or group role applies.
-        Application availability and record rules still apply.
+        Roles are scoped to one project and application. Document permissions combine direct, group
+        and contact access. Application availability and record rules still apply.
       </p>
       <n-text v-if="user.is_superuser"
         >Superuser: highest role in every project application while the account is active. Disabled
@@ -46,12 +47,21 @@ const themeVars = useThemeVars()
       >
         <div class="project-heading">
           <strong>{{ access.project_name }} · {{ access.application }}</strong>
-          <n-tag size="small" :bordered="false">{{ access.role }}</n-tag>
+          <n-tag size="small" :bordered="false">{{
+            access.permissions?.join(', ') || access.role
+          }}</n-tag>
           <n-tag v-if="!access.project_enabled" size="small" type="warning">Project disabled</n-tag>
         </div>
         <n-text depth="3">{{ access.project_slug }}</n-text>
         <div v-for="(source, index) in access.sources" :key="index">
-          {{ source.kind === 'direct' ? 'Direct assignment' : `Via role: ${source.group_name}` }} ·
+          {{
+            source.kind === 'contact'
+              ? 'Project contact'
+              : source.kind === 'direct'
+                ? 'Direct assignment'
+                : `Via role: ${source.group_name}`
+          }}
+          ·
           {{ source.role }}
         </div>
       </div>

@@ -227,11 +227,12 @@ export async function enqueueDoorsModuleCheck(
 export async function enqueueDoorsModuleExport(
   modulePath: string,
   limit: number,
-  idempotencyKey: string
+  idempotencyKey: string,
+  project?: string
 ): Promise<Job> {
   return enqueueDoorsJob(
     `${API_PATHS.doors}/module-export-jobs/`,
-    { module_path: modulePath, limit },
+    { module_path: modulePath, limit, ...(project ? { project_slug: project } : {}) },
     idempotencyKey
   )
 }

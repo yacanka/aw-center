@@ -6,14 +6,24 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import CompDocTable from '@/features/compliance/pages/CompDocTable.vue'
 import CompDocWorkspace from '@/features/compliance/components/CompDocWorkspace.vue'
 import CompDocBulkNumbering from '@/features/compliance/components/CompDocBulkNumbering.vue'
+import CompDocTableToolbar from '@/features/compliance/components/CompDocTableToolbar.vue'
+import DoorsImportPopup from '@/features/compliance/components/DoorsImportPopup.vue'
+import UploadPopup from '@/features/compliance/components/UploadPopup.vue'
+import type { CompliancePermission } from '@/features/projects/models/projectRegistry'
 
+const project = vi.hoisted(() => ({
+  slug: 'hys',
+  capabilities: ['compliance'],
+  roles: { compliance: 'manager' },
+  compliance_permissions: undefined as CompliancePermission[] | undefined
+}))
 const { get, notifyError } = vi.hoisted(() => ({ get: vi.fn(), notifyError: vi.fn() }))
 vi.mock('@/shared/api/http', () => ({ apiClient: { get }, isAuthenticationFailure: () => false }))
 vi.mock('@/shared/services/notify', () => ({ notifyError, notifySuccess: vi.fn() }))
 vi.mock('@/features/projects/stores/projectCatalog', () => ({
   useProjectCatalogStore: () => ({
     status: 'ready',
-    hasManagementRole: () => true,
+    projects: [project],
     load: async () => {}
   })
 }))
@@ -31,7 +41,12 @@ const page = (results: unknown[], count = results.length) => ({
   data: { count, results, next: null, previous: null }
 })
 
-async function mountTable(query: Record<string, string>, detail?: Promise<unknown>) {
+async function mountTable(
+  query: Record<string, string>,
+  detail?: Promise<unknown>,
+  permissions?: CompliancePermission[]
+) {
+  project.compliance_permissions = permissions
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ name: 'compdocs', path: '/:project', component: CompDocTable }]
@@ -65,6 +80,7 @@ async function mountTable(query: Record<string, string>, detail?: Promise<unknow
       plugins: [createPinia(), router],
       stubs: {
         NDataTable: table,
+        NDropdown: true,
         NText: true,
         NFlex: true,
         NButton: true,
@@ -77,6 +93,58 @@ async function mountTable(query: Record<string, string>, detail?: Promise<unknow
   await flushPromises()
   return { wrapper, router }
 }
+
+it.each([
+  { permissions: ['read'] },
+  { permissions: ['read', 'add'] },
+  { permissions: ['read', 'edit'] },
+  { permissions: ['read', 'delete'] },
+  { permissions: ['read', 'integrate'] },
+  { permissions: ['read', 'add', 'integrate'] },
+  { permissions: ['read', 'edit', 'integrate'] }
+] satisfies { permissions: CompliancePermission[] }[])(
+  'gates individual document actions for $permissions even with a manager role label',
+  async ({ permissions }) => {
+    const granted = new Set<CompliancePermission>(permissions)
+    const { wrapper } = await mountTable({}, undefined, permissions)
+    try {
+      const add = granted.has('add')
+      const edit = granted.has('edit')
+      const integrate = granted.has('integrate')
+      const doors = integrate && (add || edit)
+      expect(wrapper.getComponent(CompDocTableToolbar).props()).toMatchObject({
+        canCreate: add,
+        canImport: add,
+        canIntegrate: integrate,
+        canImportDoors: doors,
+        canOpenAllocations: doors,
+        canNumberExisting: integrate && edit
+      })
+      expect(wrapper.findComponent(DoorsImportPopup).exists()).toBe(doors)
+      expect(wrapper.findComponent(UploadPopup).exists()).toBe(add)
+      expect(wrapper.findComponent(CompDocBulkNumbering).exists()).toBe(integrate && edit)
+      expect(wrapper.getComponent(CompDocWorkspace).props()).toMatchObject({
+        canEdit: edit,
+        canDelete: granted.has('delete')
+      })
+      await wrapper.get('button').trigger('contextmenu')
+      expect(wrapper.find('n-dropdown-stub').exists()).toBe(true)
+    } finally {
+      wrapper.unmount()
+    }
+  }
+)
+
+it('keeps the document table and email action unavailable without read permission', async () => {
+  const { wrapper } = await mountTable({}, undefined, ['integrate', 'add', 'edit', 'delete'])
+  try {
+    expect(wrapper.findComponent(table).exists()).toBe(false)
+    expect(wrapper.findComponent(CompDocTableToolbar).exists()).toBe(false)
+    expect(get).not.toHaveBeenCalled()
+  } finally {
+    wrapper.unmount()
+  }
+})
 
 it('keeps company labels and filtering tied to the selected document', async () => {
   const { wrapper } = await mountTable({})

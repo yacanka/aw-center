@@ -4,7 +4,6 @@ from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from orgs.models import ProjectRoleAssignment
 
 from .project_scope import ProjectComplianceMixin
 from .services import transition_document
@@ -18,7 +17,7 @@ class TransitionInputSerializer(serializers.Serializer):
 
 
 class TransitionView(ProjectComplianceMixin, APIView):
-    minimum_role = ProjectRoleAssignment.Role.EDITOR
+    required_permission = "edit"
 
     def post(self, request, project_slug, document_id):
         serializer = TransitionInputSerializer(data=request.data)

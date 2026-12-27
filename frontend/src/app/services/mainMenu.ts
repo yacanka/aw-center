@@ -30,7 +30,10 @@ import {
 import JiraIcon from '@/app/components/icons/JiraIcon.vue'
 import type { ProjectRegistryItem } from '@/features/projects/models/projectRegistry'
 import type { IUser } from '@/features/session/models/auth'
-import { filterNavigationByAccess } from '@/features/session/services/accessPolicy'
+import {
+  filterNavigationByAccess,
+  hasEffectivePermission
+} from '@/features/session/services/accessPolicy'
 
 export type ProjectMenuOption = MenuOption & {
   name: string
@@ -80,16 +83,21 @@ export function createMainMenuOptions(
       )
     )
   }
-  if (organizationAvailable)
+  if (!user.dashboard_only)
     certification.push(
       item(
         'Panels & Contacts',
-        '/organization',
+        '/contacts',
         PeopleAudience24Regular,
         'Find panel members and project responsibilities.'
       )
     )
 
+  const contactAdmin =
+    !user.dashboard_only &&
+    (organizationAvailable ||
+      user.is_superuser ||
+      (user.is_staff && hasEffectivePermission(user, 'orgs.manage_project_roles')))
   return filterNavigationByAccess<ProjectMenuOption>(
     [
       item('Home', '/home', Home24Regular, 'Find tools, ask the assistant or review alerts.'),
@@ -265,7 +273,17 @@ export function createMainMenuOptions(
             '/users',
             People24Regular,
             'Manage accounts, roles and permissions.'
-          )
+          ),
+          ...(contactAdmin
+            ? [
+                item(
+                  'Contact admin',
+                  '/organization',
+                  PeopleAudience24Regular,
+                  'Review people, assignments and project access.'
+                )
+              ]
+            : [])
         ]
       ),
       item(

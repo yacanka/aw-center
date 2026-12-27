@@ -2,17 +2,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope } from 'vue'
 import { createOrganizationController } from '@/features/organization/composables/organizationController'
 
-const http = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }))
+const http = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), delete: vi.fn() }))
 vi.mock('@/shared/api/http', () => ({ apiClient: http }))
 vi.mock('@/shared/services/notify', () => ({ notifySuccess: vi.fn(), notifyError: vi.fn() }))
 
 import {
   fetchPanels,
+  deleteResponsible,
   fetchResponsibles,
   updatePanel,
   updateResponsible
 } from '@/features/organization/api/organizationProjects'
 import { createOrganizationState } from '@/features/organization/composables/organizationState'
+import { updatePerson, deletePerson } from '@/features/organization/api/organizationPeople'
 
 describe('organization project API', () => {
   beforeEach(() => vi.resetAllMocks())
@@ -69,6 +71,36 @@ describe('organization project API', () => {
       person_id: '100001',
       responsibility_role: 'AS',
       ata_chapter: 5
+    })
+  })
+
+  it('submits versioned project-wide changes and keeps account linking out of ordinary writes', async () => {
+    const state = createOrganizationState()
+    state.project = 'demo'
+    const person = { name: 'Test', email: 'test@example.test', person_id: 'T123', version: 5 }
+    http.put.mockResolvedValue({ status: 200, data: person })
+    http.delete.mockResolvedValue({ status: 204, data: null })
+    await updatePerson(state, 8, { ...person, user_id: 1, username: 'test' })
+    expect(http.put).toHaveBeenCalledWith('projects/demo/organization/people/8/', person)
+    await updateResponsible(state, 9, {
+      ...person,
+      version: 2,
+      panel: null,
+      responsibility_role: 'CVE'
+    })
+    const endpoint = 'projects/demo/organization/responsible-assignments/9/'
+    expect(http.put).toHaveBeenCalledWith(endpoint, {
+      version: 2,
+      panel: null,
+      ata_chapter: null,
+      person_id: 'T123',
+      responsibility_role: 'CVE'
+    })
+    await deleteResponsible(state, 9, 3)
+    expect(http.delete).toHaveBeenCalledWith(endpoint, { params: { version: 3 } })
+    await deletePerson(state, 8, 6)
+    expect(http.delete).toHaveBeenCalledWith('projects/demo/organization/people/8/', {
+      params: { version: 6 }
     })
   })
 

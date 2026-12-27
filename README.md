@@ -6,7 +6,7 @@ AW Center; proje bazlı uyumluluk dokümanı yönetimini, JIRA ve mühendislik e
 
 AW Center, kullanıcı erişimini ve doküman işlemlerini uygulama sunucusunda denetler:
 
-- **Proje bazlı yetkilendirme:** Görüntüleme ve işlem yapma izinleri, kullanıcının ilgili projedeki rolüne göre kontrol edilir.
+- **Proje bazlı yetkilendirme:** Certification işlemlerinde sunucu, kullanıcıya ve gruplarına tanımlanan proje izinlerini görevden gelen okuma izniyle birleştirir.
 - **Oturum koruması:** Kullanıcı oturumları sunucuda yönetilir. Oturum çerezi JavaScript erişimine kapalıdır; veri değiştiren tarayıcı isteklerinde CSRF doğrulaması uygulanır.
 - **Korumalı dosya erişimi:** Arka plan işlerinin çıktı dosyaları yalnızca işi başlatan kullanıcıya sunulur. İndirme öncesinde SHA-256 ile dosya bütünlüğü doğrulanır.
 - **Dosya yükleme kontrolleri:** Dosya adı, boyutu, uzantısı ve içerik imzası kontrol edilir; arşivlerde açılmış boyut ve dosya yolları da denetlenir.
@@ -74,6 +74,28 @@ python launcher.py prod --help
 **Administration → Projects** altında projeyi açıp **Proje → Kataloğa yükle** ile görsel ekleyin. Katalog yeni kurulumda boştur. Tek kareli, en fazla 16 megapiksel JPEG, PNG ve WebP dosyaları kabul edilir. Sunucu görseli WebP olarak `PRIVATE_MEDIA_ROOT/project-artwork/` altında saklar ve dosya adıyla ortak katalogda gösterir. Seçimi projeye bağlamak için **Kaydet** düğmesine basın. **Resim simgesi** seçeneği görseli katalogdan silmeden projeden kaldırır. Görsel yoksa veya yüklenemezse web ve Windows Viewer proje kartlarında resim simgesi görünür.
 
 Proje JSON dosyası yalnız görsel anahtarını taşır. Başka bir kuruluma aktarırken özel görselleri önce aynı adlarla yükleyin. Yedeklere özel görsel klasörünü dahil edin. Windows görüntüleyicisi indirildiği anda erişilebilen projelerin özel görsellerini içerir. Görseller değiştiğinde EXE’yi yeniden indirin.
+
+## Panel, kişi ve doküman izinleri
+
+**Certification → Panels & Contacts** ekranında proje, panel, ATA, rol, ad veya e-posta ile arama yapabilirsiniz. Rehber, organizasyon modülü açık etkin projelerdeki atamaları gösterir. Rehberi görmek doküman erişimi sağlamaz. Yalnızca Dashboard kullanabilen hesapların mevcut sınırları geçerlidir.
+
+**Administration → Contact admin** altında önce projeyi seçin. Projenin organizasyon yöneticisi panel ve görevleri yönetebilir. Ortak kişi rehberini düzenlemek için ayrıca `orgs.manage_people_directory` gerekir. Superuser veya `orgs.manage_project_roles` izni olan aktif personel hesabı, kişilerle birlikte hesap bağlantılarını, izinleri ve e-posta ayarlarını yönetebilir. Proje kataloğunu yalnızca Superuser değiştirebilir.
+
+- **People ve Responsibles** sekmelerinde bir kişiye proje, panel veya ATA görevi verin. Hesapsız kişiler de alıcı olabilir. Hesap bağlantısı açıkça seçilir. Aynı e-posta adresini kullanmak veya kişi listesini Excel ile yüklemek hesap bağlamaz.
+- **Permissions** sekmesinde kullanıcı veya grup için okuma, düzenleme, ekleme, silme ve entegrasyon izinlerini ayrı ayrı seçin. Kişinin görevi, bağlı hesaba projede otomatik okuma sağlar. Son görev kaldırıldığında o projedeki kişisel Certification izinleri de kalkar. Hesap değiştirilirse aynı kural eski hesap için kişinin görevli olduğu tüm projelerde uygulanır. Grup izinleri korunur.
+- **Email** sekmesinde Kime ve Bilgi rollerini, normal ve gecikmiş doküman şablonlarını proje bazında ayarlayın. Başlangıçta Kime için CVE seçilidir ve Bilgi boştur.
+
+| İşlem | Okumaya ek olarak gereken izinler |
+| --- | --- |
+| Excel ile yeni doküman ekleme | Ekleme |
+| Excel ile mevcut dokümanı güncelleme | Ekleme ve düzenleme |
+| Issue kontrolü | Entegrasyon |
+| DOORS aktarımı veya Numaratör ile numara alma | Entegrasyon ve yeni kayıtta ekleme, mevcut kayıtta düzenleme |
+| E-posta taslağı hazırlama | Ek izin gerekmez |
+
+İçe aktarma önizlemesi ve geçmişi, izin nedeniyle atlanan satırları hatalı satırlardan ayrı gösterir. İzinler önizlemeden sonra değişirse sonucu tekrar kontrol edin.
+
+Dokümanın sağ tık menüsünden veya Action Center'daki gecikme bildiriminden e-posta hazırlayabilirsiniz. Her panelde her rol için önce ilgili ATA bölümlerindeki, sonra paneldeki, ardından projedeki ilk eşleşen düzey kullanılır. Tekrarlanan adresler bir kez gösterilir. Kime, Bilgi alanına göre önceliklidir. Taslağı varsayılan e-posta uygulamasında açın veya alanları kopyalayın. Uzun bağlantılarda metnin kesilmesini önlemek için kopyalama seçeneğini kullanın. AW Center e-posta göndermez.
 
 ## Proje yapısı
 

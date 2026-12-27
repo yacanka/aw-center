@@ -150,10 +150,16 @@ export async function updateResponsible(
 }
 
 /** Delete a project responsible without mutating the people directory. */
-export async function deleteResponsible(state: OrganizationState, id: number): Promise<void> {
+export async function deleteResponsible(
+  state: OrganizationState,
+  id: number,
+  version: number
+): Promise<void> {
   await runOrganizationRequest<void>(
     state,
-    axios.delete(organizationPath(state.project, 'responsible-assignments', id)),
+    axios.delete(organizationPath(state.project, 'responsible-assignments', id), {
+      params: { version }
+    }),
     () => {
       state.responsibles = state.responsibles.filter((item) => item.id !== id)
       notifySuccess('Deleted successfully.')
@@ -177,6 +183,7 @@ function panelPayload(panel: IPanel) {
 
 function responsiblePayload(responsible: IResponsible) {
   return {
+    ...(responsible.version !== undefined ? { version: responsible.version } : {}),
     panel: responsible.panel,
     ata_chapter: responsible.ata_chapter ?? null,
     person_id: responsible.person_id,

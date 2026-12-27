@@ -13,8 +13,8 @@ from django.db.models import F
 from django.utils import timezone
 
 from integrations.credential_keys import credential_cipher, decode_master_key
-from orgs.access_policy import authorized_project_ids
-from orgs.models import Project, ProjectRoleAssignment
+from orgs.access_policy import authorized_compliance_project_ids
+from orgs.models import Project
 
 from .identity import DocProofUser
 from .models import PersonalIntegrationConnection
@@ -63,9 +63,7 @@ def can_connect(owner, provider):
         return False
     if provider in {"ai-chat", "teamcenter"}:
         return True
-    project_ids = authorized_project_ids(
-        owner, ProjectRoleAssignment.Domain.COMPLIANCE, ProjectRoleAssignment.Role.EDITOR,
-    )
+    project_ids = authorized_compliance_project_ids(owner, "integrate")
     projects = Project.objects.filter(enabled=True, pk__in=project_ids)
     if provider == "numarator":
         formats = project_configuration.numarator_project_formats()

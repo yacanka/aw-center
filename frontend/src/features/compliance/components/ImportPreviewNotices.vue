@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { NAlert, NCollapse, NCollapseItem, NSpace, NTag } from 'naive-ui'
 import type { ImportCounts, ImportPreview } from '../api/compdocImports'
+import ImportSkipped from './ImportSkipped.vue'
 import ImportWarnings from './ImportWarnings.vue'
 
 defineProps<{
@@ -18,6 +19,7 @@ defineProps<{
       >Rejected groups: {{ preview.rejected_count }}</n-tag
     >
   </n-space>
+  <ImportSkipped v-if="preview" :result="preview" />
   <ImportWarnings :warnings="preview.warnings" :count="preview.warning_count" />
   <n-collapse class="import-notices">
     <n-collapse-item

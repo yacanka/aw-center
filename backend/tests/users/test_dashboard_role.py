@@ -162,7 +162,10 @@ class DashboardRoleTests(CatalogTestMixin, TestCase):
         url = "/api/integrations/docproof/search/"
         for number in ("PRIVATE", "VISIBLE-EXTRA", "UNRELATED"):
             self.assertEqual(self.client.get(url, {"document_no": number}).status_code, 403)
+        self.assertEqual(self.client.get(url, {"document_no": "VISIBLE"}).status_code, 403)
         upstream.assert_not_called()
+        ProjectRoleAssignment.objects.filter(user=self.user, project=self.project).update(role="editor")
+        self.assertEqual(self.client.get(url, {"document_no": "VISIBLE", "project_slug": self.other_project.slug}).status_code, 403)
         response = self.client.get(url, {"document_no": "VISIBLE"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data, "B")

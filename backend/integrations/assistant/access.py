@@ -2,6 +2,7 @@
 from dataclasses import replace
 
 from orgs.access_policy import authorized_project_ids
+from orgs.contact_access import access_admin
 from orgs.models import Project
 
 from .catalog import GuideEntry, load_guides
@@ -18,7 +19,7 @@ def authorized_guides(user) -> tuple[GuideEntry, ...]:
     if not user or not user.is_authenticated or not user.is_active:
         return ()
     compliance_projects = _domain_projects(user, "compliance")
-    has_organization = bool(_domain_projects(user, "organization"))
+    has_organization = access_admin(user) or bool(_domain_projects(user, "organization"))
     entries = []
     for entry in load_guides():
         if entry.path.startswith("/compdocs/") and not compliance_projects:

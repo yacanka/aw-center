@@ -355,7 +355,7 @@ class DoorsWorkerAdapterTests(SimpleTestCase):
                     task = Mock(return_value={"sha256_required": True})
                     if failed:
                         task.side_effect = DoorsOperationError("private upstream detail", "OPEN_MODULE")
-                    job = SimpleNamespace(kind="doors.run_dxl", reconcile_on_lease_loss=False)
+                    job = SimpleNamespace(kind="doors.run_dxl", parameters={}, reconcile_on_lease_loss=False)
                     with (
                         patch("integrations.doors.job_executor.materialize_job_input", return_value=input_path),
                         patch("integrations.doors.job_executor.temporary_output", return_value=output_path),
@@ -390,7 +390,7 @@ class DoorsWorkerAdapterTests(SimpleTestCase):
                     "bytes": output.stat().st_size,
                 }
 
-            job = SimpleNamespace(kind="doors.run_dxl", reconcile_on_lease_loss=False)
+            job = SimpleNamespace(kind="doors.run_dxl", parameters={}, reconcile_on_lease_loss=False)
             with (
                 patch(
                     "integrations.doors.job_executor.materialize_job_input",
@@ -445,7 +445,7 @@ class DoorsWorkerAdapterTests(SimpleTestCase):
 
     @override_settings(DOORS_EXECUTABLE="", DOORS_DATABASE="")
     def test_worker_adapter_fails_closed_when_doors_is_disabled(self):
-        job = SimpleNamespace(kind="doors.run_dxl", reconcile_on_lease_loss=False)
+        job = SimpleNamespace(kind="doors.run_dxl", parameters={}, reconcile_on_lease_loss=False)
 
         with self.assertRaises(JobExecutionFailure):
             execute_doors_job(job)

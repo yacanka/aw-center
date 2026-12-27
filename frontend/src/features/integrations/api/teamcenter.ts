@@ -187,11 +187,17 @@ export interface DocumentIssue {
   statuses: string[]
 }
 
-export function findDocumentIssues(documentNumber: string, start: number, signal?: AbortSignal) {
+export function findDocumentIssues(
+  documentNumber: string,
+  start: number,
+  signal?: AbortSignal,
+  project?: string
+) {
   return read<{ results: DocumentIssue[]; next_start: number | null }>(
     'document-issue',
     {
       document_number: documentNumber,
+      ...(project ? { project_slug: project } : {}),
       start
     },
     signal

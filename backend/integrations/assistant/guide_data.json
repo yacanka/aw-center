@@ -463,10 +463,36 @@
     ]
   },
   {
+    "id": "contacts",
+    "title": "Panels & Contacts",
+    "path": "/contacts",
+    "purpose": "Find people assigned to projects, panels or ATA chapters.",
+    "inputs": [
+      "Name, email, project, role, panel or ATA chapter"
+    ],
+    "outputs": [
+      "Read-only contact details and responsibilities"
+    ],
+    "steps": [
+      "Filter by project or role, search the directory and copy an email address."
+    ],
+    "limitations": [
+      "Only assigned contacts are listed. Directory access grants no document permissions."
+    ],
+    "keywords": [
+      "contacts",
+      "panel",
+      "ATA",
+      "rehber",
+      "iletişim",
+      "sorumlu"
+    ]
+  },
+  {
     "id": "organization",
-    "title": "Organization",
+    "title": "Contact admin",
     "path": "/organization",
-    "purpose": "Browse people, panels and responsibility assignments.",
+    "purpose": "Review people and assignments, manage Certification permissions and configure project email templates.",
     "inputs": [
       "Authorized project and filters"
     ],
@@ -474,10 +500,11 @@
       "Directory, panels and responsibilities"
     ],
     "steps": [
-      "Select project; open People/Panels/Responsibles; use role-permitted controls."
+      "Choose a project and open People, Panels or Responsibles.",
+      "Authorized administrators can link accounts under People and manage Permissions and Email."
     ],
     "limitations": [
-      "Organization role required; management requires manager. Global directory writes also require directory permission."
+      "Project managers can edit assignments and panels. Shared directory writes require additional permission. Only delegated administrators and superusers can manage account links, permissions and email settings."
     ],
     "keywords": [
       "organization",

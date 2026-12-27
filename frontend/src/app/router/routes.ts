@@ -107,6 +107,11 @@ export const routes: RouteRecordRaw[] = [
     component: lazyRoute(() => import('@/features/tools/pages/Presentations.vue'))
   },
   {
+    path: '/contacts',
+    name: 'contacts',
+    component: lazyRoute(() => import('@/features/organization/pages/Contacts.vue'))
+  },
+  {
     path: '/organization',
     name: 'organization',
     component: lazyRoute(() => import('@/features/organization/pages/Organization.vue'))

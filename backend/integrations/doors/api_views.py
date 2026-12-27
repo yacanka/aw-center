@@ -11,7 +11,7 @@ from rest_framework.response import Response
 
 from automations.catalog import JSON_OPERATION_POLICY
 from awcenter.api_errors import error_response
-from compliance.dashboard_access import DASHBOARD_DOORS_MODULE_KEY, dashboard_doors_modules
+from compliance.dashboard_access import DASHBOARD_DOORS_MODULE_KEY, dashboard_doors_modules, integration_projects
 from jobs.api import job_creation_response
 from jobs.services import create_job
 from users.dashboard_role import is_dashboard_user
@@ -195,11 +195,19 @@ def enqueue_job(request, serializer_class, kind, title, operation=None):
     if operation:
         payload["operation"] = operation
     parameters = {}
+    project_slug = payload.pop("project_slug", None) if operation == "export_module" else None
+    if project_slug is not None:
+        if not integration_projects(request.user, writing=True).filter(slug=project_slug).exists():
+            return error_response("DOORS import is unavailable.", "PROJECT_ROLE_REQUIRED", response_status=403)
+        parameters["project_slug"] = project_slug
     if operation == "export_module" and is_dashboard_user(request.user):
         module_path = payload["module_path"]
-        if not dashboard_doors_modules(request.user).filter(module_path=module_path).exists():
+        modules = dashboard_doors_modules(request.user).filter(module_path=module_path)
+        if project_slug is not None:
+            modules = modules.filter(project__slug=project_slug)
+        if not modules.exists():
             return error_response(
-                "Choose a DOORS module already mapped to a compliance project you can edit.",
+                "Choose a DOORS module already mapped to an authorized project.",
                 code="PROJECT_ROLE_REQUIRED",
                 response_status=403,
             )

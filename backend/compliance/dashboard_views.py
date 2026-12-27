@@ -5,7 +5,6 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from awcenter.api_errors import error_response
-from orgs.models import ProjectRoleAssignment
 from projects.tc_certificates import read_project_certificate
 
 from .certification_targets import (
@@ -18,7 +17,7 @@ from .project_scope import ProjectComplianceMixin
 
 
 class CertificationTargetsView(ProjectComplianceMixin, APIView):
-    minimum_role = ProjectRoleAssignment.Role.EDITOR
+    required_permission = "edit"
 
     def get(self, request, project_slug):
         return Response(certification_targets(self.project))

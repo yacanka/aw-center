@@ -8,6 +8,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import APIException
 
 from .models import Panel, PanelAtaChapter, Person, ResponsibleAssignment, normalize_panel_name
+from .contact_access import access_admin, check_version
 from .ata import is_single_line, normalize_ata_chapter
 
 
@@ -21,6 +22,13 @@ class OrganizationModelSerializer(serializers.ModelSerializer):
         locked = get_object_or_404(
             self.Meta.model.objects.select_for_update(), pk=instance.pk,
         )
+        if hasattr(locked, "version"):
+            request = self.context.get("request")
+            if request and "version" in request.data:
+                check_version(locked.version, request.data["version"])
+            elif request:
+                check_version(locked.version, instance.version)
+            locked.version += 1
         return super().update(locked, validated_data)
 
 
@@ -132,8 +140,8 @@ class PanelSerializer(OrganizationModelSerializer):
 
 
 class ResponsibleAssignmentSerializer(OrganizationModelSerializer):
-    panel = serializers.PrimaryKeyRelatedField(queryset=Panel.objects.none())
-    panel_name = serializers.CharField(source="panel.name", read_only=True)
+    panel = serializers.PrimaryKeyRelatedField(queryset=Panel.objects.none(), allow_null=True, required=False)
+    panel_name = serializers.CharField(source="panel.name", read_only=True, default="")
     panel_ata = serializers.CharField(source="ata_chapter.ata", read_only=True, default="")
     ata_chapter = serializers.PrimaryKeyRelatedField(queryset=PanelAtaChapter.objects.none(), required=False, allow_null=True)
     person_id = serializers.SlugRelatedField(
@@ -155,7 +163,7 @@ class ResponsibleAssignmentSerializer(OrganizationModelSerializer):
             "person_id",
             "name",
             "email",
-            "responsibility_role",
+            "responsibility_role", "version",
         )
         validators = []
 
@@ -170,10 +178,10 @@ class ResponsibleAssignmentSerializer(OrganizationModelSerializer):
         current = self.instance
         panel = attrs.get("panel", current.panel if current else None)
         chapter = attrs.get("ata_chapter", current.ata_chapter if current else None)
-        if chapter and chapter.panel_id != panel.pk:
+        if chapter and (not panel or chapter.panel_id != panel.pk):
             raise serializers.ValidationError({"ata_chapter": "Select an ATA chapter belonging to this panel."})
         existing = ResponsibleAssignment.objects.filter(
-            panel=panel, ata_chapter=chapter, person=attrs.get("person", current.person if current else None),
+            project=self.context["project"], panel=panel, ata_chapter=chapter, person=attrs.get("person", current.person if current else None),
             responsibility_role=attrs.get("responsibility_role", current.responsibility_role if current else None),
         )
         if existing.exclude(pk=current.pk if current else None).exists():
@@ -181,6 +189,8 @@ class ResponsibleAssignmentSerializer(OrganizationModelSerializer):
         return attrs
 
     def validate_panel(self, panel):
+        if panel is None:
+            return None
         project = self.context.get("project")
         if project is None or panel.project_id != project.pk:
             raise serializers.ValidationError("Panel must belong to the URL project.")
@@ -197,9 +207,20 @@ class ResponsibleAssignmentSerializer(OrganizationModelSerializer):
 
 
 class PersonSerializer(OrganizationModelSerializer):
+    user_id = serializers.IntegerField(read_only=True, allow_null=True)
+    username = serializers.CharField(source="user.username", read_only=True, default="")
+
+    def get_fields(self):
+        fields = super().get_fields()
+        request = self.context.get("request")
+        if not request or not access_admin(request.user):
+            fields.pop("user_id")
+            fields.pop("username")
+        return fields
+
     class Meta:
         model = Person
-        fields = ("id", "person_id", "name", "email")
+        fields = ("id", "person_id", "name", "email", "user_id", "username", "version")
 
     def create(self, validated_data):
         person, _ = Person.objects.get_or_create(

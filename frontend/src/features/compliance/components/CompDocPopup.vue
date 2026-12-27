@@ -58,7 +58,9 @@
           :compdoc="compdoc"
           :original="originalCompdoc"
           :readonly="formReadonly"
-          :show-number-source="popupMode === 'new' || !originalCompdoc.cover_page_no"
+          :show-number-source="
+            canIntegrate && (popupMode === 'new' || !originalCompdoc.cover_page_no)
+          "
           :numbering-available="numberingAvailable"
           :number-source="numberSource"
           @update:number-source="numberSource = $event"
@@ -141,7 +143,7 @@
     </n-form>
     <template #action>
       <n-button
-        v-if="popupMode === 'new' || (popupMode === 'update' && canEdit)"
+        v-if="(popupMode === 'new' && canAdd) || (popupMode === 'update' && canEdit)"
         :type="popupMode === 'new' ? 'success' : 'warning'"
         :loading="saving || allocationActive"
         :disabled="
@@ -180,7 +182,10 @@ import { useCompDocEditor } from '@/features/compliance/composables/editor'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
 import NumaratorConnectionPrompt from './NumaratorConnectionPrompt.vue'
 
-const props = withDefaults(defineProps<{ canEdit?: boolean }>(), { canEdit: false })
+const props = withDefaults(
+  defineProps<{ canEdit?: boolean; canAdd?: boolean; canIntegrate?: boolean }>(),
+  { canEdit: false, canAdd: false, canIntegrate: false }
+)
 const {
   compdoc,
   conflict,
@@ -211,7 +216,7 @@ const {
   retryAllocation,
   setUpdateMode,
   showModal
-} = useCompDocEditor(toRef(props, 'canEdit'))
+} = useCompDocEditor(toRef(props, 'canEdit'), toRef(props, 'canAdd'), toRef(props, 'canIntegrate'))
 
 onBeforeRouteLeave(confirmLeave)
 onBeforeRouteUpdate((to, from) => to.params.project === from.params.project || confirmLeave())

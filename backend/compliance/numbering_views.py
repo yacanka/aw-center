@@ -6,10 +6,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from awcenter.pagination import StandardResultsSetPagination
-from orgs.access_policy import has_project_role, require_project_role
+from orgs.access_policy import has_project_role
 from orgs.models import ProjectRoleAssignment
 from jobs.serializers import JobSerializer
 
+from .dashboard_access import integration_projects, require_write_integration
 from .project_scope import ProjectComplianceMixin
 from .models import CoverPageNumberAllocation
 from .numbering import (
@@ -23,10 +24,7 @@ from .numbering_formats import create_numbering_format_job
 
 class NumberingOptionsView(ProjectComplianceMixin, APIView):
     def post(self, request, project_slug):
-        require_project_role(
-            request.user, self.project, ProjectRoleAssignment.Domain.COMPLIANCE,
-            ProjectRoleAssignment.Role.EDITOR,
-        )
+        require_write_integration(request.user, self.project)
         operation_id = serializers.UUIDField().run_validation(request.data.get("client_operation_id"))
         format_code = serializers.CharField(max_length=100).run_validation(request.data.get("format_code"))
         job = create_numbering_format_job(
@@ -41,10 +39,7 @@ class NumberingOptionsView(ProjectComplianceMixin, APIView):
 
         configured = (
             is_configured(self.project.slug)
-            and has_project_role(
-                request.user, self.project, ProjectRoleAssignment.Domain.COMPLIANCE,
-                ProjectRoleAssignment.Role.EDITOR,
-            )
+            and integration_projects(request.user, writing=True).filter(pk=self.project.pk).exists()
         )
         available = configured and connection_status(request.user, "numarator")["state"] == "connected"
         return Response(
@@ -59,7 +54,7 @@ class NumberingOptionsView(ProjectComplianceMixin, APIView):
 
 
 class CoverPageAllocationCollectionView(ProjectComplianceMixin, APIView):
-    minimum_role = ProjectRoleAssignment.Role.EDITOR
+    required_permission = "integrate"
 
     def get(self, request, project_slug):
         unfinished = _visible_allocations(self.project, request.user).exclude(
@@ -109,6 +104,8 @@ class CoverPageAllocationCollectionView(ProjectComplianceMixin, APIView):
 
 
 class CoverPageAllocationDetailView(ProjectComplianceMixin, APIView):
+    required_permission = "integrate"
+
     def get(self, request, project_slug, allocation_id):
         allocation = self._allocation(request, allocation_id)
         return Response(allocation_payload(allocation, request))
@@ -120,8 +117,6 @@ class CoverPageAllocationDetailView(ProjectComplianceMixin, APIView):
 
 
 class CoverPageAllocationResumeView(CoverPageAllocationDetailView):
-    minimum_role = ProjectRoleAssignment.Role.EDITOR
-
     def post(self, request, project_slug, allocation_id):
         allocation = self._allocation(request, allocation_id)
         expected_version = serializers.IntegerField(min_value=1).run_validation(

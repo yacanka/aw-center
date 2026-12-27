@@ -24,6 +24,10 @@ const props = defineProps<{
   searchValue: string
   project: string
   canImport: boolean
+  canImportDoors: boolean
+  canIntegrate: boolean
+  canEdit: boolean
+  canNumberExisting: boolean
   canExportDoors?: boolean
   exportingExcel?: boolean
   canCreate: boolean
@@ -61,12 +65,14 @@ const numberingMenuOpen = ref(false)
 const openAllocations = ref<InstanceType<typeof CompDocOpenAllocations>>()
 const importOptions = computed<DropdownOption[]>(() => {
   const options: DropdownOption[] = []
-  if (props.canImport) {
-    options.push(
-      { key: 'excel', label: t('Import Excel'), icon: importIcon(ChannelAdd24Regular) },
-      { key: 'doors', label: t('Import DOORS'), icon: importIcon(DatabaseLink20Regular) }
-    )
-  }
+  if (props.canImport)
+    options.push({ key: 'excel', label: t('Import Excel'), icon: importIcon(ChannelAdd24Regular) })
+  if (props.canImportDoors)
+    options.push({
+      key: 'doors',
+      label: t('Import DOORS'),
+      icon: importIcon(DatabaseLink20Regular)
+    })
   if (props.canViewAudits) {
     if (options.length) options.push({ key: 'history-divider', type: 'divider' })
     options.push({ key: 'history', label: t('Import history'), icon: importIcon(History20Regular) })
@@ -83,7 +89,7 @@ const numberingOptions = computed<DropdownOption[]>(() => {
   const options: DropdownOption[] = []
   if (props.canOpenAllocations)
     options.push({ key: 'unfinished', label: t('Unfinished allocations') })
-  if (props.canCreate)
+  if (props.canNumberExisting)
     options.push({
       key: 'assign',
       label: t('Assign missing numbers'),
@@ -132,7 +138,7 @@ function selectExportAction(key: string) {
 
 function selectNumberingAction(key: string) {
   if (key === 'unfinished' && props.canOpenAllocations) openAllocations.value?.openModal()
-  if (key === 'assign' && props.canCreate && !props.numberingDisabled) emit('numberMissing')
+  if (key === 'assign' && props.canNumberExisting && !props.numberingDisabled) emit('numberMissing')
 }
 
 function updatePageSize(value: number | null) {
@@ -222,7 +228,7 @@ function updatePageSize(value: number | null) {
         ref="openAllocations"
         :project="project"
       />
-      <CertificationTargetsEditor v-if="canCreate" :key="project" :project="project" />
+      <CertificationTargetsEditor v-if="canEdit" :key="project" :project="project" />
       <n-button :loading="loadingSummary" @click="emit('summary')">
         <template #icon
           ><n-icon size="24"><DataBarVertical24Regular /></n-icon
@@ -231,6 +237,7 @@ function updatePageSize(value: number | null) {
       </n-button>
       <n-dropdown
         trigger="click"
+        v-if="canIntegrate"
         :disabled="checking || !allowTeamcenter"
         :options="[
           { key: 'both', label: t('Both sources') },

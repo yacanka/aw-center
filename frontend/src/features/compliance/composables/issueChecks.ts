@@ -22,7 +22,9 @@ export function useCompdocIssueChecks(
     number: string,
     signal: AbortSignal
   ) => Promise<IssueResult | undefined>,
-  prompt?: Connect
+  prompt?: Connect,
+  project?: () => string,
+  enabled: () => boolean = () => true
 ) {
   const values = reactive(new Map<string, IssueValues>())
   const checking = ref(false)
@@ -64,9 +66,9 @@ export function useCompdocIssueChecks(
     const lookup = checkFollowed
       ? checkFollowed(provider, number, signal).then((result) => {
           signal.throwIfAborted()
-          return result ?? lookupIssue(provider, number, signal)
+          return result ?? lookupIssue(provider, number, signal, project?.())
         })
-      : lookupIssue(provider, number, signal)
+      : lookupIssue(provider, number, signal, project?.())
     const request = lookup
       .then((value) => {
         if (!signal.aborted) result[provider] = value
@@ -89,6 +91,7 @@ export function useCompdocIssueChecks(
   }
 
   async function connect(provider: IssueProvider, number?: string) {
+    if (!enabled()) return
     if (!prompt || connecting.value || (provider === 'teamcenter' && !allowTeamcenter())) return
     const { signal } = scope
     const target = batch.value
@@ -109,6 +112,7 @@ export function useCompdocIssueChecks(
   }
 
   async function checkOne(number: string, source: IssueSource = 'both') {
+    if (!enabled()) return false
     const providers = sources(source)
     const { signal } = scope
     await Promise.all(providers.map((provider) => checkProvider(number, provider)))
@@ -123,6 +127,7 @@ export function useCompdocIssueChecks(
   }
 
   async function checkAll(source: IssueSource = 'both') {
+    if (!enabled()) return
     if (checking.value || connecting.value) return
     const numbers = collectUniqueTechDocumentNumbers(rows.value)
     const { signal } = scope
@@ -151,6 +156,7 @@ export function useCompdocIssueChecks(
   }
 
   return {
+    enabled,
     values,
     checking,
     connecting,

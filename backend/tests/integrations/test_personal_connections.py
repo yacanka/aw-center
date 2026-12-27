@@ -34,6 +34,10 @@ BASE = "/api/integrations/"
 )
 class PersonalConnectionTests(TestCase):
     def setUp(self):
+        # Transactional fixtures reuse user IDs, but DRF throttle windows outlive them.
+        self.enterContext(override_settings(CACHES={"default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": self.id(),
+        }}))
         self.enterContext(patch("projects.configuration.numarator_project_formats",
                                 return_value={"test": ["COVER_PAGE"]}))
         user = get_user_model()

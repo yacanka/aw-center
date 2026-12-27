@@ -45,7 +45,8 @@ const COMMAND_ALIASES: Record<string, string> = {
   '/ddfAssistant': 'ddf asistan excel jira',
   '/pptxGallery': 'powerpoint sunum slayt galeri',
   '/projects': 'projeler proje katalog',
-  '/organization': 'organizasyon kisi panel proje sorumlu',
+  '/contacts': 'rehber kisi panel proje sorumlu eposta iletisim',
+  '/organization': 'organizasyon kisi panel proje atama yetki izin',
   '/users': 'kullanici uye davet invitation yetki rol grup',
   '/settings': 'ayar tercih sifre password tema'
 }

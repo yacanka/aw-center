@@ -5,16 +5,17 @@ from django.db.models import Q
 from django.db.models.fields.json import KeyTextTransform
 from django.shortcuts import get_object_or_404
 from rest_framework import serializers, status
+from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from awcenter.file_security import OOXML_WORKBOOK_POLICY, validate_request_upload
 from awcenter.pagination import StandardResultsSetPagination
 from jobs.models import Job, JobStatus
-from orgs.models import ProjectRoleAssignment
+from orgs.access_policy import has_compliance_permission, require_compliance_permission
 from users.dashboard_role import is_dashboard_user
 
-from .dashboard_access import DASHBOARD_DOORS_MODULE_KEY
+from .dashboard_access import DASHBOARD_DOORS_MODULE_KEY, require_write_integration
 from .doors_imports import (
     create_doors_confirmation,
     default_mapping,
@@ -48,6 +49,7 @@ def _plan_summary(plan: ImportPlan):
         "status_changes": list(plan.status_changes),
         "unknown_status_rows": list(plan.unknown_status_rows),
         "invalid_documents": list(plan.errors),
+        "skipped_summary": list(plan.skipped),
         "warnings": list(plan.warnings),
         "warning_count": len(plan.warnings),
     }
@@ -67,15 +69,15 @@ def _completed_import(audit, plan, *, detail, code):
 
 
 class ImportProgressView(ProjectComplianceMixin, APIView):
-    minimum_role = ProjectRoleAssignment.Role.EDITOR
-
     def get(self, request, project_slug, progress_id):
+        if not has_compliance_permission(request.user, self.project, "add"):
+            require_compliance_permission(request.user, self.project, "integrate")
         progress = cache.get(progress_key(self.project, request.user, progress_id))
         return Response({"progress": progress}, headers={"Cache-Control": "private, no-store"})
 
 
 class TrackedImportView(ProjectComplianceMixin, APIView):
-    minimum_role = ProjectRoleAssignment.Role.EDITOR
+    required_permission = "add"
     confirming = False
 
     def post(self, request, project_slug):
@@ -138,7 +140,7 @@ class DoorsImportInputSerializer(serializers.Serializer):
 class DoorsImportSettingsView(ProjectComplianceMixin, APIView):
     """Restore the module used in the latest successful import for this project."""
 
-    minimum_role = ProjectRoleAssignment.Role.EDITOR
+    required_permission = "integrate"
 
     def get(self, request, project_slug):
         saved = DoorsImportMapping.objects.filter(project=self.project).first()
@@ -146,7 +148,7 @@ class DoorsImportSettingsView(ProjectComplianceMixin, APIView):
 
 
 class DoorsImportSourceView(ProjectComplianceMixin, APIView):
-    minimum_role = ProjectRoleAssignment.Role.EDITOR
+    required_permission = "integrate"
 
     def get(self, request, project_slug, job_id):
         job = _doors_import_job(request, self.project, job_id)
@@ -166,6 +168,7 @@ class DoorsImportSourceView(ProjectComplianceMixin, APIView):
 
 
 def _doors_import_job(request, project, job_id):
+    require_write_integration(request.user, project)
     jobs = Job.objects.filter(owner=request.user, kind="doors.run_dxl")
     if is_dashboard_user(request.user):
         mapped_modules = DoorsImportMapping.objects.filter(project=project).values("module_path")
@@ -173,6 +176,8 @@ def _doors_import_job(request, project, job_id):
             dashboard_module__in=mapped_modules,
         )
     job = get_object_or_404(jobs, pk=job_id)
+    if job.parameters.get("project_slug", project.slug) != project.slug:
+        raise NotFound()
     if job.status != JobStatus.SUCCEEDED:
         raise serializers.ValidationError(
             {"job_id": "The DOORS export job has not completed successfully."},
@@ -190,6 +195,8 @@ def _doors_import_input(request, project):
 
 
 class DoorsImportPreviewView(TrackedImportView):
+    required_permission = "integrate"
+
     def import_documents(self, request):
         source, _ = _doors_import_input(request, self.project)
         plan = prepare_doors_plan(source, self.project, request)
@@ -204,6 +211,8 @@ class DoorsImportPreviewView(TrackedImportView):
 
 
 class DoorsImportConfirmView(TrackedImportView):
+    required_permission = "integrate"
+
     confirming = True
 
     def import_documents(self, request):

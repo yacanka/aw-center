@@ -5,6 +5,7 @@ from rest_framework.permissions import IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 
 from awcenter.api_errors import ErrorCodes, error_response
+from compliance.dashboard_access import dashboard_can_search_document
 
 from integrations.connections.service import ConnectionsError
 
@@ -95,6 +96,10 @@ def probe(request):
 def document_issue(request):
     """Return just the displayed revision hits for one Active Workspace page."""
     values = validate(DocumentIssueSerializer, request.data)
+    project_slug = values.pop("project_slug", None)
+    number = values["document_number"]
+    if project_slug is not None and not dashboard_can_search_document(request.user, number, number, project_slug):
+        return error_response("Document check is unavailable.", "PROJECT_ROLE_REQUIRED", response_status=403)
     return execute(request, lambda client: document_issues(client, **values))
 
 

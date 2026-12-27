@@ -76,6 +76,29 @@ class ComplianceApiTests(CatalogTestMixin, TestCase):
             document_no="TD-001",
         )
 
+    def test_independent_permissions_apply_to_create_update_and_delete(self):
+        self.client.force_authenticate(self.viewer)
+        grant = ProjectRoleAssignment.objects.get(project=self.project, user=self.viewer, domain="compliance")
+        existing = self.create_document()
+        detail = f"{self.collection_url}{existing.pk}/"
+        data = {"document_name": "Another document", "document_no": "TD-002"}
+        grant.save(permissions={"read", "add"})
+        shared = {"number": existing.cover_page.number, "version": existing.cover_page.version, "issue": "B"}
+        self.assertEqual(self.client.post(self.collection_url, {**data, "cover_page": shared}, format="json").status_code, 403)
+        existing.refresh_from_db()
+        self.assertEqual(existing.cover_page.issue, "A")
+        self.assertEqual(self.client.post(self.collection_url, data, format="json").status_code, 201)
+        edit = {"version": 1, "notes": "Edited"}
+        self.assertEqual(self.client.patch(detail, edit, format="json").status_code, 403)
+        grant.save(permissions={"read", "edit"})
+        self.assertEqual(self.client.post(self.collection_url, data, format="json").status_code, 403)
+        self.assertEqual(self.client.patch(detail, edit, format="json").status_code, 200)
+        delete = {"version": 2, "confirm_document_id": str(existing.pk)}
+        self.assertEqual(self.client.delete(detail, delete, format="json").status_code, 403)
+        grant.save(permissions={"read", "delete"})
+        self.assertEqual(self.client.post(self.collection_url + "statuses/", {"label": "Private"}, format="json").status_code, 403)
+        self.assertEqual(self.client.delete(detail, delete, format="json").status_code, 204)
+
     def test_viewer_cannot_create_but_editor_can(self):
         payload = {
             "panel": self.panel.pk,

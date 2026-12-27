@@ -34,9 +34,9 @@ export function failureReason(error: unknown): IssueResult['error'] {
   }
 }
 
-async function docproofIssue(number: string, signal: AbortSignal) {
+async function docproofIssue(number: string, signal: AbortSignal, project?: string) {
   try {
-    return await searchDocproof(number, signal)
+    return await searchDocproof(number, signal, project)
   } catch (error) {
     if (
       signal.aborted ||
@@ -46,20 +46,21 @@ async function docproofIssue(number: string, signal: AbortSignal) {
       throw error
     await new Promise((resolve) => setTimeout(resolve, 600))
     signal.throwIfAborted()
-    return searchDocproof(number, signal)
+    return searchDocproof(number, signal, project)
   }
 }
 
 /** Finder is full-text, unordered and paginated. Never compare a partial page as latest. */
 export async function readRevisions(
   query: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  project?: string
 ): Promise<DocumentIssue[] | null> {
   const hits: DocumentIssue[] = []
   let start = 0
   for (let page = 0; page < MAX_PAGES; page++) {
     signal.throwIfAborted()
-    const { results, next_start } = await findDocumentIssues(query, start, signal)
+    const { results, next_start } = await findDocumentIssues(query, start, signal, project)
     hits.push(...results)
     if (next_start === null) return hits
     if (!Number.isSafeInteger(next_start) || next_start <= start) break
@@ -99,13 +100,14 @@ export function summarizeRevisions(
 export async function lookupIssue(
   provider: IssueProvider,
   number: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  project?: string
 ): Promise<IssueResult> {
   try {
     const result =
       provider === 'teamcenter'
-        ? summarizeRevisions(await readRevisions(number, signal), number)
-        : { issue: String(await docproofIssue(number, signal)), inWork: [] }
+        ? summarizeRevisions(await readRevisions(number, signal, project), number)
+        : { issue: String(await docproofIssue(number, signal, project)), inWork: [] }
     return { ...result, checkedAt: Date.now() }
   } catch (error) {
     if (signal.aborted) throw error

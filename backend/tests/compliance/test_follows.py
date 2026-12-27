@@ -241,6 +241,35 @@ class FollowTests(CatalogTestMixin, TestCase):
         self.assertFalse(RevisionCheck.objects.exists())
         self.lookup.assert_called_once()
 
+    def test_manual_issue_lookups_require_the_named_project_permission(self):
+        url = "/api/integrations/teamcenter/document-issue/"
+        lookup = {"project_slug": self.project.slug, "document_number": "T-1"}
+        self.client.force_login(self.other)
+        with patch("integrations.teamcenter.views.execute") as service:
+            self.assertEqual(self.client.post(url, lookup, format="json").status_code, 403)
+            service.assert_not_called()
+        self.client.force_login(self.user)
+        with patch("integrations.docproof_views.search_response") as service:
+            result = self.client.get("/api/integrations/docproof/search/", {"document_no": "T-1", "project_slug": "hrj"})
+            self.assertEqual(result.status_code, 403)
+            service.assert_not_called()
+
+    def test_same_number_only_checked_for_projects_with_integration_access(self):
+        follow_id = self.follow()
+        other = Project.objects.get(slug="hrj")
+        ProjectRoleAssignment.objects.create(user=self.user, project=other, domain="compliance", role="viewer")
+        sibling = ComplianceDocument.objects.create(
+            project=other, document_name="Other", document_no="T-1",
+            cover_page=CoverPage.objects.create(project=other, number="C-1"),
+        )
+        blocked = DocumentFollow.objects.create(user=self.user, document=sibling)
+        results = self.client.get("/api/compliance/follows/").data["results"]
+        self.assertEqual({item["project"]: item["can_integrate"] for item in results}, {"hys": True, "hrj": False})
+        self.assertEqual(self.check(blocked.pk).status_code, 403)
+        self.lookup.assert_not_called()
+        self.assertEqual(self.check(follow_id).status_code, 200)
+        self.assertFalse(RevisionCheck.objects.filter(follow=blocked).exists())
+
     def test_permission_loss_hides_results_and_prevents_lookups(self):
         follow_id = self.follow()
         self.check(follow_id)

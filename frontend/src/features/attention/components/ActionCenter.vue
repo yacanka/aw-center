@@ -46,6 +46,14 @@
                 {{ item.action_label }}
               </n-button>
               <n-button
+                v-if="item.kind === 'compliance_overdue' && item.mail_target"
+                size="small"
+                secondary
+                @click.stop="mailTarget = item.mail_target"
+              >
+                E-posta hazırla
+              </n-button>
+              <n-button
                 size="small"
                 secondary
                 :loading="activeDecision === item.id"
@@ -62,12 +70,15 @@
       </n-list-item>
     </n-list>
   </n-card>
+  <CompDocMailDraft v-if="mailTarget" :target="mailTarget" @close="mailTarget = undefined" />
 </template>
 
 <script setup lang="ts">
 import { showErrorMessage } from '@/shared/services/notify'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { useFollowMonitor } from '@/features/compliance/composables/useFollowMonitor'
+import CompDocMailDraft from '@/features/compliance/components/CompDocMailDraft.vue'
+import type { MailTarget } from '@/features/compliance/api/mailDraft'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -93,6 +104,7 @@ const summary = ref<AttentionSummary>({ total: 0, critical: 0, warning: 0 })
 const loading = ref(false)
 const errorMessage = ref<ErrorFeedback>('')
 const activeDecision = ref('')
+const mailTarget = ref<MailTarget>()
 
 watch(
   [items, summary],

@@ -1,7 +1,6 @@
-import { inject, provide, reactive, watchEffect, type InjectionKey } from 'vue'
+import { inject, provide, reactive, watchEffect, type InjectionKey, type ComputedRef } from 'vue'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
 import type { IPerson, IPanel, IProject, IResponsible } from '@/features/organization/models/orgs'
-import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import { toTitleCase } from '@/shared/utils/text'
 import type { PaginationMeta, PaginationQuery } from '@/shared/services/pagination'
 import {
@@ -35,7 +34,7 @@ export interface OrganizationController extends OrganizationState {
   fetchResponsibles(panel: string, page: number): Promise<void>
   createResponsible(data: IResponsible): Promise<void>
   updateResponsible(id: number, data: IResponsible): Promise<void>
-  deleteResponsible(id: number): Promise<void>
+  deleteResponsible(id: number, version: number): Promise<void>
   fetchPeople(force?: boolean, query?: PaginationQuery): Promise<unknown>
   searchPeople(
     search: string,
@@ -45,12 +44,14 @@ export interface OrganizationController extends OrganizationState {
   ): Promise<PeopleSearchPage>
   createPerson(data: IPerson): Promise<void>
   updatePerson(id: number, data: IPerson): Promise<void>
-  deletePerson(id: number): Promise<void>
+  deletePerson(id: number, version: number): Promise<void>
   uploadPeople(file: FormData): Promise<PeopleImportResult>
 }
 
 const organizationControllerKey: InjectionKey<OrganizationController> =
   Symbol('organization-controller')
+export const organizationProjectsKey: InjectionKey<ComputedRef<IProject[]>> =
+  Symbol('organization-projects')
 
 /** Create organization state scoped to one route tree. */
 export function createOrganizationController(): OrganizationController {
@@ -71,7 +72,7 @@ export function createOrganizationController(): OrganizationController {
   })
 
   controller.canManageProject = (slug) =>
-    state.projects.find((project) => project.slug === slug)?.roles.organization === 'manager'
+    state.projects.some((project) => project.slug === slug && project.can_manage)
   controller.setProject = (projectName) => {
     if (state.project === projectName) return
     panelRequests.invalidate()
@@ -89,13 +90,13 @@ export function createOrganizationController(): OrganizationController {
   controller.fetchResponsibles = (panel, page) => projects.fetchResponsibles(state, panel, page)
   controller.createResponsible = (data) => projects.createResponsible(state, data)
   controller.updateResponsible = (id, data) => projects.updateResponsible(state, id, data)
-  controller.deleteResponsible = (id) => projects.deleteResponsible(state, id)
+  controller.deleteResponsible = (id, version) => projects.deleteResponsible(state, id, version)
   controller.fetchPeople = (force = false, query = {}) => people.fetchPeople(state, force, query)
   controller.searchPeople = (search, page = 1, pageSize = 10, signal) =>
     people.searchPeople(state, search, page, pageSize, signal)
   controller.createPerson = (data) => people.createPerson(state, data)
   controller.updatePerson = (id, data) => people.updatePerson(state, id, data)
-  controller.deletePerson = (id) => people.deletePerson(state, id)
+  controller.deletePerson = (id, version) => people.deletePerson(state, id, version)
   controller.uploadPeople = (file) => people.uploadPeople(state, file)
   return controller
 }
@@ -110,10 +111,10 @@ export function provideOrganizationController(
 /** A mounted directory owns its requests and dialogs for one project. */
 export function provideOrganizationDirectory(slug: string): OrganizationController {
   const controller = provideOrganizationController()
-  const catalog = useProjectCatalogStore()
+  const projects = inject(organizationProjectsKey)
   controller.setProject(slug)
   watchEffect(() => {
-    controller.projects = catalog.projects
+    controller.projects = projects?.value ?? []
   })
   return controller
 }

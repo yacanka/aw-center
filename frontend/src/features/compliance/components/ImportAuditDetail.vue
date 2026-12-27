@@ -45,6 +45,7 @@
       <n-alert v-if="audit?.unmapped_columns.length" type="warning" class="detail-alert">
         Unmapped columns: {{ audit.unmapped_columns.join(', ') }}
       </n-alert>
+      <ImportSkipped v-if="audit" :result="audit" />
       <ImportWarnings v-if="audit" :warnings="audit.warning_summary" :count="audit.warning_count" />
       <n-divider v-if="audit && audit.rejected_count > 0" title-placement="left"
         >Rejected groups · showing {{ audit.error_summary.length }} of
@@ -60,6 +61,7 @@ import { showErrorMessage } from '@/shared/services/notify'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { formatApiErrorFeedback } from '@/shared/api/apiError'
 import { useMediaQuery } from '@/shared/composables/mediaQuery'
+import ImportSkipped from './ImportSkipped.vue'
 import ImportWarnings from './ImportWarnings.vue'
 import ImportValidationErrors from './ImportValidationErrors.vue'
 import {

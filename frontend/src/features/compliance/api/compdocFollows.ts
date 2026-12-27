@@ -4,6 +4,7 @@ import { fetchAllPages } from '@/shared/services/pagination'
 import type { IssueProvider, IssueResult } from './issueLookup'
 
 interface Follow {
+  can_integrate?: boolean
   id: string
   document_no: string | null
   cover_page_no: string | null
@@ -55,6 +56,7 @@ export async function fetchFollowTargets(signal: AbortSignal) {
   )
   const targets = new Map<string, FollowTarget>()
   for (const follow of follows) {
+    if (follow.can_integrate === false) continue
     for (const target of ['document', 'cover'] as const) {
       const number = (target === 'document' ? follow.document_no : follow.cover_page_no)?.trim()
       if (number && !targets.has(number))

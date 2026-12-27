@@ -5,9 +5,8 @@ from django.db.models.fields.json import KeyTextTransform
 from django.http import JsonResponse
 
 from compliance.project_scope import ProjectComplianceMixin
-from compliance.dashboard_access import DASHBOARD_DOORS_MODULE_KEY, dashboard_doors_modules, dashboard_projects
+from compliance.dashboard_access import DASHBOARD_DOORS_MODULE_KEY, dashboard_doors_modules, integration_projects
 from jobs.models import Job
-from orgs.models import ProjectRoleAssignment
 from users.dashboard_role import is_dashboard_user
 
 from .api_errors import build_error_payload
@@ -84,7 +83,7 @@ class DashboardAccessMiddleware:
 def can_access_dashboard_job(user, job_id, *, include_doors):
     """Keep shared job controls owner-bound, with live project access for scoped jobs."""
 
-    editable_projects = dashboard_projects(user, ProjectRoleAssignment.Role.EDITOR)
+    editable_projects = integration_projects(user, writing=True)
     scope = (
         Q(
             kind="excel.cover_pages",
@@ -95,7 +94,9 @@ def can_access_dashboard_job(user, job_id, *, include_doors):
     )
     if include_doors:
         # DOORS content is available only through project-scoped import views.
-        scope |= Q(kind="doors.run_dxl", dashboard_module__in=dashboard_doors_modules(user).values("module_path"))
+        scope |= Q(
+            kind="doors.run_dxl", dashboard_module__in=dashboard_doors_modules(user).values("module_path"),
+        ) & (Q(dashboard_project__isnull=True) | Q(dashboard_project__in=editable_projects.values("slug")))
 
     return Job.objects.filter(pk=job_id, owner=user).alias(
         dashboard_project=KeyTextTransform("project_slug", "parameters"),

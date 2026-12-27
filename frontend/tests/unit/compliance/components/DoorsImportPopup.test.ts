@@ -78,7 +78,7 @@ const Table = defineComponent({
 
 function mountPopup() {
   return mount(DoorsImportPopup, {
-    props: { collectionPath: 'projects/ozgur/compliance-documents/' },
+    props: { project: 'ozgur', collectionPath: 'projects/ozgur/compliance-documents/' },
     global: {
       stubs: {
         NModal: Slot,
@@ -161,7 +161,10 @@ describe('DOORS import field linking', () => {
       mocks.enqueue.mockReturnValueOnce(queued.promise)
       await click(wrapper, 'Use last module · /Project/Remembered')
       await click(wrapper, 'Load module fields')
-      await wrapper.setProps({ collectionPath: 'projects/hys/compliance-documents/' })
+      await wrapper.setProps({
+        project: 'hys',
+        collectionPath: 'projects/hys/compliance-documents/'
+      })
       queued.resolve({ id: 'job-1', status: 'succeeded' })
       await flushPromises()
       expect(mocks.source).not.toHaveBeenCalled()

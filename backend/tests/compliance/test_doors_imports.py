@@ -22,7 +22,9 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from awcenter.private_files import open_verified_private_file
+from jobs.contracts import JobExecutionFailure
 from jobs.models import Job, JobStatus
+from integrations.doors.job_executor import execute_doors_job
 from orgs.models import Panel, PanelAtaChapter, Project, ProjectRoleAssignment
 
 from compliance.doors_imports import DOORS_CONFIRMATION_SALT
@@ -51,6 +53,66 @@ class ComplianceDoorsImportTests(CatalogTestMixin, TestCase):
     def tearDown(self):
         self.settings_override.disable()
         shutil.rmtree(self.media_directory, ignore_errors=True)
+
+    @patch("integrations.doors.api_views.worker_unavailable_response", return_value=None)
+    @patch("integrations.doors.job_executor.has_doors_target", return_value=True)
+    def test_scoped_export_rechecks_access_before_and_after_vendor_call(self, _configured, _available):
+        url = "/api/integrations/doors/module-export-jobs/"
+        payload = {"module_path": "/Synthetic/Compliance", "project_slug": self.project.slug}
+        headers = {"HTTP_IDEMPOTENCY_KEY": "project-import"}
+        grants = ProjectRoleAssignment.objects.filter(user=self.user)
+        grants.update(can_integrate=False)
+        self.assertEqual(self.client.post(url, payload, format="json", **headers).status_code, 403)
+        grants.update(can_integrate=True, can_add=False)
+        response = self.client.post(url, payload, format="json", **headers)
+        self.assertEqual(response.status_code, 201, response.data)
+        job = Job.objects.get(pk=response.data["id"])
+        self.assertEqual(job.parameters["project_slug"], self.project.slug)
+        calls = []
+
+        def export(input_path, output_path):
+            calls.append(True)
+            grants.update(can_edit=False)
+            return {"sha256_required": True}
+
+        with patch.dict("integrations.doors.job_executor.DOORS_TASKS", {"doors.run_dxl": export}):
+            for _ in range(2):
+                with self.assertRaises(JobExecutionFailure) as denied:
+                    execute_doors_job(job)
+                self.assertEqual(denied.exception.code, "PROJECT_ROLE_REQUIRED")
+        self.assertEqual(len(calls), 1)
+
+    def test_import_requires_integration_and_filters_rows_by_each_write_permission(self):
+        job = self.export_job([
+            {"Document Name": "Existing", "Document No": "TD-1", "Notes": "Edited"},
+            {"Document Name": "New", "Document No": "TD-2", "Notes": "Added"},
+        ])
+        mapping = {"Document Name": "document_name", "Document No": "document_no", "Notes": "notes"}
+        values = {"job_id": job.pk, "mapping": mapping}
+        existing = ComplianceDocument.objects.create(
+            project=self.project, document_name="Existing", document_no="TD-1",
+            cover_page=CoverPage.objects.create(project=self.project, number=""),
+        )
+        grants = ProjectRoleAssignment.objects.filter(project=self.project, user=self.user)
+        grants.update(can_integrate=False)
+        self.assertEqual(self.client.post(self.preview_url(), values, format="json").status_code, 403)
+        grants.update(can_integrate=True, can_add=False)
+        preview = self.client.post(self.preview_url(), values, format="json")
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertEqual((preview.data["updated_count"], preview.data["skipped_count"]), (1, 1))
+        self.assertEqual(preview.data["skipped_summary"][0]["fields"]["permission"], "add")
+        grants.update(can_add=True, can_edit=False)
+        stale = {**values, "confirmation_token": preview.data["confirmation_token"]}
+        self.assertEqual(self.client.post(self.confirm_url(), stale, format="json").status_code, 409)
+        preview = self.client.post(self.preview_url(), values, format="json")
+        self.assertEqual((preview.data["created_count"], preview.data["skipped_count"]), (1, 1))
+        self.assertEqual(preview.data["skipped_summary"][0]["fields"]["permission"], "edit")
+        confirm = {**values, "confirmation_token": preview.data["confirmation_token"]}
+        result = self.client.post(self.confirm_url(), confirm, format="json")
+        self.assertEqual(result.status_code, 201, result.data)
+        existing.refresh_from_db()
+        self.assertEqual(existing.version, 1)
+        self.assertTrue(ComplianceDocument.objects.filter(document_no="TD-2", notes="Added").exists())
 
     def test_preview_confirm_uses_shared_validation_and_saves_successful_mapping(self):
         job = self.export_job(

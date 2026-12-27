@@ -425,6 +425,8 @@ class ImportAudit(models.Model):
     created_count = models.PositiveIntegerField(default=0)
     updated_count = models.PositiveIntegerField(default=0)
     unchanged_count = models.PositiveIntegerField(default=0)
+    skipped_count = models.PositiveIntegerField(default=0)
+    skipped_summary = models.JSONField(default=list)
     rejected_count = models.PositiveIntegerField(default=0)
     error_summary = models.JSONField(default=list)
     warning_count = models.PositiveIntegerField(default=0)

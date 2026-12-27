@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from awcenter.pagination import StandardResultsSetPagination
+from orgs.access_policy import authorized_compliance_project_ids
 from users.dashboard_role import is_dashboard_user
 
 from .follows import active_follows
@@ -46,9 +47,11 @@ class FollowListView(APIView):
     def get(self, request):
         paginator = StandardResultsSetPagination()
         page = paginator.paginate_queryset(active_follows(request.user).order_by("pk"), request)
+        allowed = set(authorized_compliance_project_ids(request.user, "integrate"))
         return paginator.get_paginated_response([
             {
                 "id": follow.pk, "document_id": follow.document_id, "project": follow.document.project.slug,
+                "can_integrate": follow.document.project_id in allowed,
                 "document_no": (follow.document.document_no or "").strip(),
                 "cover_page_no": follow.document.cover_page.number.strip(),
             }

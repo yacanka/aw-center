@@ -30,10 +30,18 @@
           <strong>{{ person.name }}</strong
           ><small>{{ person.person_id }}</small>
         </div>
-        <span>{{ person.email }}</span>
+        <span
+          >{{ person.email
+          }}<small v-if="canManageAccess">{{
+            person.username ? '@' + person.username : 'No linked account'
+          }}</small></span
+        >
         <n-flex size="small"
           ><n-button secondary size="small" @click="showPersonAssignments(person)"
             >View assignments</n-button
+          >
+          <n-button v-if="canManageAccess" size="small" @click="accountPerson = person"
+            >Account</n-button
           >
           <template v-if="canManageDirectory"
             ><n-button size="small" @click="peoplePopup?.openModal(person, 'update')">Edit</n-button
@@ -69,9 +77,14 @@
         <n-list-item v-for="item in assignments" :key="item.id">
           <n-flex align="center">
             <n-button text type="primary" @click="openProjectAssignment(item)"
-              >{{ item.project_name }} · {{ item.panel_name }}</n-button
+              >{{ item.project_name }} · {{ item.panel_name || 'Project-wide' }}</n-button
             >
-            <n-text>{{ item.role }} · {{ item.panel_ata || 'Panel-wide' }}</n-text>
+            <n-text
+              >{{ item.role
+              }}{{
+                item.panel ? ' · ' + (item.panel_ata ? 'ATA ' + item.panel_ata : 'Panel-wide') : ''
+              }}</n-text
+            >
             <n-button
               v-if="store.canManageProject(item.project)"
               size="small"
@@ -100,6 +113,13 @@
     </template>
   </n-modal>
   <ResponsiblePopup ref="assignmentEditor" @saved="loadAssignments" />
+  <AccountPopup
+    v-if="canManageAccess && accountPerson"
+    :project="project"
+    :person="accountPerson"
+    @close="accountPerson = null"
+    @saved="load"
+  />
   <PeoplePopup ref="peoplePopup" @saved="load" />
   <PeopleUpload ref="peopleUpload" :query="query" />
 </template>
@@ -116,7 +136,9 @@ import {
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { provideOrganizationDirectory } from '../composables/organizationController'
 import { useSessionStore } from '@/features/session/stores/session'
-import type { IPerson } from '../models/orgs'
+import { assignmentRemovalNotice, type IPerson } from '../models/orgs'
+import { useRefreshAccess } from '../composables/useOrganizationData'
+import AccountPopup from '../components/AccountPopup.vue'
 import PeoplePopup from '../components/PeoplePopup.vue'
 import ResponsiblePopup from '../components/ResponsiblePopup.vue'
 import { viewPreferences } from '@/shared/utils/viewPreferences'
@@ -127,11 +149,11 @@ const props = defineProps<{ project: string }>()
 const emit = defineEmits<{ 'open-assignment': [item: PersonAssignment] }>()
 const store = provideOrganizationDirectory(props.project)
 const session = useSessionStore()
-const canManageDirectory = computed(
-  () =>
-    store.canManageProject(props.project) &&
-    session.hasEffectiveRole('orgs', 'manage_people_directory')
-)
+const refreshAccess = useRefreshAccess()
+const projectAccess = computed(() => store.getProjects.find((p) => p.slug === props.project))
+const canManageDirectory = computed(() => projectAccess.value?.can_manage_people)
+const canManageAccess = computed(() => projectAccess.value?.can_manage_access)
+const accountPerson = ref<IPerson | null>(null)
 const peoplePopup = ref<InstanceType<typeof PeoplePopup>>()
 const peopleUpload = ref<InstanceType<typeof PeopleUpload>>()
 const search = ref('')
@@ -169,8 +191,8 @@ function changeSize(size: number) {
 }
 onMounted(load)
 function deletePerson(person: IPerson) {
-  if (person.id === undefined) return
-  const id = person.id
+  const { id, version } = person
+  if (id === undefined || version === undefined) return
   window.$dialog.warning({
     title: 'Delete from shared directory?',
     content: `Delete ${person.name} from the shared people directory? Remove their project assignments first.`,
@@ -178,7 +200,7 @@ function deletePerson(person: IPerson) {
     negativeText: 'Cancel',
     onPositiveClick: async () => {
       try {
-        await store.deletePerson(id)
+        await store.deletePerson(id, version)
         if (!store.getPeople.length && page.value > 1) page.value--
         else await load()
       } catch {
@@ -204,10 +226,6 @@ async function assignPerson() {
   try {
     await store.fetchPanels()
     if (!showAssignments.value || person !== selectedPerson.value) return
-    if (!store.getPanels.length) {
-      window.$message.warning('Create a project panel before assigning a person.')
-      return
-    }
     assignmentEditor.value?.openModal(
       {
         project: props.project,
@@ -265,12 +283,13 @@ function openProjectAssignment(item: PersonAssignment) {
 function confirmRemove(item: PersonAssignment) {
   window.$dialog.warning({
     title: 'Remove project assignment?',
-    content: `${selectedPerson.value?.name} · ${item.project_name} · ${item.panel_name} · ${item.panel_ata || 'Panel-wide'} · ${item.role}. The person stays in the shared directory.`,
+    content: `${selectedPerson.value?.name} · ${item.project_name} · ${item.panel_name || 'Project-wide'} ${item.panel_ata || ''} · ${item.role}. The person stays in the shared directory. ${assignmentRemovalNotice}`,
     positiveText: 'Remove assignment',
     negativeText: 'Cancel',
     onPositiveClick: async () => {
       try {
         await removePersonAssignment(item)
+        refreshAccess()
         if (assignments.value.length === 1 && assignmentPage.value > 1) assignmentPage.value--
         await loadAssignments()
       } catch (error) {

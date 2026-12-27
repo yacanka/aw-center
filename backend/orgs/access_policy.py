@@ -2,10 +2,10 @@
 
 from collections.abc import Iterable
 
-from django.db.models import F, Q
+from django.db.models import F, Q, Value
 from rest_framework.exceptions import PermissionDenied
 
-from .models import Project, ProjectRoleAssignment
+from .models import COMPLIANCE_PERMISSIONS, Project, ProjectRoleAssignment, ResponsibleAssignment
 
 
 ROLE_ORDER = {
@@ -20,6 +20,62 @@ def enabled_for_module(domain):
     return Project.objects.filter(enabled=True, module_links__domain=domain)
 
 
+def _active(user):
+    return bool(user and user.is_authenticated and user.is_active)
+
+
+def _automatic(user):
+    return ResponsibleAssignment.objects.filter(
+        person__user=user, project__enabled=True, project__module_links__domain="compliance",
+    ).order_by()
+
+
+def authorized_compliance_project_ids(user, permission):
+    """Return a lazy scope for a single operation, including derived read access."""
+    projects = enabled_for_module("compliance").order_by()
+    if not _active(user) or permission not in COMPLIANCE_PERMISSIONS:
+        return projects.none().values_list("pk", flat=True)
+    if not user.is_superuser:
+        grants = ProjectRoleAssignment.objects.filter(
+            Q(user=user) | Q(group__user=user), domain="compliance", **{f"can_{permission}": True},
+        ).order_by()
+        permitted = Q(pk__in=grants.values("project_id"))
+        if permission == "read":
+            permitted |= Q(pk__in=_automatic(user).values("project_id"))
+        projects = projects.filter(permitted)
+    return projects.values_list("pk", flat=True)
+
+
+def has_compliance_permission(user, project, permission):
+    return authorized_compliance_project_ids(user, permission).filter(pk=project.pk).exists()
+
+
+def require_compliance_permission(user, project, permission):
+    if not has_compliance_permission(user, project, permission):
+        raise PermissionDenied(detail={
+            "detail": "You do not have the required project permission.",
+            "code": "PROJECT_ROLE_REQUIRED",
+        })
+
+
+def catalog_permissions(user, projects):
+    """Combine direct, inherited and automatic permissions in bounded queries."""
+    if not _active(user):
+        return {}
+    ids = [p.pk for p in projects if p.enabled]
+    if user.is_superuser:
+        return {pk: set(COMPLIANCE_PERMISSIONS) for pk in ids}
+    result = {}
+    for grant in ProjectRoleAssignment.objects.filter(
+        Q(user=user) | Q(group__user=user), project_id__in=ids, domain="compliance",
+        project__module_links__domain="compliance",
+    ).order_by():
+        result.setdefault(grant.project_id, set()).update(grant.permissions)
+    for pk in _automatic(user).filter(project_id__in=ids).values_list("project_id", flat=True).distinct():
+        result.setdefault(pk, set()).add("read")
+    return result
+
+
 def role_rank(domain: str, role: str | None) -> int:
     """Return a comparable rank, or -1 for an absent/invalid role."""
 
@@ -32,7 +88,7 @@ def role_rank(domain: str, role: str | None) -> int:
 def effective_role(user, project: Project, domain: str) -> str | None:
     """Resolve the strongest direct or group role for a project domain."""
 
-    if not user or not user.is_authenticated:
+    if not _active(user):
         return None
     if domain not in ROLE_ORDER or not enabled_for_module(domain).filter(pk=project.pk).exists():
         return None
@@ -43,6 +99,8 @@ def effective_role(user, project: Project, domain: str) -> str | None:
         project=project,
         domain=domain,
     ).filter(Q(user=user) | Q(group__user=user))
+    if domain == "compliance":
+        return catalog_roles(user, [project]).get((project.pk, domain))
     roles = assignments.values_list("role", flat=True).distinct()
     return max(roles, key=lambda item: role_rank(domain, item), default=None)
 
@@ -51,6 +109,8 @@ def catalog_roles(user, projects):
     """Resolve direct and group grants for all catalog rows in one query."""
 
     roles = {}
+    if not _active(user):
+        return roles
     if user.is_superuser:
         from .models import ProjectCapability
         modules = ProjectCapability.objects.filter(project__in=projects, project__enabled=True)
@@ -59,8 +119,11 @@ def catalog_roles(user, projects):
         project__in=projects, project__enabled=True, project__module_links__domain=F("domain"),
     ).filter(
         Q(user=user) | Q(group__user=user)
-    ).values_list("project_id", "domain", "role")
-    for project_id, domain, role in grants:
+    ).exclude(domain="compliance", can_read=False).order_by().values_list("project_id", "domain", "role")
+    automatic = _automatic(user).filter(project__in=projects).values_list(
+        "project_id", Value("compliance"), Value("viewer"),
+    )
+    for project_id, domain, role in grants.union(automatic, all=True):
         key = (project_id, domain)
         if role_rank(domain, role) > role_rank(domain, roles.get(key)):
             roles[key] = role
@@ -100,8 +163,10 @@ def has_role_for_all_projects(
 def authorized_project_ids(user, domain: str, minimum_role: str):
     """Return enabled project IDs for which ``user`` meets one domain role."""
 
+    if domain == "compliance" and minimum_role == "viewer":
+        return authorized_compliance_project_ids(user, "read")
     enabled_projects = enabled_for_module(domain)
-    if not user or not user.is_authenticated:
+    if not _active(user):
         return enabled_projects.none().values_list("pk", flat=True)
     minimum_rank = role_rank(domain, minimum_role)
     if minimum_rank < 0:
@@ -138,11 +203,13 @@ def accessible_projects(user):
     """Return enabled projects for which the user has any effective domain role."""
 
     projects = Project.objects.filter(enabled=True)
-    if not user or not user.is_authenticated:
+    if not _active(user):
         return projects.none()
     if user.is_superuser:
         return projects
+    grants = ProjectRoleAssignment.objects.filter(
+        Q(user=user) | Q(group__user=user), project__module_links__domain=F("domain"),
+    ).exclude(domain="compliance", can_read=False)
     return projects.filter(
-        Q(role_assignments__user=user) | Q(role_assignments__group__user=user),
-        module_links__domain=F("role_assignments__domain"),
-    ).distinct()
+        Q(pk__in=grants.values("project_id")) | Q(pk__in=_automatic(user).values("project_id")),
+    )

@@ -28,7 +28,7 @@ import {
 import { documentPanels, resolvedChapters } from '../models/documentPanels'
 import { useCompdocController } from '@/features/compliance/composables/compdocController'
 
-export function useCompDocEditor(canEdit: Ref<boolean>) {
+export function useCompDocEditor(canEdit: Ref<boolean>, canAdd = canEdit, canIntegrate = canEdit) {
   const compdocStore = useCompdocController()
   type ComparedFields = Pick<ICompDoc, 'document_name' | 'company' | 'target_date' | 'version'>
   const conflict = ref<{ opened: ComparedFields; attempted: ComparedFields } | null>(null)
@@ -92,6 +92,7 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
   )
   const allocationOperationId = ref('')
   const allocationSubmitting = ref(false)
+  const canWrite = computed(() => (popupMode.value === 'new' ? canAdd.value : canEdit.value))
   const readonly = computed(() => popupMode.value === 'view')
   const formReadonly = computed(
     () => readonly.value || allocationSubmitting.value || Boolean(allocation.value)
@@ -162,7 +163,7 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
     numberingFormats.value = []
     numberingFormat.value = null
     showModal.value = true
-    if (mode === 'new' || !draft.cover_page_no || canEdit.value) void loadNumberingOptions()
+    if (canIntegrate.value && canWrite.value) void loadNumberingOptions()
   }
 
   function closeModal(): void {
@@ -215,13 +216,13 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
   }
 
   async function save(): Promise<void> {
-    if (readonly.value || !canEdit.value || allocationActive.value || allocation.value) return
+    if (readonly.value || !canWrite.value || allocationActive.value || allocation.value) return
     const revision = editorRevision
     if (saving.value || !isCurrentEditor(revision)) return
     saving.value = true
     try {
       if (!(await validateForm(formRef.value))) return
-      if (isCurrentEditor(revision) && canEdit.value) await submit(revision)
+      if (isCurrentEditor(revision) && canWrite.value) await submit(revision)
     } finally {
       if (revision === editorRevision || !showModal.value) saving.value = false
     }
@@ -229,6 +230,7 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
 
   async function submit(revision: number): Promise<void> {
     if (numberSource.value === 'numarator') {
+      if (!canIntegrate.value) return
       if (!numberingFormat.value || !numberingFormats.value.includes(numberingFormat.value)) {
         window.$message.error('Select a cover page number format.')
         return
@@ -250,7 +252,7 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
 
   async function loadNumberingOptions(afterConnection = false): Promise<void> {
     const revision = editorRevision
-    if (allocationSubmitting.value) return
+    if (allocationSubmitting.value || !canIntegrate.value || !canWrite.value) return
     const documentId = popupMode.value !== 'new' && canEdit.value ? compdoc.value.id : undefined
     allocationSubmitting.value = true
     try {

@@ -17,9 +17,8 @@ from jobs.artifacts import temporary_output
 from jobs.contracts import JobExecutionFailure, JobExecutionResult
 from jobs.execution import update_progress
 from jobs.services import create_job
-from orgs.access_policy import has_project_role
-from orgs.models import Project, ProjectRoleAssignment
 
+from .dashboard_access import integration_projects
 from .numbering import NumaratorUnavailable, fence_numbering_connection
 
 
@@ -50,11 +49,10 @@ def create_numbering_format_job(*, project, actor, format_code, operation_id, re
 
 def execute_numbering_format_description(job):
     parameters = job.parameters
-    project = Project.objects.filter(slug=parameters.get("project_slug"), enabled=True).first()
-    if not project or not job.owner.is_active or not has_project_role(
-        job.owner, project, ProjectRoleAssignment.Domain.COMPLIANCE,
-        ProjectRoleAssignment.Role.EDITOR,
-    ):
+    job.owner.refresh_from_db(fields=["is_active", "is_superuser"])
+    projects = integration_projects(job.owner, writing=True)
+    project = projects.filter(slug=parameters.get("project_slug")).first()
+    if not project:
         raise JobExecutionFailure("Project access is required.", "PROJECT_ROLE_REQUIRED")
     format_code = parameters.get("format_code")
     if (
@@ -87,6 +85,9 @@ def execute_numbering_format_description(job):
     finally:
         if client is not None:
             client.close()
+    job.owner.refresh_from_db(fields=["is_active", "is_superuser"])
+    if not integration_projects(job.owner, writing=True).filter(pk=project.pk).exists():
+        raise JobExecutionFailure("Project access is required.", "PROJECT_ROLE_REQUIRED")
     update_progress(job.id, 90, "Number format fields loaded.")
     output = temporary_output(".json")
     output.write_text(json.dumps({"schema_version": 1, **contract}), encoding="utf-8")

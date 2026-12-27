@@ -18,6 +18,8 @@ from integrations.docproof import normalize_document_number, search_document_iss
 from integrations.teamcenter.exceptions import TeamcenterAuthenticationError, TeamcenterError
 from integrations.teamcenter.revisions import published_revision
 
+from orgs.access_policy import authorized_compliance_project_ids, require_compliance_permission
+
 from .follows import active_follows
 from .models import RevisionCheck
 from .reset_guard import reset_sensitive_write
@@ -37,7 +39,8 @@ class Subject:
 def _subjects(user, number, *, lock=False):
     """Include all followed occurrences of the same number, including shared covers."""
     follows = active_follows(user).filter(
-        Q(document__document_no=number) | Q(document__cover_page__number=number)
+        Q(document__document_no=number) | Q(document__cover_page__number=number),
+        document__project_id__in=authorized_compliance_project_ids(user, "integrate"),
     ).order_by("document_id")
     if lock:
         follows = follows.select_for_update(of=("self", "document", "document__cover_page"))
@@ -108,7 +111,9 @@ def check_revision(*, user, follow_id, target, number, provider, manual=False):
     requested = (follow_id, target)
     subjects = _subjects(user, number)
     if requested not in subjects:
-        if active_follows(user).filter(pk=follow_id).exists():
+        follow = active_follows(user).filter(pk=follow_id).first()
+        if follow:
+            require_compliance_permission(user, follow.document.project, "integrate")
             raise VersionConflict("The followed document number changed.")
         raise NotFound()
     try:

@@ -230,6 +230,7 @@ def prepare_doors_plan(source: MappedDoorsSource, project, request, *, lock_exis
         project,
         request,
         mapping=preview_mapping,
+        doors=True,
         lock_existing=lock_existing,
     )
 
@@ -239,6 +240,7 @@ def prepare_doors_plan(source: MappedDoorsSource, project, request, *, lock_exis
                 "doors_objects": [source.objects[row - 1] for row in rows]}
 
     return replace(plan, errors=tuple(map(with_objects, plan.errors)),
+                   skipped=tuple(map(with_objects, plan.skipped)),
                    warnings=tuple(map(with_objects, plan.warnings)))
 
 

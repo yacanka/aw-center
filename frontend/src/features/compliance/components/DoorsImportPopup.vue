@@ -150,7 +150,7 @@ interface LinkRow {
   target: string | null
 }
 
-const props = defineProps<{ collectionPath: string }>()
+const props = defineProps<{ collectionPath: string; project: string }>()
 const store = useCompdocController()
 const show = ref(false)
 const modulePath = ref('')
@@ -295,7 +295,7 @@ async function loadModule() {
   loadingSource.value = true
   try {
     const queued = await moduleExport.run(JSON.stringify([collection, path]), (key) =>
-      enqueueDoorsModuleExport(path, 10000, key)
+      enqueueDoorsModuleExport(path, 10000, key, props.project)
     )
     if (signal.aborted) return
     const exported = await waitForJob(queued, signal)

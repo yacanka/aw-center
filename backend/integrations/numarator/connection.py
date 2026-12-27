@@ -13,8 +13,8 @@ from jobs.contracts import JobExecutionFailure, JobExecutionResult
 from jobs.execution import current_execution_lease, lock_active_execution, update_progress
 from jobs.models import Job, JobStatus
 from jobs.services import create_job, request_cancellation
-from orgs.access_policy import authorized_project_ids
-from orgs.models import Project, ProjectRoleAssignment
+from orgs.access_policy import authorized_compliance_project_ids
+from orgs.models import Project
 from projects import configuration as project_configuration
 
 from .client import (
@@ -70,9 +70,7 @@ def stop_queued_work(owner, fingerprint):
 def _allowed_formats(owner):
     if not settings.NUMARATOR_BASE_URL:
         return []
-    project_ids = authorized_project_ids(
-        owner, ProjectRoleAssignment.Domain.COMPLIANCE, ProjectRoleAssignment.Role.EDITOR,
-    )
+    project_ids = authorized_compliance_project_ids(owner, "integrate")
     slugs = Project.objects.filter(pk__in=project_ids).values_list("slug", flat=True)
     formats = project_configuration.numarator_project_formats()
     return sorted({code for slug in slugs for code in formats.get(slug, ())})

@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .follow_views import FollowView
+from .mail_draft import DocumentMailDraftView
 from .doors_export_views import DoorsExportApplyView, DoorsExportAvailabilityView, DoorsExportPreviewView
 from .api import (
     DocumentCollectionView,
@@ -96,4 +97,5 @@ urlpatterns = [
     path("<uuid:document_id>/activity/", ActivityView.as_view(), name="compliance-document-activity"),
     path("<uuid:document_id>/transitions/", TransitionView.as_view(), name="compliance-document-transition"),
     path("<uuid:document_id>/follow/", FollowView.as_view(), name="compliance-document-follow"),
+    path("<uuid:document_id>/mail-draft/", DocumentMailDraftView.as_view(), name="compliance-document-mail-draft"),
 ]

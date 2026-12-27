@@ -35,6 +35,7 @@ class ObjectListSerializer(ObjectReadSerializer):
 class ModuleExportSerializer(ModuleSerializer):
     """Validate a bounded full-module read used by compliance imports."""
 
+    project_slug = serializers.SlugField(required=False)
     limit = serializers.IntegerField(default=1000, min_value=1, max_value=10000)
 
 

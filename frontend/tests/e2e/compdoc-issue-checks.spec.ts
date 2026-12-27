@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 
-async function openRegister(page: Page, theme: 'light' | 'dark') {
+async function openRegister(page: Page, theme: 'light' | 'dark', integrate = true) {
   const calls: { dp: string[]; tc: string[] } = { dp: [], tc: [] }
   await page.route('**/api/**', async (route) => {
     const request = route.request()
@@ -24,7 +24,8 @@ async function openRegister(page: Page, theme: 'light' | 'dark') {
           slug: 'atlas',
           name: 'Atlas',
           capabilities: ['compliance'],
-          roles: { compliance: 'viewer', jira: null, organization: null }
+          roles: { compliance: 'viewer', jira: null, organization: null },
+          compliance_permissions: integrate ? ['read', 'integrate'] : ['read']
         }
       ]
     else if (path.endsWith('/fields/'))
@@ -59,10 +60,12 @@ async function openRegister(page: Page, theme: 'light' | 'dark') {
         ]
       }
     else if (path.endsWith('/docproof/search/')) {
+      expect(searchParams.get('project_slug')).toBe('atlas')
       calls.dp.push(searchParams.get('document_no')!)
       body = 4
     } else if (path.endsWith('/teamcenter/document-issue/')) {
-      const { document_number, start } = request.postDataJSON()
+      const { document_number, start, project_slug } = request.postDataJSON()
+      expect(project_slug).toBe('atlas')
       calls.tc.push(document_number)
       const revision = (issue: string, status: string) => ({
         document_number,
@@ -214,4 +217,11 @@ test('connecting a missing revision source keeps the comparison and queries only
   await expect(page.locator('.issue-trigger').first()).toContainText('≠ DP 4')
   expect(calls.tc).toEqual(['ATL-027-04', 'ATL-027-04'])
   expect(calls.dp).toEqual(['ATL-027-04'])
+})
+
+test('read-only users see recorded issues without lookup controls', async ({ page }) => {
+  const calls = await openRegister(page, 'light', false)
+  await expect(page.getByText('ATL-027-04').first()).toBeVisible()
+  await expect(page.locator('.issue-trigger')).toHaveCount(0)
+  expect(calls).toEqual({ dp: [], tc: [] })
 })

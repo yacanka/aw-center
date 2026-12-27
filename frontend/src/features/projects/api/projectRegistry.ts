@@ -1,6 +1,7 @@
 import { apiClient as axios } from '@/shared/api/http'
 import {
   PROJECT_CAPABILITIES,
+  COMPLIANCE_PERMISSIONS,
   type ProjectCapability,
   type ProjectRegistryItem
 } from '@/features/projects/models/projectRegistry'
@@ -41,6 +42,9 @@ function isProjectRegistryItem(item: unknown): item is ProjectRegistryItem {
     Array.from(item.name).length > 255 ||
     (item.has_tc_certificate !== undefined && typeof item.has_tc_certificate !== 'boolean') ||
     (item.selection !== undefined && !isProjectSelection(item.selection)) ||
+    (item.compliance_permissions !== undefined &&
+      (!Array.isArray(item.compliance_permissions) ||
+        !item.compliance_permissions.every((key) => COMPLIANCE_PERMISSIONS.includes(key)))) ||
     !isProjectCapabilityArray(capabilities) ||
     !isProjectRoles(roles)
   ) {

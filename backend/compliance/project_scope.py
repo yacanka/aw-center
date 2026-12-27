@@ -3,7 +3,7 @@
 from django.shortcuts import get_object_or_404
 from rest_framework.permissions import IsAuthenticated
 
-from orgs.access_policy import enabled_for_module, require_project_role
+from orgs.access_policy import enabled_for_module, require_compliance_permission, require_project_role
 from orgs.models import ProjectRoleAssignment
 
 from .models import ComplianceDocument
@@ -12,6 +12,7 @@ from .models import ComplianceDocument
 class ProjectComplianceMixin:
     permission_classes = [IsAuthenticated]
     minimum_role = ProjectRoleAssignment.Role.VIEWER
+    required_permission = None
     project = None
 
     def initial(self, request, *args, **kwargs):
@@ -26,6 +27,8 @@ class ProjectComplianceMixin:
             ProjectRoleAssignment.Domain.COMPLIANCE,
             self.minimum_role,
         )
+        if self.required_permission:
+            require_compliance_permission(request.user, self.project, self.required_permission)
 
     def serializer_context(self):
         return {"request": self.request, "project": self.project}

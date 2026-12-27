@@ -16,6 +16,7 @@ from integrations.numarator.client import (
 from jobs.models import JobStatus
 from jobs.serializers import JobSerializer
 from jobs.services import create_job
+from orgs.access_policy import require_compliance_permission
 from orgs.models import Panel
 
 from .reset_guard import reset_sensitive_write
@@ -60,6 +61,13 @@ def _check_allocation_credential(allocation, fingerprint):
         and allocation.credential_fingerprint != fingerprint
     ):
         raise NumaratorCredentialChanged()
+
+
+def allocation_permission(allocation):
+    """Keep the original operation after a new document is bound and a worker resumes."""
+    if allocation.document_snapshot.get("_creating_document", allocation.document_id is None):
+        return "add"
+    return "edit"
 
 
 class CoverPageAllocationRequestSerializer(serializers.Serializer):
@@ -170,6 +178,8 @@ def create_allocation(
 ):
     """Persist one idempotent allocation intent and ensure it has a durable job."""
 
+    require_compliance_permission(actor, project, "integrate")
+    require_compliance_permission(actor, project, "edit" if existing_document is not None else "add")
     if not is_configured(project.slug):
         raise NumaratorUnavailable()
     fingerprint, connection_version = fence_numbering_connection(actor)
@@ -192,7 +202,7 @@ def create_allocation(
     request_hash = _request_fingerprint(canonical_request)
     try:
         with transaction.atomic():
-            snapshot = dict(document)
+            snapshot = {**document, "_creating_document": existing_document is None}
             if existing_document is not None:
                 # The target may have been deleted after serializer validation.
                 if not project.compliance_documents.select_for_update().filter(pk=existing_document.pk).exists():
@@ -292,6 +302,8 @@ def resume_allocation(*, allocation, actor, expected_version, request_id=""):
             raise PermissionDenied("Only the requester can resume this Numarator allocation.")
         fingerprint, connection_version = fence_numbering_connection(actor)
         locked = CoverPageNumberAllocation.objects.select_for_update().get(pk=allocation.pk)
+        require_compliance_permission(actor, locked.project, "integrate")
+        require_compliance_permission(actor, locked.project, allocation_permission(locked))
         if locked.version != expected_version:
             raise VersionConflict("The allocation changed after you opened it.")
         if locked.status == CoverPageNumberAllocation.Status.COMPLETED:

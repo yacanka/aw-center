@@ -109,7 +109,7 @@ class PanelForm(forms.ModelForm):
         return values
 
 
-class CatalogAdmin(admin.ModelAdmin):
+class CatalogAdmin(GlobalProjectRoleAdminMixin, admin.ModelAdmin):
     def get_deleted_objects(self, objs, request):
         deleted, counts, permissions, protected = super().get_deleted_objects(objs, request)
         for obj in objs:
@@ -151,5 +151,15 @@ class PanelAtaChapterAdmin(CatalogAdmin):
             chapter.delete()
 
 
-admin.site.register(Person)
-admin.site.register(ResponsibleAssignment)
+class ContactReadOnlyAdmin(GlobalProjectRoleAdminMixin, admin.ModelAdmin):
+    """All writes use the versioned contact administration paths."""
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    has_add_permission = has_change_permission
+    has_delete_permission = has_change_permission
+
+
+admin.site.register(Person, ContactReadOnlyAdmin)
+admin.site.register(ResponsibleAssignment, ContactReadOnlyAdmin)

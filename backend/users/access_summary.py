@@ -29,10 +29,24 @@ def project_access_summary(user):
         })
         if role_rank(assignment.domain, assignment.role) > role_rank(assignment.domain, entry["role"]):
             entry["role"] = assignment.role
+        if assignment.domain == "compliance":
+            entry["permissions"] = sorted(set(entry.get("permissions", ())).union(assignment.permissions))
         entry["sources"].append({
             "kind": "group" if group else "direct",
             "group_id": group.pk if group else None,
             "group_name": group.name if group else None,
             "role": assignment.role,
         })
+    person = getattr(user, "directory_person", None)
+    if person:
+        for assignment in person.responsible_assignments.all():
+            project = assignment.project
+            entry = entries.setdefault((project.pk, "compliance"), {
+                "project_id": project.pk, "project_name": project.name, "project_slug": project.slug,
+                "project_enabled": project.enabled, "domain": "compliance", "application": "Compliance documents",
+                "role": "viewer", "sources": [],
+            })
+            entry["permissions"] = sorted(set(entry.get("permissions", ())) | {"read"})
+            if not any(source["kind"] == "contact" for source in entry["sources"]):
+                entry["sources"].append({"kind": "contact", "group_id": None, "group_name": None, "role": "viewer"})
     return sorted(entries.values(), key=lambda entry: (entry["project_name"], entry["project_id"], entry["domain"]))

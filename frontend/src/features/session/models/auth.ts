@@ -42,8 +42,9 @@ export interface ProjectAccess {
   domain: string
   application: string
   role: string
+  permissions?: string[]
   sources: {
-    kind: 'direct' | 'group'
+    kind: 'direct' | 'group' | 'contact'
     group_id: number | null
     group_name: string | null
     role: string

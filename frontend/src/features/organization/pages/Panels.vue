@@ -2,13 +2,15 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { provideOrganizationDirectory } from '../composables/organizationController'
-import type { IPanel } from '../models/orgs'
+import { assignmentRemovalNotice, type IPanel } from '../models/orgs'
+import { useRefreshAccess } from '../composables/useOrganizationData'
 import OrganizationDirectory from '../components/OrganizationDirectory.vue'
 import PanelsPopup from '../components/PanelsPopup.vue'
 import PanelUpload from '../components/PanelUpload.vue'
 
 const props = defineProps<{ project: string }>()
 const store = provideOrganizationDirectory(props.project)
+const refreshAccess = useRefreshAccess()
 const canManage = computed(() => store.canManageProject(props.project))
 const editor = ref<InstanceType<typeof PanelsPopup>>()
 const upload = ref<InstanceType<typeof PanelUpload>>()
@@ -47,10 +49,10 @@ function remove(panel: IPanel) {
   const id = panel.id
   window.$dialog.warning({
     title: 'Delete panel?',
-    content: `Delete ${panel.name} and its responsible assignments?`,
+    content: `Delete ${panel.name} and its responsible assignments? ${assignmentRemovalNotice}`,
     positiveText: 'Delete panel',
     negativeText: 'Cancel',
-    onPositiveClick: () => store.deletePanel(id).catch(() => false)
+    onPositiveClick: () => store.deletePanel(id).then(refreshAccess, () => false)
   })
 }
 onMounted(load)

@@ -1,4 +1,5 @@
 import { apiClient as axios } from '@/shared/api/http'
+import type { MailTarget } from '@/features/compliance/api/mailDraft'
 
 export type AttentionSeverity = 'critical' | 'warning'
 export const attentionLabels = {
@@ -21,6 +22,7 @@ export interface AttentionItem {
   guidance: string
   action_label: string
   action_path: string
+  mail_target?: MailTarget
   occurred_at: string
   due_at?: string | null
 }
@@ -55,6 +57,13 @@ function isItem(value: unknown): value is AttentionItem {
       (key) => typeof value[key] === 'string'
     ) &&
     (value.due_at == null || typeof value.due_at === 'string') &&
+    (value.mail_target === undefined ||
+      (value.kind === 'compliance_overdue' &&
+        record(value.mail_target) &&
+        typeof value.mail_target.project === 'string' &&
+        /^[\w-]+$/.test(value.mail_target.project) &&
+        typeof value.mail_target.document_id === 'string' &&
+        /^[a-f0-9-]{36}$/i.test(value.mail_target.document_id))) &&
     localRoute(value.action_path)
   )
 }

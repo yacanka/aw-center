@@ -143,10 +143,16 @@ it('routes followed numbers through a personal check and keeps ordinary manual l
   const personal = vi.fn(async (_provider: string, requested: string) =>
     requested === number ? { issue: '4', inWork: [], checkedAt: 1 } : undefined
   )
-  const c = useCompdocIssueChecks(rows, () => true, personal)
+  const c = useCompdocIssueChecks(
+    rows,
+    () => true,
+    personal,
+    undefined,
+    () => 'sample'
+  )
   await c.checkAll('docproof')
   expect(personal).toHaveBeenCalledTimes(2)
-  expect(dp).toHaveBeenCalledExactlyOnceWith('CP-1', expect.any(AbortSignal))
+  expect(dp).toHaveBeenCalledExactlyOnceWith('CP-1', expect.any(AbortSignal), 'sample')
   expect(c.values.get(number)?.docproof?.issue).toBe('4')
   expect(c.values.get('CP-1')?.docproof?.issue).toBe('3')
 })

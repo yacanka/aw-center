@@ -7,7 +7,7 @@ from django.shortcuts import get_object_or_404
 from django.db import transaction
 from django.db.models import Prefetch, Q
 from django.db.models.deletion import ProtectedError
-from orgs.models import ProjectRoleAssignment
+from orgs.models import ProjectRoleAssignment, ResponsibleAssignment
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -66,7 +66,9 @@ class UserView(APIView):
         return [IsAuthenticated(), UserPermission()]
 
     def _user_queryset(self):
-        return User.objects.select_related("preferences").prefetch_related(
+        return User.objects.select_related("preferences", "directory_person").prefetch_related(
+            Prefetch("directory_person__responsible_assignments",
+                     queryset=ResponsibleAssignment.objects.select_related("project")),
             "user_permissions__content_type",
             "groups__permissions__content_type",
             Prefetch("project_role_assignments", queryset=ProjectRoleAssignment.objects.select_related("project")),

@@ -1,6 +1,7 @@
 """Windows-worker adapter for the existing allowlisted DOORS task functions."""
 
 from awcenter.integration_configuration import has_doors_target
+from compliance.dashboard_access import DASHBOARD_DOORS_MODULE_KEY, dashboard_doors_modules, integration_projects
 from jobs.artifacts import materialize_job_input, remove_temporary_artifact, temporary_output
 from jobs.execution import update_progress
 from jobs.contracts import JobExecutionFailure, JobExecutionResult, JobExecutionUncertain
@@ -37,6 +38,26 @@ def connection_failure(error):
     )
 
 
+def _check_import_access(job):
+    """Recheck scoped export access before dispatch and before publishing its result."""
+    if job.kind != "doors.run_dxl":
+        return
+    slug = job.parameters.get("project_slug")
+    module = job.parameters.get(DASHBOARD_DOORS_MODULE_KEY)
+    if not (slug or module):
+        return
+    # A queued worker may hold a cached user across a slow vendor request.
+    job.owner.refresh_from_db(fields=["is_active", "is_superuser"])
+    if module:
+        scope = dashboard_doors_modules(job.owner).filter(module_path=module)
+        if slug:
+            scope = scope.filter(project__slug=slug)
+    else:
+        scope = integration_projects(job.owner, writing=True).filter(slug=slug)
+    if not scope.exists():
+        raise JobExecutionFailure("Project access is required.", "PROJECT_ROLE_REQUIRED")
+
+
 def execute_doors_job(job):
     """Execute one catalogued DOORS job inside the supervised Windows worker."""
 
@@ -49,6 +70,7 @@ def execute_doors_job(job):
     if task is None:
         raise JobExecutionFailure("Unsupported DOORS job.", "DOORS_JOB_UNSUPPORTED")
 
+    _check_import_access(job)
     input_path = materialize_job_input(job)
     output_path = temporary_output(".json")
     result_ready = False
@@ -96,6 +118,7 @@ def execute_doors_job(job):
                 "DOORS produced an invalid result.",
                 "DOORS_OUTPUT_INVALID",
             )
+        _check_import_access(job)
         result_ready = True
         return JobExecutionResult(
             output_path,

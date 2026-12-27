@@ -53,6 +53,7 @@ def _overdue_item(factory, follow):
         title=f"Delivery overdue: {document.document_name}",
         detail=f"No delivery has been recorded for the {target:%d.%m.%Y} target.",
         guidance="Consider emailing the responsible people about the overdue delivery.",
+        mail_target={"project": document.project.slug, "document_id": str(document.pk)},
         action_label="Open document",
         action_path=_document_path(document),
         occurred_at=due_at,

@@ -9,7 +9,7 @@ from rest_framework.views import APIView
 
 from awcenter.api_errors import error_response
 from awcenter.pagination import StandardResultsSetPagination
-from orgs.access_policy import require_project_role
+from orgs.access_policy import require_compliance_permission, require_project_role
 from orgs.models import PanelAtaChapter, ProjectRoleAssignment
 
 from .status_catalog import create_status, delete_status, status_options, status_payload
@@ -55,12 +55,7 @@ class DocumentCollectionView(ProjectComplianceMixin, APIView):
         return paginator.get_paginated_response(serializer.data)
 
     def post(self, request, project_slug):
-        require_project_role(
-            request.user,
-            self.project,
-            ProjectRoleAssignment.Domain.COMPLIANCE,
-            ProjectRoleAssignment.Role.EDITOR,
-        )
+        require_compliance_permission(request.user, self.project, "add")
         serializer = ComplianceDocumentSerializer(
             data=request.data,
             context=self.serializer_context(),
@@ -80,10 +75,7 @@ class DocumentDetailView(ProjectComplianceMixin, APIView):
         )
 
     def delete(self, request, project_slug, document_id):
-        require_project_role(
-            request.user, self.project, ProjectRoleAssignment.Domain.COMPLIANCE,
-            ProjectRoleAssignment.Role.MANAGER,
-        )
+        require_compliance_permission(request.user, self.project, "delete")
         version = parse_expected_version(request.data)
         if request.data.get("confirm_document_id") != str(document_id):
             raise serializers.ValidationError({"confirm_document_id": "Confirm the document ID to delete."})
@@ -103,12 +95,7 @@ class DocumentDetailView(ProjectComplianceMixin, APIView):
         return self._update(request, document_id, partial=True)
 
     def _update(self, request, document_id, partial):
-        require_project_role(
-            request.user,
-            self.project,
-            ProjectRoleAssignment.Domain.COMPLIANCE,
-            ProjectRoleAssignment.Role.EDITOR,
-        )
+        require_compliance_permission(request.user, self.project, "edit")
         expected_version = parse_expected_version(request.data)
         instance = self.document(document_id)
         serializer = ComplianceDocumentSerializer(

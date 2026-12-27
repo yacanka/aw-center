@@ -31,6 +31,7 @@ class AssistantAccessTests(CatalogTestMixin, TestCase):
     def test_catalog_matches_effective_menu_access(self):
         paths = self.paths()
         self.assertIn("/compare", paths)
+        self.assertIn("/contacts", paths)
         self.assertIn("/jira", paths)
         self.assertNotIn("/users", paths)
         self.assertNotIn("/developer/doors", paths)
@@ -62,6 +63,15 @@ class AssistantAccessTests(CatalogTestMixin, TestCase):
         self.assertEqual(authorized_guides(AnonymousUser()), ())
         self.user.is_active = False
         self.assertEqual(authorized_guides(self.user), ())
+
+    def test_delegated_contact_admin_can_find_tools_without_a_catalog_role(self):
+        permission = Permission.objects.get(content_type__app_label="orgs", codename="manage_project_roles")
+        self.user.user_permissions.add(permission)
+        self.assertNotIn("/organization", self.paths())
+        self.user.is_staff = True
+        self.user.save()
+        self.assertIn("/organization", self.paths())
+        self.assertNotIn("/projects", self.paths())
 
     def test_project_guides_require_enabled_capability_and_domain_role(self):
         self.grant("jira")

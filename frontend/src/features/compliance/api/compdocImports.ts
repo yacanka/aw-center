@@ -64,6 +64,8 @@ export interface ImportWarning extends ImportDiagnostic {
 }
 
 export interface ImportCounts {
+  skipped_count?: number
+  skipped_summary?: ImportDiagnostic[]
   total_rows: number
   created_count: number
   updated_count: number

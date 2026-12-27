@@ -16,6 +16,7 @@ class PageSerializer(serializers.Serializer):
 
 
 class DocumentIssueSerializer(serializers.Serializer):
+    project_slug = serializers.SlugField(required=False)
     document_number = serializers.CharField(max_length=128)
     start = serializers.IntegerField(default=0, min_value=0, max_value=MAX_OFFSET)
 

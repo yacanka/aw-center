@@ -12,8 +12,15 @@ import DoorsImportPopup from '@/features/compliance/components/DoorsImportPopup.
 import DoorsExportPopup from '@/features/compliance/components/DoorsExportPopup.vue'
 import CompDocTableToolbar from '@/features/compliance/components/CompDocTableToolbar.vue'
 import CompDocSavedViews from '@/features/compliance/components/CompDocSavedViews.vue'
+import CompDocMailDraft from '@/features/compliance/components/CompDocMailDraft.vue'
+import type { MailTarget } from '../api/mailDraft'
+import type { ICompDoc } from '../models/compdocs'
 import CompDocBulkNumbering from '@/features/compliance/components/CompDocBulkNumbering.vue'
 import { provideCompdocController } from '@/features/compliance/composables/compdocController'
+import {
+  hasCompliancePermission,
+  type CompliancePermission
+} from '@/features/projects/models/projectRegistry'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import { useSessionStore } from '@/features/session/stores/session'
 import { panelChapters } from '../api/compdocOptions'
@@ -39,11 +46,13 @@ const router = useRouter()
 const store = provideCompdocController()
 const projectCatalog = useProjectCatalogStore()
 const project = computed(() => String(route.params.project || ''))
-const canView = permission('viewer')
-const canAdd = permission('editor')
-const canChange = permission('editor')
-const canDelete = permission('manager')
-const canImport = computed(() => canAdd.value && canChange.value)
+const canView = permission('read')
+const canAdd = permission('add')
+const canChange = permission('edit')
+const canDelete = permission('delete')
+const canIntegrate = permission('integrate')
+const canImportDoors = computed(() => canIntegrate.value && (canAdd.value || canChange.value))
+const canNumberExisting = computed(() => canIntegrate.value && canChange.value)
 const canViewAudits = canView
 const catalogReady = computed(() => projectCatalog.status === 'ready')
 const dashboardFilters = computed(() => compdocDashboardFilters(route.query))
@@ -123,8 +132,36 @@ const workspace = useCompdocWorkspace(store, (id) => {
   void followMonitor?.refresh()
   if (route.query.document === id) clearLinkedDocument()
 })
-const { activeDocument, closeWorkspace, confirmDocumentDeletion, rowProps, workspaceVisible } =
-  workspace
+const { activeDocument, closeWorkspace, confirmDocumentDeletion, workspaceVisible } = workspace
+const mailMenu = ref<{ x: number; y: number; target: MailTarget }>()
+const mailTarget = ref<MailTarget>()
+function rowProps(document: ICompDoc) {
+  const base = workspace.rowProps(document)
+  const openMenu = (event: MouseEvent | KeyboardEvent) => {
+    if (!document.id || !canView.value || !(event.currentTarget instanceof HTMLElement)) return
+    event.preventDefault()
+    const row = event.currentTarget.getBoundingClientRect()
+    const pointer = event instanceof MouseEvent && (event.clientX || event.clientY)
+    mailMenu.value = {
+      x: pointer ? event.clientX : Math.max(row.left, 0) + 16,
+      y: pointer ? event.clientY : row.bottom,
+      target: { project: project.value, document_id: document.id }
+    }
+  }
+  return {
+    ...base,
+    'aria-haspopup': 'menu',
+    onContextmenu: openMenu,
+    onKeydown(event: KeyboardEvent) {
+      if (
+        event.target === event.currentTarget &&
+        (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+      ) {
+        openMenu(event)
+      } else if (!mailMenu.value) base.onKeydown(event)
+    }
+  }
+}
 const session = useSessionStore()
 const doorsAvailability = shallowRef<DoorsExportAvailability>()
 const exportAvailabilityRefresh = ref(0)
@@ -159,8 +196,11 @@ const issueChecks = useCompdocIssueChecks(
   computed(() => store.getCompdocs),
   () => allowTeamcenter.value,
   followMonitor?.manual,
-  useConnectionPrompt()
+  useConnectionPrompt(),
+  () => project.value,
+  () => canIntegrate.value
 )
+watch(canIntegrate, () => issueChecks.reset())
 const overrides = useCompdocColumnOverrides(store, issueChecks, () => dashboardFilters.value)
 const table = useCompdocRemoteTable({
   userId: session.getUser.id,
@@ -181,6 +221,8 @@ const tableScrollX = computed(() =>
 let linkedDocumentRequest = 0
 function resetWorkspace() {
   linkedDocumentRequest++
+  mailMenu.value = undefined
+  mailTarget.value = undefined
   loadingSummary.value = false
   issueChecks.reset()
   closeWorkspace()
@@ -233,8 +275,13 @@ function clearLinkedDocument() {
   void router.replace({ query })
 }
 
-function permission(minimum: 'viewer' | 'editor' | 'manager') {
-  return computed(() => projectCatalog.hasManagementRole(project.value, 'compliance', minimum))
+function permission(action: CompliancePermission) {
+  return computed(() =>
+    hasCompliancePermission(
+      projectCatalog.projects.find((p) => p.slug === project.value),
+      action
+    )
+  )
 }
 
 function createDocument() {
@@ -278,11 +325,15 @@ void projectCatalog.load().catch(() => undefined)
     <CompDocTableToolbar
       :key="project"
       :project="project"
-      :can-import="canImport"
+      :can-import="canAdd"
+      :can-import-doors="canImportDoors"
+      :can-integrate="canIntegrate"
+      :can-edit="canChange"
+      :can-number-existing="canNumberExisting"
       :can-export-doors="doorsAvailability?.allowed"
       :exporting-excel="store.exporting"
       :can-create="canAdd"
-      :can-open-allocations="canChange"
+      :can-open-allocations="canImportDoors"
       :numbering-disabled="store.isLoading"
       :can-view-audits="canViewAudits"
       :count="store.pagination.count"
@@ -351,13 +402,27 @@ void projectCatalog.load().catch(() => undefined)
       @update:page="table.handlePage"
       @update:page-size="table.handlePageSize"
     />
+    <n-dropdown
+      v-if="mailMenu"
+      trigger="manual"
+      placement="bottom-start"
+      show
+      :x="mailMenu.x"
+      :y="mailMenu.y"
+      :options="[{ label: 'E-posta hazırla', key: 'mail' }]"
+      :on-clickoutside="() => (mailMenu = undefined)"
+      @update:show="!$event && (mailMenu = undefined)"
+      @select="mailTarget = mailMenu?.target"
+    />
+    <CompDocMailDraft v-if="mailTarget" :target="mailTarget" @close="mailTarget = undefined" />
     <n-text depth="3" class="compdoc-table-hint">
       Select a document name to open its workspace. Press Enter or Space when a row is focused.
+      Right-click or press Shift+F10 to prepare an email.
     </n-text>
 
-    <UpdateForm ref="popup" :can-edit="canChange" />
+    <UpdateForm ref="popup" :can-edit="canChange" :can-add="canAdd" :can-integrate="canIntegrate" />
     <CompDocBulkNumbering
-      v-if="canChange"
+      v-if="canNumberExisting"
       :key="project"
       ref="bulkNumbering"
       :documents="store.getCompdocs"
@@ -378,8 +443,13 @@ void projectCatalog.load().catch(() => undefined)
       @delete="confirmDocumentDeletion"
       @changed="workspace.refreshWorkspaceDocument"
     />
-    <UploadPopup v-if="canImport" ref="upload" :upload-url="store.getUploadUrl" />
-    <DoorsImportPopup v-if="canImport" ref="doorsImport" :collection-path="store.getUploadUrl" />
+    <UploadPopup v-if="canAdd" ref="upload" :upload-url="store.getUploadUrl" />
+    <DoorsImportPopup
+      v-if="canImportDoors"
+      :project="project"
+      ref="doorsImport"
+      :collection-path="store.getUploadUrl"
+    />
     <DoorsExportPopup
       v-if="doorsAvailability?.allowed"
       ref="doorsExport"

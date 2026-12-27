@@ -45,13 +45,27 @@ describe('project-aware main navigation', () => {
       '/management-reports',
       '/jira?jira_tab=documents',
       '/projects',
-      '/users'
+      '/users',
+      '/organization'
     ])
     expect(
       createMainMenuOptions([], admin)
         .find((o) => o.key === '/developer')
         ?.children?.map((o) => o.key)
     ).toEqual(['/developer/teamcenter', '/developer/doors', '/developer/test-data'])
+  })
+
+  it('separates the contacts directory, role administration and dashboard-only sessions', () => {
+    const permissions = [{ codename: 'manage_project_roles', content_type: { app_label: 'orgs' } }]
+    const keys = (account: Parameters<typeof createMainMenuOptions>[1], organization = false) =>
+      flatten(createMainMenuOptions([], account, organization)).map((item) => item.key)
+    expect(keys(user)).toContain('/contacts')
+    expect(keys({ ...user, permissions })).not.toContain('/organization')
+    expect(keys(user, true)).toContain('/organization')
+    expect(keys({ ...user, is_staff: true, permissions })).toContain('/organization')
+    const restricted = keys({ ...user, is_superuser: true, dashboard_only: true }, true)
+    expect(restricted).not.toContain('/contacts')
+    expect(restricted).not.toContain('/organization')
   })
 
   it('offers direct tools without a project role and prevents launching the disabled agent', () => {

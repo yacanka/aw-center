@@ -9,7 +9,7 @@ export function useCompdocIssueColumns(checks: IssueChecks): DataTableColumns<IC
   function issueCell(documentNumber: string, expectedIssue: string) {
     const number = String(documentNumber || '').trim()
     const expected = String(expectedIssue ?? '').trim()
-    if (!number) return expected || null
+    if (!number || !checks.enabled()) return expected || null
     return h(CompDocIssueCell, {
       key: number,
       number,

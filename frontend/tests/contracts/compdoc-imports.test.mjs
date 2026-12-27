@@ -388,7 +388,7 @@ test('import UI refreshes database-conflicted previews without discarding the wo
   assert.doesNotMatch(composable, /finally[\s\S]{0,100}resetUploadState/)
 })
 
-test('CompDoc UI gates every mutation with canonical project-domain roles', async () => {
+test('CompDoc UI gates every mutation with independent project permissions', async () => {
   const [table, toolbar, remoteTable, popup] = await Promise.all([
     readFile(
       new URL('../../src/features/compliance/pages/CompDocTable.vue', import.meta.url),
@@ -408,12 +408,21 @@ test('CompDoc UI gates every mutation with canonical project-domain roles', asyn
     )
   ])
 
-  assert.match(table, /permission\('viewer'\)/)
-  assert.equal(table.match(/permission\('editor'\)/g)?.length, 2)
-  assert.match(table, /permission\('manager'\)/)
-  assert.match(table, /projectCatalog\.hasManagementRole\(project\.value, 'compliance', minimum\)/)
+  assert.match(table, /canView = permission\('read'\)/)
+  assert.match(table, /canAdd = permission\('add'\)/)
+  assert.match(table, /canChange = permission\('edit'\)/)
+  assert.match(table, /canDelete = permission\('delete'\)/)
+  assert.match(table, /canIntegrate = permission\('integrate'\)/)
+  assert.match(table, /hasCompliancePermission\(\s*projectCatalog\.projects\.find/)
+  assert.match(table, /canIntegrate\.value && \(canAdd\.value \|\| canChange\.value\)/)
+  assert.match(
+    table,
+    /canNumberExisting = computed\(\(\) => canIntegrate\.value && canChange\.value\)/
+  )
   assert.doesNotMatch(table, /hasEffectiveRole|_compdoc/)
-  assert.match(table, /v-if="canImport"/)
+  assert.match(table, /<UploadPopup\s+v-if="canAdd"/)
+  assert.match(table, /<DoorsImportPopup\s+v-if="canImportDoors"/)
+  assert.match(toolbar, /v-if="canIntegrate"/)
   assert.match(table, /:can-delete="canDelete"/)
   assert.match(table, /compdocDashboardFilters\(route\.query\)/)
   assert.doesNotMatch(toolbar, /quickFilter|Archived/)

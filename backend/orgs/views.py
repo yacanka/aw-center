@@ -17,6 +17,7 @@ from rest_framework.viewsets import ModelViewSet
 from awcenter.file_security import EXCEL_POLICY, OOXML_WORKBOOK_POLICY, validate_request_upload
 from utils.arrays import find_missing_elements
 
+from .contact_access import access_admin, check_version, record
 from .access_policy import authorized_project_ids, require_project_role
 from .models import Panel, Person, Project, ProjectRoleAssignment, ResponsibleAssignment
 from .panel_imports import (
@@ -53,6 +54,8 @@ class ProjectOrganizationMixin:
             slug=kwargs["project_slug"],
             enabled=True,
         )
+        if access_admin(request.user) and self.project.module_links.filter(domain="organization").exists():
+            return
         required_role = (
             ProjectRoleAssignment.Role.VIEWER
             if getattr(self, "action", None) in SAFE_ACTIONS
@@ -64,6 +67,12 @@ class ProjectOrganizationMixin:
             ProjectRoleAssignment.Domain.ORGANIZATION,
             required_role,
         )
+
+    def _locked_for_delete(self, instance):
+        current = get_object_or_404(type(instance).objects.select_for_update(), pk=instance.pk)
+        version = self.request.query_params.get("version", self.request.data.get("version", instance.version))
+        check_version(current.version, version)
+        return current
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
@@ -83,6 +92,7 @@ class PanelViewSet(ProjectOrganizationMixin, ModelViewSet):
     def perform_destroy(self, instance):
         try:
             with transaction.atomic():
+                record(instance.project, self.request.user, "panel_removed", panel=instance.pk)
                 instance.delete()
         except ProtectedError as error:
             raise PanelInUse(
@@ -143,9 +153,25 @@ class PanelImportConfirmView(ProjectOrganizationMixin, APIView):
 class ResponsibleAssignmentViewSet(ProjectOrganizationMixin, ModelViewSet):
     serializer_class = ResponsibleAssignmentSerializer
 
+    @transaction.atomic
+    def perform_create(self, serializer):
+        item = serializer.save(project=self.project)
+        record(self.project, self.request.user, "assignment_created", assignment=item.pk, person=item.person_id)
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        item = serializer.save()
+        record(self.project, self.request.user, "assignment_changed", assignment=item.pk, person=item.person_id)
+
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        item = self._locked_for_delete(instance)
+        record(self.project, self.request.user, "assignment_removed", assignment=item.pk, person=item.person_id)
+        item.delete()
+
     def get_queryset(self):
         queryset = ResponsibleAssignment.objects.filter(
-            panel__project=self.project
+            project=self.project
         ).select_related("panel", "panel__project", "person", "ata_chapter")
         panel = self.request.query_params.get("panel")
         if panel:
@@ -164,7 +190,7 @@ class PersonViewSet(ProjectOrganizationMixin, ModelViewSet):
     serializer_class = PersonSerializer
 
     def get_queryset(self):
-        queryset = Person.objects.order_by("name", "person_id")
+        queryset = Person.objects.select_related("user").order_by("name", "person_id")
         for field in ("person_id", "name", "email"):
             value = self.request.query_params.get(field)
             if value:
@@ -172,7 +198,7 @@ class PersonViewSet(ProjectOrganizationMixin, ModelViewSet):
         return queryset
 
     def _require_directory_manager(self):
-        if not self.request.user.has_perm("orgs.manage_people_directory"):
+        if not access_admin(self.request.user) and not self.request.user.has_perm("orgs.manage_people_directory"):
             raise PermissionDenied(
                 detail={
                     "detail": "Global people-directory permission is required.",
@@ -184,12 +210,14 @@ class PersonViewSet(ProjectOrganizationMixin, ModelViewSet):
     def assignments(self, request, **kwargs):
         person = self.get_object()
         projects = authorized_project_ids(request.user, ProjectRoleAssignment.Domain.ORGANIZATION, ProjectRoleAssignment.Role.VIEWER)
-        queryset = person.responsible_assignments.filter(panel__project_id__in=projects).select_related("panel__project", "ata_chapter")
+        queryset = person.responsible_assignments.select_related("project", "panel", "ata_chapter")
+        if not access_admin(request.user):
+            queryset = queryset.filter(project_id__in=projects)
         page = self.paginate_queryset(queryset)
         return self.get_paginated_response([{
-            "id": assignment.pk, "project": assignment.panel.project.slug,
-            "project_name": assignment.panel.project.name, "panel": assignment.panel_id,
-            "panel_name": assignment.panel.name, "role": assignment.responsibility_role,
+            "id": assignment.pk, "version": assignment.version, "project": assignment.project.slug,
+            "project_name": assignment.project.name, "panel": assignment.panel_id,
+            "panel_name": assignment.panel.name if assignment.panel_id else "", "role": assignment.responsibility_role,
             "ata_chapter": assignment.ata_chapter_id, "panel_ata": assignment.ata_chapter.ata if assignment.ata_chapter_id else "",
         } for assignment in page])
 
@@ -201,10 +229,11 @@ class PersonViewSet(ProjectOrganizationMixin, ModelViewSet):
         self._require_directory_manager()
         serializer.save()
 
+    @transaction.atomic
     def perform_destroy(self, instance):
         self._require_directory_manager()
         try:
-            instance.delete()
+            self._locked_for_delete(instance).delete()
         except ProtectedError as error:
             raise ValidationError(
                 {"person": "Remove this person's assignments before deleting them."}
@@ -232,14 +261,10 @@ class UploadPeople(APIView):
     reference_columns = ("Person ID", "Name", "Email")
 
     def post(self, request, project_slug):
-        project = get_object_or_404(Project, slug=project_slug, enabled=True)
-        require_project_role(
-            request.user,
-            project,
-            ProjectRoleAssignment.Domain.ORGANIZATION,
-            ProjectRoleAssignment.Role.MANAGER,
-        )
-        if not request.user.has_perm("orgs.manage_people_directory"):
+        project = get_object_or_404(Project, slug=project_slug, enabled=True, module_links__domain="organization")
+        if not access_admin(request.user):
+            require_project_role(request.user, project, "organization", "manager")
+        if not access_admin(request.user) and not request.user.has_perm("orgs.manage_people_directory"):
             raise PermissionDenied(
                 detail={
                     "detail": "Global people-directory permission is required.",

@@ -7,8 +7,8 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from orgs.access_policy import accessible_projects, authorized_project_ids, catalog_roles
-from orgs.models import Project, ProjectRoleAssignment
+from orgs.access_policy import accessible_projects, authorized_project_ids, catalog_permissions, catalog_roles
+from orgs.models import ROLE_PERMISSIONS, Project, ProjectRoleAssignment
 from users.dashboard_role import is_dashboard_user
 
 from .artwork import image_response
@@ -72,13 +72,17 @@ def project_catalog(request):
         projects = projects.filter(pk__in=authorized_project_ids(request.user, capability, "viewer"))
     projects = list(projects.select_related("group", "certificate").prefetch_related("module_links"))
     roles = catalog_roles(request.user, projects)
+    permissions = catalog_permissions(request.user, projects)
     payload = []
     for project in projects:
         modules = (capability,) if dashboard_only else domains(project)
         item = serialize_project(project, roles, modules)
         if not any(item["roles"].values()):
             continue
-        if item["roles"]["compliance"] and has_project_certificate(project):
+        role = item["roles"]["compliance"]
+        if role and permissions.get(project.pk, set()) != set(ROLE_PERMISSIONS[role]):
+            item["compliance_permissions"] = sorted(permissions.get(project.pk, ()))
+        if role and has_project_certificate(project):
             item["has_tc_certificate"] = True
         payload.append(item)
     response = Response(payload)
