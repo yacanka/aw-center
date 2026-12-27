@@ -84,6 +84,11 @@ export async function downloadReportPdf(
 /** Blob transport also wraps JSON errors; restore the shared error contract for the UI. */
 async function parsePdfError(cause: unknown): Promise<unknown> {
   if (!axios.isAxiosError(cause) || !(cause.response?.data instanceof Blob)) return cause
+  if (
+    cause.response.data.size > 65536 ||
+    cause.response.data.type.split(';', 1)[0] !== 'application/json'
+  )
+    return cause
   try {
     cause.response.data = JSON.parse(await cause.response.data.text())
   } catch {

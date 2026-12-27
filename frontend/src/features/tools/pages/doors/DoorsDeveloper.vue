@@ -6,29 +6,66 @@
         without browser credentials, arbitrary DXL, or direct COM access from this server.
       </n-alert>
       <n-form label-placement="top" style="margin-top: 16px">
-        <n-grid cols="1 700:2" responsive="screen" :x-gap="16">
+        <n-grid cols="1 700:2" item-responsive responsive="screen" :x-gap="16">
           <n-form-item-gi label="Module path">
-            <n-input v-model:value="modulePath" placeholder="/Project/Folder/Module" />
+            <n-input
+              v-model:value="modulePath"
+              :maxlength="1024"
+              placeholder="/Project/Folder/Module"
+            />
           </n-form-item-gi>
           <n-form-item-gi label="Absolute number">
-            <n-input-number v-model:value="absoluteNumber" :min="1" style="width: 100%" />
-          </n-form-item-gi>
-          <n-form-item-gi label="Create position">
-            <n-select v-model:value="position" :options="positionOptions" />
-          </n-form-item-gi>
-          <n-form-item-gi label="Relative absolute number">
             <n-input-number
-              v-model:value="relativeAbsoluteNumber"
-              :disabled="position === 'first'"
+              v-model:value="absoluteNumber"
               :min="1"
+              :max="2147483647"
+              placeholder="Required for updates"
               style="width: 100%"
             />
           </n-form-item-gi>
-          <n-form-item-gi label="Scalar attributes JSON" :span="2">
-            <n-input v-model:value="attributesJson" type="textarea" :autosize="{ minRows: 5 }" />
+          <n-form-item-gi label="Create position">
+            <n-select
+              v-model:value="position"
+              :options="positionOptions"
+              placeholder="Required for new objects"
+            />
+          </n-form-item-gi>
+          <n-form-item-gi v-if="position && position !== 'first'" label="Relative absolute number">
+            <n-input-number
+              v-model:value="relativeAbsoluteNumber"
+              :min="1"
+              :max="2147483647"
+              style="width: 100%"
+            />
+          </n-form-item-gi>
+          <n-form-item-gi label="Scalar attributes JSON" span="1 700:2">
+            <n-input
+              v-model:value="attributesJson"
+              type="textarea"
+              :placeholder="attributesExample"
+              :autosize="{ minRows: 3 }"
+            />
           </n-form-item-gi>
         </n-grid>
       </n-form>
+      <n-alert v-if="!worker?.available && !statusLoading" type="warning"
+        >Check the DOORS worker before queueing a job.</n-alert
+      >
+      <n-text v-if="!modulePath.trim()" role="status">Enter a module path to check access.</n-text>
+      <n-text v-else-if="!attributesJson.trim()" role="status"
+        >To update or create objects, enter the attributes you want to write.</n-text
+      >
+      <n-alert v-else-if="attributes.error" type="error">{{ attributes.error }}</n-alert>
+      <n-text v-else role="status">
+        {{ Object.keys(attributes.values ?? {}).length }} attributes ready.
+        <template v-if="!validNumber(absoluteNumber)"
+          >Enter the object number for an update.</template
+        >
+        <template v-if="!position">Choose a position for a new object.</template>
+        <template v-else-if="position !== 'first' && !validNumber(relativeAbsoluteNumber)"
+          >Enter a relative object number to create here.</template
+        >
+      </n-text>
       <n-space>
         <n-button :loading="statusLoading" @click="loadStatus">Refresh worker status</n-button>
         <n-button :disabled="!canQueue" :loading="busy === 'check'" @click="queueModuleCheck">
@@ -36,7 +73,7 @@
         </n-button>
         <n-button
           type="warning"
-          :disabled="!canQueue"
+          :disabled="!canQueue || !validNumber(absoluteNumber) || !attributes.values"
           :loading="busy === 'update'"
           @click="queueObjectUpdate"
         >
@@ -44,7 +81,12 @@
         </n-button>
         <n-button
           type="error"
-          :disabled="!canQueue"
+          :disabled="
+            !canQueue ||
+            !position ||
+            (position !== 'first' && !validNumber(relativeAbsoluteNumber)) ||
+            !attributes.values
+          "
           :loading="busy === 'create'"
           @click="queueObjectCreate"
         >
@@ -54,7 +96,7 @@
     </n-card>
 
     <n-alert v-if="lastError || errorMessage" type="error">
-      {{ lastError || errorMessage }}
+      <ErrorMessage :message="lastError || errorMessage" />
     </n-alert>
     <PageJobStatus
       :job="job"
@@ -64,14 +106,11 @@
       @download="download"
       @open="openJobCenter"
     />
-    <n-alert v-if="job?.error_code" type="error" :title="job.error_code">
-      {{ job.message }}
-    </n-alert>
     <n-card v-if="job?.status === 'succeeded'" title="DOORS operation result">
       <n-space vertical>
         <n-text v-if="resultLoading">Loading operation result…</n-text>
         <n-alert v-if="resultError" type="error">
-          {{ resultError }}
+          <ErrorMessage :message="resultError" />
           <n-button :loading="resultLoading" @click="loadResult(job)"
             >Retry loading result</n-button
           >
@@ -89,6 +128,14 @@
           <n-button v-if="result.absolute_number" @click="useResultObject">
             Use this object for the next operation
           </n-button>
+          <n-button
+            v-else-if="
+              result.accessible && modulePath.trim() !== result.operation_result.input.module_path
+            "
+            @click="modulePath = result.operation_result.input.module_path"
+          >
+            Use this module
+          </n-button>
           <n-text>Input</n-text>
           <n-code :code="inputText" language="json" word-wrap />
           <n-text>Output</n-text>
@@ -100,9 +147,11 @@
 </template>
 
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import { showErrorMessage } from '@/shared/services/notify'
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import PageJobStatus from '@/features/jobs/components/PageJobStatus.vue'
 import { usePageJob } from '@/features/jobs/composables/usePageJob'
 import {
@@ -132,19 +181,23 @@ const {
   setJob
 } = usePageJob('doors_developer_job')
 const modulePath = ref('')
-const absoluteNumber = ref(1)
-const position = ref<DoorsPosition>('after')
-const relativeAbsoluteNumber = ref(1)
-const attributesJson = ref(
-  '{\n  "Object Heading": "Developer test",\n  "Object Text": "DOORS job test"\n}'
-)
+const absoluteNumber = ref<number | null>(null)
+const position = ref<DoorsPosition | null>(null)
+const relativeAbsoluteNumber = ref<number | null>(null)
+const attributesExample = '{\n  "Object Heading": "Heading",\n  "Object Text": "Description"\n}'
+const attributesJson = ref('')
+const attributes = computed(readScalarAttributes)
+
+function validNumber(value: number | null): value is number {
+  return value !== null && Number.isInteger(value) && value > 0 && value <= 2147483647
+}
 const worker = ref<DoorsStatus | null>(null)
 const statusLoading = ref(false)
 const busy = ref<Operation | null>(null)
-const lastError = ref('')
+const lastError = ref<ErrorFeedback>('')
 const result = ref<DoorsDeveloperResult | null>(null)
 const resultLoading = ref(false)
-const resultError = ref('')
+const resultError = ref<ErrorFeedback>('')
 let disposed = false
 const submissions = {
   check: useIdempotentAction(),
@@ -202,7 +255,8 @@ async function loadResult(completedJob: Job): Promise<void> {
     const loaded = await fetchDoorsDeveloperResult(completedJob)
     if (!disposed && job.value?.id === completedJob.id) result.value = loaded
   } catch (error) {
-    if (!disposed && job.value?.id === completedJob.id) resultError.value = formatApiError(error)
+    if (!disposed && job.value?.id === completedJob.id)
+      resultError.value = formatApiErrorFeedback(error)
   } finally {
     if (!disposed && job.value?.id === completedJob.id) resultLoading.value = false
   }
@@ -221,7 +275,7 @@ async function loadStatus(): Promise<void> {
     worker.value = await fetchDoorsStatus()
   } catch (error) {
     worker.value = null
-    lastError.value = formatApiError(error)
+    lastError.value = formatApiErrorFeedback(error)
   } finally {
     statusLoading.value = false
   }
@@ -233,26 +287,29 @@ async function queueModuleCheck(): Promise<void> {
 }
 
 async function queueObjectUpdate(): Promise<void> {
-  const attributes = readScalarAttributes()
-  if (!attributes) return
+  if (!attributes.value.values || !validNumber(absoluteNumber.value)) return
   const input = {
     module_path: modulePath.value.trim(),
     absolute_number: absoluteNumber.value,
-    attributes
+    attributes: attributes.value.values
   }
   await queue('update', input, (key) => enqueueDoorsObjectUpdate(input, key))
 }
 
 async function queueObjectCreate(): Promise<void> {
-  const attributes = readScalarAttributes()
-  if (!attributes) return
+  if (
+    !attributes.value.values ||
+    !position.value ||
+    (position.value !== 'first' && !validNumber(relativeAbsoluteNumber.value))
+  )
+    return
   const input = {
     module_path: modulePath.value.trim(),
     position: position.value,
     ...(position.value === 'first'
       ? {}
-      : { relative_absolute_number: relativeAbsoluteNumber.value }),
-    attributes
+      : { relative_absolute_number: relativeAbsoluteNumber.value! }),
+    attributes: attributes.value.values
   }
   await queue('create', input, (key) => enqueueDoorsObjectCreate(input, key))
 }
@@ -272,28 +329,35 @@ async function queue(
     lastError.value = ''
     window.$message.success('DOORS automation job queued.')
   } catch (error) {
-    lastError.value = formatApiError(error)
-    window.$message.error(lastError.value)
+    lastError.value = formatApiErrorFeedback(error)
+    showErrorMessage(lastError.value)
   } finally {
     busy.value = null
   }
 }
 
-function readScalarAttributes(): DoorsScalarAttributes | null {
+function readScalarAttributes(): { values?: DoorsScalarAttributes; error?: string } {
   try {
     const parsed: unknown = JSON.parse(attributesJson.value)
     if (
       !isRecord(parsed) ||
       Object.keys(parsed).length === 0 ||
       Object.keys(parsed).length > 50 ||
+      Object.keys(parsed).some(
+        (name) => !name.trim() || name.length > 256 || name.includes('\0')
+      ) ||
       Object.values(parsed).some((value) => !isScalar(value))
     ) {
       throw new Error('Use a JSON object containing 1-50 scalar attributes.')
     }
-    return parsed as DoorsScalarAttributes
+    return { values: parsed as DoorsScalarAttributes }
   } catch (error) {
-    window.$message.error(error instanceof Error ? error.message : 'Attributes JSON is invalid.')
-    return null
+    return {
+      error:
+        error instanceof SyntaxError
+          ? 'The attributes are not valid JSON. Use double quotes for names and text, and check commas and braces.'
+          : 'Use a JSON object with 1–50 attributes. Values can be text, numbers, true, false or null.'
+    }
   }
 }
 
@@ -302,6 +366,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isScalar(value: unknown): boolean {
-  return value === null || ['string', 'number', 'boolean'].includes(typeof value)
+  return (
+    value === null ||
+    typeof value === 'boolean' ||
+    Number.isFinite(value) ||
+    (typeof value === 'string' && !value.includes('\0'))
+  )
 }
 </script>

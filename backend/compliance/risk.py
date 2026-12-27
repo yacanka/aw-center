@@ -62,6 +62,7 @@ def assess_document_risk(document, entries, status, today, policy=DEFAULT_RISK_P
     return {
         "document_id": str(document["id"]),
         "document_name": str(document.get("document_name") or "Unnamed document"),
+        "company": document.get("company") or "",
         "panel": str(document.get("panel") or "Unassigned"),
         "ata": str(document.get("ata") or ""),
         "status": status,

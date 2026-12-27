@@ -1,3 +1,10 @@
+import type { IUser } from './auth'
+import { navigationAccessPolicy, resolveRouteAccess } from '../services/accessPolicy'
+
+export function canUseJiraDocuments(user: IUser) {
+  return resolveRouteAccess(navigationAccessPolicy('/jira?jira_tab=documents'), user) === 'allow'
+}
+
 /** Workspace permissions also used by the direct-grant editor. */
 export const jiraApplications = [
   { label: 'Watcher', value: 'watcher', permission: 'use_jira_watcher' },

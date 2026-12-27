@@ -1,13 +1,13 @@
 import { computed, ref, shallowRef, type Ref } from 'vue'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
 import { clampPage, isInvalidPage, type PaginationMeta } from '@/shared/services/pagination'
 
 type Page<T> = { results: T[]; count: number; next?: string | null; previous?: string | null }
 type ListOptions = {
   pageSize?: number
-  errorMessage?: Ref<string>
-  onError?: (message: string) => void
+  errorMessage?: Ref<ErrorFeedback>
+  onError?: (message: ErrorFeedback) => void
 }
 
 const emptyPage = (): PaginationMeta => ({ count: 0, next: null, previous: null })
@@ -24,7 +24,7 @@ export function usePaginatedList<T>(
   const currentPage = ref(1)
   const pageSize = ref(options.pageSize ?? 10)
   const loading = ref(false)
-  const errorMessage = options.errorMessage ?? ref('')
+  const errorMessage = options.errorMessage ?? ref<ErrorFeedback>('')
 
   async function load() {
     if (request.isDisposed()) return
@@ -54,7 +54,7 @@ export function usePaginatedList<T>(
       errorMessage.value = ''
     } catch (error) {
       if (!current()) return
-      errorMessage.value = formatApiError(error)
+      errorMessage.value = formatApiErrorFeedback(error)
       options.onError?.(errorMessage.value)
     } finally {
       if (current()) loading.value = false

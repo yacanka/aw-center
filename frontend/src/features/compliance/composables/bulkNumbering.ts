@@ -1,3 +1,4 @@
+import { showErrorMessage } from '@/shared/services/notify'
 import { createUuid } from '@/shared/utils/uuid'
 import { computed, ref, type Ref } from 'vue'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
@@ -22,7 +23,12 @@ import {
   useNumberingContext
 } from './numberingContext'
 import { resolvedChapters } from '../models/documentPanels'
-import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
+import {
+  errorFeedback,
+  formatApiErrorFeedback,
+  getApiErrorCode,
+  type ErrorFeedback
+} from '@/shared/api/apiError'
 
 interface NumberingRow extends AllocationState {
   document: ICompDoc
@@ -66,7 +72,7 @@ export function useBulkNumbering(
       .map((doc) => doc.id)
       .sort()
       .join(',')
-  const error = ref('')
+  const error = ref<ErrorFeedback>('')
   const modal = useLatestRequest()
   const monitor = useAllocationMonitor({
     project: () => project,
@@ -121,9 +127,7 @@ export function useBulkNumbering(
     pageIds = currentPageIds()
     const documents: ICompDoc[] = JSON.parse(
       JSON.stringify(
-        visibleDocuments.value.filter(
-          (document) => document.id && !document.is_archived && !document.cover_page_no.trim()
-        )
+        visibleDocuments.value.filter((document) => document.id && !document.cover_page_no.trim())
       )
     )
     try {
@@ -138,7 +142,7 @@ export function useBulkNumbering(
         error: ''
       }))
     } catch (cause) {
-      if (isCurrent()) error.value = formatApiError(cause)
+      if (isCurrent()) error.value = formatApiErrorFeedback(cause)
     } finally {
       if (isCurrent()) loading.value = false
     }
@@ -160,7 +164,7 @@ export function useBulkNumbering(
     try {
       await loadConnection(isCurrent)
     } catch (cause) {
-      if (isCurrent()) window.$message.error(formatApiError(cause))
+      if (isCurrent()) showErrorMessage(formatApiErrorFeedback(cause))
     }
   }
 
@@ -224,7 +228,7 @@ export function useBulkNumbering(
     } catch (cause) {
       if (!modal.isDisposed()) {
         if (getApiErrorCode(cause) === 'INTEGRATION_CONNECTION_REQUIRED') available.value = false
-        row.error = formatApiError(cause)
+        row.error = formatApiErrorFeedback(cause)
       }
     }
   }
@@ -253,13 +257,16 @@ export function useBulkNumbering(
     monitor.stop()
   }
 
-  function status(row: NumberingRow): string {
+  function status(row: NumberingRow): ErrorFeedback {
     if (row.error) return row.error
     const allocation = row.allocation
     if (!allocation) return row.selected ? 'Ready' : 'Not selected'
     if (allocation.status === 'completed') return allocation.number
     if (isAllocationActive(allocation)) return allocation.job?.message || 'Queued'
-    return allocation.error_detail || allocation.job?.message || 'Needs attention'
+    return errorFeedback(
+      allocation.error_detail || allocation.job?.message || 'Needs attention',
+      allocation.job?.recovery_hint
+    )
   }
 
   return {

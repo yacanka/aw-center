@@ -134,6 +134,8 @@ class OutlookMessageApiTests(JobTestCase):
         )
 
         self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["code"], "OUTLOOK_MESSAGE_INVALID")
+        self.assertIn("MSG", response.data["recovery_hint"])
         self.assertNotIn("private", str(response.data).lower())
 
     @override_settings(OUTLOOK_PARSE_RATE="1/hour")

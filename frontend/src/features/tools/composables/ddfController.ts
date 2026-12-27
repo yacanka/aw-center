@@ -1,7 +1,7 @@
 import { computed, inject, provide, reactive, type InjectionKey } from 'vue'
 import * as api from '@/features/tools/api/ddf'
 import { canAssess, type DdfChanges, type DdfDraft, type IDdf } from '@/features/tools/models/ddf'
-import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, getApiErrorCode } from '@/shared/api/apiError'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
 import { usePaginatedList } from '@/shared/composables/usePaginatedList'
 import { notifyError, notifySuccess } from '@/shared/services/notify'
@@ -61,7 +61,7 @@ export function createDdfController() {
     } catch (error) {
       if (!current()) return { ok: false }
       const code = getApiErrorCode(error)
-      notifyError(formatApiError(error))
+      notifyError(formatApiErrorFeedback(error))
       if (code === 'DDF_COMMENTS_CONFLICT' || code === 'DDF_ASSESSMENT_CONFLICT') {
         await list.load()
       }

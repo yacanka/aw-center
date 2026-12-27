@@ -74,7 +74,7 @@
       <template #header>
         <div>
           <div class="card-title">Accumulated pending days</div>
-          <n-text depth="3" class="card-subtitle">Time spent in each workflow ownership</n-text>
+          <n-text depth="3" class="card-subtitle">Time spent in each workflow stage</n-text>
         </div>
       </template>
       <div class="pending-surface">

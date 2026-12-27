@@ -8,16 +8,13 @@ import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
 import { attentionLabels, normalizeActionCenter } from '@/features/attention/api/actionCenter'
 import ActionCenter from '@/features/attention/components/ActionCenter.vue'
 const fixture = JSON.parse(source) as {
-  attention: ActionCenterResponse & { first_task: { label: string; path: string } }
+  attention: ActionCenterResponse
   integration_errors: Array<{ status: number; error: ApiErrorPayload }>
 }
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 const push = vi.hoisted(() => vi.fn())
 vi.mock('@/shared/api/http', () => ({ apiClient: http }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
-vi.mock('@/features/session/stores/session', () => ({
-  useSessionStore: () => ({ getUser: { id: 1 } })
-}))
 const Slot = {
   template:
     '<div><slot /><slot name="header" /><slot name="header-extra"/><slot name="action"/></div>'
@@ -59,17 +56,11 @@ it('renders every server-produced kind, opens its deep link, and posts both acti
   http.post.mockResolvedValue({})
   const wrapper = render()
   await flushPromises()
-  expect(http.get.mock.lastCall![1].params.first_task).toBe(true)
-  await wrapper
-    .findAll('button')
-    .find((b) => b.text() === data.first_task!.label)!
-    .trigger('click')
-  expect(push).toHaveBeenCalledWith(data.first_task!.path)
+  expect(http.get).toHaveBeenCalledExactlyOnceWith('attention/')
   expect(new Set(data.items.map((item) => item.kind))).toEqual(
     new Set(Object.keys(attentionLabels))
   )
   for (const item of data.items) {
-    // Use the rendered order of the transported items; two review kinds share identical guidance.
     const at = data.items.indexOf(item)
     const findRow = () => wrapper.findAll('[data-contract-row]')[at]
     expect(findRow().text()).toContain(attentionLabels[item.kind])
@@ -97,15 +88,6 @@ it('renders every server-produced kind, opens its deep link, and posts both acti
   }
 })
 
-it('omits the onboarding request for returning users', async () => {
-  localStorage.setItem('quick_commands:1', JSON.stringify(['/jobs']))
-  http.get.mockResolvedValue({ data: { ...fixture.attention, first_task: undefined } })
-  const wrapper = render()
-  await flushPromises()
-  expect(http.get.mock.lastCall![1].params.first_task).toBeUndefined()
-  expect(wrapper.text()).not.toContain(fixture.attention.first_task.label)
-})
-
 it.each(fixture.integration_errors)(
   'renders the sanitized backend recovery message for $error.code',
   async ({ error }) => {
@@ -117,7 +99,8 @@ it.each(fixture.integration_errors)(
     expect(wrapper.text()).toContain(formatApiError(cause))
     expect(wrapper.text()).toContain(error.detail)
     expect(wrapper.text()).toContain(error.recovery_hint!)
-    expect(wrapper.text()).toContain(error.request_id!)
+    expect(wrapper.text()).not.toContain(error.request_id!)
+    expect(wrapper.find('button[aria-label="Next step"]').exists()).toBe(false)
   }
 )
 

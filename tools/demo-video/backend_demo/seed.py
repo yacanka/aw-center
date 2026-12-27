@@ -9,8 +9,8 @@ from django.core.files.base import ContentFile
 from django.db import transaction
 from django.utils import timezone
 
-from compliance.models import ComplianceDocument, CoverPage, DocumentStatus, ReviewTask
-from compliance.services import request_review, set_archive_state, transition_document
+from compliance.models import ComplianceDocument, CoverPage, DocumentStatus, DocumentFollow
+from compliance.services import transition_document
 from ddf.models import DDF
 from integrations.connections.models import PersonalIntegrationConnection
 from integrations.connections.service import seal_credential
@@ -111,15 +111,13 @@ def make_docs(project, panels, admin, editor):
         target = REFERENCE + timedelta(days=n%21-8)
         issued = n%5 in [0,4]
         cover = CoverPage.objects.create(id=identifier(f'cover-{n}'),project=project,number=f'ATL-KP-{n:03}',issue='B' if issued else 'A')
-        doc = ComplianceDocument.objects.create(id=identifier(f'document-{n}'),project=project,panel=panels[(n-1)%len(panels)],cover_page=cover,document_name=source_title(n),document_no=f'ATL-DOK-{n:03}',document_issue=cover.issue,cat=str(1+n%3),moc=str(n%5),requirements=[f'ATL-GER-{n:03}'],target_date=target, release_date=(REFERENCE-timedelta(days=n%4)) if issued else None,owner=admin if n%3 else editor, responsible=editor.get_full_name(), notes='Atlas Demo Projesi için hazırlanan örnek kayıt.',created_at=datetime.combine(start,time(10),ZoneInfo('Europe/Istanbul')))
+        doc = ComplianceDocument.objects.create(id=identifier(f'document-{n}'),project=project,panel=panels[(n-1)%len(panels)],cover_page=cover,document_name=source_title(n),document_no=f'ATL-DOK-{n:03}',document_issue=cover.issue,cat=str(1+n%3),moc=str(n%5),requirements=[f'ATL-GER-{n:03}'],target_date=target, release_date=(REFERENCE-timedelta(days=n%4)) if issued else None,responsible=editor.get_full_name(), notes='Atlas Demo Projesi için hazırlanan örnek kayıt.',created_at=datetime.combine(start,time(10),ZoneInfo('Europe/Istanbul')))
         sequence = [statuses[0][0]]
         if n%5: sequence.append(statuses[n%5][0])
         for index, status in enumerate(sequence):
-            doc,_ = transition_document(project=project,document_id=doc.id,expected_version=doc.version,new_status=status,effective_date=start+timedelta(days=index*7),next_action_due_date=None if issued else target,reason=['Belge kayıt planına alındı.','İnceleme kaydı güncellendi.'][index],user=admin)
+            doc,_ = transition_document(project=project,document_id=doc.id,expected_version=doc.version,new_status=status,effective_date=start+timedelta(days=index*7),reason=['Belge kayıt planına alındı.','İnceleme kaydı güncellendi.'][index],user=admin)
         if n in [2,3,7]:
-            request_review(project=project,document_id=doc.id,expected_version=doc.version,kind=ReviewTask.Kind.REVIEW,assignee=admin,due_date=target,request_note='Revizyon bilgisini ve ekleri inceleyin.',user=editor)
-        if n == 36:
-            set_archive_state(project=project,document_id=doc.id,expected_version=doc.version,archived=True,reason='Önceki plan arşivlendi.',user=admin)
+            DocumentFollow.objects.create(user=admin, document=doc)
 
 
 def seed_jobs(owner, samples):

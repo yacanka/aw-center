@@ -69,6 +69,7 @@ def read_mapped_rows(excel_file, mappings):
     """Return bounded rows and worksheet positions without executing formulas."""
 
     from openpyxl import load_workbook
+    from awcenter.spreadsheet_security import WORKBOOK_READ_ERRORS, workbook_read_detail
 
     try:
         excel_file.seek(0)
@@ -78,9 +79,9 @@ def read_mapped_rows(excel_file, mappings):
             data_only=True,
             keep_links=False,
         )
-    except Exception as error:
+    except WORKBOOK_READ_ERRORS as error:
         raise ScriptGenerationError(
-            "The workbook could not be read.",
+            workbook_read_detail(error, "the DOORS input workbook"),
             "DOORS_WORKBOOK_INVALID",
         ) from error
 
@@ -123,9 +124,9 @@ def read_mapped_rows(excel_file, mappings):
         return rows, excel_row_numbers, date_rows
     except ScriptGenerationError:
         raise
-    except Exception as error:
+    except WORKBOOK_READ_ERRORS as error:
         raise ScriptGenerationError(
-            "The workbook could not be converted.",
+            workbook_read_detail(error, "the mapped DOORS worksheet"),
             "DOORS_WORKBOOK_INVALID",
         ) from error
     finally:

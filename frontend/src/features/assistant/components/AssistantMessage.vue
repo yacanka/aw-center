@@ -11,7 +11,7 @@
     "
   >
     <strong class="message-role">{{
-      catalog ? 'Available applications' : message.role === 'user' ? 'You' : 'Assistant'
+      catalog ? 'Available applications' : message.role === 'user' ? t('You') : t('Assistant')
     }}</strong>
     <p v-if="!catalog" class="message-content">{{ message.content }}</p>
     <div v-if="applications.length" class="message-links" aria-label="Suggested applications">
@@ -36,11 +36,13 @@
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useThemeVars } from 'naive-ui'
+import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import type { AssistantMessage } from '@/features/assistant/stores/assistant'
 import { resolveAssistantPath } from '@/features/assistant/models/navigation'
 
 const props = defineProps<{ message: AssistantMessage; catalog?: boolean }>()
 const router = useRouter()
+const t = useInterfaceText()
 const themeVars = useThemeVars()
 const applications = computed(() =>
   (props.message.applications || []).filter((item) => resolveAssistantPath(item.path, router))

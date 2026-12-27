@@ -9,6 +9,7 @@ from datetime import date
 from io import BytesIO
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -18,6 +19,7 @@ from rest_framework.test import APIClient
 from automations.models import EcrWorkflow
 from compliance.models import ComplianceDocument, CoverPage, DocumentStatus, ImportAudit
 from compliance.status_catalog import delete_status
+from integrations.jira.permissions import DCC
 from integrations.jira.workflow_models import JiraTrackedIssue, JiraIssueDraft
 from jobs.models import Job, JobStatus, WorkerHeartbeat
 from jobs.services import create_job
@@ -293,6 +295,18 @@ def _smoke_username(prefix: str) -> str:
 
 
 def _grant_smoke_roles(user, project) -> None:
+    # The DCC worker checks the owner's application permission separately from project roles.
+    app_label, codename = DCC.split(".", 1)
+    try:
+        permission = Permission.objects.get_by_natural_key(
+            codename, app_label, JiraTrackedIssue._meta.model_name
+        )
+    except Permission.DoesNotExist as error:
+        raise ReleaseSmokeError(
+            "The JIRA DCC permission is missing. Run Django migrations before the core smoke test."
+        ) from error
+    user.user_permissions.add(permission)
+
     for domain, role in (
         (ProjectRoleAssignment.Domain.COMPLIANCE, ProjectRoleAssignment.Role.EDITOR),
         (ProjectRoleAssignment.Domain.ORGANIZATION, ProjectRoleAssignment.Role.VIEWER),

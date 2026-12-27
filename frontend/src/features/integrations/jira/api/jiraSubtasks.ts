@@ -17,13 +17,18 @@ export interface WorkbookMapping {
 
 export async function fetchSubtaskFields(
   issue: string,
-  includeSummary = false
+  includeSummary = false,
+  signal?: AbortSignal
 ): Promise<{ issue: string; fields: IJiraField[] }> {
   return (
-    await apiClient.post('integrations/jira/subtasks/fields/', {
-      issue,
-      ...(includeSummary ? { include_summary: true } : {})
-    })
+    await apiClient.post(
+      'integrations/jira/subtasks/fields/',
+      {
+        issue,
+        ...(includeSummary ? { include_summary: true } : {})
+      },
+      { signal }
+    )
   ).data
 }
 

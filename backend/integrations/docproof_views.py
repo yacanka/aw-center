@@ -10,7 +10,9 @@ from rest_framework.response import Response
 from awcenter.api_errors import error_response
 from compliance.dashboard_access import dashboard_can_search_document
 from integrations.connections.service import ConnectionsError
+from integrations.transport_errors import transport_failure
 from integrations.docproof import (
+    DocProofAccessDenied,
     REQUEST_TIMEOUT_SECONDS,
     base_url,
     find_document_issue,
@@ -51,16 +53,23 @@ def search_response(document_number: str, *, owner) -> Response:
         return error_response(error.detail, error.code, response_status=error.status)
     except RequestException as exception:
         LOGGER.warning("DocProof request failed: %s", exception.__class__.__name__)
-        return error_response(
-            "DocProof could not be reached.",
-            code="DOCPROOF_UNAVAILABLE",
-            response_status=503,
-        )
+        return docproof_failure_response(exception)
     if issue_number is None:
         message = missing_document_message(document_number, failure_reason)
         code = "DOCPROOF_UNPUBLISHED" if failure_reason == "unpublished" else "DOCPROOF_NOT_FOUND"
         return error_response(message, code, response_status=400)
     return Response(issue_number, status=200)
+
+
+def docproof_failure_response(error):
+    """Keep DocProof search and tracking refresh failures consistent."""
+
+    if isinstance(error, DocProofAccessDenied):
+        return error_response("DocProof denied access to this document.", "DOCPROOF_ACCESS_DENIED", response_status=403)
+    detail, code = transport_failure("DocProof", error) or (
+        "AW Center could not retrieve the published revision from DocProof.", "DOCPROOF_UNAVAILABLE",
+    )
+    return error_response(detail, code, response_status=503)
 
 
 def missing_document_message(document_number: str, failure_reason: str | None) -> str:

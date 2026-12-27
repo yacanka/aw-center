@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { computed, defineComponent, nextTick, ref } from 'vue'
+import { defineComponent, nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Job } from '@/features/jobs/api/jobs'
@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   enqueue: vi.fn(),
   inspect: vi.fn(),
   presets: vi.fn(),
+  fetch: vi.fn(),
   download: vi.fn()
 }))
 vi.mock('@/features/tools/api/unifiedComparison', async (importOriginal) => ({
@@ -16,26 +17,14 @@ vi.mock('@/features/tools/api/unifiedComparison', async (importOriginal) => ({
   fetchInspection: mocks.inspect,
   fetchComparisonPresets: mocks.presets
 }))
-const job = ref<Job | null>(null)
-vi.mock('@/features/jobs/composables/usePageJob', () => ({
-  usePageJob: () => ({
-    job,
-    active: computed(() =>
-      ['queued', 'running', 'cancel_requested'].includes(job.value?.status || '')
-    ),
-    cancelling: ref(false),
-    downloading: ref(false),
-    errorMessage: ref(''),
-    reset: () => {
-      job.value = null
-    },
-    download: mocks.download,
-    cancel: vi.fn(),
-    openJobCenter: vi.fn(),
-    setJob: (value: Job) => {
-      job.value = value
-    }
-  })
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ query: {} }),
+  useRouter: () => ({ replace: vi.fn() })
+}))
+vi.mock('@/features/jobs/api/jobs', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  fetchJob: mocks.fetch,
+  downloadJob: mocks.download
 }))
 import { useComparison } from '@/features/tools/composables/useComparison'
 
@@ -65,13 +54,17 @@ const presets = {
   default: 'balanced'
 }
 function result(id: string, kind = 'comparison.compare', status = 'queued') {
-  return { id, kind, status } as Job
+  return {
+    id,
+    kind,
+    status,
+    download_url: status === 'succeeded' ? '/api/jobs/' + id + '/download/' : null
+  } as Job
 }
 
 describe('comparison flow', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    job.value = null
     mocks.presets.mockResolvedValue(presets)
   })
   it('blocks mixed families and clears selections on file replacement', async () => {
@@ -92,20 +85,56 @@ describe('comparison flow', () => {
     state.setFile('second', new File(['b'], 'b.docx'))
     mocks.enqueue.mockResolvedValue(result('new-job'))
     await state.compare()
-    job.value = result('new-job', 'comparison.compare', 'succeeded')
-    await flushPromises()
-    job.value = { ...job.value, progress: 100 }
+    mocks.fetch.mockResolvedValue(result('new-job', 'comparison.compare', 'succeeded'))
+    await state.refresh()
+    await state.refresh()
     await flushPromises()
     expect(mocks.download).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
   it('does not automatically download a restored result', async () => {
-    const { wrapper } = setup()
-    job.value = result('restored', 'comparison.compare', 'succeeded')
+    const { state, wrapper } = setup()
+    state.setJob(result('restored', 'comparison.compare', 'succeeded'), false)
     await flushPromises()
     expect(mocks.download).not.toHaveBeenCalled()
     wrapper.unmount()
   })
+  it.each(['ambiguous', 'excluded', 'uncertain header', 'multiple sheets', 'position', 'clear'])(
+    'inspects before submitting the report for %s tables',
+    async (scenario) => {
+      const { state, wrapper } = setup()
+      await flushPromises()
+      state.setFile('first', new File(['a'], 'a.xlsx'))
+      state.setFile('second', new File(['b'], 'b.xlsx'))
+      expect(mocks.enqueue).not.toHaveBeenCalled()
+      const table = {
+        sheets: scenario === 'multiple sheets' ? [{}, {}] : [{}],
+        excluded_rows: scenario === 'excluded' ? 2 : 0,
+        header_confirmation_required: scenario === 'uncertain header'
+      }
+      mocks.inspect.mockResolvedValue({
+        first: table,
+        second: table,
+        selection: {},
+        options: { ...state.options.value },
+        matching: {
+          method: scenario === 'position' ? 'position' : 'content',
+          requires_input: false,
+          ambiguous_count: scenario === 'ambiguous' ? 1 : 0
+        }
+      })
+      mocks.enqueue
+        .mockResolvedValueOnce(result('snapshot', 'comparison.inspect', 'succeeded'))
+        .mockResolvedValue(result('report', 'comparison.compare', 'succeeded'))
+      await state.compare()
+      await flushPromises()
+      expect(mocks.enqueue).toHaveBeenCalledTimes(scenario === 'clear' ? 2 : 1)
+      expect(mocks.download).toHaveBeenCalledTimes(scenario === 'clear' ? 1 : 0)
+      if (scenario === 'clear')
+        expect(mocks.enqueue.mock.calls[1][1]).toEqual({ inspectionId: 'snapshot' })
+      wrapper.unmount()
+    }
+  )
   it('ignores inspection details arriving after a file replacement', async () => {
     const { state, wrapper } = setup()
     let resolve!: (value: unknown) => void
@@ -114,7 +143,7 @@ describe('comparison flow', () => {
         resolve = value
       })
     )
-    job.value = result('inspection', 'comparison.inspect', 'succeeded')
+    state.setJob(result('inspection', 'comparison.inspect', 'succeeded'), false)
     await nextTick()
     state.setFile('first', new File(['a'], 'changed.xlsx'))
     resolve({ selection: {}, matching: { requires_input: false } })
@@ -131,7 +160,7 @@ describe('comparison flow', () => {
       state.setFile('second', new File(['b'], 'b.docx'))
       mocks.enqueue.mockResolvedValueOnce(result('first')).mockResolvedValueOnce(result('second'))
       await state.compare()
-      job.value = result('first', 'comparison.compare', status)
+      state.setJob(result('first', 'comparison.compare', status), false)
       await state.compare()
       expect(mocks.enqueue).toHaveBeenCalledTimes(2)
       expect(mocks.enqueue.mock.calls[1][3]).not.toBe(mocks.enqueue.mock.calls[0][3])

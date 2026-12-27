@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import {
   fetchPersonalConnection,
   type PersonalConnectionCapability,
@@ -14,7 +15,7 @@ const emit = defineEmits<{ change: [status: PersonalConnectionStatus] }>()
 const connection = ref<PersonalConnectionCapability | null>(null)
 const configured = ref(false)
 const loading = ref(false)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 let controller: AbortController | undefined
 
 watch(() => props.provider, load, { immediate: true })
@@ -33,7 +34,7 @@ async function load() {
     configured.value = data.configured
     connection.value = { ...data, mode: 'personal' }
   } catch (cause) {
-    if (!request.signal.aborted) error.value = formatApiError(cause)
+    if (!request.signal.aborted) error.value = formatApiErrorFeedback(cause)
   } finally {
     if (!request.signal.aborted) loading.value = false
   }
@@ -43,7 +44,7 @@ async function load() {
 <template>
   <n-spin v-if="loading" size="small" :aria-label="`Loading ${name} connection`" />
   <n-alert v-else-if="error" type="error" class="app-long-content" role="alert">
-    {{ error }}
+    <ErrorMessage :message="error" />
     <n-button text type="primary" @click="load">Retry</n-button>
   </n-alert>
   <PersonalIntegrationConnection

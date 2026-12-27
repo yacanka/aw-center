@@ -1,10 +1,11 @@
+import type { ErrorFeedback } from '@/shared/api/apiError'
 import type { Component } from 'vue'
 import type { IntegrationHealthStatus, IntegrationItem } from '../api/integrationHub'
 import type { ConnectionState } from '../api/personalConnection'
 
 export interface IntegrationDiagnostic {
   stage: string
-  detail: string
+  detail: ErrorFeedback
 }
 
 export interface HubStatus {
@@ -38,7 +39,7 @@ function healthTag(item: IntegrationItem): IntegrationHealthTag | undefined {
 export function integrationCardState(
   item: IntegrationItem,
   connection: ConnectionState | undefined,
-  verificationError = ''
+  verificationError: ErrorFeedback = ''
 ) {
   const diagnostic =
     verificationError && item.configured

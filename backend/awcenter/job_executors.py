@@ -57,7 +57,7 @@ def resolve_worker_executor(kind):
             "No worker supports this job type.", "JOB_KIND_UNSUPPORTED"
         )
     dotted_path = metadata.dotted_path
-    if metadata.queue == DOORS_QUEUE:
+    if metadata.queue == DOORS_QUEUE and dotted_path.startswith("integrations.doors.worker_tasks."):
         dotted_path = "integrations.doors.job_executor.execute_doors_job"
     try:
         return import_string(dotted_path)
@@ -99,7 +99,7 @@ def worker_job_timeout(kind, include_doors=False):
         # Discipline reads perform two attribute lookups and one object listing.
         # The parent must allow client startup in addition to all bounded runs;
         # it also fences COM calls that block inside runStr itself.
-        runs = 3 if kind == "doors.run_dxl" else 1
+        runs = 3 if kind in {"doors.run_dxl", "compliance.apply_doors_export"} else 1
         return max(
             metadata.timeout_seconds,
             settings.DOORS_STARTUP_TIMEOUT_SECONDS + runs * settings.DOORS_RUN_TIMEOUT_SECONDS + 15,

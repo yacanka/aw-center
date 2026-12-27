@@ -26,29 +26,16 @@ const HELP_BY_TAB: Record<string, TabHelp> = {
   },
   tracking: {
     title: 'Tracking & Alerts',
-    purpose: 'Monitor revisions and manage document notification delivery.',
+    purpose: 'Follow this document to receive personal alerts in the Action Center.',
     sections: [
-      section('DocProof revision', 'Compare the recorded issue with the latest DocProof issue.'),
-      section('Responsible team', 'Choose which ATA contacts receive alerts.'),
-      section('Automatic alerts', 'Select the document events AW Center should monitor.'),
-      section('Notification policy', 'Enable or disable alert types for the whole project.'),
-      section('Delivery', 'Alerts are delivered by the notification worker when an event applies.')
-    ]
-  },
-  ownership: {
-    title: 'Ownership',
-    purpose: 'Assign operational accountability for the document.',
-    sections: [
-      section('Owner and team', 'Select the AW Center owner and responsible group.'),
-      section('Next action due', 'Record the deadline for the next expected action.')
-    ]
-  },
-  reviews: {
-    title: 'Review & Approval',
-    purpose: 'Create and complete accountable decision tasks.',
-    sections: [
-      section('Request decision', 'Assign a review or approval task with a due date and note.'),
-      section('Pending tasks', 'Approve, request changes, or cancel with recorded evidence.')
+      section(
+        'Revision checks',
+        'AW Center compares the document and cover with published DocProof and released Teamcenter revisions using your connections.'
+      ),
+      section(
+        'Late delivery',
+        'After the target date, you get a reminder to email the relevant people if delivery is still pending. AW Center sends no email.'
+      )
     ]
   },
   transition: {
@@ -56,15 +43,13 @@ const HELP_BY_TAB: Record<string, TabHelp> = {
     purpose: 'Record an audited lifecycle status change.',
     sections: [
       section('New status', 'Select the lifecycle state that becomes effective.'),
-      section('Dates and reason', 'Record effective and next-action dates with optional context.')
+      section('Date and reason', 'Record the effective date with optional context.')
     ]
   },
   activity: {
     title: 'Activity',
     purpose: 'Inspect the chronological audit trail.',
-    sections: [
-      section('Timeline', 'See document revisions, workflow transitions, and review decisions.')
-    ]
+    sections: [section('Timeline', 'See document revisions and workflow transitions.')]
   }
 }
 

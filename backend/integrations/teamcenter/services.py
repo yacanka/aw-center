@@ -8,7 +8,7 @@ from integrations.connections import service as connections
 
 from .client import TeamcenterClient
 from .config import TeamcenterClientConfig, server_settings
-from .exceptions import TeamcenterAuthenticationError, TeamcenterError
+from .exceptions import TeamcenterAuthenticationError, TeamcenterError, public_failure
 
 Result = TypeVar("Result")
 
@@ -28,10 +28,9 @@ def validate_connection(credential: str) -> None:
             client.server_version()
     except TeamcenterAuthenticationError:
         raise connections.ConnectionsError("Teamcenter rejected this session.", "TEAMCENTER_AUTH_FAILED", 400) from None
-    except TeamcenterError:
-        raise connections.ConnectionsError(
-            "Could not verify the Teamcenter session.", "TEAMCENTER_OPERATION_FAILED", 502,
-        ) from None
+    except TeamcenterError as error:
+        detail, code = public_failure(error)
+        raise connections.ConnectionsError(detail, code, 502) from None
 
 
 def execute_with_client(operation: Callable[[TeamcenterClient], Result], *, owner, expected_version=None) -> Result:

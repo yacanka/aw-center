@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { ref } from 'vue'
 import { useReleaseNotesStore, type ReleaseNote } from '@/app/stores/releaseNotes'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 const store = useReleaseNotesStore()
 const visible = ref(false)
 const version = ref('')
@@ -10,7 +11,7 @@ const kind = ref<string | null>(null)
 const rows = ref<ReleaseNote[]>([])
 const count = ref(0)
 const page = ref(1)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 const loading = ref(false)
 const kinds = ['feature', 'fix', 'breaking', 'info', 'security'].map((value) => ({
   value,
@@ -30,7 +31,7 @@ async function load(next = 1) {
     page.value = next
   } catch (cause) {
     if (current === generation) {
-      error.value = formatApiError(cause)
+      error.value = formatApiErrorFeedback(cause)
       rows.value = []
       count.value = 0
     }
@@ -54,7 +55,7 @@ async function load(next = 1) {
       /></n-form-item>
       <n-button attr-type="submit" :loading="loading">Search</n-button></n-form
     >
-    <n-alert v-if="error" type="error">{{ error }}</n-alert>
+    <n-alert v-if="error" type="error"><ErrorMessage :message="error" /></n-alert>
     <n-list
       ><n-list-item v-for="row in rows" :key="row.id"
         ><strong>{{ row.version }} · {{ row.title }}</strong>

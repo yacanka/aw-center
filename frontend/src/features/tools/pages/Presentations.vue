@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { ref, watch } from 'vue'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
 import PptUploader from '@/features/tools/components/presentations/PptUploader.vue'
 import PptList from '@/features/tools/components/presentations/PptList.vue'
 import PptCarousel from '@/features/tools/components/presentations/PptCarousel.vue'
@@ -56,7 +57,7 @@ async function refreshGallery(): Promise<void> {
   try {
     await controller.fetchPresentations()
   } catch (cause) {
-    errorMessage.value = formatApiError(cause)
+    errorMessage.value = formatApiErrorFeedback(cause)
   }
 }
 </script>
@@ -71,7 +72,7 @@ async function refreshGallery(): Promise<void> {
       <n-button type="primary" @click="showUpload = true">Upload presentation</n-button>
     </header>
     <n-alert v-if="errorMessage" type="error" closable @close="errorMessage = ''">
-      {{ errorMessage }}
+      <ErrorMessage :message="errorMessage" />
     </n-alert>
     <PageJobStatus
       :job="job"

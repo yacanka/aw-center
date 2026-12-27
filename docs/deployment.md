@@ -5,7 +5,7 @@ kullanın. Aşağıdaki manuel launcher akışı desteklenmeye devam eder. Yöne
 yardımcı ayrı private `prod.env`/profil oluşturur; mevcut manuel production.env
 dosyasını veya verilerini otomatik sahiplenmez ve üzerine yazmaz.
 
-18.12.2026 tarihli ilk kurulum şeması boş veritabanı gerektirir. Önceki geliştirme
+25.12.2026 tarihli ilk kurulum şeması boş veritabanı gerektirir. Önceki geliştirme
 veritabanlarını ayrı tutun. İlk kurulum için yeni bir veritabanı yolu seçin.
 Eski şemaya `migrate`, `--fake` veya `--fake-initial` uygulamayın.
 [Yerel sıfırlama kılavuzu](local-database-reset.md) yalnız gözden çıkarılabilir

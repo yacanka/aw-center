@@ -4,6 +4,7 @@ from functools import wraps
 
 from awcenter.api_errors import error_response
 
+from .failures import jira_read_failure
 from .sessions import JiraSessionError, has_legacy_jira_credential
 
 
@@ -25,3 +26,8 @@ def reject_jira_credentials(view):
 
 def jira_session_error_response(error: JiraSessionError):
     return error_response(error.detail, code=error.code, response_status=error.response_status)
+
+
+def jira_read_error_response(error, operation, fallback_code):
+    detail, code = jira_read_failure(error, operation, fallback_code)
+    return error_response(detail, code, response_status=502)

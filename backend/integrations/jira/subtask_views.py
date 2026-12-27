@@ -2,8 +2,8 @@
 
 import json
 from datetime import date, datetime
+from zipfile import BadZipFile
 
-from jira import JIRAError
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
@@ -13,9 +13,11 @@ from awcenter.api_errors import error_response
 from awcenter.file_security import EXCEL_POLICY, validate_request_upload
 from integrations.jira.sessions import JiraSessionError
 from jobs.api import job_creation_response
+from jobs.contracts import JobExecutionFailure
 
 from .permissions import MINUTES, SUBTASKS, application_access
-from .session_http import jira_session_error_response, reject_jira_credentials
+from .failures import JIRA_READ_ERRORS, jira_status_code
+from .session_http import jira_read_error_response, jira_session_error_response, reject_jira_credentials
 from .document_snapshot import DccSnapshotError
 from .subtask_contracts import inspect_subtask_target, validate_item_field_contract
 from .subtask_jobs import enqueue_subtask_batch, enqueue_subtask_resume
@@ -47,14 +49,10 @@ def inspect_subtask_fields(request):
         return jira_session_error_response(error)
     except DccSnapshotError as error:
         return error_response(str(error), error.code, response_status=error.response_status)
-    except JIRAError as error:
-        if error.status_code == 401:
+    except JIRA_READ_ERRORS as error:
+        if jira_status_code(error) == 401:
             return error_response("Jira rejected the connected account.", "JIRA_SESSION_INVALID", response_status=409)
-        return error_response(
-            "JIRA could not inspect subtask fields.",
-            "JIRA_SUBTASK_FIELDS_UNAVAILABLE",
-            response_status=502,
-        )
+        return jira_read_error_response(error, "load the JIRA subtask fields", "JIRA_SUBTASK_FIELDS_UNAVAILABLE")
     return Response({"issue": issue_key, "fields": metadata})
 
 
@@ -96,11 +94,9 @@ def create_subtask_job(request):
         return jira_session_error_response(error)
     except DccSnapshotError as error:
         return error_response(str(error), error.code, response_status=error.response_status)
-    except JIRAError:
-        return error_response(
-            "JIRA could not validate the subtask request.",
-            "JIRA_SUBTASK_PREFLIGHT_UNAVAILABLE",
-            response_status=502,
+    except JIRA_READ_ERRORS as error:
+        return jira_read_error_response(
+            error, "check the parent issue and its JIRA subtask fields", "JIRA_SUBTASK_PREFLIGHT_UNAVAILABLE",
         )
     return job_creation_response(job, created)
 
@@ -120,6 +116,8 @@ def resume_subtask_job(request, job_id):
         )
     except JiraSessionError as error:
         return jira_session_error_response(error)
+    except JobExecutionFailure as error:
+        return error_response(str(error), code=error.code, response_status=409)
     return job_creation_response(job, created)
 
 
@@ -148,16 +146,31 @@ def parse_subtask_request(request, *, metadata=None):
     return batch, batch.validated_data["items"]
 
 
-def workbook_columns(workbook):
+def read_workbook_sheet(workbook, **options):
+    """Read the selected columns without exposing parser exceptions or uploaded values."""
     try:
         import pandas as pd
 
-        frame = pd.read_excel(workbook, nrows=0)
+        return pd.read_excel(workbook, **options)
+    except ImportError as error:
+        raise ValidationError({"file": "The Excel reader for this workbook format is missing on the server."}) from error
+    except (BadZipFile, KeyError) as error:
+        raise ValidationError({"file": "The Excel workbook is damaged or missing required content."}) from error
+    except (ValueError, IndexError) as error:
+        raise ValidationError({"file": "AW Center could not read the first worksheet. Save it in a new .xlsx file."}) from error
+    except (OSError, MemoryError):
+        raise
     except Exception as error:
-        raise ValidationError({"file": "The workbook first sheet could not be read."}) from error
+        raise ValidationError({"file": "The first worksheet could not be read. Check that it opens in Excel."}) from error
+
+
+def workbook_columns(workbook):
+    frame = read_workbook_sheet(workbook, nrows=0)
     columns = [str(column).strip() for column in frame.columns]
-    if not columns or len(columns) > MAX_WORKBOOK_COLUMNS:
-        raise ValidationError({"file": "Use a workbook containing 1-100 columns."})
+    if not columns:
+        raise ValidationError({"file": "The first worksheet has no column headers."})
+    if len(columns) > MAX_WORKBOOK_COLUMNS:
+        raise ValidationError({"file": f"The first worksheet exceeds {MAX_WORKBOOK_COLUMNS} columns."})
     if any(not column or len(column) > 200 for column in columns):
         raise ValidationError({"file": "Workbook column names must be 1-200 characters."})
     if len(set(columns)) != len(columns):
@@ -175,18 +188,13 @@ def workbook_items(workbook, mapping, *, metadata=None):
     missing = sorted(set(requested_columns) - set(columns))
     if missing:
         raise ValidationError({"mapping": f"Workbook columns are missing: {', '.join(missing)}"})
-    try:
-        import pandas as pd
-
-        frame = pd.read_excel(
-            workbook,
-            dtype=object,
-            usecols=[columns.index(column) for column in requested_columns],
-            nrows=MAX_SUBTASKS_PER_BATCH + 1,
-        )
-        frame.columns = [str(column).strip() for column in frame.columns]
-    except Exception as error:
-        raise ValidationError({"file": "The workbook first sheet could not be read."}) from error
+    frame = read_workbook_sheet(
+        workbook,
+        dtype=object,
+        usecols=[columns.index(column) for column in requested_columns],
+        nrows=MAX_SUBTASKS_PER_BATCH + 1,
+    )
+    frame.columns = [str(column).strip() for column in frame.columns]
     if len(frame.index) > MAX_SUBTASKS_PER_BATCH:
         raise ValidationError(
             {"file": f"Use at most {MAX_SUBTASKS_PER_BATCH} workbook rows."}

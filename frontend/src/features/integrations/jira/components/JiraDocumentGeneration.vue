@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useJiraConnectionNavigation } from '../composables/useJiraConnectionNavigation'
+import type { ErrorFeedback } from '@/shared/api/apiError'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { computed, nextTick, ref, useId } from 'vue'
 import { useRoute } from 'vue-router'
@@ -22,9 +25,9 @@ const issueSummary = ref<HTMLElement | null>(null)
 const selection = ref<string | null>(null)
 const manual = ref(new Map<string, string>())
 const busy = ref(false)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 const route = useRoute()
-const pageJob = usePageJob('document_job')
+const pageJob = usePageJob('document_job', { downloadOnSuccess: true })
 const { job, cancelling, downloading, errorMessage, active } = pageJob
 const generation = useIdempotentAction()
 const template = computed(() => issue.value?.templates.find((item) => item.id === selection.value))
@@ -75,6 +78,7 @@ function finishLookup() {
   void nextTick(() => issueSummary.value?.focus({ preventScroll: true }))
 }
 
+const { reconnectJira } = useJiraConnectionNavigation()
 async function generate() {
   if (
     replacingIssue.value ||
@@ -98,6 +102,7 @@ async function generate() {
     pageJob.setJob(await generation.run(input, (key) => generateJiraDocument(payload, key)))
   } catch (failure) {
     error.value = documentError(failure)
+    void reconnectJira(failure)
   } finally {
     busy.value = false
   }
@@ -215,11 +220,13 @@ async function generate() {
           :loading="busy"
           :disabled="busy || active || unavailable"
           @click="generate"
-          >Generate DOCX</n-button
+          >Generate DOCX and download</n-button
         >
       </section>
     </template>
-    <n-alert v-if="error || errorMessage" type="error">{{ error || errorMessage }}</n-alert>
+    <n-alert v-if="error || errorMessage" type="error"
+      ><ErrorMessage :message="error || errorMessage"
+    /></n-alert>
     <PageJobStatus
       :job="job"
       :cancelling="cancelling"

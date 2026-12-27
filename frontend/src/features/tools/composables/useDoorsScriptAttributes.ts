@@ -7,7 +7,7 @@ import {
   enqueueDoorsModuleAttributes,
   fetchDoorsModuleAttributesResult
 } from '@/features/integrations/api/doorsAutomation'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 
 const QUERY_KEY = 'doors_scripter_attributes_job'
 
@@ -16,7 +16,7 @@ export function useDoorsScriptAttributes() {
   const monitor = usePageJob(QUERY_KEY)
   const modulePath = ref('')
   const names = ref<string[]>([])
-  const error = ref('')
+  const error = ref<ErrorFeedback>('')
   const enqueuing = ref(false)
   const readingResult = ref(false)
   const restoring = ref(typeof useRoute().query[QUERY_KEY] === 'string')
@@ -65,7 +65,7 @@ export function useDoorsScriptAttributes() {
       names.value = result.attributes
       error.value = ''
     } catch (failure) {
-      if (!disposed && currentRevision === revision) error.value = formatApiError(failure)
+      if (!disposed && currentRevision === revision) error.value = formatApiErrorFeedback(failure)
     } finally {
       if (!disposed && currentRevision === revision) readingResult.value = false
     }
@@ -91,7 +91,7 @@ export function useDoorsScriptAttributes() {
       if (disposed || currentRevision !== revision) return
       monitor.setJob(job)
     } catch (failure) {
-      if (!disposed && currentRevision === revision) error.value = formatApiError(failure)
+      if (!disposed && currentRevision === revision) error.value = formatApiErrorFeedback(failure)
     } finally {
       if (!disposed && currentRevision === revision) enqueuing.value = false
     }
@@ -127,7 +127,7 @@ export function useDoorsScriptAttributes() {
       monitor.setJob(next)
       window.$message.success('Cancellation requested.')
     } catch (failure) {
-      if (isCurrent(requestRevision, job.id)) error.value = formatApiError(failure)
+      if (isCurrent(requestRevision, job.id)) error.value = formatApiErrorFeedback(failure)
     } finally {
       if (isCurrent(requestRevision, job.id)) monitor.cancelling.value = false
     }
@@ -142,7 +142,7 @@ export function useDoorsScriptAttributes() {
     try {
       await downloadJob(job)
     } catch (failure) {
-      if (isCurrent(requestRevision, job.id)) error.value = formatApiError(failure)
+      if (isCurrent(requestRevision, job.id)) error.value = formatApiErrorFeedback(failure)
     } finally {
       if (isCurrent(requestRevision, job.id)) monitor.downloading.value = false
     }

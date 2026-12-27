@@ -24,7 +24,10 @@ export const PUBLIC_ACCESS: RouteAccessPolicy = { public: true }
 export const AUTHENTICATED_ACCESS: RouteAccessPolicy = {}
 
 const NAVIGATION_POLICIES: Record<string, RouteAccessPolicy> = {
-  '/management-reports': AUTHENTICATED_ACCESS,
+  '/management-reports': { allow: [{ staffOnly: true }] },
+  '/jira?jira_tab=documents': {
+    allow: [{ staffOnly: true, allPermissions: ['integrations.use_jira_documents'] }]
+  },
   '/projects': { allow: [{ superuserOnly: true }] },
   '/users': {
     allow: [

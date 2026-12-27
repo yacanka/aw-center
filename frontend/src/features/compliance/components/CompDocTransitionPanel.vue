@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { showErrorMessage } from '@/shared/services/notify'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, ref } from 'vue'
 import { todayInIstanbulIso } from '@/shared/utils/time'
 import { useDocumentPanel } from '../composables/useDocumentPanel'
@@ -8,7 +10,7 @@ import {
   transitionCompdoc,
   type TransitionRequest
 } from '@/features/compliance/api/compdocLifecycle'
-import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, getApiErrorCode } from '@/shared/api/apiError'
 
 const props = defineProps<{
   show: boolean
@@ -47,7 +49,7 @@ const { busy: saving, run } = useDocumentPanel(props, {
       transition.value = emptyTransition()
       emit('changed')
     }
-    window.$message.error(formatApiError(error))
+    showErrorMessage(formatApiErrorFeedback(error))
   }
 })
 
@@ -56,7 +58,6 @@ function emptyTransition(): TransitionRequest {
     version: props.document.version || 0,
     status: '',
     effective_date: todayInIstanbulIso(),
-    next_action_due_date: props.document.next_action_due_date,
     reason: ''
   }
 }
@@ -84,7 +85,7 @@ function submitTransition() {
     <n-form label-placement="top">
       <n-grid responsive="screen" cols="1 s:2" :x-gap="12">
         <n-alert v-if="error" type="error"
-          >{{ error }} <n-button @click="load">Retry</n-button></n-alert
+          ><ErrorMessage :message="error" /> <n-button @click="load">Retry</n-button></n-alert
         >
         <n-form-item-gi label="New status">
           <n-select
@@ -101,15 +102,6 @@ function submitTransition() {
             type="date"
             format="dd.MM.yyyy"
             value-format="yyyy-MM-dd"
-          />
-        </n-form-item-gi>
-        <n-form-item-gi label="Next action due">
-          <n-date-picker
-            v-model:formatted-value="transition.next_action_due_date"
-            type="date"
-            format="dd.MM.yyyy"
-            value-format="yyyy-MM-dd"
-            clearable
           />
         </n-form-item-gi>
         <n-form-item-gi label="Reason (optional)">

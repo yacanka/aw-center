@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { Desktop24Regular, PlugDisconnected20Regular } from '@vicons/fluent'
 import JiraIcon from '@/app/components/icons/JiraIcon.vue'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   onBeforeRouteLeave,
   onBeforeRouteUpdate,
@@ -14,7 +15,7 @@ import { useThemeVars } from 'naive-ui'
 import { useMediaQuery } from '@/shared/composables/mediaQuery'
 import { useSessionStore } from '@/features/session/stores/session'
 import type { ResolvedDocumentIssue } from '../api/documentTemplates'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, getApiErrorCode, type ErrorFeedback } from '@/shared/api/apiError'
 import JiraDocumentGeneration from '../components/JiraDocumentGeneration.vue'
 import JiraTemplateLibrary from '../components/JiraTemplateLibrary.vue'
 import JiraToolTabs from '../components/JiraToolTabs.vue'
@@ -25,7 +26,7 @@ import MeetingMinutes from './MeetingMinutes.vue'
 import Watcher from '@/features/integrations/jira/pages/Watcher.vue'
 import SubtaskGenerator from '@/features/integrations/jira/pages/SubtaskGenerator.vue'
 import ExcelSubtaskGenerator from '@/features/integrations/jira/pages/ExcelSubtaskGenerator.vue'
-import { jiraApplications as sections } from '@/features/session/models/jiraAccess'
+import { canUseJiraDocuments, jiraApplications } from '@/features/session/models/jiraAccess'
 
 const documentTabs = [
   { name: 'generate', label: 'Generate document' },
@@ -41,11 +42,28 @@ const route = useRoute()
 const router = useRouter()
 const themeVars = useThemeVars()
 const jira = useJiraStore()
-const { openJiraConnection } = useJiraConnectionNavigation()
+const { openJiraConnection, reconnectJira } = useJiraConnectionNavigation()
 const initializing = ref(true)
-const connectionError = ref('')
+const workspaceOpen = ref(false)
+let disposed = false
+onBeforeUnmount(() => {
+  disposed = true
+})
+watch(
+  () => jira.isJiraConnected,
+  (connected) => {
+    if (connected) workspaceOpen.value = true
+  }
+)
+const connectionError = ref<ErrorFeedback>('')
+const replacingToken = ref(false)
 const session = useSessionStore()
-const canUse = (tool: (typeof sections)[number]) =>
+const sections = computed(() =>
+  jiraApplications.filter(
+    (tool) => tool.value !== 'documents' || canUseJiraDocuments(session.getUser)
+  )
+)
+const canUse = (tool: (typeof jiraApplications)[number]) =>
   session.hasEffectiveRole('integrations', tool.permission)
 
 function resolveTab(query: LocationQuery) {
@@ -55,13 +73,13 @@ function resolveTab(query: LocationQuery) {
   if (requestedTab === 'documents' || requestedTab === 'templateLibrary') return requestedTab
   if (
     typeof requestedTab === 'string' &&
-    (requestedTab === 'excelSubtask' || sections.some((tool) => tool.value === requestedTab))
+    (requestedTab === 'excelSubtask' || sections.value.some((tool) => tool.value === requestedTab))
   ) {
     return requestedTab
   }
   if (typeof query.document_job === 'string') return 'documents'
   const jobTab = jobTabs.find(([key]) => typeof query[key] === 'string')
-  return jobTab?.[1] ?? sections.find(canUse)?.value ?? sections[0].value
+  return jobTab?.[1] ?? sections.value.find(canUse)?.value ?? sections.value[0].value
 }
 
 const activeTab = computed(() => resolveTab(route.query))
@@ -90,7 +108,7 @@ const section = computed(() => {
   if (activeTab.value === 'templateLibrary') return 'documents'
   return activeTab.value === 'excelSubtask' ? 'subtask' : activeTab.value
 })
-const currentTool = computed(() => sections.find((tool) => tool.value === section.value)!)
+const currentTool = computed(() => sections.value.find((tool) => tool.value === section.value))
 const publisher = computed(() =>
   session.hasEffectiveRole('integrations', 'manage_jira_document_templates')
 )
@@ -113,9 +131,16 @@ function startTemplate(issue: ResolvedDocumentIssue) {
 
 async function initialize(): Promise<void> {
   try {
-    await jira.restoreJiraConnection()
+    const connection = await jira.restoreJiraConnection()
+    if (disposed) return
+    if (connection.state === 'connected') workspaceOpen.value = true
+    else void openJiraConnection()
   } catch (error) {
-    connectionError.value = formatApiError(error)
+    if (disposed) return
+    replacingToken.value = getApiErrorCode(error) === 'JIRA_SAVED_TOKEN_INVALID'
+    initializing.value = false
+    if (!(await reconnectJira(error)) && !disposed)
+      connectionError.value = formatApiErrorFeedback(error)
   } finally {
     initializing.value = false
   }
@@ -134,7 +159,7 @@ onMounted(initialize)
 <template>
   <n-spin v-if="initializing" role="status" description="Loading JIRA tools…" />
   <section
-    v-else-if="!jira.isJiraConnected"
+    v-else-if="!workspaceOpen"
     class="jira-connection-entry"
     aria-labelledby="jira-connection-title"
   >
@@ -144,13 +169,16 @@ onMounted(initialize)
           <n-h1 id="jira-connection-title">Connect to JIRA</n-h1>
           <p>Use a Personal Access Token or Session ID to open your JIRA tools.</p>
           <n-alert v-if="connectionError" class="app-long-content" type="warning" role="alert">
-            {{ connectionError }}
+            <ErrorMessage :message="connectionError" />
           </n-alert>
           <div class="jira-connection-action">
-            <n-button class="jira-connection-button" type="primary" @click="openJiraConnection()">
-              Connect in Integration Hub
+            <n-button
+              class="jira-connection-button"
+              type="primary"
+              @click="openJiraConnection(replacingToken, connectionError)"
+            >
+              Connect to JIRA
             </n-button>
-            <p class="jira-connection-note">After connecting, you’ll return here automatically.</p>
           </div>
         </div>
         <div class="jira-connection-diagram" aria-hidden="true">
@@ -176,7 +204,20 @@ onMounted(initialize)
   <template v-else>
     <header class="jira-header">
       <h1>Jira workspace</h1>
-      <n-button round secondary size="small" @click="openJiraConnection()">
+      <n-button
+        v-if="!jira.isJiraConnected"
+        type="primary"
+        size="small"
+        @click="openJiraConnection()"
+        >Connect to JIRA</n-button
+      >
+      <n-button
+        v-else
+        round
+        secondary
+        size="small"
+        @click="router.push({ name: 'integrations', query: { connect: 'jira' } })"
+      >
         <span class="connection-dot" aria-hidden="true"></span>
         <span>{{
           jira.jiraConnection.user
@@ -212,8 +253,15 @@ onMounted(initialize)
       </router-link>
     </nav>
     <div class="jira-panel">
-      <n-alert v-if="!canUse(currentTool)" type="info" role="status" :title="currentTool.label">
-        Ask an administrator to grant access to {{ currentTool.label }} in Administration → Users.
+      <n-alert v-if="!currentTool" type="warning">Administrator access is required.</n-alert>
+      <n-alert
+        v-else-if="!canUse(currentTool)"
+        type="info"
+        role="status"
+        :title="currentTool.label"
+      >
+        Ask an administrator to grant access to {{ currentTool.label }} in Administration → Users
+        &amp; Roles.
       </n-alert>
       <Watcher v-else-if="section === 'watcher'" />
       <MeetingMinutes v-else-if="section === 'minutes'" />
@@ -293,10 +341,6 @@ onMounted(initialize)
   justify-items: start;
   gap: 8px;
   margin-block-start: 4px;
-}
-
-.jira-connection-note {
-  font-size: v-bind('themeVars.fontSizeSmall');
 }
 
 .jira-connection-diagram {

@@ -52,7 +52,7 @@ describe('release note acknowledgement batches', () => {
       expect(batchSizes).toEqual([1000, 1000, 501])
       expect(store.current).toEqual(latest)
       expect(store.unseen_ids).toEqual(ids)
-      expect(store.show).toBe(true)
+      expect(store.show).toBe(false)
       expect(store.loading).toBe(false)
     } finally {
       log.mockRestore()

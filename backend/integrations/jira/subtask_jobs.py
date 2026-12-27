@@ -5,29 +5,50 @@ import json
 
 from django.core.files.base import ContentFile
 from django.db import transaction
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from integrations.jira.sessions import require_jira_session
 from jobs.artifacts import materialize_job_input
+from jobs.contracts import JobExecutionFailure
 from jobs.models import Job, JobStatus
 from jobs.services import create_job, require_idempotency_key
+from orgs.access_policy import has_role_for_all_projects
 
 from .permissions import MINUTES, SUBTASKS
-from .access_policy import enabled_projects_by_ids, require_project_scope
+from .access_policy import JIRA_DOMAIN, PUBLISHER, enabled_projects_by_ids, require_project_scope
+from .subtask_serializers import MAX_SUBTASKS_PER_BATCH
 
 JOB_KIND = "dcc.create_jira_subtasks"
 
 
 def batch_application(parameters):
-    # Only the meeting endpoint sets the origin. Older plans belong to Subtasks.
+    # Only the meeting endpoint sets this flag. Older plans belong to Subtasks.
     return MINUTES if parameters.get("meeting") is True else SUBTASKS
 
 
-def enqueue_subtask_batch(actor, issue_key, projects, items, idempotency_key, request_id="", *, meeting=False):
+def require_batch_scope(actor, projects, parameters):
+    """Recheck the originating application's grants on submission, resume and execution."""
+
+    require_project_scope(actor, projects, batch_application(parameters))
+    if parameters.get("ecr_workflow_id") and not has_role_for_all_projects(
+        actor, projects, JIRA_DOMAIN, PUBLISHER,
+    ):
+        raise PermissionDenied({
+            "detail": "The publisher role is required for every ECR project.",
+            "code": "DCC_PROJECT_ROLE_REQUIRED",
+        })
+
+
+def enqueue_subtask_batch(
+    actor, issue_key, projects, items, idempotency_key, request_id="", *, meeting=False, ecr_workflow_id=None,
+):
     """Persist an immutable, credential-free subtask plan."""
 
     key = require_idempotency_key(idempotency_key)
-    require_project_scope(actor, projects, MINUTES if meeting else SUBTASKS)
+    origin = {"meeting": meeting}
+    if ecr_workflow_id:
+        origin["ecr_workflow_id"] = ecr_workflow_id
+    require_batch_scope(actor, projects, origin)
     operation_id = operation_identifier(actor.pk, key)
     payload = {
         "schema_version": 1,
@@ -35,7 +56,7 @@ def enqueue_subtask_batch(actor, issue_key, projects, items, idempotency_key, re
         "issue_key": issue_key,
         "project_ids": sorted(project.pk for project in projects),
         "items": serialize_items(items),
-        "meeting": meeting,
+        **origin,
     }
     parameters = job_parameters(payload, mode="create")
     return create_job(
@@ -65,13 +86,11 @@ def enqueue_subtask_resume(actor, source_job_id, idempotency_key, request_id="")
     if source.status not in {JobStatus.FAILED, JobStatus.RECONCILIATION_REQUIRED}:
         raise ValidationError({"job": "Only a failed or uncertain subtask job can be resumed."})
     projects = enabled_projects_by_ids(source.parameters.get("project_ids", ()))
-    require_project_scope(actor, projects, batch_application(source.parameters))
+    require_batch_scope(actor, projects, source.parameters)
     require_jira_session(actor)
     input_path = materialize_job_input(source)
     try:
-        payload = json.loads(input_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as error:
-        raise ValidationError({"job": "The original subtask plan is unavailable."}) from error
+        payload = load_payload(input_path, source)
     finally:
         input_path.unlink(missing_ok=True)
     parameters = job_parameters(payload, mode="resume", resume_of=source.id)
@@ -86,6 +105,35 @@ def enqueue_subtask_resume(actor, source_job_id, idempotency_key, request_id="")
         source_job=source,
         reconcile_on_lease_loss=True,
     )
+
+
+def load_payload(path, job):
+    """Verify that both execution and manual resume use the original plan."""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise JobExecutionFailure(
+            "AW Center could not read the stored JIRA subtask plan.", "JOB_FILE_IO_ERROR",
+        ) from error
+    except (ValueError, RecursionError) as error:
+        raise JobExecutionFailure(
+            "AW Center could not decode the stored JIRA subtask plan.", "JIRA_SUBTASK_INPUT_INVALID",
+        ) from error
+    required = {"schema_version", "operation_id", "issue_key", "project_ids", "items"}
+    if not isinstance(payload, dict) or not required.issubset(payload):
+        raise JobExecutionFailure("The stored JIRA subtask plan is incomplete.", "JIRA_SUBTASK_INPUT_INVALID")
+    items = payload["items"]
+    if not isinstance(items, list) or not 1 <= len(items) <= MAX_SUBTASKS_PER_BATCH:
+        raise JobExecutionFailure(
+            f"The stored plan must contain 1 to {MAX_SUBTASKS_PER_BATCH} subtasks.", "JIRA_SUBTASK_INPUT_INVALID",
+        )
+    if any(payload[key] != job.parameters.get(key) for key in required - {"items"}) or (
+        payload.get("meeting", False) != job.parameters.get("meeting", False)
+        or payload.get("ecr_workflow_id") != job.parameters.get("ecr_workflow_id")
+        or len(items) != job.parameters.get("item_count")
+    ):
+        raise JobExecutionFailure("The stored subtask plan does not match the original job.", "JIRA_SUBTASK_INPUT_INVALID")
+    return payload
 
 
 def operation_identifier(owner_id, idempotency_key):
@@ -107,7 +155,7 @@ def serialize_items(items):
 
 
 def job_parameters(payload, *, mode, resume_of=None):
-    return {
+    parameters = {
         "schema_version": payload["schema_version"],
         "operation_id": payload["operation_id"],
         "issue_key": payload["issue_key"],
@@ -117,6 +165,9 @@ def job_parameters(payload, *, mode, resume_of=None):
         "meeting": payload.get("meeting", False),
         "resume_of": str(resume_of) if resume_of else None,
     }
+    if payload.get("ecr_workflow_id"):
+        parameters["ecr_workflow_id"] = payload["ecr_workflow_id"]
+    return parameters
 
 
 def json_input(payload):

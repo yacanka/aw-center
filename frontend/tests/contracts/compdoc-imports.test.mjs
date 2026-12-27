@@ -19,13 +19,8 @@ const { fetchCompdocActivity } =
 const { fetchCompdocOptions } = await import('../../src/features/compliance/api/compdocOptions.ts')
 const { getCompdocReference, humanizeCompdocStatus, joinCompdocValues } =
   await import('../../src/features/compliance/api/compdocWorkspace.ts')
-const { fetchCompDocTracking, formatTrackingTimestamp, saveCompDocTracking } =
-  await import('../../src/features/compliance/api/compdocTracking.ts')
-const {
-  cloneCompDocNotificationRules,
-  fetchCompDocNotificationPolicy,
-  saveCompDocNotificationPolicy
-} = await import('../../src/features/compliance/api/compdocNotificationPolicy.ts')
+const { fetchFollowing, setFollowing } =
+  await import('../../src/features/compliance/api/compdocFollows.ts')
 const [tableSource, workspaceSource, workspaceController, overridesSource, issueColumnsSource] =
   await Promise.all([
     readFile(
@@ -73,18 +68,13 @@ const documentPanelSource = await readFile(
   new URL('../../src/features/compliance/composables/useDocumentPanel.ts', import.meta.url),
   'utf8'
 )
-const documentOptionsSource = await readFile(
-  new URL('../../src/features/compliance/composables/useDocumentOptions.ts', import.meta.url),
-  'utf8'
-)
 const optionalReasonSources = await Promise.all(
   [
     '../../src/features/compliance/composables/editor.ts',
     '../../src/features/compliance/composables/workspace.ts',
     '../../src/features/compliance/components/CompDocActivity.vue',
     '../../src/features/compliance/components/CompDocTransitionPanel.vue',
-    '../../src/features/compliance/components/CompDocNotesFields.vue',
-    '../../src/features/compliance/components/CompDocWorkPanel.vue'
+    '../../src/features/compliance/components/CompDocNotesFields.vue'
   ].map((path) => readFile(new URL(path, import.meta.url), 'utf8'))
 )
 const activitySource = optionalReasonSources[2]
@@ -133,9 +123,9 @@ test('separates the transition form from the always-visible Activity module', ()
 test('groups the wider document workspace into task-focused tabs', () => {
   assert.match(workspaceSource, /width="min\(720px, 96vw\)"/)
   assert.match(workspaceSource, /name="overview" tab="Overview"/)
-  assert.match(workspaceSource, /name="tracking" tab="Tracking & Alerts"/)
-  assert.match(workspaceSource, /name="ownership" tab="Ownership"/)
-  assert.match(workspaceSource, /name="reviews" tab="Review & Approval"/)
+  assert.match(workspaceSource, /name="tracking"\s+tab="Tracking & Alerts"/)
+  assert.doesNotMatch(workspaceSource, /name="ownership"|name="reviews"/)
+  assert.match(workspaceSource, /v-if="canFollow"/)
   assert.match(workspaceSource, /name="transition"/)
   assert.match(workspaceSource, /tab="Transition"/)
   assert.match(workspaceSource, /name="activity" tab="Activity"/)
@@ -162,10 +152,9 @@ test('consolidates tab and section guidance into one contextual help control', a
     'utf8'
   )
 
-  assert.equal(workspaceSource.match(/<CompDocContextHelp/g)?.length, 6)
-  assert.equal(workspaceSource.match(/class="workspace-pane-heading"/g)?.length, 6)
+  assert.equal(workspaceSource.match(/<CompDocContextHelp/g)?.length, 4)
+  assert.equal(workspaceSource.match(/class="workspace-pane-heading"/g)?.length, 4)
   assert.match(workspaceSource, /<n-text strong>Tracking & alerts<\/n-text>/)
-  assert.match(workspaceSource, /<n-text strong>Review & approval<\/n-text>/)
   assert.match(workspaceSource, /tab="overview"/)
   assert.match(workspaceSource, /tab="tracking"/)
   assert.match(workspaceSource, /:active="show && activeTab === 'tracking'"/)
@@ -177,13 +166,10 @@ test('consolidates tab and section guidance into one contextual help control', a
   assert.match(contextHelp, /HELP_BY_TAB\[props\.tab\]/)
   assert.match(contextHelp, /if \(!active\) show\.value = false/)
   assert.match(contextHelp, /\{ flush: 'sync' \}/)
-  assert.match(contextHelp, /overview:[\s\S]*tracking:[\s\S]*ownership:/)
-  assert.match(contextHelp, /reviews:[\s\S]*transition:[\s\S]*activity:/)
+  assert.match(contextHelp, /overview:[\s\S]*tracking:[\s\S]*transition:[\s\S]*activity:/)
   assert.match(contextHelp, /Document identity/)
-  assert.match(contextHelp, /Responsible team/)
-  assert.match(contextHelp, /Notification policy/)
-  assert.match(contextHelp, /notification worker/)
-  assert.match(contextHelp, /Pending tasks/)
+  assert.match(contextHelp, /Revision checks/)
+  assert.match(contextHelp, /Late delivery/)
   assert.match(contextHelp, /Timeline/)
 })
 
@@ -308,80 +294,25 @@ test('document operation reasons are optional in the UI', () => {
   assert.match(combinedSource, /Change reason \(optional\)/)
 })
 
-test('uses only the canonical project-scoped tracking resource', async () => {
-  const response = trackingResponse()
-  const loaded = await captureRequest(() => fetchCompDocTracking('özgür test', 'doc-id'), response)
-  const saved = await captureRequest(
-    () =>
-      saveCompDocTracking('ozgur', 'document-id', {
-        responsible_mode: 'automatic',
-        responsible_person_ids: [],
-        notification_enabled: true,
-        notification_events: ['overdue'],
-        version: 4
-      }),
-    response
-  )
-
-  assert.equal(loaded.url, 'projects/%C3%B6zg%C3%BCr%20test/compliance-documents/doc-id/tracking/')
-  assert.equal(saved.url, 'projects/ozgur/compliance-documents/document-id/tracking/')
+test('personal follows use the canonical scoped resource without user or document payloads', async () => {
+  const loaded = await captureRequest(() => fetchFollowing('özgür test', 'doc-id'), {
+    following: false
+  })
+  const saved = await captureRequest(() => setFollowing('ozgur', 'document-id', true), {
+    following: true
+  })
+  const removed = await captureRequest(() => setFollowing('ozgur', 'document-id', false), null)
+  assert.equal(loaded.url, 'projects/%C3%B6zg%C3%BCr%20test/compliance-documents/doc-id/follow/')
+  assert.equal(saved.url, 'projects/ozgur/compliance-documents/document-id/follow/')
   assert.equal(saved.method, 'put')
-  assert.equal(JSON.parse(saved.data).version, 4)
-
+  assert.deepEqual(JSON.parse(saved.data), {})
+  assert.equal(removed.url, saved.url)
+  assert.equal(removed.method, 'delete')
+  assert.equal(removed.data, undefined)
   await assert.rejects(
-    () => fetchCompDocTracking('ozgur', 'doc/id'),
+    () => fetchFollowing('ozgur', 'doc/id'),
     /cannot contain traversal or encoded separators/
   )
-})
-
-test('loads and publishes canonical project notification policy revisions', async () => {
-  const rules = notificationPolicyRules()
-  const loaded = await captureRequest(() => fetchCompDocNotificationPolicy('özgür test'), {
-    version: 0,
-    event_rules: rules
-  })
-  const saved = await captureRequest(
-    () =>
-      saveCompDocNotificationPolicy('ozgur', {
-        version: 0,
-        change_note: 'Controlled escalation update',
-        event_rules: rules
-      }),
-    { version: 3, event_rules: rules }
-  )
-  const cloned = cloneCompDocNotificationRules(rules)
-  cloned.overdue.enabled = false
-
-  assert.equal(
-    loaded.url,
-    'projects/%C3%B6zg%C3%BCr%20test/compliance-documents/notification-policy/'
-  )
-  assert.equal(saved.method, 'put')
-  assert.equal(JSON.parse(saved.data).version, 0)
-  assert.equal(JSON.parse(saved.data).event_rules.overdue.enabled, true)
-  assert.equal(rules.overdue.enabled, true)
-})
-
-test('fails closed for removed notification send, draft, and history actions', async () => {
-  const source = await readFile(
-    new URL(
-      '../../src/features/compliance/components/CompDocNotificationPolicyCard.vue',
-      import.meta.url
-    ),
-    'utf8'
-  )
-
-  assert.match(source, /Manage policy/)
-  assert.match(source, /Publish revision/)
-  assert.match(source, /event_rules: draft\.value/)
-  assert.match(source, /formatApiError/)
-  assert.match(source, /emit\('saved'\)/)
-  assert.doesNotMatch(trackingPanelSource, /notifications\/|notifications\/draft|sendNow/)
-})
-
-test('formats persisted tracking timestamps for operators', () => {
-  assert.equal(formatTrackingTimestamp(null), 'never')
-  assert.doesNotMatch(formatTrackingTimestamp('2026-07-28T17:38:40Z'), /T|Z/)
 })
 
 test('explains the bounded register export and cleans download resources', async () => {
@@ -390,13 +321,20 @@ test('explains the bounded register export and cleans download resources', async
     'utf8'
   )
 
-  assert.match(downloader, /current register snapshot is ready/)
+  const controller = await readFile(
+    new URL('../../src/features/compliance/composables/compdocController.ts', import.meta.url),
+    'utf8'
+  )
+  const download = await readFile(
+    new URL('../../src/shared/services/download.ts', import.meta.url),
+    'utf8'
+  )
   assert.match(downloader, /all active documents/)
-  assert.match(downloader, /Import validation is a separate preview\/confirm flow/)
-  assert.doesNotMatch(downloader, /imported directly back|live KPIs/)
-  assert.match(downloader, /String\(route\.params\.project/)
-  assert.match(downloader, /URL\.revokeObjectURL\(urlObject\)/)
-  assert.doesNotMatch(downloader, /setTimeout/)
+  assert.match(downloader, /store\.downloadExcel/)
+  assert.doesNotMatch(downloader, /n-modal|setTimeout/)
+  assert.match(controller, /exportCompdocWorkbook\(project, request.signal\)/)
+  assert.match(controller, /saveBlobAsFile\(file/)
+  assert.match(download, /URL\.revokeObjectURL\(url\)/)
 })
 
 test('loads CompDoc history when list responses omit the lazy-loaded field', () => {
@@ -477,7 +415,8 @@ test('CompDoc UI gates every mutation with canonical project-domain roles', asyn
   assert.doesNotMatch(table, /hasEffectiveRole|_compdoc/)
   assert.match(table, /v-if="canImport"/)
   assert.match(table, /:can-delete="canDelete"/)
-  assert.match(table, /initialFilters/)
+  assert.match(table, /compdocDashboardFilters\(route\.query\)/)
+  assert.doesNotMatch(toolbar, /quickFilter|Archived/)
   assert.match(toolbar, /v-if="canCreate"/)
   assert.doesNotMatch(toolbar, /CompDocBulkDelete/)
   assert.match(
@@ -485,7 +424,7 @@ test('CompDoc UI gates every mutation with canonical project-domain roles', asyn
     /watch\(\s*\[\s*dependencies\.project,\s*dependencies\.canView,/,
     'The remote table must watch both project and view permission'
   )
-  assert.match(remoteTable, /dependencies\.initialFilters/)
+  assert.match(remoteTable, /dependencies\.dashboardFilters/)
   assert.match(popup, /popupMode ={2,3} 'view' && canEdit/)
 })
 
@@ -511,19 +450,19 @@ test('loads project-scoped compliance selector options', async () => {
   let options
   const captured = await captureRequest(
     async () => {
-      options = await fetchCompdocOptions('ozgur', 'user')
+      options = await fetchCompdocOptions('ozgur', 'panel')
     },
     {
       count: 1,
       next: null,
       previous: null,
-      results: [{ id: 7, label: 'Reviewer' }]
+      results: [{ id: 7, label: 'Flight Controls' }]
     }
   )
 
   assert.equal(captured.url, 'projects/ozgur/compliance-documents/options/')
-  assert.equal(captured.params.kind, 'user')
-  assert.deepEqual(options, [{ id: 7, label: 'Reviewer' }])
+  assert.equal(captured.params.kind, 'panel')
+  assert.deepEqual(options, [{ id: 7, label: 'Flight Controls' }])
 })
 
 test('dashboard releases cancellation ownership after complete project analytics', async () => {
@@ -607,12 +546,12 @@ test('dashboard isolates paginated table state and stale project responses', asy
   assert.match(complianceHome, /certificationCards/)
   assert.match(projectDashboard, /ComplianceDashboard/)
   assert.match(routes, /name: 'compdocsHome',[\s\S]*path: 'home'/)
-  assert.match(menu, /menuItem\('Certification Dashboard', '\/compdocs\/home', 'compdocsHome'/)
+  assert.match(menu, /item\(\s*'Dashboard',\s*'\/compdocs\/home',/)
   assert.match(composable, /activeController\?\.abort\(\)/)
   assert.match(composable, /sequence === requestSequence/)
   assert.match(dashboard, /focusedAnalytics\.total/)
-  assert.match(dashboard, /focusedAnalytics\.overdue/)
-  assert.match(dashboard, /summary\.archived/)
+  assert.doesNotMatch(dashboard, /focusedAnalytics\.overdue/)
+  assert.doesNotMatch(dashboard, /summary\.archived/)
   assert.match(dashboard, /focusedAnalytics\.chart_status_counts/)
   assert.match(dashboard, /CompDocRiskDashboard/)
   assert.match(dashboard, /focusedAnalytics\.timeline/)
@@ -621,7 +560,7 @@ test('dashboard isolates paginated table state and stale project responses', asy
   assert.doesNotMatch(composable, /useCompdocController|fetchCompdocs/)
 })
 
-test('adapts canonical workflow and review activity envelopes', async () => {
+test('adapts canonical workflow and history activity envelopes', async () => {
   let activity
   const captured = await captureRequest(
     async () => {
@@ -640,16 +579,6 @@ test('adapts canonical workflow and review activity envelopes', async () => {
           }
         },
         {
-          type: 'review',
-          at: '2026-08-02T10:00:00Z',
-          data: {
-            kind: 'approval',
-            requested_by_username: 'manager',
-            request_note: 'Please approve',
-            status: 'pending'
-          }
-        },
-        {
           type: 'history',
           at: '2026-08-03T10:00:00Z',
           data: {
@@ -664,10 +593,10 @@ test('adapts canonical workflow and review activity envelopes', async () => {
 
   assert.equal(captured.url, 'projects/ozgur/compliance-documents/document-id/activity/')
   assert.equal(activity[0].occurred_at, '2026-08-01T10:00:00Z')
-  assert.equal(activity[1].type, 'approval')
-  assert.equal(activity[1].actor, 'manager')
-  assert.equal(activity[2].type, 'history')
-  assert.equal(activity[2].reason, 'Corrected reference')
+  assert.equal(activity[0].type, 'workflow')
+  assert.equal(activity[0].actor, 'operator')
+  assert.equal(activity[1].type, 'history')
+  assert.equal(activity[1].reason, 'Corrected reference')
 })
 
 test('CompDoc charts use responsive modern Chart.js rendering paths', async () => {
@@ -700,61 +629,42 @@ test('CompDoc charts use responsive modern Chart.js rendering paths', async () =
   assert.doesNotMatch(legacyStore, /Outlabels|\$compdocStore/)
 })
 
-test('exposes supported lifecycle resources and project-scoped assignee calls', async () => {
-  const [service, options, workspace, table, activity, transition, reviews, work] =
-    await Promise.all([
-      readFile(
-        new URL('../../src/features/compliance/api/compdocLifecycle.ts', import.meta.url),
-        'utf8'
+test('keeps the workflow and activity resources independent of assignment features', async () => {
+  const [service, options, workspace, table, activity, transition] = await Promise.all([
+    readFile(
+      new URL('../../src/features/compliance/api/compdocLifecycle.ts', import.meta.url),
+      'utf8'
+    ),
+    readFile(
+      new URL('../../src/features/compliance/api/compdocOptions.ts', import.meta.url),
+      'utf8'
+    ),
+    readFile(
+      new URL('../../src/features/compliance/components/CompDocWorkspace.vue', import.meta.url),
+      'utf8'
+    ),
+    readFile(
+      new URL('../../src/features/compliance/pages/CompDocTable.vue', import.meta.url),
+      'utf8'
+    ),
+    readFile(
+      new URL('../../src/features/compliance/components/CompDocActivity.vue', import.meta.url),
+      'utf8'
+    ),
+    readFile(
+      new URL(
+        '../../src/features/compliance/components/CompDocTransitionPanel.vue',
+        import.meta.url
       ),
-      readFile(
-        new URL('../../src/features/compliance/api/compdocOptions.ts', import.meta.url),
-        'utf8'
-      ),
-      readFile(
-        new URL('../../src/features/compliance/components/CompDocWorkspace.vue', import.meta.url),
-        'utf8'
-      ),
-      readFile(
-        new URL('../../src/features/compliance/pages/CompDocTable.vue', import.meta.url),
-        'utf8'
-      ),
-      readFile(
-        new URL('../../src/features/compliance/components/CompDocActivity.vue', import.meta.url),
-        'utf8'
-      ),
-      readFile(
-        new URL(
-          '../../src/features/compliance/components/CompDocTransitionPanel.vue',
-          import.meta.url
-        ),
-        'utf8'
-      ),
-      readFile(
-        new URL('../../src/features/compliance/components/CompDocReviewPanel.vue', import.meta.url),
-        'utf8'
-      ),
-      readFile(
-        new URL('../../src/features/compliance/components/CompDocWorkPanel.vue', import.meta.url),
-        'utf8'
-      )
-    ])
+      'utf8'
+    )
+  ])
 
   assert.match(service, /\/activity\//)
   assert.match(service, /\/transitions\//)
-  assert.match(service, /\/reviews\//)
-  assert.match(service, /\/work\//)
-  assert.doesNotMatch(service, /bulk\//)
+  assert.doesNotMatch(service, /\/reviews\/|\/work\/|bulk\//)
   assert.match(options, /options\//)
-  assert.match(documentOptionsSource, /fetchCompdocOptions\(props\.project, kind\)/)
-  assert.match(workspace, /provideDocumentOptions\(props,/)
-  assert.match(reviews, /useDocumentOptions\(props\)/)
-  assert.match(reviews, /loadOptions\('user'\)/)
-  assert.match(work, /useDocumentOptions\(props\)/)
-  assert.match(work, /loadOptions\('user'\)/)
-  assert.match(work, /loadOptions\('group'\)/)
-  assert.match(workspace, /CompDocWorkPanel/)
-  assert.match(workspace, /CompDocReviewPanel/)
+  assert.doesNotMatch(options, /'user'|'group'/)
   assert.match(workspace, /CompDocActivity/)
   assert.doesNotMatch(table, /type: 'selection'|CompDocBulkActions/)
   assert.match(activity, /fetchCompdocActivity/)
@@ -802,26 +712,4 @@ function previewResponse() {
 
 function dashboardResponse() {
   return dashboardSummary('project name')
-}
-
-function trackingResponse() {
-  return {
-    responsible_mode: 'automatic',
-    responsible_person_ids: [],
-    notification_enabled: false,
-    notification_events: [],
-    docproof_status: 'never_checked',
-    docproof_issue: '',
-    docproof_checked_at: null,
-    notification_checked_at: null,
-    updated_at: new Date(0).toISOString()
-  }
-}
-
-function notificationPolicyRules() {
-  return {
-    overdue: { enabled: true },
-    due_soon: { enabled: true },
-    revision_available: { enabled: true }
-  }
 }

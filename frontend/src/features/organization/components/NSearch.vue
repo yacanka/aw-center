@@ -32,6 +32,9 @@
       </template>
     </n-input>
   </n-dropdown>
+  <n-alert v-if="search.error.value" type="error" :bordered="false" title="People search failed">
+    <ErrorMessage :message="search.error.value" />
+  </n-alert>
 </template>
 
 <script setup lang="ts">
@@ -44,6 +47,7 @@ import {
   type InputHTMLAttributes
 } from 'vue'
 import type { InputInst } from 'naive-ui'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import type { IPerson } from '@/features/organization/models/orgs'
 import {
   usePeopleSearch,
@@ -174,7 +178,7 @@ function stateMessage(state: PeopleSearchState): string {
   if (state == 'loading') return 'Searching people…'
   if (state == 'loading-more') return 'Loading more people…'
   if (state == 'empty') return 'No matching person found.'
-  if (state == 'error') return 'People search failed. Please try again.'
+  if (state == 'error') return 'Retry people search'
   return ''
 }
 

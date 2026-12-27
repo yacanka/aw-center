@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { ErrorFeedback } from '@/shared/api/apiError'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, ref } from 'vue'
 import { useThemeVars } from 'naive-ui'
 import { Certificate24Filled, ChevronRight20Regular, Open20Regular } from '@vicons/fluent'
@@ -10,11 +12,13 @@ const props = withDefaults(
   defineProps<{
     cards: CertificationCard[]
     routeName: string
+    title?: string
+    recentProject?: unknown
     newTab?: boolean
     loadArtwork: (project: string, signal: AbortSignal) => Promise<Blob>
     loadCertificate: (project: string, signal: AbortSignal) => Promise<Blob>
     loading?: boolean
-    error?: string | null
+    error?: ErrorFeedback | null
     emptyDescription?: string
   }>(),
   { emptyDescription: 'Erişebileceğiniz proje bulunmuyor.' }
@@ -35,6 +39,12 @@ const pickerColors = computed(() => ({
 }))
 const openFamily = ref('')
 const previewProject = ref<string>()
+const recent = computed(() => {
+  const projects = props.cards.flatMap((card) => card.members)
+  return projects.length > 1
+    ? projects.find((item) => item.slug === props.recentProject)
+    : undefined
+})
 const selected = computed(() => props.cards.find((card) => card.key === openFamily.value))
 const certifiedCards = computed(
   () =>
@@ -62,66 +72,81 @@ function cardDescription(card: CertificationCard) {
 
 <template>
   <section class="certification" :style="pickerColors">
-    <h1>Certification Dashboard</h1>
+    <h1>{{ title ?? 'Certification Dashboard' }}</h1>
     <n-spin v-if="loading" />
     <n-alert v-else-if="error" type="error">
-      {{ error }} <n-button @click="$emit('retry')">Tekrar dene</n-button>
+      <ErrorMessage :message="error" /> <n-button @click="$emit('retry')">Tekrar dene</n-button>
     </n-alert>
     <n-empty v-else-if="!cards.length" class="empty" :description="emptyDescription" />
-    <div v-else class="project-grid">
-      <div
-        v-for="card in cards"
-        :key="card.key"
-        class="project-card-shell"
-        :class="{
-          'project-card-shell--certified': !card.grouped && certifiedCards.has(card.key)
-        }"
-      >
-        <router-link custom :to="destination(card.members[0].slug)" v-slot="{ href, navigate }">
-          <n-button
-            :tag="card.grouped ? 'button' : 'a'"
-            :href="card.grouped ? undefined : href"
-            :target="!card.grouped && newTab ? '_blank' : undefined"
-            :rel="!card.grouped && newTab ? 'noopener' : undefined"
-            class="project-card"
-            text
-            block
-            :aria-haspopup="card.grouped ? 'dialog' : undefined"
-            :aria-description="cardDescription(card)"
-            @click="card.grouped ? (openFamily = card.key) : navigate($event)"
-          >
-            <span class="project-artwork">
-              <CertificationArtwork
-                :artwork="card.artwork"
-                :project="card.members[0].slug"
-                :load-artwork="loadArtwork"
-              />
-            </span>
-            <span class="project-card-footer">
-              <span class="project-label">{{ card.label }}</span>
-              <component
-                :is="!card.grouped && newTab ? Open20Regular : ChevronRight20Regular"
-                class="project-direction-icon"
-                aria-hidden="true"
-              />
-            </span>
-          </n-button>
-        </router-link>
+    <template v-else>
+      <router-link v-if="recent" custom :to="destination(recent.slug)" v-slot="{ href, navigate }">
         <n-button
-          v-if="!card.grouped && certifiedCards.has(card.key)"
-          text
-          class="certificate-preview-trigger"
-          aria-haspopup="dialog"
-          title="Tip sertifikasını önizle"
-          :aria-label="`Tip sertifikasını önizle: ${card.members[0].name}`"
-          @click="previewProject = card.members[0].slug"
+          tag="a"
+          tertiary
+          :href="href"
+          :target="newTab ? '_blank' : undefined"
+          :rel="newTab ? 'noopener' : undefined"
+          @click="navigate"
+          style="margin-bottom: 12px"
         >
-          <n-icon :size="26" class="certificate-seal" aria-hidden="true">
-            <Certificate24Filled />
-          </n-icon>
+          Son proje · {{ recent.name }}
         </n-button>
+      </router-link>
+      <div class="project-grid">
+        <div
+          v-for="card in cards"
+          :key="card.key"
+          class="project-card-shell"
+          :class="{
+            'project-card-shell--certified': !card.grouped && certifiedCards.has(card.key)
+          }"
+        >
+          <router-link custom :to="destination(card.members[0].slug)" v-slot="{ href, navigate }">
+            <n-button
+              :tag="card.grouped ? 'button' : 'a'"
+              :href="card.grouped ? undefined : href"
+              :target="!card.grouped && newTab ? '_blank' : undefined"
+              :rel="!card.grouped && newTab ? 'noopener' : undefined"
+              class="project-card"
+              text
+              block
+              :aria-haspopup="card.grouped ? 'dialog' : undefined"
+              :aria-description="cardDescription(card)"
+              @click="card.grouped ? (openFamily = card.key) : navigate($event)"
+            >
+              <span class="project-artwork">
+                <CertificationArtwork
+                  :artwork="card.artwork"
+                  :project="card.members[0].slug"
+                  :load-artwork="loadArtwork"
+                />
+              </span>
+              <span class="project-card-footer">
+                <span class="project-label">{{ card.label }}</span>
+                <component
+                  :is="!card.grouped && newTab ? Open20Regular : ChevronRight20Regular"
+                  class="project-direction-icon"
+                  aria-hidden="true"
+                />
+              </span>
+            </n-button>
+          </router-link>
+          <n-button
+            v-if="!card.grouped && certifiedCards.has(card.key)"
+            text
+            class="certificate-preview-trigger"
+            aria-haspopup="dialog"
+            title="Tip sertifikasını önizle"
+            :aria-label="`Tip sertifikasını önizle: ${card.members[0].name}`"
+            @click="previewProject = card.members[0].slug"
+          >
+            <n-icon :size="26" class="certificate-seal" aria-hidden="true">
+              <Certificate24Filled />
+            </n-icon>
+          </n-button>
+        </div>
       </div>
-    </div>
+    </template>
   </section>
   <n-modal
     :show="!!selected"

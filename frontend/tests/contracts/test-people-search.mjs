@@ -50,6 +50,8 @@ test('NSearch exposes bounded loading, empty, retry, and minimum-input states', 
   assert.match(component, /Loading more people/)
   assert.match(component, /No matching person found/)
   assert.match(component, /People search failed/)
+  assert.match(component, /<ErrorMessage :message="search.error.value"/)
+  assert.match(component, /Retry people search/)
   assert.match(component, /retry-search/)
 })
 

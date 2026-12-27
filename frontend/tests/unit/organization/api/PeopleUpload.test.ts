@@ -68,7 +68,7 @@ describe('people workbook import', () => {
             plugins: [pinia],
             stubs: {
               Modal: { template: '<div><slot /></div>' },
-              Upload: { name: 'Upload', props: ['customRequest'], template: '<div />' },
+              Upload: { name: 'Upload', props: ['defaultUpload'], template: '<div />' },
               NButton: { template: '<button><slot /></button>' },
               NAlert: { template: '<div><slot /></div>' },
               NText: true,
@@ -79,9 +79,13 @@ describe('people workbook import', () => {
         }
       )
       try {
-        await wrapper.findComponent({ name: 'Upload' }).props('customRequest')({
-          file: { file: new File(['workbook'], 'people.xlsx') }
-        })
+        const picker = wrapper.findComponent({ name: 'Upload' })
+        expect(picker.props('defaultUpload')).toBe(false)
+        picker.vm.$emit('change', { fileList: [{ file: new File(['workbook'], 'people.xlsx') }] })
+        await flushPromises()
+        expect(wrapper.text()).not.toContain('1 accepted')
+        expect(finish).not.toHaveBeenCalled()
+        await wrapper.get('button').trigger('click')
         await flushPromises()
         expect(finishRefresh).toBeUndefined()
         expect(notification).not.toHaveBeenCalled()

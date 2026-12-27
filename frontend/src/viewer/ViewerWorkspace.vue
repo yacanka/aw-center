@@ -6,7 +6,10 @@ import CertificationProjectHeading from '@/features/compliance/components/Certif
 import { useDashboardSettings } from '@/features/compliance/composables/dashboardSettings'
 import ComplianceDashboard from '@/features/compliance/components/ComplianceDashboard.vue'
 import CertificationProjectPicker from '@/features/compliance/components/CertificationProjectPicker.vue'
-import { certificationCards } from '@/features/compliance/models/certificationProjects'
+import {
+  certificationCards,
+  onlyCertificationProject
+} from '@/features/compliance/models/certificationProjects'
 import { formatApiError } from '@/shared/api/apiError'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import {
@@ -45,6 +48,19 @@ const project = computed(() =>
 )
 const cards = computed(() => certificationCards(source.value?.projects ?? []))
 const selectingProject = computed(() => route.name === 'projects')
+const recentProject = ref<string>()
+const views = new Map<string, Record<string, unknown>>()
+function dashboardPreferences(slug: string) {
+  return {
+    read: () => views.get(slug) ?? {},
+    save: (value: Record<string, unknown>) => {
+      views.set(slug, value)
+    }
+  }
+}
+watch(project, (next) => {
+  if (next) recentProject.value = next.slug
+})
 const viewingDocuments = computed(() => route.name === 'compdocs')
 const settings = useDashboardSettings(
   () => (route.name === 'dashboard' ? project.value?.slug : undefined),
@@ -66,7 +82,16 @@ async function initialize(refresh = false) {
   sourceError.value = ''
   try {
     const next = await readSource(controller.signal, refresh)
-    if (!controller.signal.aborted) await selectSource(next)
+    if (controller.signal.aborted) return
+    const firstVisit = !source.value && selectingProject.value && route.query.picker !== '1'
+    await selectSource(next)
+    const onlyProject = onlyCertificationProject(cards.value)
+    if (firstVisit && onlyProject && selectingProject.value && !controller.signal.aborted) {
+      await router.replace({
+        name: route.query.view === 'documents' ? 'compdocs' : 'dashboard',
+        params: { project: onlyProject }
+      })
+    }
   } catch (error) {
     if (!controller.signal.aborted) sourceError.value = formatApiError(error)
   } finally {
@@ -112,7 +137,13 @@ onBeforeUnmount(() => sourceRequest?.abort())
       v-if="!selectingProject"
       :project-name="project?.name"
       :documents="viewingDocuments"
-      :picker="{ name: 'projects', query: viewingDocuments ? { view: 'documents' } : {} }"
+      :picker="{
+        name: 'projects',
+        query: {
+          view: viewingDocuments ? 'documents' : undefined,
+          picker: onlyCertificationProject(cards) ? '1' : undefined
+        }
+      }"
       :alternate="{
         name: viewingDocuments ? 'dashboard' : 'compdocs',
         params: { project: route.params.project }
@@ -137,6 +168,7 @@ onBeforeUnmount(() => sourceRequest?.abort())
     <CertificationProjectPicker
       v-if="selectingProject"
       :cards="cards"
+      :recent-project="recentProject"
       :load-artwork="readArtwork"
       :load-certificate="readTcCertificate"
       :route-name="route.query.view === 'documents' ? 'compdocs' : 'dashboard'"
@@ -157,6 +189,7 @@ onBeforeUnmount(() => sourceRequest?.abort())
         v-else
         :project="project.slug"
         :load-dashboard="loadDashboard"
+        :preferences="dashboardPreferences(project.slug)"
         :load-risks="readDashboardRisks"
         :theme-name="themeName"
         :timeline-display="settings.state"

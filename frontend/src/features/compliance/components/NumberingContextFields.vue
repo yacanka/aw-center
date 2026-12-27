@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { ErrorFeedback } from '@/shared/api/apiError'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { NAlert, NButton, NFormItem, NInput, NSpace, NText } from 'naive-ui'
 import type { NumberingContextField } from '../api/compdocNumbering'
 import { isDocumentKeyword } from '../composables/numberingContext'
@@ -6,7 +8,7 @@ defineProps<{
   fields: NumberingContextField[]
   values: Record<string, string>
   loading: boolean
-  error: string
+  error: ErrorFeedback
   disabled: boolean
   idPrefix: string
 }>()
@@ -20,7 +22,7 @@ function update(values: Record<string, string>, key: string, value: string) {
     <n-text v-if="loading" depth="3" role="status">Loading format fields…</n-text>
     <n-alert v-else-if="error" type="error" :bordered="false" role="alert">
       <n-space vertical>
-        <span>{{ error }}</span>
+        <span><ErrorMessage :message="error" /></span>
         <n-button size="small" :disabled="disabled" @click="emit('retry')"
           >Retry loading fields</n-button
         >

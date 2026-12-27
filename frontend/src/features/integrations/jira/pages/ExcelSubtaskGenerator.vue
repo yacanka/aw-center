@@ -4,47 +4,58 @@
       <n-grid-item span="6">
         <n-form-item
           class="excel-parent"
-          label="Parent issue key or URL"
+          label="Parent issue URL"
+          @input="pasted"
           :label-props="{ for: 'excel-parent' }"
           :show-feedback="false"
         >
           <n-input
             v-model:value="generator.url"
+            @keydown.enter.prevent="retry"
             :input-props="{ id: 'excel-parent' }"
-            placeholder="e.g. TEST-1"
+            placeholder="https://jira.example.com/browse/TEST-1"
             :disabled="busy"
-            @keydown.enter.prevent="loadSubtaskFields"
         /></n-form-item>
       </n-grid-item>
       <n-grid-item span="6">
-        <n-flex class="excel-actions" :wrap="false">
+        <n-flex class="excel-actions">
           <n-button
-            :type="fieldsReady ? 'default' : 'primary'"
+            v-if="generator.url.trim() && !invalidUrl && !fieldsReady && !fieldError"
             :loading="fieldLoading"
-            :disabled="fieldLoadDisabled"
-            @click="loadSubtaskFields"
+            :disabled="busy"
+            @click="retry"
+            >Look up parent</n-button
           >
-            Load Fields
-          </n-button>
           <n-button
+            v-if="!fileList.length || generator.list.length"
             :type="fieldsReady ? 'primary' : 'default'"
             :disabled="generateDisabled"
             @click="createSubtasks"
           >
-            Create subtasks
+            Create subtasks{{ fieldsReady ? ' for ' + loadedIssue : '' }}
           </n-button>
+          <n-button
+            v-else
+            type="primary"
+            :loading="inspecting"
+            :disabled="busy || !!fileError"
+            @click="inspect"
+            >Analyse workbook</n-button
+          >
         </n-flex>
+        <n-text v-if="fileError" type="error" role="alert">{{ fileError }}</n-text>
       </n-grid-item>
       <n-grid-item span="6">
-        <n-text v-if="fieldLoading" role="status">Loading fields for this task…</n-text>
-        <SubtaskFieldError v-else-if="fieldError" :error="fieldError" />
+        <n-text v-if="invalidUrl" type="warning" role="status"
+          >Enter a full JIRA issue URL, such as https://jira.example.com/browse/TEST-1.</n-text
+        >
+        <n-text v-else-if="fieldLoading" role="status">Loading fields…</n-text>
+        <SubtaskFieldError v-else-if="fieldError" :error="fieldError" @retry="retry" />
         <n-text v-else-if="fieldsReady" role="status">
           {{ loadedIssue }}: {{ jiraFields.length }} subtask fields loaded. Required fields are
           marked *.
         </n-text>
-        <n-text v-else depth="3"
-          >Enter a parent task and load its JIRA fields before mapping columns.</n-text
-        >
+        <n-text v-else depth="3">Paste the parent issue URL or type it and press Enter.</n-text>
         <n-p v-if="unsupportedRequired.length" style="margin-bottom: 0">
           <n-text type="error"
             >Unsupported required fields:
@@ -74,8 +85,8 @@
           class="excel-upload"
           :max="1"
           accept=".xlsm,.xlsx"
-          :disabled="busy"
-          :custom-request="handleUploadReq"
+          :disabled="busy || inspecting"
+          :default-upload="false"
           @change="handleFileChange"
           @remove="handleFileRemove"
         >
@@ -89,18 +100,30 @@
           </n-upload-dragger>
         </n-upload>
       </n-grid-item>
-      <n-grid-item v-if="generator.list.length" span="3">
+      <n-grid-item v-if="automaticCount" span="6">
+        <n-flex align="center">
+          <n-text role="status"
+            >{{ automaticCount }} matched automatically ·
+            {{ generator.list.filter((item) => !item.jira).length }} unmapped</n-text
+          >
+          <n-button size="small" :aria-expanded="showAll" @click="showAll = !showAll">{{
+            showAll ? 'Hide matched columns' : 'Show all mappings'
+          }}</n-button>
+        </n-flex>
+      </n-grid-item>
+      <n-grid-item v-if="visibleMappings.length" span="3">
         <n-h4 style="margin-bottom: -10px">Excel Column Names</n-h4>
       </n-grid-item>
-      <n-grid-item v-if="generator.list.length" span="3">
+      <n-grid-item v-if="visibleMappings.length" span="3">
         <n-h4 style="margin-bottom: -10px">JIRA Field Names</n-h4>
       </n-grid-item>
-      <n-grid-item v-for="mapping in generator.list" :key="mapping.excel" span="6">
+      <n-grid-item v-for="mapping in visibleMappings" :key="mapping.excel" span="6">
         <n-grid cols="6" x-gap="12" y-gap="18">
           <n-grid-item span="3"><n-input :value="mapping.excel" readonly /></n-grid-item>
           <n-grid-item span="3">
             <n-select
-              v-model:value="mapping.jira"
+              :value="mapping.jira"
+              @update:value="(value: string | null) => setField(mapping, value)"
               :options="optionsFor(mapping.jira)"
               :disabled="!fieldsReady || busy"
               :loading="fieldLoading"
@@ -109,6 +132,14 @@
               filterable
               clearable
             />
+            <n-button
+              v-if="!mapping.jira && mapping.suggestion && !selectedFields.has(mapping.suggestion)"
+              text
+              type="primary"
+              :disabled="!fieldsReady || busy"
+              @click="setField(mapping, mapping.suggestion)"
+              >Use {{ jiraFields.find((f) => f.id === mapping.suggestion)?.name }}</n-button
+            >
             <n-text v-if="mapping.jira" depth="3">{{ fieldHint(mapping.jira) }}</n-text>
           </n-grid-item>
         </n-grid>
@@ -118,44 +149,42 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import type { UploadCustomRequestOptions, UploadFileInfo } from 'naive-ui'
-import { useJiraStore } from '@/features/integrations/jira/stores/jira'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { matchFields } from '@/shared/utils/matchFields'
+import type { UploadFileInfo } from 'naive-ui'
+import { useSubtaskFields } from '../composables/useSubtaskFields'
 import { useSubtaskProgress } from '@/features/integrations/jira/composables/useSubtaskProgress'
 import {
   createWorkbookSubtaskJob,
-  fetchSubtaskFields,
   inspectSubtaskWorkbook
 } from '@/features/integrations/jira/api/jiraSubtasks'
-import type { IJiraField } from '@/features/integrations/jira/models/jira'
-import { formatApiError } from '@/shared/api/apiError'
+import { notifyError } from '@/shared/services/notify'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
 import SubtaskFieldError from '../components/SubtaskFieldError.vue'
 import { selectedUploadFile } from '@/shared/utils/uploads'
 
-type ListItem = { excel: string; jira: string | null }
+type ListItem = { excel: string; jira: string | null; automatic?: boolean; suggestion?: string }
 const generator = ref({ url: '', list: [] as ListItem[] })
 const fileList = ref<UploadFileInfo[]>([])
 const inspecting = ref(false)
-const jiraFields = ref<IJiraField[]>([])
-const fieldLoading = ref(false)
-const fieldError = shallowRef<unknown>()
-const loadedReference = ref('')
-const loadedIssue = ref('')
-const jiraStore = useJiraStore()
+const fileError = ref('')
+const showAll = ref(false)
+const automaticCount = computed(() => generator.value.list.filter((item) => item.automatic).length)
+const visibleMappings = computed(() =>
+  generator.value.list.filter((item) => showAll.value || !item.automatic)
+)
+const {
+  fields: jiraFields,
+  fieldLoading,
+  fieldError,
+  loadedIssue,
+  fieldsReady,
+  invalidUrl,
+  pasted,
+  retry
+} = useSubtaskFields(() => generator.value.url, true)
 const { loadingBar, busy, submit } = useSubtaskProgress('excel_subtask_job')
 let inspectionVersion = 0
-let fieldVersion = 0
-const fieldsReady = computed(
-  () =>
-    Boolean(loadedIssue.value) &&
-    loadedReference.value === generator.value.url.trim() &&
-    !fieldLoading.value &&
-    jiraStore.isJiraConnected
-)
-const fieldLoadDisabled = computed(
-  () =>
-    busy.value || fieldLoading.value || !generator.value.url.trim() || !jiraStore.isJiraConnected
-)
 const selectedFields = computed(() => new Set(generator.value.list.map((item) => item.jira)))
 const requiredFields = computed(() =>
   jiraFields.value.filter(
@@ -180,23 +209,30 @@ const generateDisabled = computed(
     Boolean(unsupportedRequired.value.length)
 )
 
+function setField(item: ListItem, value: string | null) {
+  item.jira = value
+  item.automatic = false
+}
+
 watch(
-  [() => generator.value.url.trim(), () => jiraStore.isJiraConnected],
-  () => {
-    fieldVersion += 1
-    fieldLoading.value = false
-    fieldError.value = ''
-    jiraFields.value = []
-    loadedReference.value = ''
-    loadedIssue.value = ''
-    generator.value.list.forEach((item) => {
-      item.jira = null
+  [() => generator.value.list, jiraFields],
+  ([items, fields]) => {
+    showAll.value = false
+    const matches = matchFields(
+      items.map((item) => item.excel),
+      fields
+        .filter((field) => field.supported !== false)
+        .map((field) => ({ value: field.id, label: field.name }))
+    )
+    items.forEach((item, index) => {
+      item.jira = matches[index].value ?? null
+      item.automatic = !!item.jira
+      item.suggestion = matches[index].suggestion
     })
   },
   { flush: 'sync' }
 )
 onBeforeUnmount(() => {
-  fieldVersion += 1
   inspectionVersion += 1
 })
 
@@ -229,59 +265,25 @@ function fieldHint(identifier: string) {
   return String(schema?.type || '')
 }
 
-async function ensureFieldsLoaded() {
-  if (!fieldsReady.value) await loadSubtaskFields()
-}
-
-async function loadSubtaskFields(): Promise<void> {
-  if (fieldLoadDisabled.value) return
-  const version = ++fieldVersion
-  const reference = generator.value.url.trim()
-  fieldLoading.value = true
-  fieldError.value = ''
-  loadedReference.value = ''
-  try {
-    const result = await fetchSubtaskFields(reference, true)
-    if (version !== fieldVersion) return
-    jiraFields.value = result.fields
-    loadedReference.value = reference
-    loadedIssue.value = result.issue
-    const available = new Set(
-      result.fields.filter((field) => field.supported !== false).map((field) => field.id)
-    )
-    generator.value.list.forEach((item) => {
-      if (!available.has(item.jira || '')) item.jira = null
-    })
-    if (!available.has('summary'))
-      fieldError.value = 'Summary is unavailable on the JIRA subtask create screen.'
-  } catch (error) {
-    if (version !== fieldVersion) return
-    jiraFields.value = []
-    loadedIssue.value = ''
-    fieldError.value = error
-  } finally {
-    if (version === fieldVersion) fieldLoading.value = false
-  }
-}
-
 function handleFileChange(options: { fileList: UploadFileInfo[] }): void {
+  handleFileRemove()
   fileList.value = options.fileList
+  const file = selectedUploadFile(fileList.value, false)
+  if (file && (!file.size || !/\.xls[mx]$/i.test(file.name)))
+    fileError.value = 'Choose a non-empty .xlsx or .xlsm workbook.'
 }
 
 function handleFileRemove(): void {
   inspectionVersion += 1
   inspecting.value = false
+  fileError.value = ''
   fileList.value = []
   generator.value.list = []
 }
 
-async function handleUploadReq({
-  file,
-  onError,
-  onFinish
-}: UploadCustomRequestOptions): Promise<void> {
-  const selectedFile = selectedUploadFile([file])
-  if (!selectedFile) return onError()
+async function inspect(): Promise<void> {
+  const selectedFile = selectedUploadFile(fileList.value)
+  if (!selectedFile || busy.value || inspecting.value || fileError.value) return
   const version = ++inspectionVersion
   inspecting.value = true
   generator.value.list = []
@@ -290,16 +292,10 @@ async function handleUploadReq({
     const columns = await inspectSubtaskWorkbook(selectedFile)
     if (version !== inspectionVersion) return
     generator.value.list = columns.map((excel) => ({ excel, jira: null }))
-    onFinish()
-    await ensureFieldsLoaded()
+    if (!columns.length) fileError.value = 'The workbook has no usable columns.'
   } catch (error) {
     if (version !== inspectionVersion) return
-    onError()
-    window.$notification.error({
-      title: 'Error',
-      description: formatApiError(error),
-      duration: 5000
-    })
+    notifyError(formatApiErrorFeedback(error), 'Error', 5000)
   } finally {
     if (version === inspectionVersion) inspecting.value = false
     window.$loadingBar.finish()
@@ -328,7 +324,6 @@ async function createSubtasks(): Promise<void> {
 }
 @media (max-width: 640px) {
   .excel-actions > .n-button {
-    flex: 1;
     min-width: 0;
     min-height: 36px;
     height: auto;

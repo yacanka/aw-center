@@ -196,7 +196,7 @@ class DeploymentContractTests(SimpleTestCase):
             self.assertTrue(service["init"])
         self.assertIn("run_job_worker", services["worker"]["command"])
         self.assertIn(
-            "run_compdoc_notification_worker", services["notification-worker"]["command"]
+            "run_notification_worker", services["notification-worker"]["command"]
         )
         self.assertIn("run_job_cleanup_worker", services["cleanup-worker"]["command"])
         self.assertIn("private-artifacts:/app/private_media", services["cleanup-worker"]["volumes"])

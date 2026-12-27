@@ -5,7 +5,7 @@ import os
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from .pdf_extractor import PDFExtractor, PDFDocument, TextPreprocessor, TextLine
+from .pdf_extractor import PDFExtractor, PDFDocument, TextPreprocessor, TextLine, pdf_input_errors
 from .diff_engine import DiffEngine, DocumentDiff
 from .utils.helpers import ComparisonMode
 
@@ -73,8 +73,10 @@ class PDFComparator:
         return self.preprocessor.clean_lines(lines, preprocess_options)
 
     def compare(self, file1: str, file2: str) -> ComparisonResult:
-        doc1 = self.load_pdf(file1)
-        doc2 = self.load_pdf(file2)
+        with pdf_input_errors("The first PDF"):
+            doc1 = self.load_pdf(file1)
+        with pdf_input_errors("The second PDF"):
+            doc2 = self.load_pdf(file2)
 
         lines1 = self.preprocess_lines(doc1.all_lines)
         lines2 = self.preprocess_lines(doc2.all_lines)

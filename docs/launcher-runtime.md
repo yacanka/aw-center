@@ -26,7 +26,7 @@ state'i oluşturur. `doctor` bunları oluşturmaz veya düzeltmez.
 - `prod`, migration'ı yalnız `--migrate` verildiğinde uygular; her başlangıçta
   migration drift, deploy check ve frontend artifact kontrollerini çalıştırır.
 - Dolu veya geçersiz portta başka port seçmez; fail-fast durur.
-- `dev`, seçilen scope'a göre Django/Vite ile mevcut durable job, password-reset/compliance notification ve cleanup command'larını foreground child process olarak supervise eder. `DOORS_EXECUTABLE` veya `DOORS_DATABASE` tanımlandığında durable worker DOORS queue'sunu varsayılan olarak tüketir; `--exclude-doors` bu davranışı kapatır.
+- `dev`, seçilen scope'a göre Django/Vite ile mevcut durable job, parola sıfırlama ve JIRA hatırlatma kuyruklarını işleyen `run_notification_worker` ve cleanup command'larını foreground child process olarak supervise eder. `DOORS_EXECUTABLE` veya `DOORS_DATABASE` tanımlandığında durable worker DOORS queue'sunu varsayılan olarak tüketir; `--exclude-doors` bu davranışı kapatır.
 - `prod`, Windows'ta static IPv4 üzerinde doğrudan TLS sunan tek Uvicorn process'i
   ile job, notification ve cleanup worker'larını aynı terminal lifecycle'ında supervise eder.
 - `prod` environment, TLS certificate ve private key girdilerini repository dışından

@@ -25,7 +25,7 @@ it('orders the groups and branches, keeping distinct TC slugs and a standalone c
   ])
   expect(cards.map((card) => [card.label, card.grouped])).toEqual([
     ['Gökbey Jandarma', true],
-    ['Gökbey Sivil', true],
+    ['Gökbey Sivil · TC', false],
     ['BKM', false]
   ])
   expect(cards[0].members.map(({ slug, selection }) => [slug, selection?.label])).toEqual([
@@ -35,9 +35,9 @@ it('orders the groups and branches, keeping distinct TC slugs and a standalone c
   expect(cards[1].members.map(({ slug }) => slug)).toEqual(['gokbey_sivil'])
 })
 
-it('hides projects outside the selection and groups without accessible members', () => {
+it('hides unlisted projects and opens single-member groups directly', () => {
   expect(certificationCards([{ slug: 'ozgur', name: 'Özgür' }])).toEqual([])
-  expect(certificationCards([project('gokbey_sivil', 6, 'TC', sivil)])[0].grouped).toBe(true)
+  expect(certificationCards([project('gokbey_sivil', 6, 'TC', sivil)])[0].grouped).toBe(false)
 })
 
 it('uses a stable order and never merges a standalone project with an identically keyed group', () => {

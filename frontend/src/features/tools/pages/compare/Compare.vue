@@ -32,59 +32,102 @@
             : 'Text content only · no OCR, image or layout comparison'
         }}</n-text>
       </n-flex>
-      <n-form label-placement="top" :disabled="busy">
-        <div class="comparison-settings">
-          <n-form-item label="Matching preset">
-            <n-select :value="options.preset" :options="presetOptions" @update:value="setPreset" />
-          </n-form-item>
-          <n-form-item label="Report format">
-            <n-select v-model:value="options.output_type" :options="outputOptions" />
-          </n-form-item>
-        </div>
-        <n-text depth="3">{{ presetDescription }}</n-text>
-        <div v-if="options.preset === 'custom'" class="comparison-settings custom-thresholds">
-          <n-form-item label="Strong match threshold (equal ratio)">
-            <n-input-number
-              :value="options.equal_ratio"
-              :min="0.01"
-              :max="1"
-              :step="0.01"
-              @update:value="options.equal_ratio = $event ?? 0"
-            />
-          </n-form-item>
-          <n-form-item label="Possible match threshold (weak equal ratio)">
-            <n-input-number
-              :value="options.weak_equal_ratio"
-              :min="0.01"
-              :max="1"
-              :step="0.01"
-              @update:value="options.weak_equal_ratio = $event ?? 0"
-            />
-          </n-form-item>
-        </div>
-        <n-alert v-if="!validOptions" type="error"
-          >Use 0 &lt; possible threshold ≤ strong threshold ≤ 1.</n-alert
-        >
-        <n-p depth="3"
-          >{{ options.equal_ratio }} strong / {{ options.weak_equal_ratio }} possible. These are
-          starting points for matching; they never hide a real difference.</n-p
-        >
-      </n-form>
-      <ExcelMatching
-        v-if="inspection"
-        :inspection="inspection"
-        :selection="selection"
-        :disabled="busy"
-        @update="updateSelection"
-      />
-      <n-alert v-if="dirty" type="info" :bordered="false"
-        >Matching settings changed. Inspect the tables again before comparing.</n-alert
+      <details>
+        <summary>
+          Report options · {{ options.output_type === 'excel' ? 'Excel' : 'Word' }} ·
+          {{ options.preset }}
+        </summary>
+        <n-form label-placement="top" :disabled="busy">
+          <div class="comparison-settings">
+            <n-form-item label="Matching preset">
+              <n-select
+                :value="options.preset"
+                :options="presetOptions"
+                @update:value="setPreset"
+              />
+            </n-form-item>
+            <n-form-item label="Report format">
+              <n-select v-model:value="options.output_type" :options="outputOptions" />
+            </n-form-item>
+          </div>
+          <n-text depth="3">{{ presetDescription }}</n-text>
+          <div v-if="options.preset === 'custom'" class="comparison-settings custom-thresholds">
+            <n-form-item label="Strong match threshold (equal ratio)">
+              <n-input-number
+                :value="options.equal_ratio"
+                :min="0.01"
+                :max="1"
+                :step="0.01"
+                @update:value="options.equal_ratio = $event ?? 0"
+              />
+            </n-form-item>
+            <n-form-item label="Possible match threshold (weak equal ratio)">
+              <n-input-number
+                :value="options.weak_equal_ratio"
+                :min="0.01"
+                :max="1"
+                :step="0.01"
+                @update:value="options.weak_equal_ratio = $event ?? 0"
+              />
+            </n-form-item>
+          </div>
+          <n-alert v-if="!validOptions" type="error"
+            >Use 0 &lt; possible threshold ≤ strong threshold ≤ 1.</n-alert
+          >
+          <n-p depth="3"
+            >{{ options.equal_ratio }} strong / {{ options.weak_equal_ratio }} possible. These are
+            starting points for matching; they never hide a real difference.</n-p
+          >
+        </n-form>
+      </details>
+      <n-alert
+        v-if="inspection && (inspection.first.excluded_rows || inspection.second.excluded_rows)"
+        type="warning"
       >
+        Populated rows excluded before the header · Old {{ inspection.first.excluded_rows }} · New
+        {{ inspection.second.excluded_rows }}. Review the headers before continuing.
+      </n-alert>
+      <n-alert
+        v-if="
+          inspection && (inspection.first.sheets.length > 1 || inspection.second.sheets.length > 1)
+        "
+        type="warning"
+      >
+        More than one worksheet found. Check both selected sheets before comparing.
+      </n-alert>
+      <details v-if="inspection" :open="job?.kind === 'comparison.inspect' || dirty">
+        <summary>
+          Table matching · {{ inspection.first.selected.sheet }} /
+          {{ inspection.second.selected.sheet }}
+        </summary>
+        <ExcelMatching
+          :inspection="inspection"
+          :selection="selection"
+          :disabled="busy"
+          @update="updateSelection"
+        />
+      </details>
+      <n-alert v-if="dirty" type="info" :bordered="false"
+        >The updated settings will be checked before comparing.</n-alert
+      >
+      <n-text
+        v-if="!fileError && (!first || !second) && !inspection && !job"
+        depth="3"
+        role="status"
+      >
+        {{
+          first
+            ? 'Select the new file.'
+            : second
+              ? 'Select the old file.'
+              : 'Select the old and new files to compare.'
+        }}
+      </n-text>
       <n-flex justify="end">
         <n-button
           v-if="family === 'excel'"
           :disabled="!canInspect"
-          :loading="queueing || loadingInspection"
+          :loading="loadingInspection"
           @click="inspect"
         >
           {{ inspection ? 'Inspect again' : 'Inspect tables' }}
@@ -94,7 +137,7 @@
         >
       </n-flex>
       <n-alert v-if="error || errorMessage" type="error" :bordered="false">
-        {{ error || errorMessage }}
+        <ErrorMessage :message="error || errorMessage" />
         <n-button
           v-if="job?.kind === 'comparison.inspect' && job.status === 'succeeded'"
           size="small"
@@ -116,6 +159,7 @@
 </template>
 
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed } from 'vue'
 import type { UploadFileInfo } from 'naive-ui'
 import { selectedUploadFile } from '@/shared/utils/uploads'
@@ -125,6 +169,8 @@ import { useComparison } from '@/features/tools/composables/useComparison'
 const sides = ['first', 'second'] as const
 const {
   family,
+  first,
+  second,
   fileError,
   options,
   presets,
@@ -167,15 +213,22 @@ const outputOptions = [
 ]
 // Inspection artifacts power the guidance above; the visible download is the
 // user's chosen report, not the internal inspection JSON.
-const displayJob = computed(() =>
-  job.value?.kind === 'comparison.inspect' ? { ...job.value, download_url: null } : job.value
-)
+const displayJob = computed(() => {
+  const current = job.value
+  if (current?.kind !== 'comparison.inspect') return current
+  if (inspection.value && current.status === 'succeeded') return null
+  return { ...current, download_url: null }
+})
 function handleUpload(side: 'first' | 'second', value: { fileList: UploadFileInfo[] }) {
   setFile(side, selectedUploadFile(value.fileList, false))
 }
 </script>
 
 <style scoped>
+summary {
+  cursor: pointer;
+  padding-block: 8px;
+}
 .comparison-uploads,
 .comparison-settings {
   display: grid;

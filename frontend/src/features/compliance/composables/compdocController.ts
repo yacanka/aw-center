@@ -1,3 +1,5 @@
+import { saveBlobAsFile } from '@/shared/services/download'
+import { exportCompdocWorkbook } from '../api/compdocFiles'
 import type { AxiosResponse } from 'axios'
 import { inject, provide, reactive, type InjectionKey } from 'vue'
 import { apiClient } from '@/shared/api/http'
@@ -15,7 +17,7 @@ import { normalizeCompdoc, normalizeCompdocFields } from '@/features/compliance/
 import { handleRequest } from '@/shared/composables/promise'
 import { compdocCollectionPath, compdocDocumentPath } from '@/shared/api/apiPaths'
 import { notifyError, notifySuccess } from '@/shared/services/notify'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import {
   fetchCompdocOptions,
   isCompdocPanelReference,
@@ -36,13 +38,14 @@ interface CompdocState {
   compdocs: ICompDoc[]
   selectedDocument: ICompDoc | null
   readonly loading: boolean
+  exporting: boolean
   listPending: boolean
   readonly scopeVersion: number
-  scope: { version: number; pending: number; revisions: Map<string, ICompDoc> }
+  scope: { version: number; pending: number; revisions: Map<string, ICompDoc | null> }
   listRequestId: number
   fields: ICompDocFieldMetadata[]
   fieldsSchemaVersion: number
-  fieldsError: string | null
+  fieldsError: ErrorFeedback | null
   pagination: PaginationMeta
   panels: CompdocPanelReference[]
   atas: CompdocAtaOption[]
@@ -59,6 +62,7 @@ export interface CompdocController extends CompdocState {
   readonly getSignaturePanelOptions: Array<{ label: string; value: string }>
   readonly getAtaOptions: Array<{ label: string; value: string }>
   setProjectName(name: string): void
+  downloadExcel(): Promise<void>
   clearList(): void
   fetchCompDocFields(): Promise<unknown>
   fetchReferencePanels(): Promise<void>
@@ -68,9 +72,7 @@ export interface CompdocController extends CompdocState {
   acceptUpdatedCompdoc(data: unknown): ICompDoc
   updateCompdoc(id: string, data: CompDocUpdatePayload): Promise<void>
   fetchCompdoc(id: string): Promise<ICompDoc>
-  archiveCompdoc(id: string, version: number, reason: string): Promise<void>
-  restoreCompdoc(id: string, version: number, reason: string): Promise<void>
-  setArchiveState(id: string, version: number, reason: string, archived: boolean): Promise<void>
+  deleteCompdoc(id: string, version: number): Promise<void>
   fetchHistory(id: string): Promise<IHistory[]>
 }
 
@@ -85,6 +87,7 @@ export function createCompdocController(): CompdocController {
     get loading() {
       return this.listPending || this.scope.pending > 0
     },
+    exporting: false,
     listPending: false,
     get scopeVersion() {
       return this.scope.version
@@ -117,7 +120,30 @@ export function createCompdocController(): CompdocController {
     controller.clearList()
     state.projectName = name
   }
+  let download: AbortController | undefined
+  controller.downloadExcel = async () => {
+    const project = state.projectName
+    if (!project || state.exporting) return
+    const request = new AbortController()
+    download = request
+    state.exporting = true
+    try {
+      const file = await exportCompdocWorkbook(project, request.signal)
+      if (!request.signal.aborted)
+        saveBlobAsFile(file, project.toUpperCase() + ' Compliance Documents.xlsx')
+    } catch (error) {
+      if (!request.signal.aborted) notifyError(formatApiErrorFeedback(error))
+    } finally {
+      if (download === request) {
+        state.exporting = false
+        download = undefined
+      }
+    }
+  }
   controller.clearList = () => {
+    download?.abort()
+    download = undefined
+    state.exporting = false
     // Revisiting the same project must not revive earlier requests.
     state.scope = { version: state.scopeVersion + 1, pending: 0, revisions: new Map() }
     state.listRequestId += 1
@@ -140,12 +166,7 @@ export function createCompdocController(): CompdocController {
   controller.acceptUpdatedCompdoc = (data) => acceptChangedCompdoc(state, data, false)
   controller.updateCompdoc = (id, data) => updateCompdoc(state, id, data)
   controller.fetchCompdoc = (id) => fetchCompdoc(state, id)
-  controller.archiveCompdoc = (id, version, reason) =>
-    setArchiveState(state, id, version, reason, true)
-  controller.restoreCompdoc = (id, version, reason) =>
-    setArchiveState(state, id, version, reason, false)
-  controller.setArchiveState = (id, version, reason, archived) =>
-    setArchiveState(state, id, version, reason, archived)
+  controller.deleteCompdoc = (id, version) => deleteCompdoc(state, id, version)
   controller.fetchHistory = (id) => fetchHistory(state, id)
   return controller
 }
@@ -256,7 +277,7 @@ async function fetchReferencePanels(state: CompdocState): Promise<void> {
     if (state.scopeVersion !== scope) return
     state.panels = []
     state.atas = []
-    notifyError(formatApiError(error))
+    notifyError(formatApiErrorFeedback(error))
   }
 }
 
@@ -271,8 +292,8 @@ function hasRemoteQuery(state: CompdocState) {
   )
 }
 
-function refreshAfterWrite(state: CompdocState) {
-  if (!state.listPending && !hasRemoteQuery(state)) return
+function refreshAfterWrite(state: CompdocState, force = false) {
+  if (!force && !state.listPending && !hasRemoteQuery(state)) return
   // Fence the old response immediately, coalesce bulk writes, and yield to any new query.
   const requestId = ++state.listRequestId
   state.listPending = true
@@ -289,6 +310,8 @@ export function currentCompdoc(
   row: ICompDoc | null | undefined = state.compdocs.find((item) => item.id === document.id)
 ): ICompDoc | null {
   if (!document.id || (document.project && document.project !== state.projectName)) return null
+  // A late detail or edit response must not reopen a deleted row during this visit.
+  if (state.scope.revisions.get(document.id) === null) return null
   let latest = document
   for (const known of [row, state.selectedDocument, state.scope.revisions.get(document.id)]) {
     if (known?.id === document.id && (known.version ?? 0) > (latest.version ?? 0)) latest = known
@@ -383,33 +406,17 @@ async function fetchCompdoc(state: CompdocState, id: string): Promise<ICompDoc> 
   return latest
 }
 
-function setArchiveState(
-  state: CompdocState,
-  id: string,
-  version: number,
-  reason: string,
-  archived: boolean
-): Promise<void> {
+function deleteCompdoc(state: CompdocState, id: string, version: number): Promise<void> {
   return handleDocumentRequest(
     state,
-    apiClient.post<{ id: string; version: number }>(
-      `${compdocDocumentPath(state.projectName, id)}/${archived ? 'archive' : 'restore'}/`,
-      { version, reason }
-    ),
-    (result) => {
-      if (result.id !== id) return
-      const row =
-        state.compdocs.find((document) => document.id === id) ??
-        state.scope.revisions.get(id) ??
-        (state.selectedDocument?.id === id ? state.selectedDocument : null)
-      const latest = row && currentCompdoc(state, row)
-      if (latest)
-        applyDocument(state, { ...latest, version: result.version, is_archived: archived })
-      state.compdocs = state.compdocs.filter(
-        (document) => document.id !== id || (document.version ?? 0) > result.version
-      )
-      refreshAfterWrite(state)
-      notifySuccess(archived ? 'Document archived successfully.' : 'Document restored.')
+    apiClient.delete<void>(`${compdocDocumentPath(state.projectName, id)}/`, {
+      data: { version, confirm_document_id: id }
+    }),
+    () => {
+      state.scope.revisions.set(id, null)
+      state.compdocs = state.compdocs.filter((document) => document.id !== id)
+      refreshAfterWrite(state, true)
+      notifySuccess('Document permanently deleted.')
     }
   )
 }

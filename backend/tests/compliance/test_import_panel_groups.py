@@ -71,6 +71,12 @@ class ImportPanelGroupTests(CatalogTestMixin, TestCase):
             "panel_assignments": [{"name": "Systems", "ata_chapters": []}],
             "unassigned_ata_chapters": ["27-00"],
         })
+        # Clearing the visible panel supersedes the hidden row's assignment evidence.
+        plan = self.plan(rows)
+        self.assertEqual(plan.warnings, ())
+        self.assertEqual(plan.rows[0].panel_state["panel_assignments"][0]["ata_chapters"], ["27-00"])
+
+        rows[1]["panel"] = "Systems"
         plan = self.plan(rows)
         self.assertEqual(plan.rows[0].panel_state["unassigned_ata_chapters"], ["27-00"])
         self.assertEqual(plan.warnings[0]["fields"], {"ata": ["27-00"]})

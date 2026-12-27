@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { ErrorFeedback } from '@/shared/api/apiError'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, ref, onMounted } from 'vue'
 import { useSessionStore } from '@/features/session/stores/session'
 import DocumentTemplateEditor from './DocumentTemplateEditor.vue'
@@ -23,7 +25,7 @@ const edit = ref<DocumentTemplate | null>(null)
 const editing = ref(Boolean(exampleIssue.value))
 const loading = ref(false)
 const busy = ref(false)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 const query = ref('')
 const filtered = computed(() =>
   templates.value.filter((item) =>
@@ -107,7 +109,8 @@ onMounted(load)
       >
     </n-flex>
     <n-alert v-if="error" type="error"
-      >{{ error }} <n-button text @click="load">Refresh library</n-button></n-alert
+      ><ErrorMessage :message="error" />
+      <n-button text @click="load">Refresh library</n-button></n-alert
     >
     <n-spin v-if="loading" />
     <n-empty

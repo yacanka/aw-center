@@ -9,14 +9,13 @@ from awcenter.database_errors import ContentConflict
 from .models import DDF
 
 
-def is_comment_table(comments):
+def is_comment_row(row):
     """Keep all imported columns after the number, section and review text."""
-    return isinstance(comments, list) and all(
-        isinstance(row, list)
-        and len(row) >= 3
-        and all(isinstance(cell, str) for cell in row)
-        for row in comments
-    )
+    return isinstance(row, list) and len(row) >= 3 and all(isinstance(cell, str) for cell in row)
+
+
+def is_comment_table(comments):
+    return isinstance(comments, list) and all(is_comment_row(row) for row in comments)
 
 
 class DDFAssessmentSerializer(serializers.Serializer):
@@ -24,8 +23,15 @@ class DDFAssessmentSerializer(serializers.Serializer):
     comments = serializers.JSONField()
 
     def validate_comments(self, comments):
-        if not comments or not is_comment_table(comments) or any(not row[2].strip() for row in comments):
-            raise serializers.ValidationError("Each assessed comment needs review text.")
+        if not isinstance(comments, list) or not comments:
+            raise serializers.ValidationError("Add at least one comment to assess.")
+        for number, row in enumerate(comments, start=1):
+            if not is_comment_row(row):
+                raise serializers.ValidationError(
+                    f"Comment {number} needs text cells for the number, authority and review."
+                )
+            if not row[2].strip():
+                raise serializers.ValidationError(f"Comment {number} is missing review text in the third cell.")
         return comments
 
 

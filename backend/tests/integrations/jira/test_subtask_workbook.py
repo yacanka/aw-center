@@ -3,6 +3,7 @@
 import json
 from datetime import datetime
 from unittest.mock import Mock, patch
+from zipfile import BadZipFile
 
 from django.test import SimpleTestCase, override_settings
 from rest_framework.exceptions import ValidationError
@@ -14,7 +15,7 @@ from tests.jobs.base import JobTestCase
 from orgs.models import Project
 
 from integrations.jira.subtask_contracts import sanitize_subtask_fields
-from integrations.jira.subtask_views import workbook_items
+from integrations.jira.subtask_views import workbook_columns, workbook_items
 from tests.integrations.jira.test_subtask_jobs import workbook_upload
 from tests.fixtures.workflow import CatalogTestMixin
 
@@ -24,6 +25,15 @@ def field(identifier, kind, **extras):
 
 
 class WorkbookFieldTests(SimpleTestCase):
+    @patch("pandas.read_excel")
+    def test_workbook_reader_distinguishes_damaged_file_and_missing_reader(self, read_excel):
+        for error, expected in ((BadZipFile("private"), "damaged"), (ImportError("private"), "reader")):
+            read_excel.side_effect = error
+            with self.subTest(error=type(error)), self.assertRaises(ValidationError) as caught:
+                workbook_columns(Mock())
+            self.assertIn(expected, str(caught.exception))
+            self.assertNotIn("private", str(caught.exception))
+
     def test_summary_is_opt_in_and_target_fields_remain_protected(self):
         fields = [field(key, "string") for key in ("summary", "project", "parent", "issuetype", "description")]
         self.assertEqual([item["id"] for item in sanitize_subtask_fields(fields)], ["description"])

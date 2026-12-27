@@ -1,4 +1,4 @@
-"""Admin-only permanent deletion tests for compliance documents."""
+"""Admin and command permanent deletion tests for compliance documents."""
 
 from tests.fixtures.workflow import CatalogTestMixin
 import uuid
@@ -22,7 +22,7 @@ from compliance.models import (
 
 class ComplianceDocumentAdminTests(CatalogTestMixin, TestCase):
     def setUp(self):
-        self.project = Project.objects.create(name="Admin purge", slug="admin-purge")
+        self.project = Project.objects.get(slug="hys")
         self.cover_page = CoverPage.objects.create(
             project=self.project,
             number="CP-ADMIN",
@@ -33,14 +33,11 @@ class ComplianceDocumentAdminTests(CatalogTestMixin, TestCase):
             password="safe-pass",
         )
 
-    def create_document(self, *, archived):
+    def create_document(self):
         return ComplianceDocument.objects.create(
             project=self.project,
             cover_page=self.cover_page,
             document_name=f"Admin document {uuid.uuid4()}",
-            is_archived=archived,
-            archived_by=self.superuser if archived else None,
-            archive_reason="Ready for purge" if archived else "",
         )
 
     @staticmethod
@@ -50,8 +47,8 @@ class ComplianceDocumentAdminTests(CatalogTestMixin, TestCase):
             args=[document.pk],
         )
 
-    def test_superuser_can_delete_archived_document_and_audit_is_retained(self):
-        document = self.create_document(archived=True)
+    def test_superuser_can_delete_document_and_audit_is_retained(self):
+        document = self.create_document()
         allocation = CoverPageNumberAllocation.objects.create(
             project=self.project,
             actor=self.superuser,
@@ -67,9 +64,9 @@ class ComplianceDocumentAdminTests(CatalogTestMixin, TestCase):
         self.client.force_login(self.superuser)
 
         confirmation = self.client.get(self.delete_url(document))
-        response = self.client.post(self.delete_url(document), {"post": "yes"})
+        response = self.client.post(self.delete_url(document), {"post": "yes", "version": document.version})
 
-        self.assertEqual(confirmation.status_code, 200)
+        self.assertContains(confirmation, 'name="version" value="1"')
         self.assertRedirects(response, reverse("admin:index"))
         self.assertFalse(ComplianceDocument.objects.filter(pk=document.pk).exists())
         allocation.refresh_from_db()
@@ -88,18 +85,38 @@ class ComplianceDocumentAdminTests(CatalogTestMixin, TestCase):
             ).exists()
         )
 
-    def test_active_document_cannot_be_deleted_from_admin(self):
-        document = self.create_document(archived=False)
+    def test_stale_confirmation_cannot_delete_a_changed_document(self):
+        document = self.create_document()
         self.client.force_login(self.superuser)
+        self.client.get(self.delete_url(document))
+        document.version += 1
+        document.save()
 
-        response = self.client.post(self.delete_url(document), {"post": "yes"})
+        response = self.client.post(self.delete_url(document), {"post": "yes", "version": 1})
 
         self.assertEqual(response.status_code, 403)
         self.assertTrue(ComplianceDocument.objects.filter(pk=document.pk).exists())
         self.assertFalse(DocumentPurgeAudit.objects.filter(document_id=document.pk).exists())
 
+    def test_open_allocation_blocks_admin_confirmation(self):
+        document = self.create_document()
+        allocation = CoverPageNumberAllocation.objects.create(
+            project=self.project, actor=self.superuser, client_operation_id=uuid.uuid4(),
+            request_hash="a" * 64, document_snapshot={}, format_code="CP",
+            credential_fingerprint="fingerprint", cover_page=self.cover_page, document=document,
+        )
+        self.client.force_login(self.superuser)
+
+        confirmation = self.client.get(self.delete_url(document))
+
+        self.assertEqual(confirmation.status_code, 200)
+        self.assertTrue(confirmation.context["protected"])
+        self.assertNotContains(confirmation, 'name="post" value="yes"')
+        allocation.refresh_from_db()
+        self.assertEqual(allocation.document_id, document.pk)
+
     def test_non_superuser_cannot_delete_even_with_model_permission(self):
-        document = self.create_document(archived=True)
+        document = self.create_document()
         staff_user = get_user_model().objects.create_user(
             username="compliance-staff",
             password="safe-pass",
@@ -110,13 +127,13 @@ class ComplianceDocumentAdminTests(CatalogTestMixin, TestCase):
         )
         self.client.force_login(staff_user)
 
-        response = self.client.post(self.delete_url(document), {"post": "yes"})
+        response = self.client.post(self.delete_url(document), {"post": "yes", "version": document.version})
 
         self.assertEqual(response.status_code, 403)
         self.assertTrue(ComplianceDocument.objects.filter(pk=document.pk).exists())
 
     def test_management_command_uses_the_shared_purge_path(self):
-        document = self.create_document(archived=True)
+        document = self.create_document()
         stdout = StringIO()
 
         call_command(

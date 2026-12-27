@@ -195,6 +195,17 @@ class TeamcenterApiTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.data["code"], "VALIDATION_ERROR")
+        self.assertIn("one value for each Teamcenter query entry", response.data["detail"])
+
+    def test_invalid_related_object_shows_nested_field_without_echoing_bad_choice(self):
+        self.user.is_staff = True
+        response = self.client.post(
+            reverse("teamcenter_related"), {"object": {}, "relation": "private choice"}, format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("uid", response.data["detail"].lower())
+        self.assertIn("relation", response.data["detail"].lower())
+        self.assertNotIn("private choice", str(response.data))
 
     def test_property_updates_require_administrator(self):
         """A normal authenticated user cannot mutate Teamcenter properties."""
@@ -290,6 +301,19 @@ class TeamcenterJobTests(JobTestCase):
         self.other_user.save(update_fields=["is_staff"])
         self.assertEqual(self.client.get(url).status_code, 404)
 
+    def test_reconciliation_proposal_does_not_treat_tampering_as_a_missing_file(self):
+        created = self.client.post(reverse("teamcenter_property_update_job"), self.update_payload(),
+                                   format="json", HTTP_IDEMPOTENCY_KEY="proposal-integrity")
+        job = Job.objects.get(pk=created.data["id"])
+        job.input_sha256 = "0" * 64
+        job.save(update_fields=["input_sha256"])
+        url = reverse("teamcenter_update_proposal", args=[job.pk])
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["code"], "TEAMCENTER_PROPOSAL_UNAVAILABLE")
+        self.assertIn("integrity", response.data["detail"])
+        self.assertNotIn("Controlled value", str(response.data))
+
     @patch("integrations.teamcenter.job_executor.execute_with_client")
     def test_revocation_between_enqueue_and_claim_prevents_external_write(self, execute_client):
         response = self.client.post(
@@ -321,6 +345,9 @@ class TeamcenterJobTests(JobTestCase):
         job = Job.objects.get()
         self.assertEqual(job.status, JobStatus.RECONCILIATION_REQUIRED)
         self.assertFalse(job.retryable)
+        self.assertIn("connect to Teamcenter", job.message)
+        self.assertIn("Check each property", job.message)
+        self.assertNotIn("connection lost", job.message)
 
     @patch("integrations.teamcenter.job_executor.execute_with_client", side_effect=TeamcenterServiceError([]))
     def test_partial_write_requires_reconciliation(self, execute_client):
@@ -330,6 +357,8 @@ class TeamcenterJobTests(JobTestCase):
         job = Job.objects.get()
         self.assertEqual(job.status, JobStatus.RECONCILIATION_REQUIRED)
         self.assertFalse(job.retryable)
+        self.assertIn("part of the request", job.message)
+        self.assertIn("Check each property", job.message)
         execute_client.assert_called_once()
 
     @staticmethod

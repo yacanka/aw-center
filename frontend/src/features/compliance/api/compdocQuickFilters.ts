@@ -1,7 +1,3 @@
-const QUICK_FILTERS: Record<string, Record<string, string>> = {
-  archived: { archived: 'true' }
-}
-
 export const DASHBOARD_FILTER_KEYS = [
   'dashboard_delivery',
   'dashboard_cat',
@@ -67,21 +63,4 @@ function isBoundedText(value: unknown, maxLength: number, allowEmpty = false): v
     (allowEmpty || value.length > 0) &&
     Array.from(value).length <= maxLength
   )
-}
-
-/** Convert bounded route query values into initial CompDoc table filters. */
-export function compdocRouteFilters(query: Record<string, unknown>): Record<string, string> {
-  const filters: Record<string, string> = {}
-  const archived = boundedQueryValue(query.archived, 5)
-  if (archived === 'true' || archived === 'all') filters.archived = archived
-  return filters
-}
-
-/** Return the server query represented by one toolbar quick-filter value. */
-export function compdocQuickFilter(value: string): Record<string, string> {
-  return QUICK_FILTERS[value] || {}
-}
-
-function boundedQueryValue(value: unknown, limit: number): string {
-  return typeof value === 'string' ? value.trim().slice(0, limit) : ''
 }

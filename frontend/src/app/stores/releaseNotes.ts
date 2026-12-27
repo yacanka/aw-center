@@ -63,7 +63,7 @@ export const useReleaseNotesStore = defineStore('releaseNotes', {
 
         this.current = res.data.latest
         this.unseen_ids = res.data.mark_seen_ids
-        this.show = true
+        this.show = res.data.latest.requires_ack
 
         for (let offset = 0; offset < this.unseen_ids.length; offset += RELEASE_SEEN_BATCH_SIZE) {
           await axios.post('releases/release-notes/bulk-seen', {

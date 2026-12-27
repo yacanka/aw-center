@@ -1,6 +1,6 @@
 """Regression tests for values lost between Excel cells and the document planner."""
 
-from tests.fixtures.workflow import CatalogTestMixin
+import json
 from io import BytesIO
 
 from django.contrib.auth import get_user_model
@@ -10,7 +10,10 @@ from openpyxl import Workbook, load_workbook
 from rest_framework.test import APIClient
 
 from orgs.models import Panel, Project, ProjectRoleAssignment
-from compliance.models import ComplianceDocument, CoverPage
+from compliance.models import ComplianceDocument, CoverPage, DocumentStatus
+from compliance.panel_assignments import document_panel_data, store_panel_data
+from compliance.workbook_format import PANEL_HEADERS, PANELS_SHEET, REGISTER_HEADERS
+from tests.fixtures.workflow import CatalogTestMixin
 
 
 class WorkbookIntegrityTests(CatalogTestMixin, TestCase):
@@ -39,6 +42,75 @@ class WorkbookIntegrityTests(CatalogTestMixin, TestCase):
         })
         self.assertEqual(confirmed.status_code, 201, confirmed.data)
         return confirmed.data
+
+    def import_edited_export(self, **changes):
+        # Exercise older editable exports, which carry the exact relation as JSON.
+        document = ComplianceDocument.objects.get(project=self.project)
+        state = document_panel_data(document)
+        panels = state["panel_assignments"]
+        record = {
+            "id": str(document.pk), "record_version": document.version,
+            "document_name": document.document_name, "document_no": document.document_no,
+            "panel": "\n".join(item["name"] for item in panels),
+            "ata": "\n".join(sorted({ata for item in panels for ata in item["ata_chapters"]}
+                                     | set(state["unassigned_ata_chapters"]))),
+            "panel_assignments": json.dumps({
+                "panel_assignments": [{"name": item["name"], "ata_chapters": item["ata_chapters"]} for item in panels],
+                "unassigned_ata_chapters": state["unassigned_ata_chapters"],
+            }),
+            **changes,
+        }
+        book = Workbook()
+        sheet = book.active
+        sheet.append(tuple(record))
+        sheet.append(tuple(record.values()))
+        content = BytesIO()
+        book.save(content)
+        return self.run_import(content.getvalue())
+
+    def document_with_panel(self):
+        panel = Panel.objects.create(project=self.project, name="06 - Systems", ata="27-00")
+        doc = self.document("D1", "Report", panel=panel)
+        store_panel_data(doc, document_panel_data(doc))
+        return doc
+
+    def test_visible_ata_edit_preserves_prefixed_panel_and_allows_clearing(self):
+        doc = self.document_with_panel()
+        result = self.import_edited_export(ata="ATA 03–30 Flight")
+        self.assertEqual(result["updated_count"], 1)
+        self.assertEqual(doc.ata_links.get().ata, "03-30")
+        self.assertEqual(doc.ata_links.get().panel_chapter.panel_id, doc.panel_id)
+        self.assertEqual(self.import_edited_export(ata=None)["updated_count"], 1)
+        self.assertFalse(doc.ata_links.exists())
+        self.assertEqual(doc.panel_links.get().panel_id, doc.panel_id)
+
+    def test_visible_panel_edit_reports_conflicting_ata(self):
+        doc = self.document_with_panel()
+        result = self.import_edited_export(panel="Structures")
+        self.assertEqual(result["updated_count"], 1)
+        self.assertEqual(result["warnings"][0]["fields"], {"ata": ["27-00"]})
+        self.assertEqual(doc.panel_links.get().panel.name, "Structures")
+        self.assertIsNone(doc.ata_links.get(ata="27-00").panel_chapter_id)
+
+    def test_invalid_visible_ata_cannot_fall_back_to_hidden_assignments(self):
+        doc = self.document_with_panel()
+        self.assertEqual(self.import_edited_export(ata="03;30")["rejected_count"], 1)
+        self.assertEqual(doc.ata_links.get().ata, "27-00")
+
+    def test_reordered_equivalent_codes_keep_unassigned_chapters(self):
+        doc = self.document_with_panel()
+        doc.ata_links.create(ata="21-00")
+        result = self.import_edited_export(ata="ATA 27\n21–00")
+        self.assertEqual(result["unchanged_count"], 1)
+        self.assertIsNone(doc.ata_links.get(ata="21-00").panel_chapter_id)
+
+    def test_both_visible_edits_replace_hidden_selection(self):
+        doc = self.document_with_panel()
+        result = self.import_edited_export(panel="Structures", ata="53")
+        self.assertEqual(result["updated_count"], 1)
+        self.assertEqual(doc.panel_links.get().panel.name, "Structures")
+        self.assertEqual(doc.ata_links.get().ata, "53-00")
+        self.assertEqual(doc.ata_links.get().panel_chapter.panel.name, "Structures")
 
     def test_excel_errors_and_uncached_formulas_cannot_trigger_fallback_or_clear_issue(self):
         first = self.document("D1", "Alpha", document_issue="7")
@@ -73,6 +145,164 @@ class WorkbookIntegrityTests(CatalogTestMixin, TestCase):
         self.assertEqual(doc.requirements, ["Rule; appendix", "Clause, detail"])
         self.assertEqual((doc.version, result["unchanged_count"]), (1, 1))
 
+    def test_editable_export_contains_literal_lists_and_clears_an_empty_optional_cell(self):
+        doc = self.document("001", "Handbook", notes="before", requirements=["Clause; detail", "Other, detail"])
+        book = load_workbook(BytesIO(self.client.get(self.base + "export/").content))
+        sheet = book.active
+        columns = {cell.value: cell.column for cell in sheet[1]}
+        self.assertIn("Panel Atamaları", book.sheetnames)
+        self.assertEqual(sheet.cell(2, columns["Gereksinimler"]).value, "Clause; detail\nOther, detail")
+        sheet.cell(2, columns["Notlar"]).value = None
+        content = BytesIO()
+        book.save(content)
+        self.assertEqual(self.run_import(content.getvalue())["updated_count"], 1)
+        doc.refresh_from_db()
+        self.assertIsNone(doc.notes)
+        self.assertEqual(doc.document_no, "001")
+        self.assertEqual(doc.requirements, ["Clause; detail", "Other, detail"])
+
+    def test_editable_export_distinguishes_an_absent_column_from_an_empty_cell(self):
+        doc = self.document("001", "Handbook", notes="before", responsible="Engineer")
+        book = load_workbook(BytesIO(self.client.get(self.base + "export/").content))
+        sheet = book.active
+        columns = {cell.value: cell.column for cell in sheet[1]}
+        sheet.cell(2, columns[REGISTER_HEADERS["responsible"]]).value = None
+        sheet.delete_cols(columns[REGISTER_HEADERS["notes"]])
+        content = BytesIO()
+        book.save(content)
+        self.assertEqual(self.run_import(content.getvalue())["updated_count"], 1)
+        doc.refresh_from_db()
+        self.assertIsNone(doc.responsible)
+        self.assertEqual(doc.notes, "before")
+
+    def test_company_round_trip_distinguishes_uuid_edit_empty_and_absent_column(self):
+        doc = self.document("D1", "Handbook", company="=North")
+        original = self.client.get(self.base + "export/").content
+        book = load_workbook(BytesIO(original))
+        sheet = book.active
+        column = next(cell.column for cell in sheet[1] if cell.value == "Company")
+        company = sheet.cell(2, column)
+        self.assertEqual((company.value, company.data_type, company.number_format), ("=North", "s", "@"))
+        self.assertTrue(company.quotePrefix)
+        self.assertEqual(self.run_import(original)["unchanged_count"], 1)
+
+        company.value = "South"
+        content = BytesIO()
+        book.save(content)
+        self.assertEqual(self.run_import(content.getvalue())["updated_count"], 1)
+        doc.refresh_from_db()
+        self.assertEqual((doc.company, doc.version), ("South", 2))
+        self.assertEqual(doc.history.count(), 2)
+        self.assertEqual(self.run_import(original)["invalid_documents"][0]["code"], "IMPORT_STALE_DOCUMENT")
+
+        book = load_workbook(BytesIO(self.client.get(self.base + "export/").content))
+        book.active.cell(2, column).value = None
+        cleared = BytesIO()
+        book.save(cleared)
+        book.active.delete_cols(column)
+        missing = BytesIO()
+        book.save(missing)
+        self.assertEqual(self.run_import(missing.getvalue())["unchanged_count"], 1)
+        doc.refresh_from_db()
+        self.assertEqual(doc.company, "South")
+        self.assertEqual(self.run_import(cleared.getvalue())["updated_count"], 1)
+        doc.refresh_from_db()
+        self.assertEqual((doc.company, doc.version), ("", 3))
+        self.assertEqual(ComplianceDocument.objects.count(), 1)
+
+    def test_editable_company_change_cannot_overwrite_another_uuid(self):
+        first = self.document("D1", "Report", company="North")
+        second = self.document("D1", "Report", company="South")
+        book = load_workbook(BytesIO(self.client.get(self.base + "export/").content))
+        columns = {cell.value: cell.column for cell in book.active[1]}
+        for row in (2, 3):
+            if book.active.cell(row, columns[REGISTER_HEADERS["id"]]).value == str(first.pk):
+                book.active.cell(row, columns["Company"]).value = " south "
+        content = BytesIO()
+        book.save(content)
+        result = self.run_import(content.getvalue())
+        self.assertGreater(result["rejected_count"], 0)
+        self.assertEqual(result["updated_count"], 0)
+        self.assertCountEqual(ComplianceDocument.objects.values_list("pk", "company", "version"), [
+            (first.pk, "North", 1), (second.pk, "South", 1),
+        ])
+
+    def test_editable_export_preserves_literal_tbd_and_uses_status_catalog_labels(self):
+        DocumentStatus.objects.update_or_create(project=self.project, value="to_be_issued", defaults={"label": "To Be Issued"})
+        DocumentStatus.objects.update_or_create(project=self.project, value="custom_review", defaults={"label": "QA Review"})
+        doc = self.document("001", "Handbook", notes="TBD", status="to_be_issued")
+        book = load_workbook(BytesIO(self.client.get(self.base + "export/").content))
+        sheet = book.active
+        columns = {cell.value: cell.column for cell in sheet[1]}
+        status = sheet.cell(2, columns[REGISTER_HEADERS["status"]])
+        self.assertEqual(status.value, "In Design")
+        status.value = "QA Review"
+        content = BytesIO()
+        book.save(content)
+        self.assertEqual(self.run_import(content.getvalue())["updated_count"], 1)
+        doc.refresh_from_db()
+        self.assertEqual((doc.status, doc.notes), ("custom_review", "TBD"))
+        self.assertFalse(DocumentStatus.objects.filter(project=self.project, value="qa_review").exists())
+
+    def test_workbook_panel_pairs_follow_the_reference_after_document_rows_are_reordered(self):
+        doc = self.document_with_panel()
+        self.document("D2", "Second")
+        book = load_workbook(BytesIO(self.client.get(self.base + "export/").content))
+        sheet = book.active
+        first, second = tuple(sheet.values)[1:]
+        for row, data in enumerate((second, first), 2):
+            for col, value in enumerate(data, 1):
+                sheet.cell(row, col).value = value
+        assignments = book[PANELS_SHEET]
+        self.assertEqual(tuple(assignments.values)[0], PANEL_HEADERS)
+        key = assignments["A2"].value
+        assignments["C2"] = "03-30"
+        assignments.append((key, "Structures", None))
+        assignments.append((key, None, "53-00"))
+        content = BytesIO()
+        book.save(content)
+        self.assertEqual(self.run_import(content.getvalue())["updated_count"], 1)
+        doc.refresh_from_db()
+        self.assertEqual({item["name"]: item["ata_chapters"] for item in document_panel_data(doc)["panel_assignments"]},
+                         {"06 - Systems": ["03-30"], "Structures": []})
+        self.assertEqual(document_panel_data(doc)["unassigned_ata_chapters"], ["53-00"])
+
+    def test_editable_export_shows_shared_cover_impact_from_one_changed_row(self):
+        first = self.document("D1", "First")
+        second = self.document("D2", "Second")
+        first.cover_page.number = "CP-1"
+        first.cover_page.issue = "R1"
+        first.cover_page.save()
+        second.cover_page = first.cover_page
+        second.save()
+        book = load_workbook(BytesIO(self.client.get(self.base + "export/").content))
+        sheet = book.active
+        columns = {cell.value: cell.column for cell in sheet[1]}
+        doc_column = columns[REGISTER_HEADERS["document_no"]]
+        row = next(c.row for c in (sheet.cell(2, doc_column), sheet.cell(3, doc_column)) if c.value == "D1")
+        sheet.cell(row, columns[REGISTER_HEADERS["cover_page_issue"]]).value = "R2"
+        content = BytesIO()
+        book.save(content)
+        result = self.run_import(content.getvalue())
+        self.assertEqual(result["rejected_count"], 0)
+        first.cover_page.refresh_from_db()
+        self.assertEqual(first.cover_page.issue, "R2")
+        impact = next(warning for warning in result["warnings"] if warning["code"] == "IMPORT_SHARED_COVER_IMPACT")
+        self.assertEqual(impact["fields"]["document_id"], str(second.pk))
+
+    def test_editable_export_rejects_an_existing_row_without_its_record_version(self):
+        doc = self.document("001", "Handbook", notes="before")
+        book = load_workbook(BytesIO(self.client.get(self.base + "export/").content))
+        sheet = book.active
+        columns = {cell.value: cell.column for cell in sheet[1]}
+        sheet.cell(2, columns[REGISTER_HEADERS["record_version"]]).value = None
+        sheet.cell(2, columns[REGISTER_HEADERS["notes"]]).value = "after"
+        content = BytesIO()
+        book.save(content)
+        self.assertEqual(self.run_import(content.getvalue())["rejected_count"], 1)
+        doc.refresh_from_db()
+        self.assertEqual(doc.notes, "before")
+
     def test_old_export_cannot_undo_edits_made_before_preview(self):
         doc = self.document("D1", "Original", notes="before")
         content = self.client.get(self.base + "export/").content
@@ -87,7 +317,7 @@ class WorkbookIntegrityTests(CatalogTestMixin, TestCase):
         doc = self.document("D2", "Panel report")
         book = load_workbook(BytesIO(self.client.get(self.base + "export/").content))
         columns = {cell.value: cell.column for cell in book.active[1]}
-        book.active.cell(2, columns["notes"]).value = "one edit"
+        book.active.cell(2, columns[REGISTER_HEADERS["notes"]]).value = "one edit"
         file = BytesIO()
         book.save(file)
         self.assertEqual(self.run_import(file.getvalue())["updated_count"], 1)
@@ -125,10 +355,17 @@ class WorkbookIntegrityTests(CatalogTestMixin, TestCase):
         current = self.client.get(self.base + str(doc.pk) + "/")
         self.assertEqual(current.data["panel_assignments"][0]["name"], "Avionics")
 
-    def test_export_refuses_to_truncate_a_serialized_list(self):
-        # Valid individual list items can exceed Excel's cell limit after JSON escaping.
+    def test_export_preserves_long_list_items_without_special_escaping(self):
         items = [str(i) + ";" + ('\\' * 245) for i in range(100)]
         self.document("D5", "Long list", requirements=items)
+        response = self.client.get(self.base + "export/")
+        self.assertEqual(response.status_code, 200)
+        sheet = load_workbook(BytesIO(response.content)).active
+        columns = {cell.value: cell.column for cell in sheet[1]}
+        self.assertEqual(sheet.cell(2, columns[REGISTER_HEADERS["requirements"]]).value, "\n".join(items))
+
+    def test_export_refuses_to_truncate_an_oversized_cell(self):
+        self.document("D5", "Long note", notes="A" * 32768)
         response = self.client.get(self.base + "export/")
         self.assertEqual(response.status_code, 422)
         self.assertEqual(response.data["code"], "COMPDOC_EXPORT_CELL_LIMIT")

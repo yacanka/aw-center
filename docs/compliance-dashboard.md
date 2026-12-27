@@ -26,23 +26,51 @@ chapters on separate lines. A document can have several panels. When the
 catalog and workbook evidence leave more than one possible panel, the
 import stores the chapter on the document and reports an assignment warning.
 
+## Permanent deletion
+
+A project Compliance Manager or an active Superuser can select **Delete** in
+a document’s workspace. The dialog identifies the document and requires
+confirmation. Deletion is permanent and applies to one document at a time.
+
+`DELETE /api/projects/<slug>/compliance-documents/<uuid>/` requires the session,
+CSRF protection and a JSON body with `version` and `confirm_document_id` matching
+the selected document. Success returns `204`. An outdated version or unfinished
+number allocation returns `409` and leaves the document intact.
+
+Deletion removes the register entry, workflow events, panel and ATA links,
+personal follows and their comparison results. Document history, the deletion
+audit, cover pages and completed number allocations remain. The Windows viewer
+is read-only and reflects deletions when refreshed from an updated source.
+
+Migration `compliance.0002_remove_document_archive` keeps all documents.
+Previously archived rows rejoin the register and its totals. Historical snapshots
+retain the earlier archive metadata.
+
 ## Dashboard response
 
-The response preserves `project`, `total`, `archived`, `overdue` and canonical
+The response includes `project`, `total` and canonical
 `status_counts`. Added fields include `chart_status_counts`, `timeline`,
 `performance`, `pending_days`, `risk`, `data_quality`, `generated_at` and `panels`.
 Each ATA row includes a stable `id`, owning `panel_id`, display `panel`, `ata` and
 `analytics`. A document counts once in project totals, once for each named
 panel membership, and once for each resolved ATA scope. `unassigned` identifies
-documents without a panel. Archived documents contribute to the project archive count.
+documents without a panel.
 
-The web dashboard and Windows viewer always offer **Panel based**. **ATA based**
+The web dashboard and Windows viewer show one row per panel in both **Document Name**
+and **Cover Page Number**. Each distinct name or number counts once within each
+matching panel. Values match exactly after trimming whitespace. Blank values count
+separately. These counts apply only to the breakdown table. Focusing a panel
+shows all underlying documents in charts, risk priorities and document links.
+
+Each group counts under its least advanced publication status. Unreleased documents
+take precedence in the order delayed, missing target, expected. The remaining order
+is In Design, unknown or custom, to be updated, AW review, to be re-submitted,
+authority review, authority approved. Custom status ties use the status code.
+
+**ATA based**
 appears when an active document has a saved chapter. Chapters with no resolved
 panel appear in `unassigned_ata_groups`. Selecting one matches that chapter
-even if the document has other panels. **Cover Page Number** appears when
-`cover_page_groups` contains at least one nonblank number. Each group counts
-each document once, regardless of its panel memberships. Numbers match exactly
-after trimming surrounding whitespace.
+even if the document has other panels.
 
 Double-clicking a breakdown row, or selecting it with Enter/Space, focuses all charts,
 performance metrics, active counts, quality signals and risk priorities together.
@@ -111,7 +139,6 @@ timestamp. HTTP 409 indicates a stale version. Reload and reapply the edit.
   review and re-submission to AW, and authority review to Authority. An unissued
   document's current overdue target contributes to UBM. Future time is excluded;
   backwards event intervals are reported and skipped without rewriting history.
-- Overdue actions use `next_action_due_date`, independently of the target.
 
 ## Risk policy v2 (issue #127)
 

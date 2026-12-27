@@ -58,6 +58,97 @@ test('password reset capability is consumed from the fragment and immediately sc
   expect(await page.evaluate(() => window.location.hash)).toBe('')
 })
 
+for (const [theme, width] of [
+  ['light', 1440],
+  ['dark', 390]
+] as const) {
+  test(`login error shows inline guidance without references in ${theme} mode`, async ({
+    page
+  }) => {
+    await page.emulateMedia({ colorScheme: theme })
+    await page.setViewportSize({ width, height: 850 })
+    const hint = 'Check Caps Lock and enter your registration number again.'
+    await page.route('**/api/session/', (route) => {
+      if (route.request().method() === 'GET') {
+        return json(route, anonymousSession, {
+          'set-cookie': 'csrftoken=playwright-csrf; Path=/; SameSite=Lax'
+        })
+      }
+      return route.fulfill({
+        status: 403,
+        json: {
+          code: 'AUTHENTICATION_FAILED',
+          detail: 'Invalid username or password.',
+          request_id: 'hidden-login-request',
+          recovery_hint: hint
+        }
+      })
+    })
+    await page.goto('/app/login')
+    await page.getByPlaceholder('Enter your registration number').fill('u12345')
+    await page.getByPlaceholder('Enter your password').fill('invalid-example')
+    await page.getByRole('button', { name: 'Login' }).click()
+    const box = page.locator('.n-notification')
+    await expect(box).toContainText('Invalid username or password.')
+    await expect(box).toContainText('Invalid username or password. ' + hint)
+    await expect(box).not.toContainText(/Reference|hidden-login-request|Next step/)
+    await expect(box.locator('.error-feedback')).toBeInViewport({ ratio: 1 })
+  })
+}
+
+test('an unreadable login response explains the gateway timeout without showing server text', async ({
+  page
+}) => {
+  await page.route('**/api/session/', (route) =>
+    route.request().method() === 'GET'
+      ? json(route, anonymousSession, {
+          'set-cookie': 'csrftoken=playwright-csrf; Path=/; SameSite=Lax'
+        })
+      : route.fulfill({
+          status: 504,
+          contentType: 'text/html',
+          body: '<p>private-gateway-marker</p>'
+        })
+  )
+  await page.goto('/app/login')
+  await page.getByPlaceholder('Enter your registration number').fill('u12345')
+  await page.getByPlaceholder('Enter your password').fill('example-password')
+  await page.getByRole('button', { name: 'Login' }).click()
+  const box = page.locator('.n-notification')
+  await expect(box).toContainText('The gateway timed out')
+  await expect(box).toContainText('Reload AW Center to check whether you are signed in.')
+  await expect(box).not.toContainText(/Reference|private-gateway-marker/)
+})
+
+test('a reset error keeps its next step and close button on a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 })
+  await routeSessionBootstrap(page)
+  const hint =
+    'Return to the login page, request a new reset link and open only the most recent email.'
+  await page.route('**/api/users/password-reset/confirm/', (route) =>
+    route.fulfill({
+      status: 400,
+      json: {
+        detail: 'Token is invalid or has expired.',
+        code: 'VALIDATION_ERROR',
+        recovery_hint: hint,
+        request_id: 'hidden-reset-request'
+      }
+    })
+  )
+  await page.goto('/app/login#uid=MQ&token=expired-example')
+  await page.getByPlaceholder('Enter your new password', { exact: true }).fill('fixture-example')
+  await page.getByPlaceholder('Enter your new password again').fill('fixture-example')
+  await page.getByRole('button', { name: 'Update' }).click()
+  const box = page.locator('.n-message')
+  await expect(box).toContainText('Token is invalid or has expired.')
+  await expect(box).toContainText(hint)
+  await expect(box).not.toContainText(/Reference|hidden-reset-request/)
+  await expect(box).toBeInViewport({ ratio: 1 })
+  await box.locator('.n-message__close').click()
+  await expect(box).toHaveCount(0)
+})
+
 test('login sends Django CSRF and enters the protected shell', async ({ page }) => {
   let submittedCsrf = ''
   let authenticated = false
@@ -160,7 +251,10 @@ for (const [theme, width] of [
     await page.getByLabel('Password', { exact: true }).fill('fixture-password')
     await page.getByRole('button', { name: 'Login', exact: true }).click()
 
-    await expect(page).toHaveURL('/app/compdocs/home')
+    await expect(page).toHaveURL('/app/compdocs/mmu/dashboard')
+    await expect(page.getByRole('heading', { name: 'MMU · Certification Dashboard' })).toBeVisible()
+    await page.getByRole('link', { name: 'Proje seçimi' }).click()
+    await expect(page).toHaveURL('/app/compdocs/home?picker=1')
     await expect(page.getByRole('heading', { name: 'Certification Dashboard' })).toBeVisible()
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
     await expect(page.locator('.protected-sider')).toHaveCount(0)
@@ -188,7 +282,7 @@ for (const [theme, width] of [
     await expect(page.getByText('Job Center', { exact: false })).toHaveCount(0)
 
     await page.goto('/app/jobs')
-    await expect(page).toHaveURL('/app/compdocs/home')
+    await expect(page).toHaveURL('/app/compdocs/mmu/dashboard')
     await page.getByRole('button', { name: 'Çıkış yap' }).click()
     await expect(page).toHaveURL('/app/login')
     expect(unrelatedRequests).toEqual([])
@@ -256,6 +350,49 @@ test('invitation registration validates username and password length before subm
   await expect.poll(() => acceptanceRequests).toBe(1)
 })
 
+test('media chooses a compatible output locally and downloads only the newly requested result', async ({
+  page
+}) => {
+  await routeAuthenticatedShell(page)
+  let uploads = 0
+  let downloads = 0
+  const result = {
+    ...completedJob(),
+    id: 'media-test',
+    kind: 'media.convert',
+    title: 'Convert media',
+    output_name: 'picture.png',
+    download_url: '/api/jobs/media-test/download/'
+  }
+  await page.route('**/api/tools/media/jobs/', (route) => {
+    uploads++
+    const body = route.request().postDataBuffer()?.toString()
+    expect(body).toContain('png')
+    expect(body).not.toContain('bitrate_kbps')
+    return json(route, result)
+  })
+  await page.route('**/api/jobs/media-test/', (route) => json(route, result))
+  await page.route('**/api/jobs/media-test/download/', (route) => {
+    downloads++
+    return route.fulfill({ contentType: 'application/octet-stream', body: 'picture' })
+  })
+  await page.goto('/app/media-converter')
+  const file = page.locator('input[type=file]')
+  await file.setInputFiles({
+    name: 'picture.jpg',
+    mimeType: 'image/jpeg',
+    buffer: Buffer.from('image')
+  })
+  await expect(page.locator('.n-select')).toContainText('PNG')
+  expect(uploads).toBe(0)
+  const output = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Convert and download' }).click()
+  expect((await output).suggestedFilename()).toBe('picture.png')
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Download result' })).toBeVisible()
+  expect([uploads, downloads]).toEqual([1, 1])
+})
+
 test('presentation upload queues one idempotent job and downloads its private result', async ({
   page
 }) => {
@@ -288,6 +425,9 @@ test('presentation upload queues one idempotent job and downloads its private re
     buffer: Buffer.from('mocked-presentation')
   })
 
+  await expect(page.getByPlaceholder('Defaults to the file name')).toHaveValue('reviewed')
+  expect(uploadQueued).toBe(false)
+  await page.getByRole('button', { name: 'Upload and convert' }).click()
   await expect.poll(() => uploadQueued).toBe(true)
   await page.getByRole('button', { name: 'Download result' }).click()
   await expect.poll(() => artifactRequested).toBe(true)
@@ -343,7 +483,18 @@ for (const width of [390, 1440]) {
       const dialog = page.getByRole('dialog')
       await expect(dialog.getByAltText('Flight review, slide 1')).toBeVisible()
       expect(images).not.toContain('/api/gallery-test/slide-2')
+      await dialog.locator('input[type=file]').setInputFiles({
+        name: 'test.png',
+        mimeType: 'image/png',
+        buffer: Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aTRkAAAAASUVORK5CYII=',
+          'base64'
+        )
+      })
+      await expect(dialog.getByRole('button', { name: 'Replace image on slide 1' })).toBeVisible()
+      await expect(dialog.getByAltText('Flight review, slide 1')).toHaveAttribute('src', /^blob:/)
       await dialog.getByRole('button', { name: 'Go to slide 2' }).click()
+      await expect(dialog.getByRole('button', { name: /Replace image on slide/ })).toHaveCount(0)
       await expect(dialog.getByAltText('Flight review, slide 2')).toBeVisible()
       await page.keyboard.press('ArrowLeft')
       await expect(dialog.getByText('1 of 2')).toBeVisible()
@@ -437,6 +588,7 @@ for (const theme of ['light', 'dark'] as const) {
         json(route, { theme, has_particles: false })
       )
       let previewCount = 0
+      let previewsRequested = 0
       let finishPreview!: () => void
       let finishConfirm!: () => void
       const firstPreview = new Promise<void>((resolve) => (finishPreview = resolve))
@@ -464,6 +616,7 @@ for (const theme of ['light', 'dark'] as const) {
             })
           })
         }
+        previewsRequested++
         if (previewCount === 0) await firstPreview
         previewCount += 1
         return json(route, importPreview(`preview-${previewCount}`, previewCount))
@@ -504,6 +657,10 @@ for (const theme of ['light', 'dark'] as const) {
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         buffer: Buffer.from('mocked-workbook')
       })
+      const review = page.getByRole('button', { name: 'Upload and review' })
+      await expect(review).toBeEnabled()
+      expect(previewsRequested).toBe(0)
+      await review.click()
       const progress = page.getByRole('progressbar', { name: 'Import progress' })
       await expect(progress).toHaveAttribute('aria-valuenow', '53')
       await expect(page.getByText('Validating documents…', { exact: true })).toBeVisible()
@@ -518,6 +675,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByText('Rows 4 (line 1), 5 (line 2)', { exact: true })).toBeVisible()
       await expect(page.getByRole('cell', { name: 'DOC-24', exact: true })).toBeVisible()
       if (width === 390) {
+        await page.getByText(/mapped columns$/).click()
         await expect(page.getByRole('cell', { name: 'document_name' })).toBeInViewport()
         await expect(page.getByRole('cell', { name: /Document issue: 2, 3/ })).toBeInViewport()
       }
@@ -651,12 +809,13 @@ test('ECR reviewers can recheck an edited plan before approving it', async ({ pa
   await page.emulateMedia({ colorScheme: 'dark' })
   await routeAuthenticatedShell(page)
   let connected = false
-  await page.route('**/api/integrations/jira/session/', (route) =>
-    json(route, {
+  await page.route('**/api/integrations/jira/session/', (route) => {
+    if (route.request().method() === 'POST') connected = true
+    return json(route, {
       state: connected ? 'connected' : 'disconnected',
       expires_at: '2027-01-01T00:00:00Z'
     })
-  )
+  })
   const original = ecrWorkflow()
   const workflow = {
     ...original,
@@ -690,10 +849,19 @@ test('ECR reviewers can recheck an edited plan before approving it', async ({ pa
   await page.goto('/app/task/ecr?ecr_workflow=ecr-workflow-1')
   const check = page.getByRole('button', { name: 'Check JIRA readiness' })
   const approve = page.getByRole('button', { name: 'Approve publication plan' })
-  await expect(page.getByRole('button', { name: 'Connect in Integration Hub' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Connect to JIRA' })).toBeVisible()
   await expect(check).toBeDisabled()
-  connected = true
-  await page.reload()
+  await page.keyboard.press('Escape')
+  const review = page.getByRole('textbox', { name: 'JIRA project key' })
+  await review.fill('ABC')
+  await page.getByRole('button', { name: 'Connect to JIRA' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Connect to JIRA' })
+  await dialog.locator('input').fill('fixture-session')
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await expect(review).toHaveValue('ABC')
+  await review.fill('AWC')
+  expect(checkedProjects).toEqual([])
   await check.click()
   await expect.poll(() => checkedProjects).toEqual(['AWC'])
   await page.getByRole('button', { name: 'Use suggestion' }).click()
@@ -817,7 +985,8 @@ for (const theme of ['light', 'dark'] as const) {
       const search = page.getByRole('textbox', { name: 'Search documents' })
       await expect(search).toBeVisible()
       await expect(page.getByLabel('Page Size', { exact: true })).toBeVisible()
-      await expect(page.getByText('Archived', { exact: true })).toBeVisible()
+      await expect(page.getByText('Archived', { exact: true })).toHaveCount(0)
+      await expect(page.getByLabel('Quick filter', { exact: true })).toHaveCount(0)
       await search.focus()
       await search.press('Tab')
       await expect(search).not.toBeFocused()
@@ -832,6 +1001,62 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByText('Document Summary', { exact: true })).toBeHidden()
     })
   }
+}
+
+for (const [width, theme] of [
+  [1440, 'light'],
+  [390, 'dark']
+] as const) {
+  test(`manager confirms permanent document deletion at ${width}px in ${theme}`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await routeAuthenticatedShell(page)
+    await routeComplianceImportProject(page, 'manager')
+    await page.route('**/api/users/preferences/', (route) =>
+      json(route, { theme, has_particles: false })
+    )
+    const base = '**/api/projects/aesa/compliance-documents/'
+    const row = {
+      id: 'sample',
+      project_slug: 'aesa',
+      document_name: 'Flight report',
+      document_no: 'TD-42',
+      version: 3
+    }
+    const requests: unknown[] = []
+    await page.route(`${base}numbering-options/`, (route) =>
+      json(route, { configured: false, available: false, formats: [] })
+    )
+    await page.route(`${base}?*`, (route) => {
+      const results = requests.length ? [] : [row]
+      return json(route, { count: results.length, next: null, previous: null, results })
+    })
+    await page.route(`${base}sample/`, (route) => {
+      if (route.request().method() === 'GET') return json(route, row)
+      expect(route.request().method()).toBe('DELETE')
+      requests.push(route.request().postDataJSON())
+      return route.fulfill({ status: 204 })
+    })
+    await page.goto('/app/compdocs/aesa')
+    const link = page.getByRole('link', { name: 'Flight report' })
+    await link.click()
+    const drawer = page.locator('.n-drawer')
+    const action = drawer.getByRole('button', { name: 'Delete', exact: true })
+    await action.press('Enter')
+    const dialog = page.getByRole('dialog').filter({ hasText: 'Delete document?' })
+    await expect(dialog).toContainText('Flight report (TD-42)')
+    await expect(dialog).toContainText('This action cannot be undone.')
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog).toBeHidden()
+    expect(requests).toHaveLength(0)
+    await action.click()
+    await dialog.getByRole('button', { name: 'Delete', exact: true }).click()
+    await expect(drawer).toBeHidden()
+    await expect(link).toHaveCount(0)
+    await expect(page).toHaveURL(/\/compdocs\/aesa$/)
+    expect(requests).toEqual([{ version: 3, confirm_document_id: 'sample' }])
+  })
 }
 
 test('leaving an unsaved compliance draft requires confirmation', async ({ page }) => {
@@ -863,7 +1088,10 @@ test('leaving an unsaved compliance draft requires confirmation', async ({ page 
   await expect(page).toHaveURL(/aesa\/dashboard$/)
 })
 
-async function routeComplianceImportProject(page: Page, role: 'editor' | 'viewer'): Promise<void> {
+async function routeComplianceImportProject(
+  page: Page,
+  role: 'editor' | 'viewer' | 'manager'
+): Promise<void> {
   await page.route('**/api/projects/', (route) =>
     json(route, [
       {
@@ -1033,3 +1261,52 @@ async function json(
     body: JSON.stringify(body)
   })
 }
+
+test('Numarator validates in the allocation dialog and refreshes options only after verification', async ({
+  page
+}) => {
+  await routeAuthenticatedShell(page)
+  await routeComplianceImportProject(page, 'editor')
+  let state = 'disconnected'
+  let optionReads = 0
+  let allocations = 0
+  const collection = '**/api/projects/aesa/compliance-documents/'
+  await page.route(collection + '?*', (route) =>
+    json(route, { count: 0, results: [], next: null, previous: null })
+  )
+  await page.route(collection + 'numbering-options/', (route) => {
+    optionReads++
+    return json(route, {
+      provider: 'numarator',
+      configured: true,
+      available: state === 'connected',
+      formats: []
+    })
+  })
+  await page.route(collection + 'number-allocations/**', (route) => {
+    if (route.request().method() === 'POST') allocations++
+    return json(route, {})
+  })
+  await page.route('**/api/integrations/numarator/connection/', (route) => {
+    if (route.request().method() === 'POST') state = 'checking'
+    else if (state === 'checking') state = 'connected'
+    return json(route, {
+      state,
+      version: state === 'disconnected' ? 0 : 1,
+      configured: true,
+      can_connect: true
+    })
+  })
+  await page.goto('/app/compdocs/aesa')
+  await page.getByRole('button', { name: 'Numarator', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Assign missing numbers' }).click()
+  const modal = page.getByRole('dialog', { name: 'Connect to Numarator' })
+  await modal.locator('input').fill('fixture-only')
+  await modal.getByRole('button', { name: 'Connect', exact: true }).click()
+  await expect(modal).toContainText('Validating credentials.')
+  expect(optionReads).toBe(1)
+  await expect(modal).toBeHidden()
+  await expect.poll(() => optionReads).toBe(2)
+  await expect(page.getByText('Assign cover page numbers', { exact: true })).toBeVisible()
+  expect(allocations).toBe(0)
+})

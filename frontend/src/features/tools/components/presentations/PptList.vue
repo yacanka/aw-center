@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { showErrorMessage } from '@/shared/services/notify'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { createUuid } from '@/shared/utils/uuid'
 import { onMounted, ref } from 'vue'
 import { useMessage, useThemeVars } from 'naive-ui'
@@ -8,7 +10,7 @@ import { usePresentationController } from '@/features/tools/composables/presenta
 import type { PresentationSummary } from '@/features/tools/models/presentation'
 import type { Job } from '@/features/jobs/api/jobs'
 import { formatTurkishDate } from '@/shared/utils/time'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 
 const emit = defineEmits<{
   select: [presentation: PresentationSummary]
@@ -30,7 +32,7 @@ const statusLabels = {
 const reconvertAttempts = new Map<string, string>()
 const busy = ref(new Set<string>())
 const loading = ref(true)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 
 async function fetchList(nextPage = page.value) {
   loading.value = true
@@ -38,7 +40,7 @@ async function fetchList(nextPage = page.value) {
   try {
     await controller.fetchPresentations(nextPage)
   } catch (cause) {
-    error.value = formatApiError(cause)
+    error.value = formatApiErrorFeedback(cause)
   } finally {
     loading.value = false
   }
@@ -52,7 +54,7 @@ async function remove(id: string) {
     emit('removed', id)
     msg.success('Presentation deleted.')
   } catch (cause) {
-    msg.error(formatApiError(cause))
+    showErrorMessage(formatApiErrorFeedback(cause), msg)
   } finally {
     busy.value.delete(id)
   }
@@ -69,7 +71,7 @@ async function reconvert(id: string) {
     emit('queued', job)
     msg.success('Conversion queued.')
   } catch (cause) {
-    msg.error(formatApiError(cause))
+    showErrorMessage(formatApiErrorFeedback(cause), msg)
   } finally {
     busy.value.delete(id)
   }
@@ -90,7 +92,7 @@ onMounted(() => fetchList())
 <template>
   <section aria-label="Presentation library">
     <n-alert v-if="error" type="error">
-      {{ error }} <n-button text @click="fetchList()">Retry</n-button>
+      <ErrorMessage :message="error" /> <n-button text @click="fetchList()">Retry</n-button>
     </n-alert>
     <n-spin :show="loading">
       <div v-if="presentations.length" class="decks">

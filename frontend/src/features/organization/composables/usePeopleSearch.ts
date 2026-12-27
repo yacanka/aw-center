@@ -1,4 +1,5 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import type { IPerson } from '@/features/organization/models/orgs'
 import { useOrganizationController } from '@/features/organization/composables/organizationController'
 import type { PeopleSearchPage } from '@/features/organization/api/organizationPeople'
@@ -13,6 +14,7 @@ export function usePeopleSearch(onSearch: (query: string) => void) {
   return {
     people: controller.people,
     state: controller.state,
+    error: controller.error,
     total: controller.total,
     hasMore: controller.hasMore,
     schedule: (value: string, delay?: number) => controller.schedule(value, delay),
@@ -25,6 +27,7 @@ export function usePeopleSearch(onSearch: (query: string) => void) {
 class PeopleSearchController {
   readonly people = ref<IPerson[]>([])
   readonly state = ref<PeopleSearchState>('idle')
+  readonly error = ref<ErrorFeedback>('')
   readonly total = ref(0)
   readonly hasMore = computed(() => this.people.value.length < this.total.value)
   private readonly store = useOrganizationController()
@@ -65,13 +68,17 @@ class PeopleSearchController {
 
   private async searchPage(targetPage: number, append: boolean): Promise<void> {
     const context = this.createRequestContext()
+    this.error.value = ''
     this.state.value = append ? 'loading-more' : 'loading'
     if (!append) this.onSearch(this.query)
     try {
       const result = await this.fetchPage(targetPage, context.controller)
       if (context.id == this.requestId) this.applyPage(result, append)
-    } catch {
-      if (context.id == this.requestId) this.state.value = 'error'
+    } catch (error) {
+      if (context.id == this.requestId) {
+        this.error.value = formatApiErrorFeedback(error)
+        this.state.value = 'error'
+      }
     } finally {
       if (this.requestController == context.controller) this.requestController = null
     }
@@ -96,6 +103,7 @@ class PeopleSearchController {
   }
 
   private resetResults(): void {
+    this.error.value = ''
     this.people.value = []
     this.total.value = 0
     this.page = 0

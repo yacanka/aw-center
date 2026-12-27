@@ -14,6 +14,7 @@ for (const [theme, width] of [
       type: 'ItemRevision',
       name: 'Assembly',
       revision: 'A',
+      released_at: '2026-10-25T23:05:00-04:00',
       statuses: ['Released'],
       cells: { Revision: 'A' }
     }
@@ -84,9 +85,21 @@ for (const [theme, width] of [
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     await button('Verify connection').click()
     await expect(page.getByText('Teamcenter server version V2506.0.1')).toBeVisible()
-    await expect(button('Queue property update')).toBeVisible()
+    const queue = button('Queue property update')
+    await expect(queue).toBeVisible()
+    await expect(queue).toBeDisabled()
+    const updates = page.getByLabel('Validated updates JSON')
+    await expect(updates).toHaveValue('')
+    const update = { object: { uid: 'R1' }, properties: { object_name: ['New'] } }
+    await updates.fill(JSON.stringify({ updates: [update, update] }))
+    await expect(page.getByText(/repeats UID R1/)).toBeVisible()
+    await expect(queue).toBeDisabled()
+    await updates.fill(JSON.stringify({ updates: [update] }))
+    await expect(queue).toBeEnabled()
+    await updates.fill('')
     await page.getByLabel('Full-text search', { exact: true }).fill('Assembly')
     await button('Search Teamcenter').click()
+    await expect(page.getByText('26.10.2026 06:05')).toBeVisible()
     await button('R1').click()
     await button('Next').click()
     await button('Use as B').click()

@@ -1,6 +1,8 @@
+import { showErrorMessage } from '@/shared/services/notify'
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
+import { viewPreferences } from '@/shared/utils/viewPreferences'
 import { useSessionStore } from '@/features/session/stores/session'
 import { usePageJob } from '@/features/jobs/composables/usePageJob'
 import {
@@ -13,11 +15,23 @@ import {
   type DoorsStatus
 } from '@/features/integrations/api/doorsAutomation'
 
-const STORAGE_KEY = 'poc_linker'
+type LinkForm = Omit<DoorsRequirementLinkInput, 'direction'> & {
+  direction: DoorsLinkDirection | null
+}
+
+function validCrop(value: unknown, min: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= 1_000_000
+}
 
 export function usePocLinker() {
   const session = useSessionStore()
-  const form = reactive<DoorsRequirementLinkInput>({
+  const preferences = viewPreferences(session.getUser.id, 'poc-linker')
+  const previous = preferences.read()
+  const previousCrop =
+    validCrop(previous.start_index, 0) && validCrop(previous.text_length, -1)
+      ? { start_index: previous.start_index, text_length: previous.text_length }
+      : undefined
+  const form = reactive<LinkForm>({
     ref_module_name: '',
     target_module_name: '',
     link_module_name: '',
@@ -26,7 +40,7 @@ export function usePocLinker() {
     target_attr_poc: '',
     start_index: 0,
     text_length: -1,
-    direction: 'ref2tar',
+    direction: null,
     activeness: false
   })
   const testText = ref('This is test text')
@@ -42,21 +56,33 @@ export function usePocLinker() {
   const canCreateLinks = computed(() =>
     Boolean(session.getUser.is_staff || session.getUser.is_superuser)
   )
-  const validInput = computed(
-    () =>
-      requiredValues().every(Boolean) &&
-      Number.isInteger(form.start_index) &&
-      form.start_index >= 0 &&
-      Number.isInteger(form.text_length) &&
-      form.text_length >= -1
-  )
+  const inputHint = computed(() => {
+    const modules = [form.ref_module_name, form.target_module_name, form.link_module_name].map(
+      (value) => value.trim()
+    )
+    const attributes = [form.ref_attr_poc, form.ref_attr_req, form.target_attr_poc].map((value) =>
+      value.trim()
+    )
+    if (!modules.every(Boolean)) return 'Complete the three module paths.'
+    if (modules.some((value) => value.length > 1024))
+      return 'Each module path must be 1,024 characters or fewer.'
+    if (modules[0].toLowerCase() === modules[1].toLowerCase())
+      return 'Reference and target modules must be different.'
+    if (!attributes.every(Boolean)) return 'Complete the three attribute names.'
+    if (attributes.some((value) => value.length > 256))
+      return 'Each attribute name must be 256 characters or fewer.'
+    if (!validCrop(form.start_index, 0) || !validCrop(form.text_length, -1))
+      return 'Use whole numbers up to 1,000,000 for the start index and length.'
+    return ''
+  })
   const canQueue = computed(
     () =>
       Boolean(worker.value?.available) &&
-      validInput.value &&
+      !inputHint.value &&
       !queueing.value &&
       !pageJob.active.value &&
-      (!form.activeness || canCreateLinks.value)
+      !resultLoading.value &&
+      (!form.activeness || (canCreateLinks.value && form.direction !== null))
   )
   const cropPreview = computed(() => {
     const start = form.start_index
@@ -72,10 +98,14 @@ export function usePocLinker() {
   })
   const visibleGroups = computed(() => result.value?.groups.slice(0, 200) || [])
 
-  onMounted(() => {
-    restoreForm()
-    void loadStatus()
-  })
+  onMounted(loadStatus)
+  watch(
+    () => form.activeness,
+    () => {
+      form.direction = null
+    },
+    { flush: 'sync' }
+  )
   watch(pageJob.job, (job) => {
     if (job?.status === 'succeeded' && job.id !== resultJobId.value) void loadResult(job)
   })
@@ -86,7 +116,7 @@ export function usePocLinker() {
       worker.value = await fetchDoorsStatus()
     } catch (error) {
       worker.value = null
-      window.$message.error(formatApiError(error))
+      showErrorMessage(formatApiErrorFeedback(error))
     } finally {
       statusLoading.value = false
     }
@@ -102,13 +132,14 @@ export function usePocLinker() {
       const job = await submission.run(fingerprint, (key) =>
         enqueueDoorsRequirementLink(input, key)
       )
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(input))
+      preferences.save({ start_index: input.start_index, text_length: input.text_length })
+      form.activeness = false
       pageJob.setJob(job)
       window.$message.success(
         input.activeness ? 'Requirement linking queued.' : 'Requirement link preview queued.'
       )
     } catch (error) {
-      window.$message.error(formatApiError(error))
+      showErrorMessage(formatApiErrorFeedback(error))
     } finally {
       queueing.value = false
     }
@@ -120,7 +151,7 @@ export function usePocLinker() {
       result.value = await fetchDoorsRequirementLinkResult(job)
       resultJobId.value = job.id
     } catch (error) {
-      pageJob.errorMessage.value = formatApiError(error)
+      pageJob.errorMessage.value = formatApiErrorFeedback(error)
     } finally {
       resultLoading.value = false
     }
@@ -129,6 +160,8 @@ export function usePocLinker() {
   function normalizedInput(): DoorsRequirementLinkInput {
     return {
       ...form,
+      // Preview requests require a direction in the API but never create links.
+      direction: form.direction ?? 'ref2tar',
       ref_module_name: form.ref_module_name.trim(),
       target_module_name: form.target_module_name.trim(),
       link_module_name: form.link_module_name.trim(),
@@ -138,29 +171,10 @@ export function usePocLinker() {
     }
   }
 
-  function requiredValues(): string[] {
-    return [
-      form.ref_module_name,
-      form.target_module_name,
-      form.link_module_name,
-      form.ref_attr_poc,
-      form.ref_attr_req,
-      form.target_attr_poc
-    ].map((value) => value.trim())
-  }
-
-  function restoreForm(): void {
-    try {
-      const stored: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')
-      const restored = normalizeStoredInput(stored)
-      if (restored) Object.assign(form, restored)
-    } catch {
-      localStorage.removeItem(STORAGE_KEY)
-    }
-  }
-
   return {
     ...pageJob,
+    inputHint,
+    previousCrop,
     worker,
     canCreateLinks,
     canQueue,
@@ -175,51 +189,5 @@ export function usePocLinker() {
     statusLoading,
     testText,
     visibleGroups
-  }
-}
-
-function normalizeStoredInput(value: unknown): DoorsRequirementLinkInput | null {
-  if (!value || typeof value !== 'object') return null
-  const input = value as Partial<Record<keyof DoorsRequirementLinkInput, unknown>>
-  const strings = [
-    input.ref_module_name,
-    input.target_module_name,
-    input.link_module_name,
-    input.ref_attr_poc,
-    input.ref_attr_req,
-    input.target_attr_poc
-  ]
-  const startIndex = Number(input.start_index)
-  const textLength = Number(input.text_length)
-  const active =
-    typeof input.activeness === 'boolean'
-      ? input.activeness
-      : input.activeness === 'true'
-        ? true
-        : input.activeness === 'false'
-          ? false
-          : null
-  if (
-    !strings.every((item) => typeof item === 'string') ||
-    !Number.isInteger(startIndex) ||
-    startIndex < 0 ||
-    !Number.isInteger(textLength) ||
-    textLength < -1 ||
-    !['ref2tar', 'tar2ref'].includes(input.direction as DoorsLinkDirection) ||
-    active === null
-  ) {
-    return null
-  }
-  return {
-    ref_module_name: input.ref_module_name as string,
-    target_module_name: input.target_module_name as string,
-    link_module_name: input.link_module_name as string,
-    ref_attr_poc: input.ref_attr_poc as string,
-    ref_attr_req: input.ref_attr_req as string,
-    target_attr_poc: input.target_attr_poc as string,
-    start_index: startIndex,
-    text_length: textLength,
-    direction: input.direction as DoorsLinkDirection,
-    activeness: active
   }
 }

@@ -40,6 +40,8 @@ class ActionCenterTests(CatalogTestMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["summary"], {"total": 1, "critical": 1, "warning": 0})
         self.assertEqual(response.data["items"][0]["id"], f"job:{visible.pk}")
+        self.assertIn("time limit", response.data["items"][0]["detail"])
+        self.assertNotIn("JOB_TIMEOUT", str(response.data))
         self.assertNotIn("input_file", str(response.data))
 
     def test_imports_require_project_role_and_critical_items_rank_first(self):
@@ -96,6 +98,8 @@ class ActionCenterTests(CatalogTestMixin, TestCase):
 
         self.assertEqual(response.data["summary"], {"total": 1, "critical": 1, "warning": 0})
         self.assertEqual(response.data["items"][0]["id"], f"jira-draft:{draft.pk}")
+        self.assertIn("publication", response.data["items"][0]["detail"])
+        self.assertNotIn("JIRA_DRAFT_PUBLISH_FAILED", str(response.data))
         self.assertEqual(response.data["items"][0]["action_path"], f"/jobs?job={source.pk}")
         self.assertNotIn("description", str(response.data))
 
@@ -109,7 +113,7 @@ class ActionCenterTests(CatalogTestMixin, TestCase):
         create_partial_audit()
         create_expiring_invitation(self.user)
 
-        with self.assertNumQueries(9):
+        with self.assertNumQueries(8):
             response = self.client.get("/api/attention/")
 
         self.assertEqual(response.data["summary"]["total"], 3)

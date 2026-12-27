@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import { viewPreferences } from '@/shared/utils/viewPreferences'
+import { computed, watch } from 'vue'
 import CertificationProjectHeading from '../components/CertificationProjectHeading.vue'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import ComplianceDashboard from '../components/ComplianceDashboard.vue'
@@ -16,7 +18,17 @@ const selected = computed(() =>
   catalog.complianceProjects.find((item) => item.slug === props.project)
 )
 
-const settings = useDashboardSettings(() => selected.value?.slug, browserDashboardSettings)
+watch(
+  selected,
+  (item) => {
+    if (item) viewPreferences(session.getUser.id, 'certification').save({ recent: item.slug })
+  },
+  { immediate: true }
+)
+const settings = useDashboardSettings(
+  () => (selected.value ? `${session.getUser.id}>${selected.value.slug}` : undefined),
+  browserDashboardSettings
+)
 
 function load() {
   void catalog.load().catch(() => undefined) // The store exposes the error and retry state.
@@ -28,16 +40,20 @@ load()
   <CertificationProjectHeading
     :settings="settings"
     :project-name="selected?.name"
-    :picker="{ name: 'compdocsHome' }"
+    :picker="{
+      name: 'compdocsHome',
+      query: catalog.complianceProjects.length === 1 ? { picker: '1' } : {}
+    }"
     :alternate="{ name: 'compdocs', params: { project } }"
   />
   <n-spin v-if="catalog.status === 'loading' && !selected" />
   <n-alert v-else-if="catalog.error" type="error">
-    {{ catalog.error }} <n-button @click="load">Tekrar dene</n-button>
+    <ErrorMessage :message="catalog.error" /> <n-button @click="load">Tekrar dene</n-button>
   </n-alert>
   <ComplianceDashboard
     v-else-if="selected"
     :project="project"
+    :preferences="viewPreferences(session.getUser.id, 'dashboard-filter', project)"
     :load-dashboard="fetchCompdocDashboard"
     :load-risks="fetchDashboardRisks"
     :theme-name="themeName"

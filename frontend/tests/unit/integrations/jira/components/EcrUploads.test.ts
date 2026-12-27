@@ -8,11 +8,13 @@ import { NAIVE_UI_COMPONENTS } from '@/app/plugins/naiveUi'
 import { NAIVE_UI_FEATURE_COMPONENTS } from '@/app/plugins/naiveUiFeatures'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import { useJiraStore } from '@/features/integrations/jira/stores/jira'
+import { previewEcrPdf } from '@/features/integrations/jira/api/ecrWorkflows'
 import EcrTask from '@/features/integrations/jira/components/EcrTask.vue'
 import WatcherAssessmentDialog from '@/features/integrations/jira/components/WatcherAssessmentDialog.vue'
 
 vi.mock('@/features/integrations/jira/api/ecrWorkflows', async (importOriginal) => ({
   ...(await importOriginal<object>()),
+  previewEcrPdf: vi.fn(),
   fetchEcrWorkflows: vi.fn().mockResolvedValue({ count: 0, results: [] })
 }))
 
@@ -82,6 +84,34 @@ it('explains assessment data transfer without adding a confirmation step', async
   expect(button('Assess document')).not.toBeNull()
 })
 
+it.each([
+  ['HYS', ['hys']],
+  ['another project', []]
+])(
+  'only fills a project compatible with the PDF source %s after explicit analysis',
+  async (project, expected) => {
+    const wrapper = await screen('workflow')
+    const preview = vi.mocked(previewEcrPdf)
+    preview.mockClear().mockResolvedValue({
+      snapshot: { project, title: 'Review', ecr_number: '1' },
+      project_key: 'ABC'
+    } as Awaited<ReturnType<typeof previewEcrPdf>>)
+    const input = wrapper.get('input[type=file]')
+    const file = new File(['%PDF-1.4'], 'change.pdf', { type: 'application/pdf' })
+    Object.defineProperty(input.element, 'files', {
+      value: Object.assign([file], { item: (i: number) => (i === 0 ? file : null) })
+    })
+    await input.trigger('change')
+    await flushPromises()
+    expect(preview).not.toHaveBeenCalled()
+    button('Read PDF and identify project').click()
+    await flushPromises()
+    expect(preview).toHaveBeenCalledOnce()
+    expect(wrapper.getComponent(NSelect).props('value')).toEqual(expected)
+    expect(button('Save PDF for review').disabled).toBe(!expected.length)
+  }
+)
+
 describe.each(['assessment', 'workflow'] as const)('%s ECR upload', (kind) => {
   it('provides a button for choosing a PDF and a drop target', async () => {
     await screen(kind)
@@ -97,7 +127,7 @@ describe.each(['assessment', 'workflow'] as const)('%s ECR upload', (kind) => {
 
   it.each(['chooser', 'drop'] as const)('tracks a PDF from the %s and removal', async (source) => {
     const wrapper = await screen(kind)
-    const submit = button(kind === 'assessment' ? 'Assess document' : 'Review PDF snapshot')
+    const submit = button(kind === 'assessment' ? 'Assess document' : 'Save PDF for review')
     if (kind === 'workflow') {
       wrapper.findComponent(NSelect).vm.$emit('update:value', ['hys'])
       await flushPromises()

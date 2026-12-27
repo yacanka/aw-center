@@ -15,16 +15,28 @@
         v-show="!busy"
         :disabled="busy"
         directory-dnd
-        :show-file-list="false"
+        ref="uploader"
+        :default-upload="false"
+        @change="onSelection"
         :max="1"
         accept=".xlsm,.xlsx"
         :custom-request="handleUploadReq"
       >
         <n-upload-dragger>
-          <n-text style="font-size: 16px"> Click or drag a file to this area to upload </n-text>
-          <n-p depth="3" style="margin: 8px 0 0 0"> Upload compliance document Excel file </n-p>
+          <n-text style="font-size: 16px"> Click or drag a workbook here </n-text>
+          <n-p depth="3" style="margin: 8px 0 0 0">
+            Choose a compliance document workbook. Review changes before importing.
+          </n-p>
         </n-upload-dragger>
       </n-upload>
+      <n-alert v-if="fileError" type="error">{{ fileError }}</n-alert>
+      <n-button
+        type="primary"
+        v-if="!busy"
+        :disabled="!workbook"
+        @click="uploader?.submit(selectedId)"
+        >Upload and review</n-button
+      >
       <ImportProgressIndicator :progress="progress" />
     </div>
   </n-modal>
@@ -49,7 +61,10 @@
     </n-tabs>
     <n-alert type="info" :bordered="false">
       Header row {{ source?.header_row }} was detected. Review mappings and validation warnings
-      before saving. This preview is protected against concurrent database changes.
+      before saving. This preview is protected against concurrent database changes. Use one company
+      per row. Company distinguishes documents matched by name or number. For exported rows with a
+      record ID, omit the Company column to keep the current value or leave a mapped cell blank to
+      clear it.
     </n-alert>
     <n-alert v-if="previewNotice" type="warning" style="margin-top: 12px">
       {{ previewNotice }}
@@ -75,12 +90,15 @@
         documents.
       </n-alert>
 
-      <n-data-table
-        :columns="mappingColumns"
-        :data="preview?.mapped_columns || []"
-        class="import-mappings"
-        size="small"
-      />
+      <details v-if="preview.mapped_columns.length">
+        <summary>{{ preview.mapped_columns.length }} mapped columns</summary>
+        <n-data-table
+          :columns="mappingColumns"
+          :data="preview?.mapped_columns || []"
+          class="import-mappings"
+          size="small"
+        />
+      </details>
       <n-alert v-if="preview?.missing_columns.length" type="error" style="margin-top: 12px">
         Missing required columns: {{ preview.missing_columns.join(', ') }}
       </n-alert>
@@ -125,7 +143,9 @@ import {
   NFormItem,
   NP
 } from 'naive-ui'
-import type { DataTableColumns } from 'naive-ui'
+import type { DataTableColumns, UploadInst, UploadOnChange } from 'naive-ui'
+import { ref, watch } from 'vue'
+import { useWorkbookSelection } from '@/shared/composables/useWorkbookSelection'
 import type { ImportMappingRow } from '@/features/compliance/api/compdocImports'
 import { useCompdocImport } from '@/features/compliance/composables/useCompdocImport'
 const mappingColumns: DataTableColumns<ImportMappingRow> = [
@@ -156,6 +176,18 @@ const {
   confirmImport,
   cancelPreview
 } = useCompdocImport(() => props.uploadUrl)
+
+const uploader = ref<UploadInst>()
+const selectedId = ref<string>()
+const onSelection: UploadOnChange = (event) => {
+  selectedId.value = event.fileList[0]?.id
+  selectWorkbook(event)
+}
+const { workbook, fileError, selectWorkbook, resetWorkbook } = useWorkbookSelection()
+watch(showModal, () => {
+  resetWorkbook()
+  if (showModal.value) uploader.value?.clear()
+})
 
 function fieldOptions(column: string) {
   return (source.value?.target_fields || []).map((field) => ({

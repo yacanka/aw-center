@@ -1,11 +1,3 @@
-.cell-color {
-  color: var(--n-text-color);
-}
-
-.cell-color.hovered {
-  color: var(--n-th-icon-color-active);
-}
-
 .compdoc-table-hint {
   display: block;
   margin-top: 8px;

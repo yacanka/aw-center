@@ -116,6 +116,8 @@ function selectDirectoryPerson(selectedPerson: IPerson | null): void {
 function openModal(value: IResponsible, mode: 'new' | 'update') {
   popupMode.value = mode
   person.value = { ...value }
+  if (mode === 'new' && !value.panel && panelOptions.value.length === 1)
+    person.value.panel = panelOptions.value[0].value
   personSearchText.value = value.name
   showModal.value = true
 }

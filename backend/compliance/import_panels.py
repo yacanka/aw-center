@@ -15,7 +15,9 @@ from .panel_assignments import (
 )
 
 
-_EMBEDDED_ATA = re.compile(r"(?<!\w)(?<!\d[-./])(?:\d{2}-\d{2}|\d{4}|\d{2})(?!\w|[-./]\d)")
+# Normalize whole numeric chains so malformed codes cannot yield a partial chapter.
+_ATA_SEPARATOR = re.compile(r"(?<=\d)(?:[^\w,;\r\n]|_)++(?=\d)")
+_EMBEDDED_ATA = re.compile(r"(?<!\w)(?<!\d-)(?:\d{2}-\d{2}|\d{4}|\d{2})(?!\w|-\d)")
 
 
 def _import_ata(value):
@@ -24,7 +26,8 @@ def _import_ata(value):
     except ValidationError:
         if not isinstance(value, str):
             raise
-        chapters = {normalize_ata_chapter(match[0]) for match in _EMBEDDED_ATA.finditer(value)}
+        normalized = _ATA_SEPARATOR.sub("-", value)
+        chapters = {normalize_ata_chapter(match[0]) for match in _EMBEDDED_ATA.finditer(normalized)}
         if len(chapters) != 1:
             raise
         return chapters.pop()
@@ -36,6 +39,14 @@ def _parts(value):
     if isinstance(value, str):
         return tuple(part.strip() for part in value.splitlines() if part.strip())
     return (value,)
+
+
+def _import_panel_name(value, original_names):
+    # Existing catalog names can contain the numeric prefix stripped from new input.
+    name = str(value).strip()
+    if name in original_names:
+        return name
+    return _panel_name(re.sub(r"^[0-9]+ *- *", "", name, count=1))
 
 
 def _panel_name(value):
@@ -57,18 +68,55 @@ class SourcePanels:
     @classmethod
     def parse(cls, source):
         raw = source.get("panel_assignments")
-        if raw not in (None, ""):
-            return cls._parse_explicit(raw)
+        if isinstance(raw, cls):
+            return raw
+        exported = cls._parse_explicit(raw) if raw not in (None, "") else None
+        original_names = set(exported.names) if exported else set()
         names = tuple(dict.fromkeys(
-            _panel_name(re.sub(r"^[0-9]+ *- *", "", str(value).strip(), count=1))
-            for value in _parts(source.get("panel"))
+            _import_panel_name(value, original_names) for value in _parts(source.get("panel"))
         ))
         chapters = tuple(dict.fromkeys(_import_ata(value) for value in _parts(source.get("ata"))))
+        if exported:
+            # Omitted columns carry no edit. A mapped blank explicitly clears the field.
+            if "panel" not in source:
+                names = exported.names
+            original_chapters = exported.chapters + exported.unassigned
+            if "ata" not in source:
+                chapters = original_chapters
+            if set(names) == original_names and set(chapters) == set(original_chapters):
+                return exported
         if len(names) > MAX_DOCUMENT_PANELS or len(chapters) > MAX_DOCUMENT_ATA_CHAPTERS:
             raise ValidationError({"panel": "Use at most 100 panel names and 100 ATA chapters per row."})
         structured = "panel_assignments" in source
         return cls(names if structured or "panel" in source else None,
                    chapters if structured or "ata" in source else None)
+
+    @classmethod
+    def from_workbook_pairs(cls, pairs):
+        """Keep exact panel names, memberships without chapters and unattached ATA values."""
+        names = {}
+        chapters = defaultdict(list)
+        owners = {}
+        for panel, ata in pairs:
+            key = None
+            if panel not in (None, ""):
+                name = _panel_name(panel)
+                key = normalize_panel_name(name)
+                if key in names and names[key] != name:
+                    raise ValidationError({"panel": "Use the same spelling for each panel."})
+                names[key] = name
+            if ata not in (None, ""):
+                code = _import_ata(ata)
+                if code in owners and owners[code] != key:
+                    raise ValidationError({"ata": "Assign each ATA to at most one panel."})
+                if code not in owners:
+                    chapters[key].append(code)
+                    owners[code] = key
+        if len(names) > MAX_DOCUMENT_PANELS or len(owners) > MAX_DOCUMENT_ATA_CHAPTERS:
+            raise ValidationError({"panel": "Use at most 100 panels and 100 ATA chapters per document."})
+        exact = tuple((name, tuple(chapters[key])) for key, name in names.items())
+        assigned = tuple(code for _, codes in exact for code in codes)
+        return cls(tuple(names.values()), assigned, exact, tuple(chapters[None]), explicit=True)
 
     @classmethod
     def _parse_explicit(cls, raw):

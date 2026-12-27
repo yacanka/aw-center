@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import type { ErrorFeedback } from '@/shared/api/apiError'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
@@ -14,10 +16,22 @@ import {
 } from '@/features/compliance/api/compdocColumns'
 import type { IColumnSetting, ICompDocFieldMetadata } from '@/features/compliance/models/compdocs'
 
+import { viewPreferences } from '@/shared/utils/viewPreferences'
+import { useSessionStore } from '@/features/session/stores/session'
+const session = useSessionStore()
 const route = useRoute()
 const router = useRouter()
 const catalog = useProjectCatalogStore()
-const project = computed(() => (typeof route.query.project === 'string' ? route.query.project : ''))
+const project = computed(() => {
+  if (typeof route.query.project === 'string') return route.query.project
+  return catalog.complianceProjects.length === 1 ? catalog.complianceProjects[0].slug : ''
+})
+const columnScope = computed(() =>
+  session.getUser.id ? `${session.getUser.id}>${project.value}` : project.value
+)
+const sizePreferences = computed(() =>
+  viewPreferences(session.getUser.id, 'compdocs-size', project.value)
+)
 const options = computed(() =>
   catalog.complianceProjects.map((item) => ({ label: item.name, value: item.slug }))
 )
@@ -30,7 +44,7 @@ const settings = ref<IColumnSetting[]>([])
 const schemaVersion = ref(0)
 const pageSize = ref(8)
 const loading = ref(false)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 const saved = ref('')
 const snapshot = () => JSON.stringify({ settings: settings.value, pageSize: pageSize.value })
 const dirty = computed(() => Boolean(saved.value) && saved.value !== snapshot())
@@ -57,11 +71,8 @@ async function load() {
   try {
     fields.value = controller.fields
     schemaVersion.value = controller.fieldsSchemaVersion
-    settings.value = readCompdocColumnSettings(project.value, fields.value, schemaVersion.value)
-    pageSize.value = Math.min(
-      200,
-      Math.max(1, Number(localStorage.getItem('compdocs>page_size')) || 8)
-    )
+    settings.value = readCompdocColumnSettings(columnScope.value, fields.value, schemaVersion.value)
+    pageSize.value = Math.min(200, Math.max(1, Number(sizePreferences.value.read().size) || 8))
     saved.value = snapshot()
   } catch {
     error.value = 'Browser storage is unavailable. Enable it and retry to manage your preferences.'
@@ -71,8 +82,8 @@ function save() {
   if (!canView.value || loading.value || error.value) return
   try {
     settings.value = reconcileColumnSettings(settings.value, fields.value)
-    saveCompdocColumnSettings(project.value, schemaVersion.value, settings.value)
-    localStorage.setItem('compdocs>page_size', String(pageSize.value))
+    saveCompdocColumnSettings(columnScope.value, schemaVersion.value, settings.value)
+    sizePreferences.value.save({ size: pageSize.value })
     saved.value = snapshot()
     window.$message.success('Settings saved.')
   } catch {
@@ -111,7 +122,9 @@ void catalog.load().catch(() => undefined)
         text
         @click="
           router.push(
-            canView ? { name: 'compdocs', params: { project } } : { name: 'compdocsHome' }
+            canView
+              ? { name: 'compdocs', params: { project } }
+              : { name: 'compdocsHome', query: { view: 'documents' } }
           )
         "
         >Back to compliance documents</n-button
@@ -140,7 +153,7 @@ void catalog.load().catch(() => undefined)
       :can-manage="catalog.hasManagementRole(project, 'compliance', 'manager')"
     />
     <n-alert v-if="catalog.error" type="error"
-      >{{ catalog.error }}
+      ><ErrorMessage :message="catalog.error" />
       <n-button @click="catalog.load(true).catch(() => undefined)">Retry</n-button></n-alert
     >
     <n-alert v-else-if="project && catalog.status === 'ready' && !canView" type="warning"
@@ -149,7 +162,7 @@ void catalog.load().catch(() => undefined)
     <n-empty v-else-if="!project" description="Select a project to configure its document table." />
     <n-spin v-else-if="loading" />
     <n-alert v-else-if="error" type="error"
-      >{{ error }} <n-button @click="load">Retry</n-button></n-alert
+      ><ErrorMessage :message="error" /> <n-button @click="load">Retry</n-button></n-alert
     >
     <template v-else-if="canView && fields.length">
       <n-card title="Table display" size="small">

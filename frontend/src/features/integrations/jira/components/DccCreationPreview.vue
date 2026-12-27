@@ -29,8 +29,16 @@
                   </n-tag>
                   <n-text strong>{{ check.title }}</n-text>
                 </n-flex>
-                <n-text>{{ check.detail }}</n-text>
-                <n-text depth="3">Next step: {{ check.recovery_hint }}</n-text>
+                <n-text>
+                  <ErrorMessage
+                    :message="
+                      errorFeedback(
+                        check.detail,
+                        check.status === 'success' ? undefined : check.recovery_hint
+                      )
+                    "
+                  />
+                </n-text>
               </n-space>
             </n-list-item>
           </n-list>
@@ -64,9 +72,10 @@
           type="primary"
           :loading="confirming"
           :disabled="requiresAcknowledgement && !warningsAcknowledged"
+          class="confirm-action"
           @click="confirmSnapshot"
         >
-          Confirm and queue
+          Confirm, generate and download
         </n-button>
       </n-space>
     </n-space>
@@ -74,6 +83,8 @@
 </template>
 
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import { errorFeedback } from '@/shared/api/apiError'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { computed, ref, watch } from 'vue'
 import type { Job } from '@/features/jobs/api/jobs'
@@ -121,3 +132,16 @@ function checkTagType(status: DccReadinessCheck['status']): 'success' | 'warning
   return status === 'warning' ? 'warning' : 'info'
 }
 </script>
+
+<style scoped>
+.confirm-action {
+  max-width: 100%;
+  min-height: 34px;
+  height: auto;
+  padding-block: 8px;
+}
+.confirm-action :deep(.n-button__content) {
+  white-space: normal;
+  line-height: 1.3;
+}
+</style>

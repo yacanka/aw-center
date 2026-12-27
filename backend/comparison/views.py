@@ -11,6 +11,7 @@ from django.core.files import File
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -21,8 +22,13 @@ from jobs.api import job_creation_response
 from jobs.models import Job, JobStatus
 from jobs.services import create_job, require_idempotency_key
 
-from .contracts import CompareError, PRESETS, resolve_options
+from .contracts import CompareError, MAX_COLUMNS, PRESETS, resolve_options
 from .packaging import INPUT_POLICY, create_package
+
+
+class InspectionUnavailable(APIException):
+    status_code = 409
+    default_code = 'COMPARE_ARTIFACT_UNAVAILABLE'
 
 
 def comparison_errors(view):
@@ -32,9 +38,6 @@ def comparison_errors(view):
             return view(*args, **kwargs)
         except CompareError as error:
             return error_response(error.detail, error.code, response_status=400)
-        except (OSError, PrivateFileIntegrityError):
-            return error_response('The stored comparison input is unavailable or failed integrity verification.',
-                                  'COMPARE_ARTIFACT_UNAVAILABLE', response_status=409)
     return wrapped
 
 
@@ -42,10 +45,10 @@ def parameters(request):
     value = request.data.get('parameters', {})
     try:
         value = json.loads(value) if isinstance(value, str) else value
-    except (ValueError, TypeError) as error:
-        raise CompareError('Select valid comparison parameters.') from error
+    except (ValueError, TypeError, RecursionError) as error:
+        raise CompareError('The comparison settings could not be read as JSON.') from error
     if not isinstance(value, dict):
-        raise CompareError('Select valid comparison parameters.')
+        raise CompareError('The comparison settings must be submitted as one object.')
     return value
 
 
@@ -53,14 +56,23 @@ def owned_inspection(request, identifier):
     try:
         identifier = UUID(str(identifier))
     except ValueError as error:
-        raise CompareError('Select a valid inspection.') from error
+        raise CompareError('The inspection identifier is invalid. Inspect the two tables again.') from error
     cutoff = timezone.now() - timedelta(days=settings.JOB_ARTIFACT_RETENTION_DAYS)
     return get_object_or_404(Job, pk=identifier, owner=request.user, kind='comparison.inspect',
                              status=JobStatus.SUCCEEDED, completed_at__gte=cutoff)
 
 
+def _open_inspection_file(file, digest, description):
+    try:
+        return open_verified_private_file(file, digest)
+    except FileNotFoundError as error:
+        raise InspectionUnavailable(f'The stored {description} is missing.') from error
+    except PrivateFileIntegrityError as error:
+        raise InspectionUnavailable(f'The stored {description} could not be verified.') from error
+
+
 def inspection_data(job):
-    with open_verified_private_file(job.output_file, job.output_sha256) as handle:
+    with _open_inspection_file(job.output_file, job.output_sha256, 'table inspection result') as handle:
         return json.load(handle)
 
 
@@ -103,7 +115,7 @@ def enqueue(request, *, inspection):
         selection = supplied.get('selection', inspected['selection']) if inspection else inspected['selection']
         if not inspection:
             validate_inspection_options(inspected, options, supplied)
-        with open_verified_private_file(source.input_file, source.input_sha256) as handle:
+        with _open_inspection_file(source.input_file, source.input_sha256, 'workbook pair') as handle:
             return persist(request, File(handle, name='comparison.zip'), 'excel', options, selection, inspection, key, source)
     first = validate_request_upload(request, 'first', INPUT_POLICY)
     second = validate_request_upload(request, 'second', INPUT_POLICY)
@@ -136,30 +148,42 @@ def persist(request, package, family, options, selection, inspection, key, sourc
 
 def validate_selection(selection):
     if not isinstance(selection, dict):
-        raise CompareError('Select valid table options.')
+        raise CompareError('The worksheet and column selections must be submitted together as one object.')
     # Bound JSON independently from the upload body and avoid persisting arbitrary
     # browser state. Detailed column validation happens against the parsed tables.
-    if set(selection) - {'first', 'second', 'columns', 'matching'} or len(json.dumps(selection)) > 16000:
-        raise CompareError('Select valid bounded table options.')
-    for side in ('first', 'second'):
-        table = selection.get(side, {})
-        if not isinstance(table, dict) or set(table) - {'sheet', 'header_row'}:
-            raise CompareError('Select valid table options.')
-        if 'sheet' in table and (not isinstance(table['sheet'], str) or not 1 <= len(table['sheet']) <= 31):
-            raise CompareError('Select a valid worksheet name.')
-        if 'header_row' in table and (type(table['header_row']) is not int or not 1 <= table['header_row'] <= 20):
-            raise CompareError('Select a header row from the first 20 rows.')
-    matching = selection.get('matching', {})
+    if set(selection) - {'first', 'second', 'columns', 'matching'}:
+        raise CompareError('The selection includes unsupported table settings. Inspect the two tables again.')
+    if len(json.dumps(selection)) > 16000:
+        raise CompareError('The table settings exceed the 16,000-character limit.')
+    _validate_table(selection.get('first', {}), 'old')
+    _validate_table(selection.get('second', {}), 'new')
+    _validate_matching(selection.get('matching', {}))
+    _validate_columns(selection.get('columns', []))
+
+
+def _validate_table(table, side):
+    if not isinstance(table, dict) or set(table) - {'sheet', 'header_row'}:
+        raise CompareError(f'Only the worksheet and header row can be selected for the {side} table.')
+    if 'sheet' in table and (not isinstance(table['sheet'], str) or not 1 <= len(table['sheet']) <= 31):
+        raise CompareError(f'The worksheet name for the {side} table must contain 1 to 31 characters.')
+    if 'header_row' in table and (type(table['header_row']) is not int or not 1 <= table['header_row'] <= 20):
+        raise CompareError(f'Select a header row from rows 1–20 of the {side} table.')
+
+
+def _validate_matching(matching):
     if not isinstance(matching, dict) or set(matching) - {'mode', 'keys'}:
-        raise CompareError('Select valid row matching options.')
+        raise CompareError('The row matching settings can include only the matching method and identity columns.')
     if matching.get('mode', 'auto') not in ('auto', 'keys', 'position'):
-        raise CompareError('Select a supported row matching method.')
+        raise CompareError('Match rows using Automatic suggestion, Identity columns or Row order.')
     keys = matching.get('keys', [])
-    if not isinstance(keys, list) or len(keys) > 3 or any(type(value) is not int or not 0 <= value < 100 for value in keys):
-        raise CompareError('Select up to three identity columns.')
-    columns = selection.get('columns', [])
-    if not isinstance(columns, list) or len(columns) > 100:
-        raise CompareError('Select valid column mappings.')
-    for pair in columns:
-        if not isinstance(pair, list) or len(pair) != 2 or any(type(value) is not int or not 0 <= value < 100 for value in pair):
-            raise CompareError('Select valid column mappings.')
+    if not isinstance(keys, list) or len(keys) > 3 or any(type(v) is not int or not 0 <= v < MAX_COLUMNS for v in keys):
+        raise CompareError(f'Select up to three identity columns from the first {MAX_COLUMNS} columns.')
+
+
+def _validate_columns(columns):
+    if not isinstance(columns, list) or len(columns) > MAX_COLUMNS:
+        raise CompareError(f'Select at most {MAX_COLUMNS} pairs of old and new columns.')
+    for number, pair in enumerate(columns, 1):
+        if (not isinstance(pair, list) or len(pair) != 2
+                or any(type(value) is not int or not 0 <= value < MAX_COLUMNS for value in pair)):
+            raise CompareError(f'Column mapping {number} needs one column from each table.')

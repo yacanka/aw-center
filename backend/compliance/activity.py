@@ -12,8 +12,7 @@ from rest_framework.utils.urls import remove_query_param, replace_query_param
 
 from awcenter.pagination import StandardResultsSetPagination
 
-from .models import ReviewTask
-from .serializers import ReviewTaskSerializer, WorkflowEventSerializer
+from .serializers import WorkflowEventSerializer
 
 
 def activity_index(document, before=None):
@@ -31,10 +30,7 @@ def activity_index(document, before=None):
             index_rows = index_rows.filter(predicate)
         return index_rows.values_list("at", "kind_key", "row_key")
 
-    reviews = document.review_tasks.all()
     return index(document.workflow_events.all(), "workflow", "created_at").union(
-        index(reviews, "request", "created_at"),
-        index(reviews.filter(decided_at__isnull=False), "decision", "decided_at"),
         index(document.history.all(), "history", "history_date", "history_id"),
         all=True,
     ).order_by("-at", "-kind_key", "-row_key")
@@ -82,7 +78,6 @@ def activity_items(document, page):
 
     histories = rows(document.history.select_related("history_user"), "history")
     events = rows(document.workflow_events.select_related("actor"), "workflow")
-    reviews = rows(document.review_tasks.all(), "request", "decision")
     items = []
     for at, kind, key in page:
         if kind == "history":
@@ -93,15 +88,11 @@ def activity_items(document, page):
                 "history_user": str(row.history_user or ""),
                 "history_change_reason": row.history_change_reason or "",
             }
-        elif kind == "workflow":
-            data = WorkflowEventSerializer(events[UUID(key)]).data
         else:
-            data = ReviewTaskSerializer(reviews[UUID(key)]).data
-            if kind == "request":
-                data.update(status=ReviewTask.Status.PENDING, decision_note="", decided_by_username="", decided_at=None)
+            data = WorkflowEventSerializer(events[UUID(key)]).data
         items.append({
             "at": serializers.DateTimeField().to_representation(at),
-            "type": "review" if kind in ("request", "decision") else kind,
+            "type": kind,
             "data": data,
         })
     return items

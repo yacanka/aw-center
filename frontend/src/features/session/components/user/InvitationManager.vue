@@ -42,11 +42,12 @@
 </template>
 
 <script setup lang="ts">
+import { showErrorMessage } from '@/shared/services/notify'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { computed, h, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { NButton, NTag, type DataTableColumns, type PaginationInfo } from 'naive-ui'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
 import {
   listUserInvitations,
   revokeUserInvitation,
@@ -152,7 +153,7 @@ async function fetchInvitations(): Promise<void> {
     invitations.value = response.results
     count.value = response.count
   } catch (error) {
-    window.$message.error(formatApiError(error))
+    showErrorMessage(formatApiErrorFeedback(error))
   } finally {
     loading.value = false
   }
@@ -194,7 +195,7 @@ async function performRevoke(invitationId: number): Promise<void> {
     window.$message.success('Invitation revoked.')
     await fetchInvitations()
   } catch (error) {
-    window.$message.error(formatApiError(error))
+    showErrorMessage(formatApiErrorFeedback(error))
   }
 }
 

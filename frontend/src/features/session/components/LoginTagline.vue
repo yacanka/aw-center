@@ -6,11 +6,11 @@ const messages = [
   'Less routine. More room for your expertise.',
   'Bring your projects, documents and next steps together.',
   'Turn repetitive tasks into repeatable workflows.',
-  'Keep compliance documents moving from draft to review.',
+  'Track compliance document deliveries and deadlines.',
   'Give every document a place. Give every change a history.',
   'From spreadsheet to cover pages, without the busywork.',
   'Create project documents with a consistent starting point.',
-  'Make document reviews part of the flow.',
+  'Follow document revisions as you work.',
   'Keep project responsibilities clear and work in context.',
   'Follow the progress of your work in one workspace.',
   'Turn document preparation into time for better decisions.',
@@ -101,7 +101,7 @@ onBeforeUnmount(() => {
       {{ visibleText }}<span v-if="!reducedMotion" class="cursor"></span>
     </p>
     <p class="sr-only">
-      AW Center brings project documents, compliance reviews and automation into one workspace.
+      AW Center brings project documents, compliance tracking and automation into one workspace.
     </p>
   </div>
 </template>

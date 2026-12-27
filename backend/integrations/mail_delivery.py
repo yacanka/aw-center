@@ -1,4 +1,4 @@
-"""Database leases shared by the three durable email outboxes.
+"""Database leases shared by the password-reset and JIRA reminder outboxes.
 
 Callers supply the ordered, domain-scoped queryset and delivery policy. The
 transaction ends before rendering or SMTP. No message content is read here.
@@ -14,7 +14,7 @@ from django.utils import timezone
 
 
 def delivery_batch_size():
-    return max(int(settings.COMPDOC_NOTIFICATION_BATCH_SIZE), 1)
+    return max(int(settings.NOTIFICATION_BATCH_SIZE), 1)
 
 
 def iter_delivery_claims(claim):

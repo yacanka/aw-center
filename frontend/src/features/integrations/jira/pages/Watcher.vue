@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, h, nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
+import { computed, h, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { Settings20Regular } from '@vicons/fluent'
 import { useRouter } from 'vue-router'
 import {
@@ -12,6 +14,9 @@ import {
   useThemeVars
 } from 'naive-ui'
 import type { IJiraTrackedIssue } from '@/features/integrations/jira/models/records'
+import { issueReference as normalizeReference } from '../models/issueReference'
+import { fetchJiraTrackedIssues } from '../api/jiraRecords'
+import { useLatestRequest } from '@/shared/composables/useLatestRequest'
 import { useWatcherRecords } from '../composables/useWatcherRecords'
 import { useWatcherPreferences } from '../composables/useWatcherPreferences'
 import { getStringFilterMenuFunc } from '@/shared/components/table/valueFilterMenus'
@@ -78,7 +83,7 @@ const {
   handlePageUpdate,
   handlePageSizeUpdate,
   openImport,
-  addIssue,
+  addIssue: importIssue,
   remove,
   updateFilter,
   statuses,
@@ -92,18 +97,70 @@ const {
   syncRow,
   syncPage
 } = useWatcherRecords()
+const duplicateCheck = useLatestRequest()
+const checkingReference = ref(false)
+const found = ref<IJiraTrackedIssue | null>(null)
+const normalized = computed(() => normalizeReference(issueReference.value))
+const key = computed(() => normalized.value?.split('/').pop()?.toUpperCase())
+const existing = computed(() => records.value.find((row) => row.issue === key.value) ?? found.value)
+watch(
+  [issueReference, importVisible],
+  () => {
+    duplicateCheck.invalidate()
+    checkingReference.value = false
+    found.value = null
+    mutationError.value = ''
+  },
+  { flush: 'sync' }
+)
+
+async function pasted(event: Event) {
+  if (
+    (event as InputEvent).inputType !== 'insertFromPaste' ||
+    !normalized.value ||
+    mutationBusy.value
+  )
+    return
+  issueReference.value = normalized.value
+  if (
+    existing.value ||
+    !key.value ||
+    (pageMeta.value.count === 0 && !hasFilters.value && !loading.value)
+  )
+    return
+  const current = duplicateCheck.begin()
+  checkingReference.value = true
+  try {
+    const result = await fetchJiraTrackedIssues({ issue: key.value })
+    if (current()) found.value = result.results.find((row) => row.issue === key.value) ?? null
+  } catch (error) {
+    if (current()) mutationError.value = formatApiErrorFeedback(error)
+  } finally {
+    if (current()) checkingReference.value = false
+  }
+}
+
+function addIssue() {
+  if (checkingReference.value || mutationBusy.value) return
+  if (existing.value) {
+    const record = existing.value
+    importVisible.value = false
+    openDetails(record)
+  } else void importIssue()
+}
+
 const { preferences, preferencesLoading, applyPreferences, loadPreferences, saveOutstanding } =
   useWatcherPreferences()
 const reminderDialog = ref<InstanceType<typeof DccReminderDialog> | null>(null)
 const assessmentDialog = ref<InstanceType<typeof WatcherAssessmentDialog> | null>(null)
 const projects = ref<JiraProject[]>([])
-const projectError = ref(false)
+const projectError = ref<ErrorFeedback>('')
 async function loadProjects() {
-  projectError.value = false
+  projectError.value = ''
   try {
     projects.value = await fetchJiraProjects()
-  } catch {
-    projectError.value = true
+  } catch (error) {
+    projectError.value = formatApiErrorFeedback(error)
   }
 }
 onMounted(loadProjects)
@@ -268,6 +325,7 @@ onMounted(() => {
     </n-modal>
     <n-alert v-if="projectError" type="warning" role="alert">
       Project names and assessment options are unavailable.
+      <ErrorMessage :message="projectError" />
       <n-button text type="primary" @click="loadProjects">Retry project catalog</n-button>
     </n-alert>
     <div class="watcher-toolbar">
@@ -360,7 +418,7 @@ onMounted(() => {
     </n-form>
     <n-alert v-if="listError" type="error" role="alert" title="Could not load tracked issues">
       <n-space vertical
-        ><n-text>{{ listError }}</n-text
+        ><n-text><ErrorMessage :message="listError" /></n-text
         ><n-button @click="fetchDcc">Try again</n-button></n-space
       >
     </n-alert>
@@ -473,9 +531,9 @@ onMounted(() => {
                 >Open in JIRA</n-button
               ></n-flex
             >
-            <n-alert v-if="statusErrors[selectedRecord.id]" type="error" role="alert">{{
-              statusErrors[selectedRecord.id]
-            }}</n-alert>
+            <n-alert v-if="statusErrors[selectedRecord.id]" type="error" role="alert"
+              ><ErrorMessage :message="statusErrors[selectedRecord.id]"
+            /></n-alert>
             <n-spin
               v-if="syncingIds.includes(selectedRecord.id)"
               description="Loading issue details…"
@@ -506,7 +564,7 @@ onMounted(() => {
       :close-on-esc="!mutationBusy"
     >
       <n-p>Track an existing parent issue. Its title and projects are filled from JIRA.</n-p>
-      <n-form-item label="JIRA issue URL or key"
+      <n-form-item label="JIRA issue URL or key" @input="pasted"
         ><n-input
           v-model:value="issueReference"
           :maxlength="2048"
@@ -515,15 +573,20 @@ onMounted(() => {
           :input-props="{ 'aria-label': 'JIRA issue URL or key' }"
           @keyup.enter="addIssue"
       /></n-form-item>
-      <n-alert v-if="mutationError" type="error" role="alert">{{ mutationError }}</n-alert>
+      <n-text v-if="existing" role="status"
+        >{{ existing.issue }} is already tracked · {{ existing.title }}</n-text
+      >
+      <n-alert v-if="mutationError" type="error" role="alert"
+        ><ErrorMessage :message="mutationError"
+      /></n-alert>
       <template #action
         ><n-button :disabled="mutationBusy" @click="importVisible = false">Cancel</n-button
         ><n-button
           type="primary"
-          :loading="mutationBusy"
+          :loading="mutationBusy || checkingReference"
           :disabled="!issueReference.trim()"
           @click="addIssue"
-          >Add issue</n-button
+          >{{ existing ? 'Open tracked issue' : 'Add issue' }}</n-button
         ></template
       >
     </n-modal>

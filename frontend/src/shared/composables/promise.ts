@@ -1,5 +1,5 @@
-import type { AxiosError, AxiosResponse } from 'axios'
-import { formatApiError } from '@/shared/api/apiError'
+import { AxiosError, type AxiosResponse } from 'axios'
+import { formatApiErrorFeedback, RequestError, type ErrorFeedback } from '@/shared/api/apiError'
 import { notifyWarning } from '@/shared/services/notify'
 import { isPaginatedResponse } from '@/shared/services/pagination'
 import { isAuthenticationFailure } from '@/shared/api/http'
@@ -10,17 +10,7 @@ type RequestOptions = {
   suppressAuthenticationWarning?: boolean
 }
 
-export class RequestError extends Error {
-  constructor(
-    message: string,
-    readonly status?: number,
-    readonly code?: string,
-    readonly errors?: unknown
-  ) {
-    super(message)
-    this.name = 'RequestError'
-  }
-}
+export { RequestError }
 
 function handleAuthenticationFailure(error: AxiosError<ErrorPayload>, options: RequestOptions) {
   if (!isAuthenticationFailure(error)) return
@@ -31,7 +21,15 @@ function handleAuthenticationFailure(error: AxiosError<ErrorPayload>, options: R
 function handleSuccessfulResponse<T>(response: AxiosResponse<T>) {
   if ([200, 201, 204].includes(response.status)) return response.data
 
-  throw new Error(`Request failed with status: ${response.status}`)
+  // Adapters with a custom validateStatus may resolve a failed response.
+  // Retain the body so the same field errors and guidance reach the caller.
+  throw new AxiosError(
+    'Unexpected response status.',
+    undefined,
+    response.config,
+    response.request,
+    response
+  )
 }
 
 /**
@@ -40,7 +38,7 @@ function handleSuccessfulResponse<T>(response: AxiosResponse<T>) {
 export async function handleRequest<T>(
   request: Promise<AxiosResponse<T>>,
   onSuccess: ((data: T) => void) | undefined,
-  onError: (errorMsg: string) => void,
+  onError: (errorMsg: ErrorFeedback) => void,
   onFinally?: () => void,
   options: RequestOptions = {}
 ) {
@@ -52,11 +50,11 @@ export async function handleRequest<T>(
     onSuccess?.(successData as T)
     return data
   } catch (error) {
-    const axiosError = error as AxiosError<ErrorPayload>
+    const axiosError = (error ?? {}) as AxiosError<ErrorPayload>
     if (axiosError.code === 'ERR_CANCELED') {
       throw new RequestError('Request cancelled.', undefined, 'REQUEST_CANCELLED')
     }
-    const errorMessage = formatApiError(axiosError.response?.data)
+    const errorMessage = formatApiErrorFeedback(error)
     const isAuthFailure = isAuthenticationFailure(axiosError)
     handleAuthenticationFailure(axiosError, options)
     if (!isAuthFailure || options.suppressAuthenticationWarning) onError(errorMessage)

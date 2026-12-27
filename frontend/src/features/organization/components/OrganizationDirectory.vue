@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import type { ErrorFeedback } from '@/shared/api/apiError'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { useThemeVars } from 'naive-ui'
 defineProps<{
   title: string
   description: string
   loading: boolean
-  error: string
+  error: ErrorFeedback
   empty: string
   count: number
 }>()
@@ -23,7 +25,8 @@ const theme = useThemeVars()
     <div class="filters"><slot name="filters" /></div>
     <n-alert v-if="error" type="error"
       ><n-flex align="center"
-        >{{ error }} <n-button size="small" @click="$emit('retry')">Retry</n-button></n-flex
+        ><ErrorMessage :message="error" />
+        <n-button size="small" @click="$emit('retry')">Retry</n-button></n-flex
       ></n-alert
     >
     <n-spin v-else :show="loading" :aria-busy="loading">

@@ -148,10 +148,7 @@ test('PDF JSON Blob failures preserve the API error contract and diagnostic refe
       assert.equal(error.response.status, 403)
       assert.deepEqual(error.response.data, payload)
       assert.equal(getApiErrorCode(error), 'permission_denied')
-      assert.equal(
-        formatApiError(error),
-        'Project access was revoked.\nReference: report-request-42'
-      )
+      assert.equal(formatApiError(error), 'Project access was revoked.')
       return true
     })
   } finally {
@@ -159,13 +156,12 @@ test('PDF JSON Blob failures preserve the API error contract and diagnostic refe
   }
 })
 
-test('non-JSON PDF errors retain the original error and safe fallback', async () => {
+test('non-JSON PDF errors retain their status and explain the gateway failure safely', async () => {
   const { default: axiosLib } = await import('axios')
   const { apiClient: axios } = await import('../../src/shared/api/http.ts')
   const { downloadReportPdf } =
     await import('../../src/features/management-reports/api/managementReports.ts')
-  const { formatApiError, FALLBACK_ERROR_MESSAGE } =
-    await import('../../src/shared/api/apiError.ts')
+  const { formatApiError } = await import('../../src/shared/api/apiError.ts')
   const failure = new axiosLib.AxiosError('Request failed with status code 502')
   const body = new Blob(['<html>upstream failure</html>'], { type: 'text/html' })
   failure.response = { status: 502, data: body }
@@ -177,7 +173,8 @@ test('non-JSON PDF errors retain the original error and safe fallback', async ()
     await assert.rejects(downloadReportPdf('saved'), (error) => {
       assert.equal(error, failure)
       assert.equal(error.response.data, body)
-      assert.equal(formatApiError(error), FALLBACK_ERROR_MESSAGE)
+      assert.match(formatApiError(error), /gateway/i)
+      assert.doesNotMatch(formatApiError(error), /upstream failure|html/)
       return true
     })
   } finally {

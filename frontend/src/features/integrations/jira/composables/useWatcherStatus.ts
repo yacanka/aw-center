@@ -1,5 +1,6 @@
+import { isJiraConnectionError, useJiraConnectionNavigation } from './useJiraConnectionNavigation'
 import { computed, onScopeDispose, ref, type Ref } from 'vue'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import type { IJiraTrackedIssue } from '../models/records'
 import { fetchWatcherStatus, type WatcherStatus } from '../api/watcher'
 
@@ -22,8 +23,9 @@ export function useWatcherStatus(
   records: Ref<IJiraTrackedIssue[]>,
   selectedRecord: Ref<IJiraTrackedIssue | null>
 ) {
+  const { reconnectJira } = useJiraConnectionNavigation()
   const statuses = ref<Record<string, WatcherStatus>>({})
-  const statusErrors = ref<Record<string, string>>({})
+  const statusErrors = ref<Record<string, ErrorFeedback>>({})
   const syncingIds = ref<string[]>([])
   const syncing = ref(false)
   const checkedCount = computed(() => records.value.filter((row) => statuses.value[row.id]).length)
@@ -75,7 +77,7 @@ export function useWatcherStatus(
       if (record) updateMetadata(record, status)
     }
   }
-  async function syncRow(row: IJiraTrackedIssue): Promise<void> {
+  async function syncRow(row: IJiraTrackedIssue) {
     if (disposed || syncingIds.value.includes(row.id)) return
     syncingIds.value.push(row.id)
     const previous = statuses.value[row.id]
@@ -86,7 +88,11 @@ export function useWatcherStatus(
     } catch (error) {
       if (!disposed && statuses.value[row.id] === previous) {
         clearStatus(row.id)
-        statusErrors.value[row.id] = formatApiError(error)
+        statusErrors.value[row.id] = formatApiErrorFeedback(error)
+        if (isJiraConnectionError(error)) {
+          await reconnectJira(error)
+          return false
+        }
       }
     } finally {
       syncingIds.value = syncingIds.value.filter((id) => id !== row.id)
@@ -101,7 +107,7 @@ export function useWatcherStatus(
     try {
       for (const row of rows) {
         if (disposed) break
-        await syncRow(row)
+        if ((await syncRow(row)) === false) break
         syncFinished.value++
       }
     } finally {

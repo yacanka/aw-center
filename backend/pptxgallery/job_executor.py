@@ -13,7 +13,7 @@ from jobs.contracts import JobExecutionFailure, JobExecutionResult
 from jobs.execution import current_execution_lease, lock_active_execution, update_progress
 from jobs.storage import private_job_storage
 
-from .converters import normalized_slide_payloads, render_pptx_to_images
+from .converters import PresentationConversionError, normalized_slide_payloads, render_pptx_to_images
 from .models import Presentation, Slide
 
 
@@ -50,14 +50,8 @@ def execute_presentation_conversion(job):
             "Presentation conversion completed.",
             receipt,
         )
-    except JobExecutionFailure:
-        raise
-    except Exception as error:
-        raise JobExecutionFailure(
-            "Presentation conversion failed.",
-            "PRESENTATION_CONVERSION_FAILED",
-            retryable=True,
-        ) from error
+    except PresentationConversionError as error:
+        raise JobExecutionFailure(str(error), error.code, retryable=True) from error
     finally:
         input_path.unlink(missing_ok=True)
         if not result_ready:
@@ -98,7 +92,14 @@ def _store_generated_slides(job, presentation, image_paths, staged_names):
     last_progress = 35
     update_progress(job.id, last_progress, f"Preparing {total} slides for the gallery.")
     for index, image_path in enumerate(image_paths, start=1):
-        image_bytes, thumb_bytes = normalized_slide_payloads(image_path)
+        try:
+            image_bytes, thumb_bytes = normalized_slide_payloads(image_path)
+        except PresentationConversionError as error:
+            raise JobExecutionFailure(
+                f"Slide {index} could not be prepared for the gallery. {error} "
+                "Check the slide in PowerPoint and upload a new copy.",
+                error.code,
+            ) from error
         base = (
             f"presentations/{presentation.owner_id}/{presentation.id}/"
             f"executions/{job.id}"

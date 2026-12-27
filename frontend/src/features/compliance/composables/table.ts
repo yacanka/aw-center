@@ -41,14 +41,16 @@ export function serializeCompdocFilters(filters: CompdocFilterValue) {
   )
 }
 
-/** Return unique non-empty document numbers for DocProof lookups. */
+/** Check a shared cover or document just once for the visible page. */
 export function collectUniqueTechDocumentNumbers(rows: ICompDoc[]) {
-  return [...new Set(rows.map((row) => row.document_no).filter(Boolean))] as string[]
-}
-
-/** Wait for the requested retry delay. */
-export function waitForRetry(delayMilliseconds: number) {
-  return new Promise((resolve) => window.setTimeout(resolve, delayMilliseconds))
+  return [
+    ...new Set(
+      rows
+        .flatMap((row) => [row.document_no, row.cover_page_no])
+        .map((value) => value?.trim())
+        .filter(Boolean)
+    )
+  ]
 }
 
 function serializeFilter(key: string, value: unknown): [string, string | boolean | unknown[]][] {

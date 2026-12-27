@@ -1,4 +1,61 @@
-export const FALLBACK_ERROR_MESSAGE = 'Something went wrong.'
+export const FALLBACK_ERROR_MESSAGE =
+  'AW Center received no usable information about the result of this action.'
+
+const verifyResult =
+  'Check whether the action completed before submitting it again. If the result is unclear, tell support the page, action and time.'
+const sessionStep =
+  'Copy any unsaved edits. Reload the page, sign in again and check your access to the selected project.'
+const httpFailures: Record<number, [string, string?]> = {
+  202: [
+    'AW Center accepted the request but has not returned a final result yet.',
+    'Wait for processing to finish, then refresh the list. Do not submit the same request again.'
+  ],
+  400: [
+    'AW Center could not read the submitted form.',
+    'Check the required fields and file formats. Copy your entries before reloading the form.'
+  ],
+  401: ['AW Center requires a signed-in session for this action.', sessionStep],
+  403: ['AW Center could not verify your session or permission for this action.', sessionStep],
+  404: [
+    'The requested item or download is no longer available at this address.',
+    'Refresh the list and reopen the item. For downloads, check that the result has not expired.'
+  ],
+  405: [
+    'This action is unavailable for the selected item.',
+    'Reload the item and use the actions offered for its current state.'
+  ],
+  408: [
+    'The server did not receive the full request in time.',
+    'Check your network connection and try a smaller upload if possible.'
+  ],
+  409: [
+    'The change conflicts with the current version of the item.',
+    'Copy your edits, reload the item and compare the latest values before saving.'
+  ],
+  413: [
+    'The submission exceeds the server size limit.',
+    'Use a smaller file or split the submission into separate batches.'
+  ],
+  415: [
+    'The server does not accept this file or data format.',
+    'Export the original in a supported format and select the new copy.'
+  ],
+  422: [
+    'The server could not validate the submitted values.',
+    'Review the required fields and check the formats shown on the form.'
+  ],
+  429: [
+    'Too many requests were sent in a short time.',
+    'Wait a minute before trying again. Avoid repeated clicks.'
+  ],
+  500: ['The server stopped processing the request without confirming its result.'],
+  502: ['The gateway could not obtain a valid response from the service.'],
+  503: [
+    'The requested service is temporarily unavailable.',
+    'Wait for the service to recover and check whether your last action completed before repeating it.'
+  ],
+  504: ['The gateway timed out while waiting for the service.']
+}
 
 export type ApiErrorPayload = {
   detail: string
@@ -7,6 +64,31 @@ export type ApiErrorPayload = {
   retryable?: boolean
   recovery_hint?: string
   request_id?: string
+}
+
+/** Only user-facing fields may reach a message, never the request identifier. */
+export type ErrorFeedback = string | { detail: string; hint: string }
+
+/** Retain public recovery guidance when handleRequest rethrows a failure for a page. */
+export class RequestError extends Error {
+  readonly feedback: ErrorFeedback
+  readonly status?: number
+  readonly code?: string
+  readonly errors?: unknown
+
+  constructor(feedback: ErrorFeedback, status?: number, code?: string, errors?: unknown) {
+    super(typeof feedback === 'string' ? feedback : feedback.detail)
+    this.name = 'RequestError'
+    this.feedback = feedback
+    this.status = status
+    this.code = code
+    this.errors = errors
+  }
+}
+
+export function errorFeedback(detail: string, hint?: string): ErrorFeedback {
+  const nextStep = hint?.trim()
+  return nextStep && nextStep !== detail.trim() ? { detail, hint: nextStep } : detail
 }
 
 /**
@@ -20,36 +102,103 @@ export function isApiErrorPayload(data: unknown): data is ApiErrorPayload {
 }
 
 /**
- * Formats canonical API errors and transport failures into a user-facing message.
+ * Keep plain-text consumers separate from interactive recovery guidance.
  */
 export function formatApiError(data: unknown): string {
-  const responseData = getResponseData(data)
-  if (responseData !== undefined) return formatApiError(responseData)
-  if (isApiErrorPayload(data)) return formatStandardError(data)
-  if (data instanceof Error && data.message) return data.message
+  const feedback = formatApiErrorFeedback(data)
+  return typeof feedback === 'string' ? feedback : feedback.detail
+}
 
-  return typeof data === 'string' && data ? data : FALLBACK_ERROR_MESSAGE
+function resultCheck(data: unknown): string {
+  const config = isObjectLike(data) && Reflect.get(data, 'config')
+  if (!isRecord(config)) return verifyResult
+  if (config.url === 'session/' && config.method === 'post') {
+    return 'Reload AW Center to check whether you are signed in. Enter your credentials again only if the login form reappears.'
+  }
+  if (config.url === 'tools/outlook/msg/download/') {
+    return 'Check your browser downloads first. If the attachment is missing, open the original MSG file again to get a new download link.'
+  }
+  if (config.method === 'get') {
+    return config.responseType === 'blob'
+      ? 'Check your browser downloads. If the file is missing, reopen the original result and download it again.'
+      : 'Check that AW Center opens in another tab. When it responds, refresh this list or reopen the selected item.'
+  }
+  return verifyResult
+}
+
+/** Keep the hint paired with this particular failure, even for identical messages. */
+export function formatApiErrorFeedback(data: unknown, detail?: string): ErrorFeedback {
+  if (data instanceof RequestError) {
+    const hint = typeof data.feedback === 'string' ? undefined : data.feedback.hint
+    return errorFeedback(detail ?? data.message, hint)
+  }
+  const response = getResponse(data)
+  const payload = response ? response.data : data
+  if (isApiErrorPayload(payload) && payload.detail.trim()) {
+    return errorFeedback(detail ?? payload.detail, payload.recovery_hint)
+  }
+  // A proxy may return HTML or a raw diagnostic. Only trust the standard API body above.
+  if (response && typeof response.status === 'number') {
+    const [message, hint] = httpFailures[response.status] ?? [
+      `The server returned HTTP ${response.status} without an explanation.`
+    ]
+    return errorFeedback(detail ?? message, hint ?? resultCheck(data))
+  }
+  if (isObjectLike(data)) {
+    const code = Reflect.get(data, 'code')
+    if (code === 'ECONNABORTED' || code === 'ETIMEDOUT') {
+      return errorFeedback(
+        detail ?? 'The request reached its time limit before AW Center confirmed the result.',
+        resultCheck(data)
+      )
+    }
+    if (code === 'ERR_NETWORK') {
+      return globalThis.navigator?.onLine === false
+        ? errorFeedback(
+            detail ?? 'Your browser is offline.',
+            'Reconnect to the network. Check whether your last change was saved before sending it again.'
+          )
+        : errorFeedback(
+            detail ?? 'Your browser could not reach AW Center.',
+            'Check the network connection and whether AW Center opens in another tab. Verify saved changes before resubmitting.'
+          )
+    }
+    if (code === 'ERR_CANCELED') return 'The request was cancelled before a result was received.'
+    if (response || Reflect.get(data, 'isAxiosError')) {
+      return errorFeedback(
+        detail ?? 'The browser did not receive a usable response from AW Center.',
+        resultCheck(data)
+      )
+    }
+  }
+  if (data instanceof SyntaxError)
+    return errorFeedback(
+      detail ?? 'The browser could not read the data format.',
+      'Check the data format. If the data came from AW Center, reopen the page and report the action that triggered this message.'
+    )
+  if (data instanceof TypeError || data instanceof ReferenceError || data instanceof RangeError) {
+    return errorFeedback(
+      detail ?? 'The page could not process the data for this action.',
+      'Copy your unsaved edits and reopen the page. If this happens again, tell support which field or action triggered it.'
+    )
+  }
+  if (data instanceof Error && data.message.trim()) return detail ?? data.message
+  if (typeof data === 'string' && data.trim() && !data.trimStart().startsWith('<'))
+    return detail ?? data
+  return errorFeedback(detail ?? FALLBACK_ERROR_MESSAGE, verifyResult)
 }
 
 /** Returns the stable API error code from either a payload or an HTTP client error. */
 export function getApiErrorCode(data: unknown): string | undefined {
-  const responseData = getResponseData(data)
-  if (responseData !== undefined) return getApiErrorCode(responseData)
-  return isApiErrorPayload(data) ? data.code : undefined
+  if (data instanceof RequestError) return data.code
+  const payload = getResponse(data)?.data ?? data
+  return isApiErrorPayload(payload) ? payload.code : undefined
 }
 
-function formatStandardError(data: ApiErrorPayload): string {
-  const lines = [data.detail]
-  if (data.recovery_hint) lines.push(`Next step: ${data.recovery_hint}`)
-  if (data.request_id) lines.push(`Reference: ${data.request_id}`)
-  return lines.join('\n')
-}
-
-function getResponseData(data: unknown): unknown {
+function getResponse(data: unknown): Record<string, unknown> | undefined {
   if (!isObjectLike(data)) return undefined
   const response = Reflect.get(data, 'response')
-  if (!isObjectLike(response)) return undefined
-  return Reflect.get(response, 'data')
+  return isRecord(response) ? response : undefined
 }
 
 function isRecord(data: unknown): data is Record<string, unknown> {

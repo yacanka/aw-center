@@ -5,7 +5,7 @@
         {{ readinessMessage }} The operation runs as a validated, durable Windows automation job.
       </n-alert>
 
-      <n-form label-placement="top" style="margin-top: 16px">
+      <n-form label-placement="top" :disabled="queueing" style="margin-top: 16px">
         <n-grid :cols="12" :x-gap="12" responsive="self" item-responsive>
           <n-form-item-gi :span="12" label="Reference module">
             <n-input v-model:value="form.ref_module_name" placeholder="/Project/Reference Module" />
@@ -25,6 +25,23 @@
           <n-form-item-gi span="0:12 700:4" label="Target PoC attribute">
             <n-input v-model:value="form.target_attr_poc" placeholder="PoC Info" />
           </n-form-item-gi>
+          <n-gi
+            v-if="
+              previousCrop &&
+              (form.start_index !== previousCrop.start_index ||
+                form.text_length !== previousCrop.text_length)
+            "
+            :span="12"
+          >
+            <n-button
+              text
+              type="primary"
+              :disabled="queueing"
+              @click="Object.assign(form, previousCrop)"
+            >
+              Use last range · {{ previousCrop.start_index }} / {{ previousCrop.text_length }}
+            </n-button>
+          </n-gi>
           <n-form-item-gi span="0:12 700:3" label="Start index">
             <n-input-number v-model:value="form.start_index" :min="0" style="width: 100%" />
           </n-form-item-gi>
@@ -52,13 +69,19 @@
             </n-switch>
           </n-form-item-gi>
           <n-form-item-gi v-if="form.activeness" span="0:12 700:4" label="Link direction">
-            <n-select v-model:value="form.direction" :options="directionOptions" />
+            <n-select
+              v-model:value="form.direction"
+              :options="directionOptions"
+              placeholder="Choose link direction"
+            />
           </n-form-item-gi>
           <n-form-item-gi :span="form.activeness ? '0:12 700:5' : '0:12 700:9'" label="Behavior">
             <n-text>
               {{
                 form.activeness
-                  ? `Creates missing links; ${sourceDescription} is the link source.`
+                  ? form.direction
+                    ? `Creates missing links from ${sourceDescription}.`
+                    : 'Choose the link direction before creating links.'
                   : 'Groups requirements and reports matching targets without changing DOORS.'
               }}
             </n-text>
@@ -68,6 +91,7 @@
         <n-alert v-if="!canCreateLinks" type="info" :bordered="false" style="margin-bottom: 16px">
           Preview is available to authenticated users. Creating links requires administrator access.
         </n-alert>
+        <n-text v-if="inputHint" role="status">{{ inputHint }}</n-text>
         <n-space justify="center">
           <n-button :loading="statusLoading" @click="loadStatus">Refresh worker status</n-button>
           <n-popconfirm
@@ -81,7 +105,9 @@
                 Queue link creation
               </n-button>
             </template>
-            This writes links to DOORS in the selected direction. Continue?
+            Create missing DOORS links from
+            {{ form.direction === 'ref2tar' ? form.ref_module_name : form.target_module_name }} to
+            {{ form.direction === 'ref2tar' ? form.target_module_name : form.ref_module_name }}?
           </n-popconfirm>
           <n-button v-else type="primary" :loading="queueing" :disabled="!canQueue" @click="queue">
             Queue preview
@@ -91,7 +117,7 @@
     </n-card>
 
     <n-alert v-if="errorMessage" type="error" closable @close="errorMessage = ''">
-      {{ errorMessage }}
+      <ErrorMessage :message="errorMessage" />
     </n-alert>
     <PageJobStatus
       :job="job"
@@ -154,6 +180,7 @@
 </template>
 
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed } from 'vue'
 import PageJobStatus from '@/features/jobs/components/PageJobStatus.vue'
 import { usePocLinker } from '@/features/tools/composables/usePocLinker'
@@ -174,9 +201,11 @@ const {
   downloading,
   errorMessage,
   form,
+  inputHint,
   job,
   loadStatus,
   openJobCenter,
+  previousCrop,
   queue,
   queueing,
   readinessMessage,

@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowDownload24Regular } from '@vicons/fluent'
 import { useThemeVars } from 'naive-ui'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
-import { formatApiError } from '@/shared/api/apiError'
+import { errorFeedback, formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { saveBlobAsFile } from '@/shared/services/download'
 
 const props = defineProps<{
@@ -14,7 +15,7 @@ const emit = defineEmits<{ close: [] }>()
 
 const theme = useThemeVars()
 const loading = ref(false)
-const errorMessage = ref('')
+const errorMessage = ref<ErrorFeedback>('')
 const canvas = ref<HTMLCanvasElement | null>(null)
 const certificate = ref<Blob>()
 const pageCount = ref(0)
@@ -58,7 +59,7 @@ async function openPreview(project: string) {
     file = await props.loadCertificate(project, request.signal)
   } catch (error) {
     if (!request.signal.aborted) {
-      errorMessage.value = formatApiError(error)
+      errorMessage.value = formatApiErrorFeedback(error)
       loading.value = false
     }
     return
@@ -76,9 +77,27 @@ async function openPreview(project: string) {
     pdf = document
     pageCount.value = document.numPages
     await renderPage(1)
-  } catch {
+  } catch (error) {
     if (!request.signal.aborted) {
-      errorMessage.value = 'Tip sertifikası önizlenemedi.'
+      const cause = error instanceof Error ? error.name : ''
+      if (cause === 'PasswordException') {
+        errorMessage.value = errorFeedback(
+          'Tip sertifikası PDF dosyası parola gerektiriyor.',
+          'İndir düğmesiyle dosyayı kaydedin. Yetkiniz varsa PDF okuyucunuzda parolayla açın.'
+        )
+      } else if (cause === 'InvalidPDFException' || !file.size) {
+        errorMessage.value = errorFeedback(
+          file.size
+            ? 'Tip sertifikası geçerli bir PDF olarak okunamadı.'
+            : 'Tip sertifikası dosyası boş.',
+          'Proje yöneticisinden sertifikanın açılabilen bir PDF kopyasını yüklemesini isteyin.'
+        )
+      } else {
+        errorMessage.value = errorFeedback(
+          'Tip sertifikasının PDF önizlemesi başlatılamadı.',
+          'İndir düğmesiyle sertifikayı kaydedip PDF okuyucunuzda açın. Dosya orada da açılmıyorsa proje yöneticisine bildirin.'
+        )
+      }
       loading.value = false
     }
   }
@@ -106,7 +125,11 @@ async function renderPage(number: number) {
     page.cleanup()
     if (!signal.aborted) rendered.value = true
   } catch {
-    if (!signal.aborted) errorMessage.value = 'Bu sayfa önizlenemedi.'
+    if (!signal.aborted)
+      errorMessage.value = errorFeedback(
+        `Sertifikanın ${number}. sayfası görüntülenemedi.`,
+        'Başka bir sayfayı deneyin veya İndir düğmesiyle dosyayı kaydedip bu sayfayı PDF okuyucunuzda açın.'
+      )
   } finally {
     if (!signal.aborted) loading.value = false
   }
@@ -154,7 +177,9 @@ function downloadCertificate() {
     <div v-if="loading" class="preview-loading" role="status">
       <n-spin size="small" /> Önizleme yükleniyor…
     </div>
-    <n-alert v-if="errorMessage" type="error" role="alert">{{ errorMessage }}</n-alert>
+    <n-alert v-if="errorMessage" type="error" role="alert"
+      ><ErrorMessage :message="errorMessage"
+    /></n-alert>
     <div
       v-show="rendered"
       class="preview-page"

@@ -11,12 +11,12 @@
         :status="progressStatus"
         :processing="active"
       />
-      <n-text v-if="job.message || job.status === 'queued'">
+      <n-alert v-if="job.recovery_hint" type="warning" :bordered="false">
+        <ErrorMessage :message="errorFeedback(job.message || statusLabel, job.recovery_hint)" />
+      </n-alert>
+      <n-text v-else-if="job.message || job.status === 'queued'">
         {{ job.message || 'Waiting for a worker.' }}
       </n-text>
-      <n-alert v-if="job.recovery_hint" type="warning" :bordered="false">
-        {{ job.recovery_hint }}
-      </n-alert>
       <n-flex justify="end">
         <n-button v-if="!hideJobCenter" @click="$emit('open')"> Show in Job Center </n-button>
         <n-button v-if="job.can_cancel" type="error" :loading="cancelling" @click="$emit('cancel')">
@@ -36,6 +36,8 @@
 </template>
 
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import { errorFeedback } from '@/shared/api/apiError'
 import { computed } from 'vue'
 import { isActiveJobStatus, isFailedJobStatus, type Job } from '@/features/jobs/api/jobs'
 

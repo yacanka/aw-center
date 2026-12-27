@@ -41,11 +41,19 @@ def load_doors_source(job):
     try:
         with open_verified_private_file(job.output_file, job.output_sha256) as output:
             payload = json.load(output)
-    except (OSError, UnicodeError, json.JSONDecodeError, PrivateFileIntegrityError) as error:
-        raise ValidationError(
-            {"job_id": "The DOORS export output failed integrity validation."},
-            code="DOORS_IMPORT_SOURCE_INVALID",
-        ) from error
+    except PrivateFileIntegrityError as error:
+        raise _invalid_source("The DOORS export failed integrity validation.") from error
+    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+        raise _invalid_source("The saved DOORS export is incomplete or incorrectly formatted.") from error
+    except FileNotFoundError as error:
+        raise ValidationError({"job_id": "The saved DOORS export file is missing."},
+                              code="DOORS_IMPORT_SOURCE_UNAVAILABLE") from error
+    except PermissionError as error:
+        raise ValidationError({"job_id": "AW Center lacks permission to read the stored DOORS export."},
+                              code="DOORS_IMPORT_SOURCE_DENIED") from error
+    except OSError as error:
+        raise ValidationError({"job_id": "AW Center could not read the stored DOORS export."},
+                              code="DOORS_IMPORT_SOURCE_UNAVAILABLE") from error
 
     if (
         not isinstance(payload, dict)
@@ -61,28 +69,30 @@ def load_doors_source(job):
             {"job_id": "The DOORS module exceeds the configured import row limit."},
             code="IMPORT_ROW_LIMIT",
         )
-    if payload.get("attributes_truncated") is True:
+    if payload.get("attributes_truncated") is True or (
+        isinstance(columns, list) and len(columns) > settings.MAX_DOORS_COLUMNS
+    ):
         raise ValidationError(
             {"job_id": f"The DOORS module exceeds the {settings.MAX_DOORS_COLUMNS}-field import limit."},
             code="DOORS_IMPORT_COLUMN_LIMIT",
         )
     if not isinstance(module_path, str) or not module_path.strip() or len(module_path) > 1024:
-        raise _invalid_source()
-    if not isinstance(columns, list) or not 1 <= len(columns) <= settings.MAX_DOORS_COLUMNS:
-        raise _invalid_source()
+        raise _invalid_source("The DOORS export has a missing or invalid module path.")
+    if not isinstance(columns, list) or not columns:
+        raise _invalid_source("The DOORS export contains no attribute columns.")
     if any(
         not isinstance(column, str) or not column.strip() or len(column) > 256
         for column in columns
     ):
-        raise _invalid_source()
+        raise _invalid_source("A DOORS attribute name is missing or exceeds 256 characters.")
     if len({column.casefold() for column in columns}) != len(columns):
-        raise _invalid_source()
+        raise _invalid_source("Two or more DOORS attributes have the same column name.")
     row_limit = max(int(settings.AWCENTER_MAX_COMPDOC_IMPORT_ROWS), 1)
-    if (
-        not isinstance(results, list)
-        or payload.get("count") != len(results)
-        or len(results) > row_limit
-    ):
+    if not isinstance(results, list):
+        raise _invalid_source("The DOORS export does not contain an object list.")
+    if payload.get("count") != len(results):
+        raise _invalid_source("The number of exported DOORS objects does not match the recorded total.")
+    if len(results) > row_limit:
         raise ValidationError(
             {"job_id": f"The DOORS export exceeds the {row_limit}-row import limit."},
             code="IMPORT_ROW_LIMIT",
@@ -91,14 +101,14 @@ def load_doors_source(job):
     rows = []
     objects = []
     column_names = set(columns)
-    for result in results:
+    for position, result in enumerate(results, start=1):
         if not isinstance(result, dict) or not isinstance(result.get("attributes"), dict):
-            raise _invalid_source()
+            raise _invalid_source(f"DOORS export row {position} has no readable object attributes.")
         attributes = result["attributes"]
         if not attributes.keys() <= column_names:
-            raise _invalid_source()
+            raise _invalid_source(f"DOORS export row {position} contains an attribute missing from the column list.")
         if any(isinstance(value, (dict, list)) for value in attributes.values()):
-            raise _invalid_source()
+            raise _invalid_source(f"DOORS export row {position} contains a nested attribute value.")
         rows.append({column: attributes.get(column) for column in columns})
         objects.append({
             "absolute_number": result.get("absolute_number"),
@@ -137,8 +147,15 @@ def default_mapping(project, source):
         project=project,
         module_path=source["module_path"],
     ).first()
-    candidate = saved.mapping if saved else map_headers(source["columns"], IMPORT_FIELDS)
-    return sanitize_mapping(candidate, source["columns"])
+    columns = source["columns"]
+    candidate = saved.mapping if saved else map_headers(columns, IMPORT_FIELDS)
+    mapping = sanitize_mapping(candidate, columns)
+    # A new export can add Company to an older module. Keep deliberate omissions
+    # and custom aliases from the last successful import.
+    if saved and "company" not in mapping.values():
+        new_columns = [name for name in columns if name not in saved.source_columns and name not in mapping]
+        mapping.update(map_headers(new_columns, {"company"}))
+    return mapping
 
 
 def validate_mapping(mapping, columns):
@@ -186,7 +203,7 @@ def load_mapped_source(job, mapping) -> MappedDoorsSource:
     source = load_doors_source(job)
     mapping = validate_mapping(mapping, source["columns"])
     rows = tuple(
-        (index, {target: normalize_import_cell(row[column]) for column, target in mapping.items()})
+        (index, {target: normalize_import_cell(row[column], field=target) for column, target in mapping.items()})
         for index, row in enumerate(source["rows"], start=1)
     )
     return MappedDoorsSource(
@@ -308,8 +325,8 @@ def _source_name(module_path):
     return f"DOORS - {module_name}"[:255]
 
 
-def _invalid_source():
+def _invalid_source(detail="The selected export is not a supported DOORS module export."):
     return ValidationError(
-        {"job_id": "The DOORS export output has an unsupported format."},
+        {"job_id": detail},
         code="DOORS_IMPORT_SOURCE_INVALID",
     )

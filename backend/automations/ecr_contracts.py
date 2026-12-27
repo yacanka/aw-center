@@ -1,6 +1,6 @@
 """Validation and safe API errors for the ECR workflow."""
 
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, ValidationError
 
 
 class EcrVersionConflict(APIException):
@@ -21,7 +21,14 @@ class EcrPdfInvalid(APIException):
     default_detail = "The PDF does not contain a supported ECR document."
 
 
-def ecr_parent_description(snapshot):
+def approved_snapshot(workflow):
+    """Use frozen corrections for publication, retaining the original PDF evidence."""
+
+    corrections = (workflow.publication_state or {}).get("corrections", {})
+    return {**workflow.snapshot, **corrections}
+
+
+def ecr_parent_description(snapshot, *, require_complete=False):
     """Render the bounded parent-issue description used by preflight and publication."""
 
     labels = (
@@ -43,7 +50,10 @@ def ecr_parent_description(snapshot):
         ("Consequence of nonimplementation", "nonimplementation_consequence"),
         ("Impacted groups", "impacted_groups"),
     )
-    return "\n".join(f"{label}: {snapshot.get(key, '')}" for label, key in labels)[:30000]
+    description = "\n".join(f"{label}: {snapshot.get(key, '')}" for label, key in labels)
+    if require_complete and len(description) > 30000:
+        raise ValidationError("The reviewed ECR exceeds the 30,000-character JIRA description limit.")
+    return description[:30000]
 
 
 def validate_ecr_version(actual, expected) -> None:

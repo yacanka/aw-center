@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { ref, watch } from 'vue'
 import { useCompdocStatuses } from '../composables/statuses'
 import {
@@ -6,7 +7,7 @@ import {
   deleteCompdocStatus,
   type CompdocStatus
 } from '../api/compdocStatuses'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
 
 const props = defineProps<{ project: string; canManage: boolean }>()
 const { statuses, loading, error, load } = useCompdocStatuses(() => props.project)
@@ -32,7 +33,7 @@ async function change(operation: () => Promise<unknown>) {
   } catch (failure) {
     if (project === props.project) {
       await load()
-      error.value = formatApiError(failure)
+      error.value = formatApiErrorFeedback(failure)
     }
   } finally {
     saving.value = false
@@ -50,7 +51,7 @@ function remove(item: CompdocStatus) {
         >Shared by everyone in this project. Imports add new statuses automatically.</n-text
       >
       <n-alert v-if="error" type="error"
-        >{{ error }} <n-button @click="load">Retry</n-button></n-alert
+        ><ErrorMessage :message="error" /> <n-button @click="load">Retry</n-button></n-alert
       >
       <n-space v-if="canManage" align="center">
         <n-input
@@ -77,9 +78,7 @@ function remove(item: CompdocStatus) {
                 <n-text depth="3"
                   >{{ item.usage_count }} documents<span v-if="item.value === 'unknown'">
                     · Default status cannot be deleted</span
-                  ><span v-else-if="!item.can_delete">
-                    · In use, including archived documents</span
-                  ></n-text
+                  ><span v-else-if="!item.can_delete"> · In use</span></n-text
                 >
               </n-space>
               <n-popconfirm v-if="canManage && item.can_delete" @positive-click="remove(item)">

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, getApiErrorCode, type ErrorFeedback } from '@/shared/api/apiError'
 import IntegrationConnectionPanel from '@/features/integrations/components/IntegrationConnectionPanel.vue'
 import type { ConnectionState } from '@/features/integrations/api/personalConnection'
 import type { HubStatus } from '@/features/integrations/models/integrationDiagnostics'
@@ -18,7 +18,7 @@ const router = useRouter()
 const jira = useJiraStore()
 const checking = ref(true)
 const disconnecting = ref(false)
-const warning = ref('')
+const warning = ref<ErrorFeedback>('')
 const savedTokenInvalid = ref(false)
 let disposed = false
 
@@ -46,7 +46,6 @@ const showForm = computed({
     if (show) {
       void router.replace({ query: { ...route.query, connect: 'jira' } })
     } else {
-      jira.connectionReturn = null
       clearConnectQuery()
     }
   }
@@ -60,12 +59,9 @@ function clearConnectQuery() {
 
 function finishConnection() {
   if (disposed) return
-  const target = route.query.connect === 'jira' ? jira.connectionReturn : null
-  jira.connectionReturn = null
   warning.value = ''
   savedTokenInvalid.value = false
-  if (target) void router.replace(target)
-  else clearConnectQuery()
+  clearConnectQuery()
 }
 
 function openJira() {
@@ -88,7 +84,7 @@ onMounted(async () => {
     const connection = await jira.restoreJiraConnection()
     if (connection.state === 'connected') finishConnection()
   } catch (error) {
-    warning.value = formatApiError(error)
+    warning.value = formatApiErrorFeedback(error)
     savedTokenInvalid.value = getApiErrorCode(error) === 'JIRA_SAVED_TOKEN_INVALID'
   } finally {
     checking.value = false
@@ -97,7 +93,6 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   disposed = true
-  jira.connectionReturn = null
 })
 </script>
 

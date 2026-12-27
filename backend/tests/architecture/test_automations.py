@@ -34,6 +34,8 @@ class AutomationArchitectureTests(SimpleTestCase):
                 "doors.update_object",
                 "doors.create_object",
                 "doors.link_requirements",
+                "compliance.preview_doors_export",
+                "compliance.apply_doors_export",
             },
         )
         self.assertEqual(set(local_job_kinds()), set(executor_kinds(LOCAL_QUEUE)))

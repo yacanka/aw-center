@@ -9,7 +9,9 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
+from jira import JIRAError
 from openpyxl import Workbook
+from requests.exceptions import ReadTimeout
 
 from jobs.execution import bind_execution
 from jobs.models import Job, JobStatus
@@ -19,7 +21,8 @@ from jobs.worker import claim_next_job, execute_claimed_job
 from orgs.models import Project, ProjectRoleAssignment
 
 from integrations.jira.subtask_executor import execute_jira_subtask_batch
-from integrations.jira.subtask_contracts import sanitize_subtask_fields, validate_item_field_contract
+from integrations.jira.document_snapshot import DccSnapshotError
+from integrations.jira.subtask_contracts import inspect_subtask_target, sanitize_subtask_fields, validate_item_field_contract
 from integrations.jira.subtask_jobs import JOB_KIND, enqueue_subtask_batch, enqueue_subtask_resume
 from integrations.jira.subtask_serializers import SubtaskBatchSerializer
 from integrations.jira.subtask_views import workbook_items
@@ -39,6 +42,16 @@ class JiraSubtaskJobTests(CatalogTestMixin, JobTestCase):
             domain=ProjectRoleAssignment.Domain.JIRA,
             role=ProjectRoleAssignment.Role.OPERATOR,
         )
+
+    @patch("integrations.jira.subtask_contracts.jira_connector_for")
+    def test_invalid_parent_never_opens_a_jira_connection(self, connector):
+        for value in (
+            "text A-1", "https://other.test/browse/A-1", "https://user@jira.example.test/browse/A-1",
+            "https://jira.example.test/browse/A-1/other", "https://jira.example.test/browse/A-0",
+        ):
+            with self.subTest(value=value), self.assertRaises(DccSnapshotError):
+                inspect_subtask_target(self.user, value)
+        connector.assert_not_called()
 
     @override_settings(DEBUG=True, INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=Fernet.generate_key().decode("ascii"))
     @patch("integrations.jira.sessions.JiraConnector")
@@ -155,6 +168,20 @@ class JiraSubtaskJobTests(CatalogTestMixin, JobTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.data["code"], "JIRA_SESSION_CANONICAL_REQUIRED")
         inspect_target.assert_not_called()
+
+    @patch("integrations.jira.subtask_views.inspect_subtask_target")
+    def test_subtask_inspection_timeout_stops_before_enqueuing(self, inspect_target):
+        inspect_target.side_effect = ReadTimeout("private provider data")
+        for path in ("jobs", "fields"):
+            with self.subTest(path=path):
+                response = self.client.post(
+                    f"/api/integrations/jira/subtasks/{path}/", {"issue": "CHN-42"}, format="json",
+                )
+                self.assertEqual(response.status_code, 502)
+                self.assertEqual(response.data["code"], "JIRA_TIMEOUT")
+                self.assertIn("subtask fields", response.data["detail"])
+                self.assertNotIn("private", str(response.data))
+                self.assertFalse(Job.objects.exists())
 
     @patch("integrations.jira.subtask_views.inspect_subtask_target")
     def test_api_rejects_value_outside_live_jira_field_contract(self, inspect_target):
@@ -297,6 +324,33 @@ class JiraSubtaskJobTests(CatalogTestMixin, JobTestCase):
         job.refresh_from_db()
         self.assertEqual(job.status, JobStatus.RECONCILIATION_REQUIRED)
         self.assertFalse(job.retryable)
+        self.assertIn("did not respond in time", job.message)
+        self.assertIn("subtask 1", job.message)
+        self.assertNotIn("provider timeout", job.message)
+
+    @patch("integrations.jira.subtask_executor.require_jira_session")
+    @patch("integrations.jira.subtask_executor.jira_connector_for")
+    def test_rejected_subtask_names_only_recognized_fields_and_row(self, connector_for, _require_session):
+        job, _created = enqueue_subtask_batch(
+            self.user, "CHN-42", [self.project], [{"summary": "Review", "fields": {}}], "subtask-rejected-001",
+        )
+        client = connector_for.return_value
+        client.find_issue_by_label.return_value = None
+        client.get_subtask_fields.return_value = []
+        client.build_subtask_fields.return_value = {"summary": "Review"}
+        response = Mock(content=b'{"errors":{"duedate":"private deadline","private_label":"private value"}}')
+        client.create_subtask_from_fields.side_effect = JIRAError(
+            status_code=400, response=response, text="private rejection",
+        )
+        claimed = claim_next_job("subtask-worker", eligible_kinds=(JOB_KIND,))
+        execute_claimed_job(claimed, lambda _kind: execute_jira_subtask_batch)
+        job.refresh_from_db()
+        self.assertEqual(job.status, JobStatus.FAILED)
+        self.assertEqual(job.error_code, "JIRA_SUBTASK_CREATE_REJECTED")
+        self.assertIn("due date", job.message)
+        self.assertIn("subtask 1", job.message)
+        self.assertNotIn("private", job.message)
+        client.create_subtask_from_fields.assert_called_once()
 
     @patch("integrations.jira.subtask_jobs.require_jira_session")
     def test_explicit_resume_preserves_original_marker_operation(self, _require_session):
@@ -326,6 +380,29 @@ class JiraSubtaskJobTests(CatalogTestMixin, JobTestCase):
         with resumed.input_file.open("rb") as stored:
             payload = json.load(stored)
         self.assertEqual(payload["operation_id"], source.parameters["operation_id"])
+
+    @patch("integrations.jira.subtask_jobs.require_jira_session")
+    def test_resume_reports_missing_or_corrupt_input_without_creating_a_second_job(self, _require_session):
+        source, _ = enqueue_subtask_batch(
+            self.user, "CHN-42", [self.project], [{"summary": "Review"}], "subtask-reference-001",
+        )
+        source.status = JobStatus.RECONCILIATION_REQUIRED
+        for field, value, code, detail in (
+            ("input_sha256", "0" * 64, "JOB_INPUT_CORRUPT", "integrity"),
+            ("input_file", "unavailable/private-plan.json", "JOB_INPUT_MISSING", "missing"),
+        ):
+            with self.subTest(code=code):
+                setattr(source, field, value)
+                source.save(update_fields=("status", field))
+                response = self.client.post(
+                    f"/api/integrations/jira/subtasks/jobs/{source.pk}/resume/", {}, format="json",
+                    HTTP_IDEMPOTENCY_KEY="subtask-resume-invalid-001",
+                )
+                self.assertEqual(response.status_code, 409)
+                self.assertEqual(response.data["code"], code)
+                self.assertIn(detail, response.data["detail"])
+                self.assertNotIn("private-plan", str(response.data))
+                self.assertEqual(Job.objects.filter(kind=JOB_KIND).count(), 1)
 
     @patch("integrations.jira.subtask_jobs.require_jira_session")
     def test_minutes_grant_cannot_resume_a_standalone_subtask_plan(self, require_session):

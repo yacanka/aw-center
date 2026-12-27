@@ -3,28 +3,26 @@
 import re
 
 from django.db import transaction
-from django.utils import timezone
 from rest_framework import serializers
 
 from orgs.models import Panel
-from integrations.docproof import normalize_document_number
 
-from .notifications import SUPPORTED_EVENTS
-from .cover_changes import CoverPageVersionConflict as CoverPageVersionConflict, decide_cover_change
+from .cover_changes import (
+    CoverPageVersionConflict as CoverPageVersionConflict,
+    decide_cover_change,
+    version_shared_documents,
+)
 from .identity import identity_key, identity_value
 from .panel_assignments import (
     MAX_DOCUMENT_ATA_CHAPTERS, MAX_DOCUMENT_PANELS,
-    document_panel_data, eligible_responsibles, materialize_panel_data, store_panel_data, validate_panel_data,
+    document_panel_data, materialize_panel_data, store_panel_data, validate_panel_data,
 )
-from .review_invalidation import invalidate_shared_cover_reviews
-
 from .models import (
     ComplianceDocument,
     DocumentStatus,
     CoverPage,
     ImportAudit,
-    ReviewTask,
-    TrackingProfile,
+    RevisionCheck,
     WorkflowEvent,
 )
 
@@ -34,23 +32,12 @@ LINE_BREAKS = re.compile(r"[\r\n]")
 SINGLE_LINE_FIELDS = frozenset(
     {
         "document_name",
+        "company",
         "document_no",
         "document_issue",
         "responsible",
     }
 )
-
-
-def tracking_responsible_options(document):
-    people = eligible_responsibles(document).order_by("name", "person_id")
-    return [
-        {
-            "id": person.pk,
-            "name": person.name,
-            "email": person.email,
-        }
-        for person in people
-    ]
 
 
 def parse_expected_version(payload, *, minimum=1):
@@ -117,10 +104,11 @@ class DocumentPanelInput(serializers.Serializer):
 def validate_document_identity(project, attributes, instance=None, identity_ids=None):
     name = attributes.get("document_name", instance.document_name if instance else "")
     number = attributes.get("document_no", instance.document_no if instance else None)
-    key = identity_key(name, number)
+    company = attributes.get("company", instance.company if instance else "")
+    key = identity_key(name, number, company)
     own_id = instance.pk if instance else None
     if identity_ids is None:
-        candidates = ComplianceDocument.objects.filter(project=project).exclude(pk=own_id)
+        candidates = ComplianceDocument.objects.filter(project=project, company_key=key[2]).exclude(pk=own_id)
         if key[0] == "number":
             duplicate = candidates.exclude(document_no_key="").filter(document_no_key=key[1]).exists()
         else:
@@ -129,8 +117,10 @@ def validate_document_identity(project, attributes, instance=None, identity_ids=
         duplicate = bool(identity_ids.get(key, set()) - {own_id})
     if duplicate:
         if key[0] == "number":
-            raise serializers.ValidationError({"document_no": "This document number already exists in the project."})
-        raise serializers.ValidationError({"document_name": "An unnumbered document with this name already exists in the project."})
+            raise serializers.ValidationError({"document_no": "This number already exists for this company in the project."})
+        raise serializers.ValidationError({
+            "document_name": "An unnumbered document with this name already exists for this company in the project.",
+        })
 
 
 class ComplianceDocumentSerializer(serializers.ModelSerializer):
@@ -183,6 +173,7 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
             "unassigned_ata_chapters",
             "cover_page",
             "document_name",
+            "company",
             "signature_panel",
             "document_no",
             "document_issue",
@@ -197,13 +188,6 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
             "revised_target_date",
             "release_date",
             "notes",
-            "owner",
-            "owner_group",
-            "next_action_due_date",
-            "is_archived",
-            "archived_at",
-            "archived_by",
-            "archive_reason",
             "version",
             "created_at",
             "updated_at",
@@ -211,13 +195,6 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
         )
         read_only_fields = (
             "status",
-            "owner",
-            "owner_group",
-            "next_action_due_date",
-            "is_archived",
-            "archived_at",
-            "archived_by",
-            "archive_reason",
             "version",
             "created_at",
             "updated_at",
@@ -372,7 +349,7 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
             cover.version += 1
             cover._history_user = user
             cover.save(update_fields=["number", "issue", "version"])
-            invalidate_shared_cover_reviews(
+            version_shared_documents(
                 cover, user, editing_document_id=self.instance.pk if self.instance else None,
             )
         return cover
@@ -390,7 +367,6 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
                 **validated_data,
                 project=self.context["project"],
                 cover_page=cover_page,
-                owner=self.context["request"].user,
             )
             document.full_clean()
             document._history_user = self.context["request"].user
@@ -401,7 +377,8 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
 
     @transaction.atomic
     def update(self, instance, validated_data):
-        previous_number, previous_issue = instance.document_no, instance.document_issue
+        technical_identity = (instance.document_no, instance.document_issue, instance.company_key)
+        cover_id = instance.cover_page_id
         cover_page_data = validated_data.pop("cover_page", None)
         validate_document_identity(self.context["project"], validated_data, instance)
         state = self._take_panels(validated_data, instance)
@@ -413,9 +390,13 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
         instance._history_user = self.context["request"].user
         instance._change_reason = str(self.initial_data.get("change_reason", "")).strip()[:100]
         instance.save()
+        # Retire evidence on identity changes, even if a subsequent edit restores the old label.
+        if technical_identity != (instance.document_no, instance.document_issue, instance.company_key):
+            RevisionCheck.objects.filter(follow__document=instance, target=RevisionCheck.Target.DOCUMENT).delete()
+        if cover_id != instance.cover_page_id:
+            RevisionCheck.objects.filter(follow__document=instance, target=RevisionCheck.Target.COVER).delete()
         if state is not None:
             store_panel_data(instance, state)
-        self._reconcile_docproof_evidence(instance, previous_number, previous_issue)
         return instance
 
     def _take_panels(self, validated_data, instance=None):
@@ -432,40 +413,6 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
         validated_data["panel_id"] = state["panel_assignments"][0]["panel"] if state["panel_assignments"] else None
         return state
 
-    def _reconcile_docproof_evidence(self, document, previous_number, previous_issue):
-        """Keep cached vendor evidence bound to the edited technical identity."""
-
-        number_changed = (
-            normalize_document_number(previous_number or "")
-            != normalize_document_number(document.document_no or "")
-        )
-        issue_changed = str(previous_issue or "").strip() != str(document.document_issue or "").strip()
-        if not number_changed and not issue_changed:
-            return
-        profile = TrackingProfile.objects.select_for_update().filter(document=document).first()
-        if profile is None:
-            return
-        if number_changed:
-            profile.docproof_issue = ""
-            profile.docproof_status = "never_checked"
-            profile.docproof_checked_at = None
-        elif (
-            profile.docproof_status in {"current", "revision_available"}
-            and profile.docproof_checked_at
-        ):
-            profile.docproof_status = (
-                "current" if profile.docproof_issue == str(document.document_issue or "").strip()
-                else "revision_available"
-            )
-        # Advance the same fence used by preference writes and in-flight checks.
-        profile.version += 1
-        profile.updated_by = self.context["request"].user
-        profile.updated_at = timezone.now()
-        profile.save(update_fields=[
-            "docproof_issue", "docproof_status", "docproof_checked_at",
-            "version", "updated_by", "updated_at",
-        ])
-
 
 class WorkflowEventSerializer(serializers.ModelSerializer):
     actor = serializers.StringRelatedField()
@@ -478,147 +425,11 @@ class WorkflowEventSerializer(serializers.ModelSerializer):
             "previous_status",
             "status",
             "effective_date",
-            "next_action_due_date",
             "reason",
             "source",
             "actor",
             "created_at",
         )
-
-
-class ReviewTaskSerializer(serializers.ModelSerializer):
-    allowed_actions = serializers.SerializerMethodField()
-
-    class Meta:
-        model = ReviewTask
-        fields = (
-            "id",
-            "kind",
-            "status",
-            "assignee",
-            "assignee_username",
-            "requested_by_username",
-            "decided_by_username",
-            "due_date",
-            "request_note",
-            "decision_note",
-            "source_version",
-            "created_at",
-            "decided_at",
-            "allowed_actions",
-        )
-        read_only_fields = fields
-
-    def get_allowed_actions(self, task):
-        request = self.context.get("request")
-        user = getattr(request, "user", None)
-        if not user or not user.is_authenticated or task.status != ReviewTask.Status.PENDING:
-            return {"approve": False, "request_changes": False, "cancel": False}
-        is_current = not task.document.is_archived and task.source_version == task.document.version
-        is_manager = self.context.get("is_review_manager", False)
-        can_decide = is_current and (task.assignee_id == user.pk or is_manager)
-        return {
-            "approve": can_decide,
-            "request_changes": can_decide,
-            "cancel": is_current and is_manager,
-        }
-
-
-class TrackingProfileSerializer(serializers.ModelSerializer):
-    responsible_person_ids = serializers.ListField(
-        child=serializers.IntegerField(min_value=1, max_value=2**63 - 1),
-        source="responsible_people", max_length=100, required=False, write_only=True,
-    )
-    notification_events = serializers.ListField(
-        child=serializers.ChoiceField(choices=sorted(SUPPORTED_EVENTS)), required=False,
-    )
-    responsible_options = serializers.SerializerMethodField()
-
-    class Meta:
-        model = TrackingProfile
-        fields = (
-            "responsible_mode",
-            "responsible_person_ids",
-            "responsible_options",
-            "notification_enabled",
-            "notification_events",
-            "docproof_issue",
-            "docproof_status",
-            "docproof_checked_at",
-            "notification_checked_at",
-            "version",
-            "updated_at",
-        )
-        read_only_fields = (
-            "docproof_issue",
-            "docproof_status",
-            "docproof_checked_at",
-            "notification_checked_at",
-            "version",
-            "updated_at",
-            "responsible_options",
-        )
-
-    def get_responsible_options(self, profile):
-        document = profile.document if profile else self.context.get("document")
-        return tracking_responsible_options(document)
-
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        # Assignments can change independently. A read must not restore or expose stale selections.
-        selected = set(instance.responsible_people.values_list("pk", flat=True))
-        data["responsible_person_ids"] = [
-            option["id"] for option in data["responsible_options"] if option["id"] in selected
-        ]
-        return data
-
-    def validate_notification_events(self, values):
-        return list(dict.fromkeys(values))
-
-    def validate_responsible_person_ids(self, values):
-        return list(dict.fromkeys(values))
-
-    def validate(self, attributes):
-        profile = self.instance
-        document = self.context.get("document") or (profile.document if profile else None)
-        mode = attributes.get(
-            "responsible_mode",
-            getattr(profile, "responsible_mode", TrackingProfile.ResponsibleMode.AUTOMATIC),
-        )
-        person_ids = attributes.get("responsible_people")
-        if (
-            person_ids is None and mode == TrackingProfile.ResponsibleMode.CUSTOM
-            and profile and not profile._state.adding
-        ):
-            person_ids = list(profile.responsible_people.values_list("pk", flat=True))
-        enabled = attributes.get(
-            "notification_enabled",
-            getattr(profile, "notification_enabled", False),
-        )
-        events = attributes.get(
-            "notification_events",
-            getattr(profile, "notification_events", []),
-        )
-        if document is None:
-            raise serializers.ValidationError("Document context is required.")
-        eligible = eligible_responsibles(document)
-        if person_ids and eligible.filter(pk__in=person_ids).count() != len(person_ids):
-            raise serializers.ValidationError(
-                {"responsible_person_ids": "Select people assigned to the document panel."}
-            )
-        if enabled:
-            has_recipients = bool(person_ids) or (
-                mode == TrackingProfile.ResponsibleMode.AUTOMATIC and eligible.exists()
-            )
-            if not has_recipients:
-                raise serializers.ValidationError(
-                    {"responsible_person_ids": "Assign at least one panel responsible before enabling notifications."}
-                )
-            if not events:
-                raise serializers.ValidationError(
-                    {"notification_events": "Select at least one notification event."}
-                )
-        return attributes
 
 
 class ImportAuditSerializer(serializers.ModelSerializer):

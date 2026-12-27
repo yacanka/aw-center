@@ -15,6 +15,7 @@ from .panel_assignments import with_document_panels
 
 # A mapped Excel error or formula with no cached result. A genuine blank is None.
 UNREADABLE_CELL = object()
+CompanyValue = tuple[str, str]
 
 
 @dataclass
@@ -32,6 +33,11 @@ class Fragment:
     def key(self, field):
         return identity_value(self.values.get(field))
 
+    def scoped_key(self, field) -> CompanyValue | None:
+        """Missing names/numbers stay absent even when a company is specified."""
+        value = self.key(field)
+        return (self.key("company"), value) if value else None
+
 
 def provenance(parts):
     location = {
@@ -39,7 +45,7 @@ def provenance(parts):
         "source_rows": sorted({p.row for p in parts}),
         "positions": [{"row": p.row, "line": p.line} for p in parts],
     }
-    for field in ("document_name", "document_no"):
+    for field in ("document_name", "document_no", "company"):
         values = {str(p.values[field]).strip() for p in parts if p.key(field)}
         if len({identity_value(value) for value in values}) == 1:
             location[field] = min(values)
@@ -102,6 +108,13 @@ def _validate_document_lines(names, numbers, issues, remaining, problem):
 
 
 def _normalize_shared_fields(values, count, problem):
+    if "company" in values:
+        company = number_text(values["company"])
+        if isinstance(company, str):
+            company = company.strip()
+            if len(company.splitlines()) > 1:
+                problem["company"] = "Use one company per source row."
+        values["company"] = company
     uuid_text = identity_value(values.get("id"))
     if count > 1 and uuid_text:
         problem["id"] = "A UUID identifies one document."
@@ -118,13 +131,26 @@ def _normalize_shared_fields(values, count, problem):
             problem[field] = "Use one shared cover per source row."
 
 
-def expand(number, source, remaining):
+def expand(number, source, remaining, *, grouped=True):
     """Expand one row, retaining positional errors even when its columns differ in length."""
     common, problem = _clean_cells(source)
     names = lines(common.get("document_name"))
     numbers = lines(common.get("document_no"))
     issues = lines(common.get("document_issue"))
+    # When no real number exists, only the names determine the document count.
+    if all(identity_value(value) in ("", "tbd") for value in numbers):
+        numbers = [None]
+    if not grouped:
+        for field, values in (("document_name", names), ("document_no", numbers), ("document_issue", issues)):
+            if len(values) > 1:
+                problem[field] = "Use one document per row in the editable workbook."
+            if field in common:
+                common[field] = values[0]
+        _normalize_shared_fields(common, 1, problem)
+        return [Fragment(number, 1, common, problem or None)]
+    # Validate gaps before removing placeholders so mixed cells retain their positions.
     count = _validate_document_lines(names, numbers, issues, remaining, problem)
+    numbers = [None if identity_value(value) == "tbd" else value for value in numbers]
     _normalize_shared_fields(common, count, problem)
 
     result = []
@@ -175,6 +201,9 @@ def _valid_references(parts, by_id):
         uid = part.key("id")
         if uid and uid not in by_id:
             part.reject_identity("id", "Document UUID does not exist in this project.", "IMPORT_DOCUMENT_NOT_FOUND")
+        elif uid and "company" not in part.values:
+            # Older workbooks did not export this column. Resolve it before grouping.
+            part.values["company"] = by_id[uid].company
         if not part.problem or "id" not in part.problem:
             references.append(part)
     return references
@@ -182,8 +211,8 @@ def _valid_references(parts, by_id):
 
 @dataclass
 class _NumberMatches:
-    targets: dict[str, ComplianceDocument]
-    invalid_numbers: set[str]
+    targets: dict[CompanyValue, ComplianceDocument]
+    invalid_numbers: set[CompanyValue]
     invalid_targets: set[UUID]
 
 
@@ -192,7 +221,7 @@ def _number_claims(references, by_id, by_number):
     claimed = defaultdict(set)
     explicitly_numbered = set()
     for part in references:
-        number = part.key("document_no")
+        number = part.scoped_key("document_no")
         if not number:
             continue
         if number in by_number:
@@ -211,17 +240,17 @@ def _number_targets(references, by_id, by_number, unnumbered):
     for name, draft in unnumbered.items():
         promotion_drafts[name].add(draft)
     for part in references:
-        uid, name = part.key("id"), part.key("document_name")
+        uid, name = part.key("id"), part.scoped_key("document_name")
         draft = by_id.get(uid)
         if draft and not draft.document_no_key and uid not in explicitly_numbered and name:
             promotion_drafts[name].add(draft)
     invalid_numbers = set()
     promotion_candidates = defaultdict(set)
     for part in references:
-        number = part.key("document_no")
+        number = part.scoped_key("document_no")
         if not number or number in claimed:
             continue
-        drafts = promotion_drafts.get(part.key("document_name"), ())
+        drafts = promotion_drafts.get(part.scoped_key("document_name"), ())
         if len(drafts) > 1:
             invalid_numbers.add(number)
         elif drafts:
@@ -240,20 +269,20 @@ def _number_targets(references, by_id, by_number, unnumbered):
 
 @dataclass
 class _NameMatches:
-    candidates: dict[str, set[tuple]]
-    drafts: dict[str, set[UUID]]
+    candidates: dict[CompanyValue, set[tuple]]
+    drafts: dict[CompanyValue, set[UUID]]
     competing_drafts: set[UUID]
-    proposed_numbers: dict[UUID, set[str]]
+    proposed_numbers: dict[UUID, set[CompanyValue]]
 
 
 def _name_matches(references, by_id, unnumbered, numbers):
     name_candidates = defaultdict(set)
     for doc in by_id.values():
-        name_candidates[doc.document_name_key].add(("id", doc.pk))
+        name_candidates[doc.company_key, doc.document_name_key].add(("id", doc.pk))
     proposed_numbers = defaultdict(set)
     draft_names = defaultdict(set)
     for part in references:
-        name, number = part.key("document_name"), part.key("document_no")
+        name, number = part.scoped_key("document_name"), part.scoped_key("document_no")
         target = by_id.get(part.key("id")) or numbers.targets.get(number)
         if target:
             name_candidates[name].add(("id", target.pk))
@@ -288,7 +317,7 @@ def _competing_drafts(drafts_by_name, unnumbered):
 
 
 def _sparse_key(part, names, ambiguous_names):
-    name = part.key("document_name")
+    name = part.scoped_key("document_name")
     drafts = names.drafts.get(name, ())
     if len(drafts) == 1:
         return ("id", next(iter(drafts)))
@@ -304,7 +333,7 @@ def _sparse_key(part, names, ambiguous_names):
 
 
 def _group_key(part, by_id, numbers, names, ambiguous_names):
-    number = part.key("document_no")
+    number = part.scoped_key("document_no")
     if number in numbers.invalid_numbers:
         part.reject_identity("document", "This number identifies multiple records in the source.")
         return ("number", number)
@@ -322,10 +351,13 @@ def _group_key(part, by_id, numbers, names, ambiguous_names):
 
 
 def _check_target(group, target, numbers, names, ambiguous_names):
-    if target.pk in names.competing_drafts:
+    if len({part.key("company") for part in group}) > 1:
+        group[0].reject_identity("company", "Conflicting companies would update the same document.")
+    elif target.pk in names.competing_drafts:
         group[0].reject_identity("document", "Multiple unnumbered documents would have the same name.")
-    elif target.document_name_key in ambiguous_names and any(
-        part.key("document_name") and part.key("document_name") != target.document_name_key for part in group
+    elif (target.company_key, target.document_name_key) in ambiguous_names and any(
+        part.key("document_name") and part.scoped_key("document_name") != (target.company_key, target.document_name_key)
+        for part in group
     ):
         # Moving this candidate away could make a rejected sparse fragment
         # overwrite its namesake on the next import of the same source.
@@ -336,8 +368,8 @@ def _check_target(group, target, numbers, names, ambiguous_names):
 
 def _candidate_indexes(parts, documents):
     by_id = {str(doc.pk): doc for doc in documents}
-    by_number = {doc.document_no_key: doc for doc in documents if doc.document_no_key}
-    unnumbered = {doc.document_name_key: doc for doc in documents if not doc.document_no_key}
+    by_number = {(doc.company_key, doc.document_no_key): doc for doc in documents if doc.document_no_key}
+    unnumbered = {(doc.company_key, doc.document_name_key): doc for doc in documents if not doc.document_no_key}
     references = _valid_references(parts, by_id)
     numbers = _number_targets(references, by_id, by_number, unnumbered)
     return by_id, numbers, _name_matches(references, by_id, unnumbered, numbers)

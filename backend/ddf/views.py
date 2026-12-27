@@ -1,6 +1,6 @@
-from django.shortcuts import get_object_or_404
-
 import logging
+
+from django.shortcuts import get_object_or_404
 
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -11,7 +11,7 @@ from rest_framework.views import APIView
 from awcenter.api_errors import ErrorCodes, error_response
 from awcenter.pagination import paginated_response
 from ddf.models import DDF
-from ddf.assessment_policy import DdfPolicyConfigurationError, assessment_prompt
+from ddf.assessment_policy import assessment_prompt
 from ddf.imports import DDFImportError, read_ddf
 from ddf.permissions import DDFPermission, IsDDFOwner, DDFAssessmentPermission
 from ddf.serializers import DDFAssessmentSerializer, DDFSerializer
@@ -88,9 +88,9 @@ def upload_ddf(request):
     word_file = validate_request_upload(request, "file", WORD_POLICY)
     try:
         ddf = read_ddf(word_file)
-    except DDFImportError:
+    except DDFImportError as error:
         return error_response(
-            "Upload a readable Word document with the supported DDF table layout.",
+            str(error),
             code="DDF_IMPORT_INVALID",
             response_status=400,
         )
@@ -104,12 +104,7 @@ def upload_ddf(request):
 @permission_classes([IsAuthenticated, DDFAssessmentPermission])
 def ddf_assessment(request):
     serializer = DDFAssessmentSerializer(data=request.data)
-    if not serializer.is_valid():
-        return error_response(
-            "Invalid DDF assessment request.",
-            code=ErrorCodes.VALIDATION_ERROR,
-            response_status=400,
-        )
+    serializer.is_valid(raise_exception=True)
     ddf = get_object_or_404(DDF, id=serializer.validated_data["id"])
     if ddf.created_by_id != request.user.id:
         return error_response(
@@ -127,53 +122,49 @@ def ddf_assessment(request):
         for index, comment in enumerate(comments)
     ]
 
+    prompt = assessment_prompt(authority_comments)
     try:
-        prompt = assessment_prompt(authority_comments)
-
         answer = request_assessment(prompt, owner=request.user)
-        review_types = [review_type.strip() for review_type in answer.split(",")]
-        if len(review_types) != len(comments) or any(
-            review not in REVIEW_TYPES for review in review_types
-        ):
-            raise AssessmentServiceError(
-                "The assessment service returned an invalid response.",
-                "ASSESSMENT_RESPONSE_INVALID",
-                502,
-            )
-
-        result = [
-            f"[{review}] {comments[index][2]}"
-            for index, review in enumerate(review_types)
-        ]
-
-        # One conditional SQL write protects SQLite as well as PostgreSQL;
-        # never hold a database lock while waiting for an external AI response.
-        updated = DDF.objects.filter(
-            pk=ddf.pk, created_by=request.user, comments=ddf.comments,
-            comment_types=ddf.comment_types,
-        ).update(comment_types=review_types)
-        if not updated:
-            return assessment_conflict()
-
-        return Response(result)
-    except DdfPolicyConfigurationError:
-        raise
     except AssessmentServiceError as error:
         return error_response(
             error.detail,
             code=error.code,
             response_status=error.response_status,
         )
-    except Exception as error:
-        LOGGER.warning(
-            "DDF assessment failed failure_type=%s",
-            error.__class__.__name__,
-        )
+    except RuntimeError as error:
+        LOGGER.warning("DDF assessment failed failure_type=%s", type(error).__name__)
         return error_response(
-            "The DDF assessment could not be completed.",
-            code="DDF_ASSESSMENT_FAILED",
-            response_status=500,
+            "The DDF assessment stopped before returning classifications. No results were saved.",
+            code="DDF_ASSESSMENT_FAILED", response_status=500,
         )
+    review_types = [review_type.strip() for review_type in answer.split(",")] if isinstance(answer, str) else []
+    if len(review_types) != len(comments):
+        return error_response(
+            f"Expected one classification per comment. Received {len(review_types)} instead of {len(comments)}. "
+            "No classifications were saved.",
+            code="ASSESSMENT_RESPONSE_INVALID", response_status=502,
+        )
+    for number, review in enumerate(review_types, start=1):
+        if review not in REVIEW_TYPES:
+            reason = "an unsupported classification" if review else "no classification"
+            return error_response(
+                f"The assessment returned {reason} for comment {number}. No classifications were saved.",
+                code="ASSESSMENT_RESPONSE_INVALID", response_status=502,
+            )
+
+    # One conditional SQL write protects SQLite as well as PostgreSQL;
+    # never hold a database lock while waiting for an external AI response.
+    updated = DDF.objects.filter(
+        pk=ddf.pk, created_by=request.user, comments=ddf.comments,
+        comment_types=ddf.comment_types,
+    ).update(comment_types=review_types)
+    if not updated:
+        return assessment_conflict()
+
+    return Response([
+        f"[{review}] {comments[index][2]}"
+        for index, review in enumerate(review_types)
+    ])
 
 
 def assessment_conflict():

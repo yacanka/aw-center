@@ -117,6 +117,7 @@ Frontend artifact-serving değişikliğinde build sonrasında, `backend/` içind
 | Model/migration | Target app tests, `makemigrations --check --dry-run`, fresh Windows-production SQLite `migrate`, `migrate --check`; gelecekteki profil için ayrıca fresh PostgreSQL |
 | Proje kataloğu ve roller | Boş kurulum, seçili aktarım, sürüm çakışması, `projects`, `orgs`, `check_project_registry`, web ve Windows EXE proje seçimi |
 | Compliance lifecycle/import | Compliance unit/API, optimistic version/confirmation, audit/history ve concurrency testleri |
+| Kişisel belge takibi | Takipçi ve proje erişimi, DocProof ve Teamcenter için teknik belge ve kapak revizyonları, gecikme önerileri, bildirim tekrarı ve e-posta gönderilmemesi |
 | Session/authorization | Backend auth/CSRF/permission + password-reset outbox/lease; frontend session, route access, menu/command tests |
 | Upload/private artifact | File security, path traversal/signature/size, authorization, SHA ve cleanup testleri |
 | Job/executor | Catalog resolution, queue allowlist, idempotency, lease/token fencing, heartbeat, cancellation, recovery, retention |
@@ -137,7 +138,7 @@ Değişen yüzeyle orantılı olarak en az şunları değerlendirin:
 - anonymous, authenticated fakat yetkisiz ve doğru role sahip kullanıcı;
 - missing/invalid CSRF ve session invalidation;
 - known/unknown account için aynı password-reset response, SMTP'siz web enqueue, raw-token persistence reddi, stale mail lease ve fragment capability'nin hemen scrub edilmesi;
-- Sessiz loopback SMTP peer'inde sınırlı bekleme, geçersiz timeout ayarlarının başlangıçta reddi, timeout sonrası stable Message-ID/link ile retry, sonraki kaydın gönderim öncesine kadar pending kalması, expired/reclaimed lease ile sonuç yazılmaması ve diğer notification kuyruklarının ilerlemesi;
+- Sessiz loopback SMTP bağlantısında sabit zaman aşımı, tekrar denemede aynı Message-ID ve bağlantı, gönderim öncesi bekleyen kayıtlar ve süresi dolmuş veya başkasına geçmiş gönderim hakkıyla sonuç yazılmaması. Parola sıfırlama gönderiminde zaman aşımı olduğunda JIRA hatırlatmalarının işlendiğini de doğrulayın.
 - cross-project object ID ve disabled/unknown project;
 - Release bulk-seen'de erken liste sınırı, strict integer ID, duplicate/inactive/user scope, session+CSRF ve gerçek iki bağlantılı eşzamanlı POST'ların doğru `created` toplamı; frontend'de uzun listelerin bounded gruplar halinde gönderilmesi;
 - API/worker JSON log'larında hata konumu ve allowlisted aşama bilgisi; ham hata mesajı, payload, credential, local değerler ve filesystem yolu redaction regresyonları;

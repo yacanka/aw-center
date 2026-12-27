@@ -23,6 +23,31 @@ class UnexpectedFailureView(APIView):
 class ErrorGuidanceTests(SimpleTestCase):
     """Verify safe, actionable recovery metadata for API failures."""
 
+    def test_guidance_never_requires_a_hidden_reference(self):
+        for code, status_code in (
+            ("DCC_CAPTURE_FAILED", 502), ("JOB_EXECUTION_FAILED", 400),
+            ("UNKNOWN", 500), ("UNKNOWN", 400),
+        ):
+            with self.subTest(code=code, status=status_code):
+                hint = guidance_for(code, status_code).recovery_hint
+                self.assertNotIn("reference", hint.lower())
+                self.assertLessEqual(len(hint), 160)
+
+    def test_guidance_matches_the_actual_recovery_action(self):
+        for code, expected in (
+            ("AUTHENTICATION_FAILED", "caps lock"),
+            ("NOT_AUTHENTICATED", "sign in"),
+            ("INVITATION_INVALID", "new invitation"),
+            ("INTEGRATION_CONNECTION_REQUIRED", "connect"),
+            ("UPLOAD_SIGNATURE_MISMATCH", "extension"),
+            ("PANEL_IMPORT_PREVIEW_EXPIRED", "new preview"),
+            ("JIRA_CONTENT_VERSION_CONFLICT", "latest"),
+            ("JIRA_PUBLICATION_RECONCILIATION_REQUIRED", "do not"),
+            ("JOB_EXECUTION_FAILED", "job center"),
+        ):
+            with self.subTest(code=code):
+                self.assertIn(expected, guidance_for(code, 400).recovery_hint.lower())
+
     def test_known_domain_error_has_specific_non_retryable_guidance(self):
         """Deterministic file-policy failures should not encourage blind retries."""
 
@@ -32,6 +57,27 @@ class ErrorGuidanceTests(SimpleTestCase):
 
         self.assertFalse(payload["retryable"])
         self.assertIn("file size", payload["recovery_hint"])
+
+    def test_specific_steps_preserve_the_underlying_retry_policy(self):
+        for status_code, retryable in ((400, False), (503, True)):
+            guidance = guidance_for("INTEGRATION_CONNECTION_REQUIRED", status_code)
+            self.assertEqual(guidance.retryable, retryable)
+            self.assertIn("Connect", guidance.recovery_hint)
+
+    def test_shared_codes_keep_contextual_guidance_through_response_normalization(self):
+        for code, status_code, detail, expected in (
+            ("VALIDATION_ERROR", 400, "Token is invalid or has expired.", "reset link"),
+            ("FORBIDDEN", 403, "CSRF Failed: test reason", "cookies"),
+            ("FORBIDDEN", 403, "Access denied.", "administrator"),
+        ):
+            with self.subTest(code=code, detail=detail):
+                payload = build_error_payload({"detail": detail}, status_code, code=code)
+                self.assertIn(expected, payload["recovery_hint"])
+                response = Response(payload, status=status_code)
+                middleware = ApiErrorContractMiddleware(lambda request: response)
+                result = middleware.process_template_response(APIRequestFactory().get("/"), response)
+                self.assertEqual(result.data["recovery_hint"], payload["recovery_hint"])
+                self.assertNotIn("test reason", result.data["recovery_hint"])
 
     def test_transient_status_has_retryable_fallback(self):
         """Unknown server failures should permit one bounded retry."""

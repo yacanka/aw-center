@@ -1,5 +1,6 @@
 .workspace-heading {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .workspace-eyebrow {
@@ -19,6 +20,7 @@
   display: grid;
   gap: 12px;
   margin-bottom: 28px;
+  overflow-wrap: anywhere;
 }
 
 .workspace-actions,

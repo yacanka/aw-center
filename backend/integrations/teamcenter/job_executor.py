@@ -19,6 +19,7 @@ from integrations.teamcenter.exceptions import (
     TeamcenterConnectionError,
     TeamcenterProtocolError,
     TeamcenterServiceError,
+    public_failure,
 )
 from integrations.connections.service import ConnectionsError
 from .operations import build_property_updates
@@ -42,7 +43,7 @@ def execute_set_properties(job):
         serializer = SetPropertiesSerializer(data=payload)
         if not serializer.is_valid():
             raise JobExecutionFailure(
-                "Teamcenter update input is invalid.",
+                "The saved Teamcenter changes no longer meet the object and property requirements.",
                 "TEAMCENTER_INPUT_INVALID",
             )
         updates = build_property_updates(serializer.validated_data["updates"])
@@ -61,7 +62,10 @@ def execute_set_properties(job):
             raise JobExecutionFailure(error.detail, error.code) from error
         except (TeamcenterConnectionError, TeamcenterProtocolError, TeamcenterServiceError) as error:
             # SOA partial errors do not guarantee rollback of the other changes.
-            raise JobExecutionUncertain() from error
+            detail, _ = public_failure(error)
+            raise JobExecutionUncertain(
+                f"{detail} Check each property in Teamcenter before submitting any missing changes."
+            ) from error
         except TeamcenterAuthenticationError as error:
             raise JobExecutionFailure(
                 "Reconnect your Teamcenter session in Integration Hub.", "TEAMCENTER_AUTH_FAILED",
@@ -97,19 +101,23 @@ def load_payload(path):
 
     if path.stat().st_size > 1024 * 1024:
         raise JobExecutionFailure(
-            "Teamcenter update input is too large.",
+            "The Teamcenter property update exceeds 1 MB.",
             "TEAMCENTER_INPUT_INVALID",
         )
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+    except OSError as error:
         raise JobExecutionFailure(
-            "Teamcenter update input is invalid.",
+            "AW Center could not read the saved Teamcenter changes.", "JOB_FILE_IO_ERROR",
+        ) from error
+    except (ValueError, RecursionError) as error:
+        raise JobExecutionFailure(
+            "AW Center could not decode the saved Teamcenter changes.",
             "TEAMCENTER_INPUT_INVALID",
         ) from error
     if not isinstance(payload, dict):
         raise JobExecutionFailure(
-            "Teamcenter update input is invalid.",
+            "The saved Teamcenter changes are missing the property update request.",
             "TEAMCENTER_INPUT_INVALID",
         )
     return payload

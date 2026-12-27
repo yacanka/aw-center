@@ -38,6 +38,7 @@ FIELD_ALIASES = {
         "technical doc issue", "tech document issue", "td issue", "belge revizyonu",
         "doküman revizyonu", "doküman sürümü",
     ),
+    "company": ("şirket", "firma"),
     "panel": ("panel", "panel name", "discipline", "panel adı", "komite", "kurul"),
     "signature_panel": ("signature panel", "sign panel", "approval panel", "imza paneli", "onay paneli"),
     "ata": (
@@ -147,7 +148,8 @@ def find_fuzzy_field(normalized_header: str, alias_lookup: dict[str, str]) -> st
     best_alias = ""
     best_score = 0.0
     for alias, field in alias_lookup.items():
-        if field == "record_version":
+        # A similar header such as "Company 2" must not change document identity.
+        if field in {"record_version", "company"}:
             continue
         score = SequenceMatcher(None, normalized_header, alias).ratio()
         if score > best_score:

@@ -6,23 +6,20 @@ import type {
   ReportEnvelope
 } from '@/features/management-reports/models/managementReports'
 import { formatReportDelta } from '@/features/management-reports/services/managementReportHelpers'
-import { isoToTurkishDateTime, formatTurkishDate } from '@/shared/utils/time'
+import { isoToTurkishDateTime } from '@/shared/utils/time'
 
 const props = defineProps<{ envelope: ReportEnvelope }>()
 const cards = computed(() => [
   ['Active documents', props.envelope.report.totals.document_count],
   ['Authority approved', `${props.envelope.report.totals.approval_percentage}%`],
   ['Issued', props.envelope.report.totals.issued_count],
-  ['High risk', props.envelope.report.totals.high_risk_count],
-  ['Overdue actions', props.envelope.report.totals.action_overdue_count],
-  ['Unassigned', props.envelope.report.totals.unassigned_count]
+  ['High risk', props.envelope.report.totals.high_risk_count]
 ])
 const changes = computed(() => {
   const deltas = props.envelope.comparison.deltas
   return [
     ['Approved documents', formatReportDelta(deltas?.approved_count ?? null)],
     ['Approval rate', formatReportDelta(deltas?.approval_percentage ?? null, true)],
-    ['Overdue actions', formatReportDelta(deltas?.action_overdue_count ?? null)],
     ['High-risk documents', formatReportDelta(deltas?.high_risk_count ?? null)]
   ]
 })
@@ -45,11 +42,6 @@ const columns: DataTableColumns<ProjectReportMetrics> = [
   { title: 'Scheduled', key: 'scheduled_count', width: 105 },
   { title: 'Issued − scheduled', key: 'schedule_variance', width: 155 },
   { title: 'High risk', key: 'high_risk_count', width: 95 },
-  { title: 'Overdue', key: 'action_overdue_count', width: 90 },
-  { title: 'Due in 7 days', key: 'action_due_soon_count', width: 125 },
-  { title: 'Unassigned', key: 'unassigned_count', width: 110 },
-  { title: 'Review tasks', key: 'pending_review_count', width: 115 },
-  { title: 'Approval tasks', key: 'pending_approval_count', width: 125 },
   { title: 'Quality issues', key: 'data_quality_issue_count', width: 120 }
 ]
 </script>
@@ -83,7 +75,6 @@ const columns: DataTableColumns<ProjectReportMetrics> = [
             <th>Project</th>
             <th>Approved</th>
             <th>High risk</th>
-            <th>Overdue</th>
           </tr>
         </thead>
         <tbody>
@@ -91,7 +82,6 @@ const columns: DataTableColumns<ProjectReportMetrics> = [
             <th>{{ row.display_name }}</th>
             <td>{{ formatReportDelta(row.approved_count) }}</td>
             <td>{{ formatReportDelta(row.high_risk_count) }}</td>
-            <td>{{ formatReportDelta(row.action_overdue_count) }}</td>
           </tr>
         </tbody>
       </n-table>
@@ -111,7 +101,7 @@ const columns: DataTableColumns<ProjectReportMetrics> = [
       :columns="columns"
       :data="envelope.report.projects"
       :row-key="(row: ProjectReportMetrics) => row.slug"
-      :scroll-x="1755"
+      :scroll-x="1085"
       size="small"
     />
   </n-card>
@@ -134,15 +124,6 @@ const columns: DataTableColumns<ProjectReportMetrics> = [
               >{{ priority.level }} · {{ priority.score }}</n-tag
             >
             <n-text>{{ priority.stage_age_days }} days in stage</n-text>
-            <n-text>Owner: {{ priority.owner || 'Unassigned' }}</n-text>
-            <n-text
-              >Next action:
-              {{
-                priority.next_action_due_date
-                  ? formatTurkishDate(priority.next_action_due_date)
-                  : 'Not set'
-              }}</n-text
-            >
           </n-space>
           <n-p>{{ priority.reason }}</n-p>
           <router-link
@@ -165,16 +146,16 @@ const columns: DataTableColumns<ProjectReportMetrics> = [
   </n-card>
   <n-text depth="3" class="definition">
     Approval = authority-approved / active documents. Issued and approved are separate stages.
-    Schedule variance = issued − scheduled; it is not a forecast. Review/approval counts are tasks.
-    Data-quality counts represent issues, not unique documents. Capture time is not external-source
-    freshness.
+    Schedule variance = issued − scheduled. This measures progress at capture time. A document can
+    have several data-quality issues. External sources may have been updated before the report was
+    captured.
   </n-text>
 </template>
 
 <style scoped>
 .metric-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 .metric-value {
@@ -185,7 +166,7 @@ const columns: DataTableColumns<ProjectReportMetrics> = [
 }
 .change-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
   margin-top: 16px;
 }
@@ -202,15 +183,12 @@ const columns: DataTableColumns<ProjectReportMetrics> = [
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-@media (max-width: 1100px) {
-  .metric-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
 @media (max-width: 650px) {
-  .metric-grid,
-  .change-grid {
+  .metric-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .change-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

@@ -15,7 +15,11 @@ const guideRows = JSON.parse(
 
 function leaves(options: ProjectMenuOption[]): string[] {
   return options.flatMap((item) =>
-    item.children ? leaves(item.children) : item.type === 'divider' ? [] : [String(item.key)]
+    item.children
+      ? leaves(item.children)
+      : item.type === 'divider'
+        ? []
+        : [String(item.key).split('?')[0]]
   )
 }
 
@@ -35,10 +39,14 @@ describe('assistant canonical navigation', () => {
         true
       )
     )
-    const expected = [...menu, '/compdocs/coverpagecreator'].sort()
+    const expected = [...new Set(menu)].sort()
     expect(guideRows.map((entry) => entry.path).sort()).toEqual(expected)
     expect(new Set(guideRows.map((entry) => entry.id)).size).toBe(guideRows.length)
-    for (const entry of guideRows) expect(resolveAssistantPath(entry.path, router)).toBe(entry.path)
+    for (const entry of guideRows) {
+      expect(resolveAssistantPath(entry.path, router)).toBe(
+        entry.path === '/doors/agent' ? null : entry.path
+      )
+    }
   })
 
   it('removes the document analyzer and translation entry points', () => {

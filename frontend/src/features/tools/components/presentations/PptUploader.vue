@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { showErrorMessage } from '@/shared/services/notify'
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { ref } from 'vue'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
 import { usePresentationController } from '@/features/tools/composables/presentationController'
 import {
   useMessage,
@@ -9,18 +10,37 @@ import {
   NUploadDragger,
   NIcon,
   NInput,
-  UploadCustomRequestOptions
+  NButton,
+  type UploadFileInfo,
+  type UploadCustomRequestOptions
 } from 'naive-ui'
 import { CloudArrowUp24Regular as UploadIcon } from '@vicons/fluent'
 import type { Job } from '@/features/jobs/api/jobs'
 
 const msg = useMessage()
 const title = ref('')
+const uploader = ref<import('naive-ui').UploadInst>()
+const selected = ref<UploadFileInfo>()
+const generatedTitle = ref('')
+const busy = ref(false)
+function stage({ fileList }: { fileList: UploadFileInfo[] }) {
+  const item = fileList[0]
+  selected.value = undefined
+  if (item && (!item.file?.size || !/\.pptx$/i.test(item.name))) {
+    msg.error('Select a non-empty PPTX file.')
+    return
+  }
+  selected.value = item
+  const next = item?.name.replace(/\.pptx$/i, '').slice(0, 255) ?? ''
+  if (title.value === generatedTitle.value || !title.value) title.value = next
+  generatedTitle.value = next
+}
 const controller = usePresentationController()
 const upload = useIdempotentAction()
 
 async function handleUploadReq({ file, onFinish, onError }: UploadCustomRequestOptions) {
-  if (!file.file) return
+  if (!file.file || busy.value) return
+  busy.value = true
 
   const form = new FormData()
   const fingerprint = title.value.trim() || file.name.replace(/\.pptx?$/i, '')
@@ -41,7 +61,9 @@ async function handleUploadReq({ file, onFinish, onError }: UploadCustomRequestO
   } catch (cause) {
     onError()
     window.$loadingBar.error()
-    msg.error(formatApiError(cause))
+    showErrorMessage(formatApiErrorFeedback(cause), msg)
+  } finally {
+    busy.value = false
   }
 }
 
@@ -54,9 +76,12 @@ const emit = defineEmits<{ queued: [job: Job] }>()
       <n-input v-model:value="title" placeholder="Defaults to the file name" :maxlength="255" />
     </n-form-item>
     <n-upload
-      directory-dnd
+      ref="uploader"
+      :max="1"
+      :default-upload="false"
+      @change="stage"
       :custom-request="handleUploadReq"
-      :show-file-list="false"
+      :show-file-list="true"
       accept=".pptx"
       :disabled="controller.loading.value"
     >
@@ -72,6 +97,13 @@ const emit = defineEmits<{ queued: [job: Job] }>()
         </div>
       </n-upload-dragger>
     </n-upload>
+    <n-button
+      type="primary"
+      :disabled="!selected || busy"
+      :loading="busy"
+      @click="uploader?.submit(selected?.id)"
+      >Upload and convert</n-button
+    >
     <n-text depth="3"
       >Slides render in the background. You can leave this page after the upload.</n-text
     >

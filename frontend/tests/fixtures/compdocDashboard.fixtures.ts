@@ -9,7 +9,6 @@ import type {
 export function dashboardAnalytics(total = 3, pending = 20): DashboardAnalytics {
   return {
     total,
-    overdue: 0,
     status_counts: { to_be_issued: total },
     chart_status_counts: { delayed: total },
     cat_counts: { A: total },
@@ -84,10 +83,15 @@ export function dashboardSummary(project = 'ozgur'): CompDocDashboardSummary {
   return {
     ...dashboardAnalytics(),
     project,
-    archived: 2,
     generated_at: '2026-07-22T12:00:00Z',
     panel_groups: [
-      { id: 'panel:Systems', panel: 'Systems', ata: '27, 28', analytics: dashboardAnalytics() }
+      {
+        id: 'panel:Systems',
+        breakdown_counts: { document_name: { delayed: 3 }, cover_page_no: { delayed: 2 } },
+        panel: 'Systems',
+        ata: '27, 28',
+        analytics: dashboardAnalytics()
+      }
     ],
     panels: [
       { id: 'panel-1', panel: 'Systems', ata: '27', analytics: dashboardAnalytics(1, 3) },

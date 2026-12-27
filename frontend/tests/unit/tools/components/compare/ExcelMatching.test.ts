@@ -11,6 +11,8 @@ it('switching worksheets does not silently confirm its automatically suggested h
     columns: ['ID'],
     preview: [],
     row_count: 0,
+    excluded_rows: 0,
+    header_confirmation_required: false,
     sheets: [
       { name: 'First', headers: [{ row: 1, labels: ['ID'] }] },
       { name: 'Other', headers: [{ row: 3, labels: ['Content'] }] }

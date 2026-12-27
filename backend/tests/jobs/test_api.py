@@ -1,4 +1,5 @@
 import hashlib
+from unittest.mock import patch
 
 from django.core.files.base import ContentFile
 
@@ -9,6 +10,31 @@ from tests.jobs.base import JobTestCase
 
 class JobApiTests(JobTestCase):
     """Verify ownership, idempotency, cancellation, and downloads."""
+
+    def test_invalid_filters_and_submission_keys_explain_their_allowed_values(self):
+        invalid = self.client.get("/api/jobs/", {"status": "invalid-state"})
+        self.assertEqual(invalid.status_code, 400)
+        self.assertIn("queued", invalid.data["detail"])
+        self.assertIn("failed", invalid.data["detail"])
+        self.assertNotIn("invalid-state", str(invalid.data))
+
+        rejected = self.client.post(
+            "/api/tools/media/jobs/",
+            {"file": self.image_upload(), "output_extension": "png"},
+            format="multipart", HTTP_IDEMPOTENCY_KEY="bad key!",
+        )
+        self.assertEqual(rejected.status_code, 400)
+        self.assertIn("hyphens", rejected.data["detail"])
+        self.assertNotIn("bad key!", str(rejected.data))
+        self.assertFalse(Job.objects.exists())
+
+    def test_cancel_explains_why_an_unconfirmed_job_is_not_running(self):
+        job = Job.objects.create(owner=self.user, status=JobStatus.AWAITING_CONFIRMATION)
+        response = self.client.post(f"/api/jobs/{job.id}/cancel/")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("confirmation", response.data["detail"])
+        job.refresh_from_db()
+        self.assertEqual(job.status, JobStatus.AWAITING_CONFIRMATION)
 
     def test_media_job_is_durable_and_idempotent(self):
         """Repeated safe keys return the same persisted job."""
@@ -136,6 +162,32 @@ class JobApiTests(JobTestCase):
 
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.data["code"], "JOB_OUTPUT_INTEGRITY_FAILED")
+
+    def test_download_distinguishes_storage_errors_from_tampering(self):
+        job, _ = create_job(self.user, "media.convert", "Convert", {}, self.image_upload())
+        url = f"/api/jobs/{job.id}/download/"
+        waiting = self.client.get(url)
+        self.assertEqual(waiting.status_code, 404)
+        self.assertEqual(waiting.data["code"], "JOB_OUTPUT_NOT_READY")
+        self.assertIn("queued", waiting.data["detail"].lower())
+        self.assertIn("Job Center", waiting.data["recovery_hint"])
+
+        job.output_file.name = "result.png"
+        job.output_sha256 = hashlib.sha256(b"result").hexdigest()
+        set_job_state(job, JobStatus.SUCCEEDED, 100, "Done")
+        for error, code, word in (
+            (FileNotFoundError, "JOB_OUTPUT_MISSING", "missing"),
+            (PermissionError, "JOB_OUTPUT_READ_FAILED", "permission"),
+            (OSError, "JOB_OUTPUT_READ_FAILED", "read"),
+        ):
+            with self.subTest(error=error), patch(
+                "jobs.views.open_verified_private_file", side_effect=error("private-path")
+            ):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 409)
+                self.assertEqual(response.data["code"], code)
+                self.assertIn(word, response.data["detail"].lower())
+                self.assertNotIn("private-path", str(response.data))
 
     def test_input_digest_is_streamed_and_persisted(self):
         """Queued inputs retain a SHA-256 integrity fingerprint."""

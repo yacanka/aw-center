@@ -27,12 +27,14 @@ it('retains the newest audit and labels the stored error count after a late resp
       {
         row: 1,
         source_rows: [1, 3],
+        document_no: 'DOC-1',
+        company: 'Acme',
         code: 'IMPORT_SHARED_COVER_IMPACT',
         fields: {
           cover_page_no: 'CP-12',
           document_name: 'Review plan',
           version: 5,
-          pending_reviews: ['review-one', 'review-two']
+          version_after_cover_change: 6
         }
       }
     ],
@@ -68,8 +70,9 @@ it('retains the newest audit and labels the stored error count after a late resp
   detail.get('details').element.open = true
   await detail.get('details').trigger('toggle')
   expect(detail.text()).toContain('Rows 1, 3')
+  expect(detail.text()).toContain('DOC-1 · Acme')
   expect(detail.text()).toContain('Cover page number: CP-12')
   expect(detail.text()).toContain('Document name: Review plan')
-  expect(detail.text()).toContain('Pending reviews (2): review-one, review-two')
+  expect(detail.text()).toContain('Version after cover change: 6')
   detail.unmount()
 })

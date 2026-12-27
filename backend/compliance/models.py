@@ -3,7 +3,6 @@
 import uuid
 
 from django.conf import settings
-from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
@@ -168,6 +167,21 @@ class ComplianceDocumentQuerySet(models.QuerySet):
         return super().bulk_create(documents, *args, **kwargs)
 
 
+class HistoricalArchiveFields(models.Model):
+    """Keep pre-deletion-policy metadata exclusively on immutable history rows."""
+
+    is_archived = models.BooleanField(default=False, db_index=True)
+    archived_at = models.DateTimeField(null=True, blank=True)
+    archived_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, blank=True, null=True, db_constraint=False,
+        on_delete=models.DO_NOTHING, related_name="+",
+    )
+    archive_reason = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        abstract = True
+
+
 class ComplianceDocument(models.Model):
     """Project-scoped compliance register document with optimistic versioning."""
 
@@ -190,6 +204,8 @@ class ComplianceDocument(models.Model):
         related_name="compliance_documents",
     )
     document_name = models.CharField(max_length=256)
+    company = models.CharField(max_length=128, blank=True, default="")
+    company_key = models.CharField(max_length=384, blank=True, default="", editable=False)
     signature_panel = models.JSONField(default=list, blank=True)
     document_no = models.CharField(max_length=64, null=True, blank=True)
     document_name_key = models.CharField(max_length=768, blank=True, default="", editable=False)
@@ -210,56 +226,33 @@ class ComplianceDocument(models.Model):
     revised_target_date = models.DateField(null=True, blank=True, db_index=True)
     release_date = models.DateField(null=True, blank=True, db_index=True)
     notes = models.TextField(null=True, blank=True)
-    owner = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="owned_compliance_documents",
-    )
-    owner_group = models.ForeignKey(
-        Group,
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="owned_compliance_documents",
-    )
-    next_action_due_date = models.DateField(null=True, blank=True, db_index=True)
-    is_archived = models.BooleanField(default=False, db_index=True)
-    archived_at = models.DateTimeField(null=True, blank=True)
-    archived_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="archived_compliance_documents",
-    )
-    archive_reason = models.CharField(max_length=255, blank=True)
     version = models.PositiveBigIntegerField(default=1)
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
     panel_snapshot = models.JSONField(default=dict, blank=True, editable=False)
-    history = HistoricalRecords(excluded_fields=["document_name_key", "document_no_key"])
+    history = HistoricalRecords(
+        bases=[HistoricalArchiveFields], excluded_fields=["document_name_key", "document_no_key", "company_key"],
+    )
     objects = ComplianceDocumentQuerySet.as_manager()
 
     class Meta:
         ordering = ["-created_at", "document_name", "id"]
+        permissions = [("export_to_doors", "Can export compliance documents to DOORS")]
         constraints = [
             models.UniqueConstraint(
-                fields=["project", "document_no_key"],
+                fields=["project", "company_key", "document_no_key"],
                 condition=~Q(document_no_key=""),
                 name="compliance_unique_doc_number",
             ),
             models.UniqueConstraint(
-                fields=["project", "document_name_key"],
+                fields=["project", "company_key", "document_name_key"],
                 condition=Q(document_no_key=""),
                 name="compliance_uniq_unnumbered_name",
             ),
         ]
         indexes = [
             models.Index(fields=["project", "document_name_key"], name="compliance_doc_name_lookup"),
-            models.Index(fields=["project", "is_archived", "status"]),
-            models.Index(fields=["project", "next_action_due_date"]),
+            models.Index(fields=["project", "status"]),
         ]
 
     @property
@@ -278,6 +271,7 @@ class ComplianceDocument(models.Model):
         self._set_identity_keys()
 
     def _set_identity_keys(self):
+        self.company_key = identity_value(self.company)
         self.document_name_key = identity_value(self.document_name)
         self.document_no_key = identity_value(self.document_no)
 
@@ -287,6 +281,9 @@ class ComplianceDocument(models.Model):
             self._set_identity_keys()
         else:
             fields = set(update_fields)
+            if "company" in fields:
+                self.company_key = identity_value(self.company)
+                fields.add("company_key")
             if "document_name" in fields:
                 self.document_name_key = identity_value(self.document_name)
                 fields.add("document_name_key")
@@ -337,7 +334,6 @@ class WorkflowEvent(models.Model):
     previous_status = models.CharField(max_length=128, blank=True)
     status = models.CharField(max_length=128)
     effective_date = models.DateField()
-    next_action_due_date = models.DateField(null=True, blank=True)
     reason = models.CharField(max_length=255)
     source = models.CharField(max_length=16, choices=Source.choices)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
@@ -355,178 +351,43 @@ class WorkflowEvent(models.Model):
         indexes = [models.Index(fields=["document", "created_at"])]
 
 
-class ReviewTask(models.Model):
-    """Review or approval tied to the document version that was requested."""
-
-    class Kind(models.TextChoices):
-        REVIEW = "review", "Review"
-        APPROVAL = "approval", "Approval"
-
-    class Status(models.TextChoices):
-        PENDING = "pending", "Pending"
-        APPROVED = "approved", "Approved"
-        CHANGES_REQUESTED = "changes_requested", "Changes requested"
-        CANCELLED = "cancelled", "Cancelled"
-        SUPERSEDED = "superseded", "Superseded"
+class DocumentFollow(models.Model):
+    """A private subscription. It grants no document or integration access."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    document = models.ForeignKey(
-        ComplianceDocument,
-        on_delete=models.CASCADE,
-        related_name="review_tasks",
-    )
-    kind = models.CharField(max_length=16, choices=Kind.choices)
-    status = models.CharField(max_length=24, choices=Status.choices, default=Status.PENDING)
-    assignee = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        null=True,
-        on_delete=models.SET_NULL,
-        related_name="compliance_review_tasks",
-    )
-    assignee_username = models.CharField(max_length=150)
-    requested_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        null=True,
-        on_delete=models.SET_NULL,
-        related_name="requested_compliance_reviews",
-    )
-    requested_by_username = models.CharField(max_length=150)
-    decided_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="decided_compliance_reviews",
-    )
-    decided_by_username = models.CharField(max_length=150, blank=True)
-    due_date = models.DateField(null=True, blank=True, db_index=True)
-    request_note = models.CharField(max_length=500)
-    decision_note = models.CharField(max_length=500, blank=True)
-    source_version = models.PositiveBigIntegerField()
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    document = models.ForeignKey(ComplianceDocument, on_delete=models.CASCADE, related_name="follows")
     created_at = models.DateTimeField(auto_now_add=True)
-    decided_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        ordering = ["-created_at"]
         constraints = [
-            models.UniqueConstraint(
-                fields=["document", "kind", "assignee", "source_version"],
-                condition=Q(status="pending"),
-                name="compliance_unique_pending_review_source",
-            )
-        ]
-        indexes = [
-            models.Index(fields=["document", "status"]),
-            models.Index(fields=["assignee", "status", "due_date"]),
+            models.UniqueConstraint(fields=["user", "document"], name="compliance_unique_follow"),
         ]
 
 
-class TrackingProfile(models.Model):
-    class ResponsibleMode(models.TextChoices):
-        AUTOMATIC = "automatic", "Automatic from panel"
-        CUSTOM = "custom", "Custom selection"
+class RevisionCheck(models.Model):
+    """Last verified publication for one subscriber, source and technical document or cover."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    document = models.OneToOneField(
-        ComplianceDocument,
-        on_delete=models.CASCADE,
-        related_name="tracking_profile",
-    )
-    responsible_mode = models.CharField(
-        max_length=16,
-        choices=ResponsibleMode.choices,
-        default=ResponsibleMode.AUTOMATIC,
-    )
-    responsible_people = models.ManyToManyField(
-        "orgs.Person",
-        related_name="compliance_tracking_profiles",
-        blank=True,
-    )
-    notification_enabled = models.BooleanField(default=False)
-    notification_events = models.JSONField(default=list, blank=True)
-    docproof_issue = models.CharField(max_length=32, blank=True)
-    docproof_status = models.CharField(max_length=32, default="never_checked")
-    docproof_checked_at = models.DateTimeField(null=True, blank=True)
-    notification_checked_at = models.DateTimeField(null=True, blank=True)
-    version = models.PositiveBigIntegerField(default=1)
-    updated_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="updated_compliance_tracking_profiles",
-    )
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    class Provider(models.TextChoices):
+        DOCPROOF = "docproof", "DocProof"
+        TEAMCENTER = "teamcenter", "Teamcenter"
 
+    class Target(models.TextChoices):
+        DOCUMENT = "document", "Document"
+        COVER = "cover", "Cover page"
 
-class NotificationLog(models.Model):
-    class Status(models.TextChoices):
-        PENDING = "pending", "Pending"
-        CLAIMED = "claimed", "Claimed"
-        SENT = "sent", "Sent"
-        FAILED = "failed", "Failed"
-        CANCELLED = "cancelled", "Cancelled"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    profile = models.ForeignKey(
-        TrackingProfile,
-        on_delete=models.CASCADE,
-        related_name="notification_logs",
-    )
-    event_type = models.CharField(max_length=32)
-    event_key = models.CharField(max_length=160, unique=True)
-    message_id = models.CharField(max_length=255, unique=True)
-    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
-    recipient_count = models.PositiveSmallIntegerField(default=0)
-    error_code = models.CharField(max_length=64, blank=True)
-    attempt_count = models.PositiveSmallIntegerField(default=0)
-    lease_token = models.UUIDField(null=True, blank=True, editable=False)
-    claimed_at = models.DateTimeField(null=True, blank=True)
-    claim_expires_at = models.DateTimeField(null=True, blank=True, db_index=True)
-    next_attempt_at = models.DateTimeField(null=True, blank=True, db_index=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-    sent_at = models.DateTimeField(null=True, blank=True)
+    follow = models.ForeignKey(DocumentFollow, on_delete=models.CASCADE, related_name="checks")
+    provider = models.CharField(max_length=16, choices=Provider.choices)
+    target = models.CharField(max_length=12, choices=Target.choices)
+    number = models.CharField(max_length=64)
+    registered_issue = models.CharField(max_length=255, blank=True)
+    published_issue = models.CharField(max_length=255, blank=True)
+    checked_at = models.DateTimeField()
 
     class Meta:
-        ordering = ["created_at", "id"]
-        indexes = [models.Index(fields=["status", "next_attempt_at"])]
-
-
-class NotificationPolicy(models.Model):
-    """Immutable project policy revision; exactly one revision is active."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    project = models.ForeignKey(
-        Project,
-        on_delete=models.CASCADE,
-        related_name="compliance_notification_policies",
-    )
-    version = models.PositiveIntegerField()
-    event_rules = models.JSONField(default=dict)
-    is_active = models.BooleanField(default=True)
-    change_note = models.CharField(max_length=255)
-    updated_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        null=True,
-        on_delete=models.SET_NULL,
-        related_name="compliance_notification_policy_revisions",
-    )
-    updated_by_username = models.CharField(max_length=150)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        ordering = ["-version"]
         constraints = [
             models.UniqueConstraint(
-                fields=["project", "version"],
-                name="compliance_unique_project_policy_version",
-            ),
-            models.UniqueConstraint(
-                fields=["project"],
-                condition=Q(is_active=True),
-                name="compliance_unique_active_project_policy",
+                fields=["follow", "target", "provider"], name="compliance_unique_revision_check",
             ),
         ]
 
@@ -633,6 +494,30 @@ class DocumentPurgeAudit(models.Model):
     class Meta:
         ordering = ["-purged_at"]
         indexes = [models.Index(fields=["project", "purged_at"])]
+
+
+class DoorsExportBinding(models.Model):
+    """Retain ownership evidence even after the source document has been purged."""
+
+    project = models.ForeignKey(Project, related_name="doors_export_bindings", on_delete=models.CASCADE)
+    document_id = models.UUIDField()
+    module_id = models.CharField(max_length=255)
+    object_number = models.PositiveIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=("module_id", "object_number"), name="compdoc_doors_unique_object"),
+            models.UniqueConstraint(fields=("module_id", "document_id"), name="compdoc_doors_unique_document"),
+        ]
+
+
+class DoorsExportReview(models.Model):
+    """Keep the approval fingerprints private and follow normal job retention."""
+
+    job = models.OneToOneField("jobs.Job", primary_key=True, related_name="doors_export_review", on_delete=models.CASCADE)
+    source_sha256 = models.CharField(max_length=64)
+    target_sha256 = models.CharField(max_length=64)
+    can_apply = models.BooleanField()
 
 
 class DeveloperResetState(models.Model):

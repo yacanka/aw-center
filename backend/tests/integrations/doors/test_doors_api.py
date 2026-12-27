@@ -752,7 +752,8 @@ class DoorsApiTests(TestCase):
                 )
                 self.assertEqual(response.status_code, expected, response.data)
                 if mode == "create":
-                    self.assertIn("o = awc_append_object(refModule)", response.data["script"])
+                    self.assertIn("pragma runLim, 0", response.data["script"])
+                    self.assertIn("Object awc_tail = awc_find_tail(refModule)", response.data["script"])
                     self.assertNotIn("awc_matches", response.data["script"])
                 else:
                     self.assertEqual(response.data["code"], "VALIDATION_ERROR")

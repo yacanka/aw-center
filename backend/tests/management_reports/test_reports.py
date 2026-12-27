@@ -8,7 +8,7 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from orgs.models import Project, ProjectRoleAssignment
-from compliance.models import ComplianceDocument, CoverPage, WorkflowEvent, ReviewTask
+from compliance.models import ComplianceDocument, CoverPage, WorkflowEvent
 from django.contrib.auth.models import Group
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -18,7 +18,7 @@ from tests.fixtures.workflow import CatalogTestMixin
 
 class ManagementReportTests(CatalogTestMixin, TestCase):
     def setUp(self):
-        self.user = get_user_model().objects.create_user("report-owner")
+        self.user = get_user_model().objects.create_user("report-owner", is_staff=True)
         self.client = APIClient()
         self.client.force_authenticate(self.user)
         self.project = Project.objects.get(slug="hys")
@@ -65,6 +65,17 @@ class ManagementReportTests(CatalogTestMixin, TestCase):
         self.assertEqual(submit(key, {**data, "title": "Different"}).status_code, 409)
         self.assertNotEqual(submit(str(uuid4()), data).data["report"]["id"], first.data["report"]["id"])
 
+    def test_project_access_alone_cannot_read_or_capture_reports(self):
+        report_id = self.create_report().data["report"]["id"]
+        self.user.is_staff = False
+        self.user.save(update_fields=["is_staff"])
+        for suffix in ("options/", "overview/?projects=hys", "reports/",
+                       f"reports/{report_id}/", f"reports/{report_id}/pdf/"):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(self.client.get("/api/management-reports/" + suffix).status_code, 403)
+        self.assertEqual(self.create_report().status_code, 403)
+        self.assertEqual(ReportSnapshot.objects.count(), 1)
+
     def test_authentication_and_authorized_options(self):
         self.client.force_authenticate(None)
         self.assertIn(self.client.get("/api/management-reports/options/").status_code, (401, 403))
@@ -90,7 +101,7 @@ class ManagementReportTests(CatalogTestMixin, TestCase):
         ])
         for index in range(3):
             self.document(project_slug="mmu", document_name=f"Pending {index}", cover_page_no=f"CP-P-{index}",
-                status_flow=[{"status": "to_be_issued", "date": "2020-01-01"}], owner=self.user)
+                status_flow=[{"status": "to_be_issued", "date": "2020-01-01"}])
         response = self.create_report(project_slugs=["mmu", "hys"])
         self.assertEqual(response.status_code, 201, response.data)
         report = response.data["report"]
@@ -102,8 +113,9 @@ class ManagementReportTests(CatalogTestMixin, TestCase):
         self.assertTrue(report["priorities"])
         self.assertIn("document_name", report["priorities"][0])
         self.assertNotIn("name", report["priorities"][0])
-        self.assertIn("owner", report["priorities"][0])
-        self.assertIn("next_action_due_date", report["priorities"][0])
+        self.assertTrue(report["priorities"][0]["decision_reference"])
+        self.assertNotIn("owner", report["priorities"][0])
+        self.assertNotIn("next_action_due_date", report["priorities"][0])
         self.document(document_name="Added later", cover_page_no="CP-2")
         detail = self.client.get(f'/api/management-reports/reports/{report["id"]}/')
         self.assertEqual(detail.data["report"]["totals"], report["totals"])
@@ -148,7 +160,7 @@ class ManagementReportTests(CatalogTestMixin, TestCase):
 
     def test_owner_isolation_and_revoked_permissions_for_every_read(self):
         report_id = self.create_report().data["report"]["id"]
-        other = get_user_model().objects.create_user("another-owner")
+        other = get_user_model().objects.create_user("another-owner", is_staff=True)
         self.grant(other, "hys")
         self.client.force_authenticate(other)
         for suffix in ("", "pdf/"):
@@ -290,7 +302,7 @@ class ManagementReportTests(CatalogTestMixin, TestCase):
         text = "\n".join(page.extract_text() for page in PdfReader(BytesIO(response.content)).pages)
         self.assertIn("Yönetim Özeti", text)
         self.assertIn("Türkçe karar isteği", text)
-        other = get_user_model().objects.create_user("pdf-other-owner")
+        other = get_user_model().objects.create_user("pdf-other-owner", is_staff=True)
         self.grant(other, "hys")
         self.client.force_authenticate(other)
         self.assertEqual(self.client.get(url).status_code, 404)
@@ -347,26 +359,21 @@ class ManagementReportTests(CatalogTestMixin, TestCase):
         self.assertLess(len(queries), 8)
         self.assertLess(max(len(item["sql"]) for item in queries), 10000)
 
-    def test_operational_counts_exclude_archived_and_other_project_documents(self):
-        from datetime import timedelta
-        from django.utils import timezone
-
-        today = timezone.localdate()
-        active = self.document(document_name="Active", next_action_due_date=today - timedelta(days=1))
-        self.document(document_name="Soon", next_action_due_date=today + timedelta(days=7), owner=self.user)
-        archived = self.document(document_name="Archived", is_archived=True)
-        other = self.document(project_slug="mmu", document_name="Other")
-        for document in (active, archived, other):
-            ReviewTask.objects.create(document=document, kind="review", assignee=self.user,
-                assignee_username=self.user.username, requested_by=self.user,
-                requested_by_username=self.user.username, source_version=1, request_note="Review")
+    def test_metrics_exclude_assignments_deleted_and_other_project_documents(self):
+        self.document(document_name="Active")
+        self.document(document_name="Approved", status_flow=[{"status": "authority_approved", "date": "2020-01-01"}])
+        self.document(document_name="Removed").delete()
+        self.document(project_slug="mmu", document_name="Other")
         overview = self.client.get("/api/management-reports/overview/", {"projects": "hys"})
         totals = overview.data["report"]["totals"]
         self.assertEqual(totals["document_count"], 2)
-        self.assertEqual(totals["action_overdue_count"], 1)
-        self.assertEqual(totals["action_due_soon_count"], 1)
-        self.assertEqual(totals["unassigned_count"], 1)
-        self.assertEqual(totals["pending_review_count"], 1)
+        self.assertEqual(totals["approval_percentage"], 50.0)
+        self.assertEqual(set(totals), {
+            "document_count", "issued_count", "approved_count", "approval_percentage",
+            "scheduled_count", "schedule_variance", "high_risk_count", "data_quality_issue_count",
+        })
+        project, = overview.data["report"]["projects"]
+        self.assertEqual(set(project), {"slug", "display_name", *totals})
 
     def test_session_capture_requires_csrf_and_has_no_legacy_route(self):
         client = APIClient(enforce_csrf_checks=True)

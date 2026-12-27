@@ -12,8 +12,10 @@
       </n-flex>
     </n-card>
 
-    <n-alert v-if="errorMessage" type="error" closable @close="dismissError">
-      {{ errorMessage }}
+    <n-alert v-if="errorMessages.length" type="error" closable @close="dismissError">
+      <div v-for="(message, index) in errorMessages" :key="index">
+        <ErrorMessage :message="message" />
+      </div>
     </n-alert>
     <n-alert v-if="catalog.status === 'error'" type="error" :bordered="false">
       <n-space vertical size="small">
@@ -35,12 +37,15 @@
                 accept=".pdf,application/pdf"
                 :max="1"
                 :default-upload="false"
-                :disabled="creating"
+                :disabled="creating || inspecting"
               >
                 <n-upload-dragger>
                   <n-space vertical align="center">
                     <n-text>Drag and drop an ECR PDF here</n-text>
-                    <n-button attr-type="button" :disabled="creating || files.length >= 1">
+                    <n-button
+                      attr-type="button"
+                      :disabled="creating || inspecting || files.length >= 1"
+                    >
                       Choose PDF
                     </n-button>
                     <n-text depth="3">Select one PDF document.</n-text>
@@ -48,10 +53,18 @@
                 </n-upload-dragger>
               </n-upload>
             </n-form-item>
+            <n-text v-if="files.length && !validPdf" type="error" role="alert"
+              >Choose a non-empty PDF file.</n-text
+            >
+            <n-alert v-if="preview" type="info" role="status">
+              {{ preview.ecr_number }} · {{ preview.title }} · Source project
+              {{ preview.project || 'unspecified' }}
+            </n-alert>
             <n-form-item label="Governed projects">
               <n-select
                 v-model:value="selectedProjectSlugs"
                 :options="projectOptions"
+                :disabled="creating || inspecting"
                 :loading="catalog.status === 'loading'"
                 multiple
                 filterable
@@ -62,14 +75,27 @@
             <n-alert v-if="catalog.status === 'ready' && !projectOptions.length" type="warning">
               No project grants the JIRA operator role required to create an ECR workflow.
             </n-alert>
+            <n-text v-if="preview && !selectedProjectSlugs.length" type="warning"
+              >Select the affected projects before saving this review.</n-text
+            >
             <n-space justify="end">
               <n-button
+                v-if="validPdf && !preview && !selectedProjectSlugs.length"
+                type="primary"
+                attr-type="button"
+                :disabled="catalog.status !== 'ready' || !projectOptions.length"
+                :loading="inspecting"
+                @click="inspectPdf"
+                >Read PDF and identify project</n-button
+              >
+              <n-button
+                v-else
                 attr-type="submit"
                 type="primary"
                 :loading="creating"
                 :disabled="!canCreate"
               >
-                Review PDF snapshot
+                Save PDF for review
               </n-button>
             </n-space>
           </n-form>
@@ -161,13 +187,48 @@
           >
             {{ selectedWorkflow.publication.last_error.detail }}
           </n-alert>
+          <n-card
+            v-if="selectedWorkflow.approval.corrections"
+            title="Approved changes"
+            size="small"
+          >
+            <div
+              v-for="(value, key) in selectedWorkflow.approval.corrections"
+              :key="key"
+              class="app-long-content"
+            >
+              <strong>{{
+                snapshotFields.find((field) => field.key === key)?.label ?? 'ECR number'
+              }}</strong>
+              · {{ value || '—' }}
+            </div>
+          </n-card>
           <n-alert v-if="selectedWorkflow.status === 'published'" type="success">
             Published as {{ selectedWorkflow.publication.jira_issue_key }}. Attachment
-            {{ selectedWorkflow.publication.attachment_confirmed ? 'confirmed' : 'not confirmed' }};
-            {{ selectedWorkflow.publication.subtasks_confirmed }}/{{
-              selectedWorkflow.publication.subtasks_total
-            }}
-            subtasks confirmed.
+            {{ selectedWorkflow.publication.attachment_confirmed ? 'confirmed' : 'not confirmed' }}.
+            <template v-if="selectedWorkflow.publication.subtasks_total">
+              {{ selectedWorkflow.publication.subtasks_confirmed }}/{{
+                selectedWorkflow.publication.subtasks_total
+              }}
+              subtasks confirmed.
+            </template>
+            <n-button
+              v-else-if="
+                selectedWorkflow.project_slugs.every((slug) =>
+                  catalog.hasJiraRole(slug, 'publisher')
+                )
+              "
+              text
+              type="primary"
+              @click="
+                router.push({
+                  name: 'acceleratorOutlook',
+                  query: { task: 'ecr', batch: selectedWorkflow.id }
+                })
+              "
+            >
+              Subtask list and status
+            </n-button>
           </n-alert>
 
           <n-card title="Approval plan" size="small">
@@ -283,14 +344,8 @@
                 Update the approval plan and check it again.
               </template>
               <template #connection-action>
-                <n-popconfirm v-if="approvalDirty" @positive-click="openJiraConnection()">
-                  <template #trigger>
-                    <n-button text type="primary">Connect in Integration Hub</n-button>
-                  </template>
-                  Continue to Integration Hub and discard unsaved review changes?
-                </n-popconfirm>
-                <n-button v-else text type="primary" @click="openJiraConnection()">
-                  Connect in Integration Hub
+                <n-button text type="primary" @click="openJiraConnection()">
+                  Connect to JIRA
                 </n-button>
               </template>
             </JiraDraftPreflightPanel>
@@ -350,7 +405,7 @@
                 <n-space vertical size="small">
                   <n-text>Connect to JIRA before publishing or resuming.</n-text>
                   <n-button text type="primary" @click="openJiraConnection()">
-                    Connect in Integration Hub
+                    Connect to JIRA
                   </n-button>
                 </n-space>
               </n-alert>
@@ -423,9 +478,11 @@
 </template>
 
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { formatTurkishDateTime as formatDate } from '@/shared/utils/time'
 import { useRouter } from 'vue-router'
-import type { EcrSnapshot, EcrWorkflowStatus } from '../api/ecrWorkflows'
+import type { EcrWorkflowStatus } from '../api/ecrWorkflows'
+import { snapshotFields } from '../models/ecr'
 import { useJiraConnectionNavigation } from '../composables/useJiraConnectionNavigation'
 import { useEcrWorkflow } from '../composables/useEcrWorkflow'
 import JiraDraftPreflightPanel from './JiraDraftPreflightPanel.vue'
@@ -443,7 +500,7 @@ const {
   loadWorkflows,
   catalog,
   jiraStore,
-  errorMessage,
+  errorMessages,
   dismissError,
   selectedWorkflow,
   acting,
@@ -451,6 +508,10 @@ const {
   selectWorkflow,
   files,
   selectedProjectSlugs,
+  preview,
+  validPdf,
+  inspectPdf,
+  inspecting,
   creating,
   projectOptions,
   canCreate,
@@ -470,37 +531,9 @@ const {
   addSubtask,
   removeSubtask,
   updateEcrField,
-  approvalDirty,
   preflightDirty,
   preflightResult
 } = useEcrWorkflow()
-
-const snapshotFields: ReadonlyArray<{
-  key: keyof EcrSnapshot
-  label: string
-  wide?: boolean
-}> = [
-  { key: 'title', label: 'Title', wide: true },
-  { key: 'project', label: 'Source project' },
-  { key: 'change_class', label: 'Change class' },
-  { key: 'change_type', label: 'Change type' },
-  { key: 'effectivity', label: 'Effectivity' },
-  { key: 'track_type', label: 'Track type' },
-  { key: 'record_of_change', label: 'Record of change', wide: true },
-  { key: 'requestor', label: 'Requestor' },
-  { key: 'originator', label: 'Originator' },
-  { key: 'ata', label: 'ATA' },
-  { key: 'subata', label: 'Sub-ATA' },
-  { key: 'initiator', label: 'Initiator' },
-  { key: 'impacted_groups', label: 'Impacted groups' },
-  { key: 'justification', label: 'Justification', wide: true },
-  { key: 'proposed_solution', label: 'Proposed solution', wide: true },
-  {
-    key: 'nonimplementation_consequence',
-    label: 'Consequence of non-implementation',
-    wide: true
-  }
-]
 
 function openJobCenter(jobId: string): void {
   void router.push({ name: 'jobs', query: { job: jobId } })

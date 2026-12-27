@@ -45,9 +45,35 @@ class AssessmentSecurityTests(TestCase):
     def test_unknown_and_empty_classes_preserve_existing_result(self, upstream):
         for answer in ('Unrecognized category', '', 'Teknik Görüş extra'):
             upstream.return_value = answer
-            self.assertEqual(self.assess().status_code, 502)
+            response = self.assess()
+            self.assertEqual(response.status_code, 502)
+            self.assertEqual(response.data['code'], 'ASSESSMENT_RESPONSE_INVALID')
+            self.assertIn('comment 1', response.data['detail'])
+            if answer:
+                self.assertNotIn(answer, str(response.data))
             self.record.refresh_from_db()
             self.assertEqual(self.record.comment_types, ['Bilgi Görüşü'])
+
+    @patch('ddf.views.request_assessment')
+    def test_missing_review_text_identifies_affected_comment(self, upstream):
+        response = self.assess([self.comments[0], ['2', 'Section', '   ']])
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data['code'], 'VALIDATION_ERROR')
+        self.assertIn('Comment 2', response.data['detail'])
+        self.assertIn('Comment 2', str(response.data['errors']['comments']))
+        self.assertNotIn('Synthetic review', str(response.data))
+        upstream.assert_not_called()
+
+    @patch('ddf.views.request_assessment', side_effect=RuntimeError('private diagnostic'))
+    def test_unexpected_assessment_failure_preserves_prior_results_and_confidentiality(self, _upstream):
+        with self.assertLogs('ddf.views', level='WARNING') as logs:
+            response = self.assess()
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.data['code'], 'DDF_ASSESSMENT_FAILED')
+        self.assertIn('No results were saved', response.data['detail'])
+        self.assertNotIn('private diagnostic', str(response.data) + str(logs.output))
+        self.record.refresh_from_db()
+        self.assertEqual(self.record.comment_types, ['Bilgi Görüşü'])
 
     @patch('ddf.views.request_assessment', return_value='Teknik Görüş')
     def test_different_source_is_rejected_before_transmission(self, upstream):

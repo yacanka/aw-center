@@ -122,7 +122,30 @@ def set_document_memberships(document, panels, chapters):
     document["ata"] = ", ".join(sorted(unresolved.union(*by_panel.values())))
 
 
-def aggregate_dashboard(slug, records, statuses, archived, current_day, generated_at):
+# Unreleased records come first. Within that stage, surface overdue work first.
+_BREAKDOWN_ORDER = (
+    "delayed", "missing_target", "expected", "to_be_issued", "unknown",
+    "to_be_updated", "airworthiness_review", "to_be_re-submitted",
+    "authority_review", "authority_approved",
+)
+_BREAKDOWN_RANK = {status: rank for rank, status in enumerate(_BREAKDOWN_ORDER)}
+
+
+def _progress_key(status):
+    # Custom statuses have no configured progression. Resolve ties independently of row order.
+    return _BREAKDOWN_RANK.get(status, _BREAKDOWN_RANK["unknown"]), status
+
+
+def _count_panel_units(group, document, status):
+    # Missing identifiers must not merge unrelated documents.
+    for field in ("document_name", "cover_page_no"):
+        key = (document[field] or "").strip() or ("blank", document["id"])
+        units = group[field]
+        if key not in units or _progress_key(status) < _progress_key(units[key]):
+            units[key] = status
+
+
+def aggregate_dashboard(slug, records, statuses, current_day, generated_at):
     """Build all scopes from (flat document, ordered status/date entries) pairs."""
     overall = _empty_state()
     panels = {}
@@ -141,13 +164,18 @@ def aggregate_dashboard(slug, records, statuses, archived, current_day, generate
         memberships = document["panel_memberships"] or [
             {"id": "unassigned", "panel": UNASSIGNED_PANEL_NAME, "atas": [""]}
         ]
+        publication = publication_status(document, current_day)
         for member in memberships:
             pk, name, atas = member["id"], member["panel"], member["atas"]
             # Older databases represented chapters as different panel IDs with the same name.
             key = None if pk == "unassigned" else name
             if key not in panel_groups:
-                panel_groups[key] = {"panel": name, "ids": set(), "chapters": set(), "state": _empty_state()}
+                panel_groups[key] = {
+                    "panel": name, "ids": set(), "chapters": set(), "state": _empty_state(),
+                    "document_name": {}, "cover_page_no": {},
+                }
             group = panel_groups[key]
+            _count_panel_units(group, document, publication)
             group["ids"].add(pk)
             group["chapters"].update(filter(None, atas))
             scopes.append(group["state"])
@@ -166,7 +194,6 @@ def aggregate_dashboard(slug, records, statuses, archived, current_day, generate
         "project": slug,
         "statuses": statuses,
         **_serialize(overall, current_day),
-        "archived": archived,
         "cover_page_groups": [
             {"cover_page_no": number, "analytics": _serialize(cover_pages[number], current_day)}
             for number in sorted(cover_pages, key=str.casefold)
@@ -192,6 +219,10 @@ def aggregate_dashboard(slug, records, statuses, archived, current_day, generate
                 "panel_id": next(iter(group["ids"])) if len(group["ids"]) == 1 else None,
                 "panel": group["panel"],
                 "ata": ", ".join(sorted(group["chapters"])),
+                "breakdown_counts": {
+                    field: dict(Counter(group[field].values()))
+                    for field in ("document_name", "cover_page_no")
+                },
                 "analytics": _serialize(group["state"], current_day),
             }
             for name, group in sorted(panel_groups.items(), key=lambda item: item[1]["panel"].casefold())
@@ -202,7 +233,6 @@ def aggregate_dashboard(slug, records, statuses, archived, current_day, generate
 def _empty_state():
     return {
         "total": 0,
-        "overdue": 0,
         "statuses": Counter(),
         "chart_statuses": Counter(),
         "cats": Counter(),
@@ -242,8 +272,6 @@ def _accumulate(scopes, document, entries, today):
         else:
             state["unissued_statuses"][publication] += 1
             state["unissued_mocs"][(document["moc"] or "").strip()] += 1
-        if document["next_action_due_date"] and document["next_action_due_date"] < today:
-            state["overdue"] += 1
         if document["target_date"]:
             state["scheduled"][document["target_date"]] += 1
         if current_target:
@@ -308,7 +336,6 @@ def _serialize(state, today):
     scheduled = sum(count for day, count in state["revised_scheduled"].items() if day <= today)
     return {
         "total": total,
-        "overdue": state["overdue"],
         # Publication/deadline buckets are dashboard projections. Preserve the
         # canonical workflow counts and never persist the projected statuses.
         "status_counts": dict(state["statuses"]),

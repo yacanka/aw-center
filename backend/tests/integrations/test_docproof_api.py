@@ -1,7 +1,6 @@
 """Regression tests for the DocProof integration helpers."""
 
 from unittest.mock import Mock, patch
-from urllib.parse import parse_qs, urlsplit
 
 import requests
 from django.test import SimpleTestCase, override_settings
@@ -9,7 +8,7 @@ from requests.exceptions import RequestException, Timeout
 
 from integrations import docproof_views as views
 from integrations.docproof import (
-    SESSION_PROBE_NUMBER, base_url, configure_client, DocProofSessionRejected, search_document_issue,
+    base_url, configure_client, DocProofSessionRejected, search_document_issue,
     validate_connection,
 )
 
@@ -49,6 +48,16 @@ class DocProofSearchTests(SimpleTestCase):
     """Verify the search flow without calling the external DocProof service."""
 
     @override_settings(DOCPROOF_URL="https://docproof.example.test")
+    def test_missing_or_invalid_issues_are_not_revision_zero(self):
+        for entries in ([], [None], self.document_entries(None), self.document_entries("invalid")):
+            with self.subTest(entries=entries):
+                client = self.build_client([
+                    {"total": 1, "entries": self.search_entries()}, {"entries": entries},
+                ])
+                self.assertEqual(views.search_issue_number("ABC-123", client), (None, "unpublished"))
+        self.assertEqual(views.find_document_issue(self.document_entries(0)), 0)
+
+    @override_settings(DOCPROOF_URL="https://docproof.example.test")
     def test_search_issue_number_uses_params_and_timeout(self):
         client = self.build_client([
             {"total": 1, "entries": self.search_entries()},
@@ -67,23 +76,24 @@ class DocProofSearchTests(SimpleTestCase):
 
     @override_settings(DOCPROOF_URL="https://docproof.example.test/proof")
     @patch("requests.Session.send")
-    def test_connection_probe_uses_only_cookie_and_synthetic_document_number(self, send):
-        rejected = requests.Response()
-        rejected.status_code = 403
-        rejected._content = b""
-        rejected._content_consumed = True
-        response = requests.Response()
-        response.status_code = 200
-        response._content = b'{"total": 0, "entries": []}'
-        response._content_consumed = True
-        send.side_effect = (response, rejected)
+    def test_connection_reads_current_user_without_a_document_search(self, send):
+        send.side_effect = (
+            self.response(b'{"properties":{"login_name":"demo","name":"Demo User",'
+                          b'"member_email":"demo@example.test","is_superuser":true}}'),
+            self.response(b"", 403),
+        )
         with patch("requests.sessions.get_netrc_auth", return_value=("ambient", "password")) as netrc:
-            validate_connection("owner.session")
+            user = validate_connection("owner.session")
         netrc.assert_not_called()
+        self.assertEqual(vars(user), {
+            "login_name": "demo", "name": "Demo User", "member_email": "demo@example.test",
+        })
         request, anonymous_request = (call.args[0] for call in send.call_args_list)
+        self.assertEqual(request.method, "GET")
+        self.assertEqual(request.headers["Accept"], "application/json")
         self.assertEqual(request.headers["Cookie"], "JSESSIONID=owner.session")
-        self.assertEqual(urlsplit(request.url).hostname, "docproof.example.test")
-        self.assertEqual(parse_qs(urlsplit(request.url).query)["input_document_number"], [SESSION_PROBE_NUMBER])
+        self.assertEqual(request.url, "https://docproof.example.test/proof/currentuser")
+        self.assertNotIn("Authorization", request.headers)
         self.assertNotIn("owner.session", request.url)
         self.assertEqual(anonymous_request.url, request.url)
         self.assertNotIn("Cookie", anonymous_request.headers)
@@ -91,18 +101,56 @@ class DocProofSearchTests(SimpleTestCase):
 
     @override_settings(DOCPROOF_URL="https://docproof.example.test/proof")
     @patch("requests.Session.send")
-    def test_connect_rejects_a_search_that_also_accepts_anonymous_requests(self, send):
+    def test_connect_rejects_current_user_that_also_accepts_anonymous_requests(self, send):
         from integrations.connections.service import ConnectionsError
 
-        response = requests.Response()
-        response.status_code = 200
-        response._content = b'{"total": 0, "entries": []}'
-        response._content_consumed = True
-        send.return_value = response
+        send.return_value = self.response(b'{"login_name":"demo","name":"Demo User"}')
         with self.assertRaises(ConnectionsError) as error:
             validate_connection("owner.session")
         self.assertEqual(error.exception.code, "DOCPROOF_UNAVAILABLE")
         self.assertEqual(send.call_count, 2)
+
+    @staticmethod
+    def response(body, status=200, content_type="application/json"):
+        response = requests.Response()
+        response.status_code = status
+        response.headers["Content-Type"] = content_type
+        response._content = body
+        response._content_consumed = True
+        return response
+
+    @override_settings(DOCPROOF_URL="https://docproof.example.test/proof")
+    @patch("requests.Session.send")
+    def test_current_user_accepts_namespaced_xml_member_values(self, send):
+        send.side_effect = (
+            self.response(b'<member xmlns="http://identifiers.emc.com/vocab/xcp"><properties>'
+                          b'<property name="login_name" value="demo"/>'
+                          b'<property name="name">Demo User</property>'
+                          b'<member_email>demo@example.test</member_email>'
+                          b'</properties></member>', content_type="application/xml"),
+            self.response(b"", 401),
+        )
+        user = validate_connection("owner.session")
+        self.assertEqual((user.login_name, user.name, user.member_email),
+                         ("demo", "Demo User", "demo@example.test"))
+
+    @override_settings(DOCPROOF_URL="https://docproof.example.test/proof")
+    def test_current_user_rejects_invalid_or_missing_identity(self):
+        from integrations.connections.service import ConnectionsError
+
+        for body in (
+            b'{"total":0,"entries":[]}', b'{"name":"Demo"}', b'{"name":" ","login_name":"demo"}',
+            b'{"name":"Demo","login_name":true}', b'{"login_name":"demo","name":"owner.session"}',
+            b'{"name":"Demo","login_name":"demo","member_email":[]}',
+            b'<member-type><properties><property name="name" label="Name"/></properties></member-type>',
+            b'<!DOCTYPE member [<!ENTITY n "Demo">]><member><name>&n;</name><login_name>d</login_name></member>',
+            b'{"login_name":"demo","name":"' + b'a' * 256 + b'"}',
+        ):
+            with self.subTest(body=body), patch("requests.Session.send", return_value=self.response(body)) as send:
+                with self.assertRaises(ConnectionsError) as error:
+                    validate_connection("owner.session")
+                self.assertEqual(error.exception.code, "DOCPROOF_UNAVAILABLE")
+                send.assert_called_once()
 
     @override_settings(DOCPROOF_URL="https://docproof.example.test/proof")
     @patch("requests.Session.send")
@@ -171,7 +219,9 @@ class DocProofSearchTests(SimpleTestCase):
             response = views.search_response("ABC-123", owner=Mock())
 
         self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.data["code"], "DOCPROOF_UNAVAILABLE")
+        self.assertEqual(response.data["code"], "DOCPROOF_TIMEOUT")
+        self.assertIn("time", response.data["detail"])
+        self.assertIn("DocProof", response.data["recovery_hint"])
         self.assertNotIn("secret.internal", response.data["detail"])
 
     def test_search_response_keeps_missing_document_status(self):

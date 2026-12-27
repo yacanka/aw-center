@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { useFilePreview } from '@/shared/composables/useFilePreview'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import { onMounted, ref, watch } from 'vue'
 import { Image24Regular } from '@vicons/fluent'
 import { useThemeVars, type UploadFileInfo } from 'naive-ui'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import {
   artworkPreview,
   fetchArtwork,
@@ -12,12 +14,12 @@ import {
 
 const value = defineModel<string>('value', { required: true })
 defineProps<{ disabled: boolean }>()
-const emit = defineEmits<{ busy: [boolean] }>()
+const emit = defineEmits<{ busy: [boolean]; pending: [boolean] }>()
 const theme = useThemeVars()
 const options = ref<ProjectArtwork[]>([])
 const failedPreviews = ref(new Set<string>())
 const busy = ref(false)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 
 async function load() {
   busy.value = true
@@ -26,22 +28,44 @@ async function load() {
     options.value = await fetchArtwork()
     failedPreviews.value.clear()
   } catch (cause) {
-    error.value = formatApiError(cause)
+    error.value = formatApiErrorFeedback(cause)
   } finally {
     busy.value = false
   }
 }
-async function selectFile({ file }: { file: UploadFileInfo }) {
-  if (!file.file || busy.value) return
+const staged = ref<File>()
+const preview = useFilePreview(staged)
+watch(staged, (file) => emit('pending', !!file))
+function selectFile({ file }: { file: UploadFileInfo }) {
+  if (busy.value) return
+  error.value = ''
+  staged.value = undefined
+  if (
+    !file.file?.size ||
+    !/\.(png|jpe?g|webp)$/i.test(file.name) ||
+    file.file.size > 10 * 1024 * 1024
+  ) {
+    error.value = 'En fazla 10 MiB boyutunda bir PNG, JPEG veya WebP görseli seçin.'
+    return
+  }
+  staged.value = file.file
+}
+function choose(key: string) {
+  staged.value = undefined
+  value.value = key
+}
+async function upload() {
+  if (!staged.value || busy.value) return
   busy.value = true
   emit('busy', true)
   error.value = ''
   try {
-    const image = await uploadArtwork(file.file)
+    const image = await uploadArtwork(staged.value)
+    staged.value = undefined
     options.value = [image, ...options.value]
     value.value = image.key
   } catch (cause) {
-    error.value = formatApiError(cause)
+    error.value = formatApiErrorFeedback(cause)
   } finally {
     busy.value = false
     emit('busy', false)
@@ -62,12 +86,19 @@ onMounted(load)
         :show-file-list="false"
         @change="selectFile"
       >
-        <n-button size="small" :loading="busy" :disabled="disabled">Kataloğa yükle</n-button>
+        <n-button size="small" :loading="busy" :disabled="disabled">Görsel seç</n-button>
       </n-upload>
     </n-flex>
-    <n-text depth="3">PNG, JPEG veya WebP · Yüklenen görsel ortak kataloğa hemen eklenir.</n-text>
+    <n-flex v-if="staged" align="center">
+      <img :src="preview" style="max-width: 140px; max-height: 90px" alt="Yüklenecek görsel" />
+      <n-button :disabled="disabled || busy" type="primary" @click="upload"
+        >Kataloğa yükle ve seç</n-button
+      >
+      <n-button :disabled="busy" @click="staged = undefined">Vazgeç</n-button>
+    </n-flex>
+    <n-text depth="3">PNG, JPEG veya WebP · Yüklediğiniz görsel ortak katalogda görünür.</n-text>
     <n-alert v-if="error" type="error" role="alert"
-      >{{ error }} <n-button text @click="load">Yenile</n-button></n-alert
+      ><ErrorMessage :message="error" /> <n-button text @click="load">Yenile</n-button></n-alert
     >
     <div class="artwork-grid" role="group" aria-label="Proje görseli">
       <n-button
@@ -77,7 +108,7 @@ onMounted(load)
         :aria-pressed="option.key === value"
         :type="option.key === value ? 'primary' : 'default'"
         secondary
-        @click="value = option.key"
+        @click="choose(option.key)"
       >
         <img
           v-if="option.key && !failedPreviews.has(option.key)"

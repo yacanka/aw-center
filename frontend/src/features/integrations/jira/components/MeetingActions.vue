@@ -2,7 +2,7 @@
   <section class="meeting-actions" :aria-labelledby="headingId">
     <h3 :id="headingId">Meeting actions</h3>
     <n-space vertical>
-      <n-alert v-if="error" type="error" role="alert">{{ error }}</n-alert>
+      <n-alert v-if="error" type="error" role="alert"><ErrorMessage :message="error" /></n-alert>
       <n-space v-if="jobId" vertical>
         <router-link
           custom
@@ -24,7 +24,9 @@
           >Refresh subtask status</n-button
         >
       </n-space>
-      <n-button v-else-if="!loaded" :loading="busy" @click="load">Review meeting actions</n-button>
+      <n-button v-else-if="!loaded" :loading="busy" @click="load">{{
+        busy ? 'Loading meeting actions…' : 'Retry meeting actions'
+      }}</n-button>
       <template v-else>
         <n-text v-if="!rows.length">No actions were found in the minutes.</n-text>
         <div v-for="(row, index) in rows" :key="index" class="action-row">
@@ -108,9 +110,11 @@
   </section>
 </template>
 <script setup lang="ts">
-import { computed, ref, useId } from 'vue'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import { computed, onMounted, ref, useId, watch } from 'vue'
+import { usePolling } from '@/shared/composables/usePolling'
 import { useThemeVars } from 'naive-ui'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import {
   fetchMeetingActions,
   publishMeetingActions,
@@ -131,7 +135,7 @@ const loaded = ref(false)
 const busy = ref(false)
 const jobId = ref('')
 const jobStatus = ref<JobStatus>()
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 const extraFields = ref<IJiraField[]>([])
 function isoDate(raw: string) {
   const value = raw.trim().replace(/^(\d{2})\.(\d{2})\.(\d{4})$/, '$3-$2-$1')
@@ -143,7 +147,16 @@ function displayDeadline(raw: string) {
   const value = isoDate(raw)
   return value ? formatTurkishDate(value) : raw
 }
+const polling = usePolling(load)
+onMounted(load)
+watch(
+  busy,
+  (pending) => polling.schedule(!pending && !error.value && isActiveJobStatus(jobStatus.value)),
+  { flush: 'sync' }
+)
+
 async function load() {
+  if (busy.value) return
   busy.value = true
   error.value = ''
   try {
@@ -169,7 +182,7 @@ async function load() {
     }))
     loaded.value = true
   } catch (cause) {
-    error.value = formatApiError(cause)
+    error.value = formatApiErrorFeedback(cause)
   } finally {
     busy.value = false
   }
@@ -183,7 +196,7 @@ async function resume() {
     jobId.value = job.id
     jobStatus.value = job.status
   } catch (cause) {
-    error.value = formatApiError(cause)
+    error.value = formatApiErrorFeedback(cause)
   } finally {
     busy.value = false
   }
@@ -197,7 +210,7 @@ async function publish() {
     jobId.value = job.id
     jobStatus.value = job.status
   } catch (cause) {
-    error.value = formatApiError(cause)
+    error.value = formatApiErrorFeedback(cause)
   } finally {
     busy.value = false
   }

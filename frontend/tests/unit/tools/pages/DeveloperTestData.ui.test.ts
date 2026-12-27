@@ -69,8 +69,7 @@ function emptyBlockers() {
     uncertain_jobs: [],
     uncertain_job_count: 0,
     allocations: [],
-    allocation_count: 0,
-    notification_count: 0
+    allocation_count: 0
   }
 }
 

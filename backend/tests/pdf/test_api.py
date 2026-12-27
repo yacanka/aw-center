@@ -7,14 +7,17 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase, TestCase
 from pypdf import PdfReader, PdfWriter
+from pypdf.errors import PdfReadError
 from rest_framework.test import APIClient
 
 
-def _pdf_upload(name: str, pages: int = 1) -> SimpleUploadedFile:
+def _pdf_upload(name: str, pages: int = 1, *, encrypted=False) -> SimpleUploadedFile:
     output = BytesIO()
     writer = PdfWriter()
     for page_number in range(pages):
         writer.add_blank_page(width=72 + page_number, height=72)
+    if encrypted:
+        writer.encrypt("synthetic-password")
     writer.write(output)
     writer.close()
     return SimpleUploadedFile(name, output.getvalue(), content_type="application/pdf")
@@ -58,6 +61,60 @@ class PdfApiTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["code"], "PDF_SPLIT_PARAMETERS_INVALID")
+        self.assertIn("2 parts", response.json()["detail"])
+        self.assertIn("1 page", response.json()["detail"])
+
+    def test_split_distinguishes_protected_and_truncated_documents(self):
+        for upload, code, reason in (
+            (_pdf_upload("private.pdf", encrypted=True), "PDF_ENCRYPTED", "password"),
+            (SimpleUploadedFile("private.pdf", b"%PDF-1.7\n", content_type="application/pdf"),
+             "PDF_INVALID", "structure"),
+        ):
+            with self.subTest(code=code):
+                response = self.client.post(
+                    "/api/tools/pdf/split_pdf_zip/",
+                    {"file": upload, "parameters": '{"parts": 1}'},
+                    format="multipart",
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()["code"], code)
+                self.assertIn(reason, response.json()["detail"])
+                self.assertNotIn("private.pdf", str(response.json()))
+
+    def test_compare_identifies_which_pdf_is_password_protected(self):
+        response = self.client.post(
+            "/api/tools/pdf/compare/",
+            {"first": _pdf_upload("first.pdf"), "second": _pdf_upload("private.pdf", encrypted=True)},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["code"], "PDF_ENCRYPTED")
+        self.assertIn("second PDF", response.json()["detail"])
+        self.assertNotIn("private.pdf", str(response.json()))
+
+    def test_lazy_split_failure_identifies_the_original_page(self):
+        upload = _pdf_upload("input.pdf", pages=2)
+        with patch.object(PdfWriter, "add_page", side_effect=[None, PdfReadError("private parser output")]):
+            response = self.client.post(
+                "/api/tools/pdf/split_pdf_zip/",
+                {"file": upload, "parameters": '{"parts": 1}'},
+                format="multipart",
+            )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["code"], "PDF_INVALID")
+        self.assertIn("Page 2", response.json()["detail"])
+        self.assertNotIn("private parser output", str(response.json()))
+
+    @patch("pdf.views.HTMLReportGenerator.save_report", side_effect=ValueError("private report"))
+    def test_compare_distinguishes_report_generation_failure(self, _save_report):
+        response = self.client.post(
+            "/api/tools/pdf/compare/",
+            {"first": _pdf_upload("first.pdf"), "second": _pdf_upload("second.pdf")},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json()["code"], "PDF_REPORT_FAILED")
+        self.assertNotIn("private report", str(response.json()))
 
     @patch(
         "pdf.views.PdfReader",

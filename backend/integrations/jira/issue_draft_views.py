@@ -15,7 +15,8 @@ from jobs.api import job_creation_response
 from jobs.models import Job
 
 from .permissions import MINUTES, application_access
-from .session_http import jira_session_error_response, reject_jira_credentials
+from .failures import JIRA_READ_ERRORS
+from .session_http import jira_read_error_response, jira_session_error_response, reject_jira_credentials
 from .access_policy import OPERATOR, PUBLISHER, VIEWER, require_resource_role
 from .issue_draft_contracts import validate_version
 from .issue_draft_models import JiraIssueDraft
@@ -139,6 +140,10 @@ def issue_draft_preflight(request, draft_id):
         result, _metadata = inspect_create_contract(draft, client)
     except JiraSessionError as error:
         return jira_session_error_response(error)
+    except JIRA_READ_ERRORS as error:
+        return jira_read_error_response(
+            error, "check which JIRA fields this draft requires", "JIRA_DRAFT_PREFLIGHT_UNAVAILABLE",
+        )
     except Exception as error:
         raise JiraDraftPreflightUnavailable() from error
     return Response(result)

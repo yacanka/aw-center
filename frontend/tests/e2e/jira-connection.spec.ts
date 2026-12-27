@@ -13,6 +13,7 @@ async function shell(page: Page, theme = 'light') {
         user: {
           id: 7,
           username: 'operator',
+          is_staff: true,
           permissions: [
             { codename: 'use_jira_watcher', content_type: { app_label: 'integrations' } },
             { codename: 'use_jira_documents', content_type: { app_label: 'integrations' } }
@@ -221,7 +222,7 @@ test('remembers the last connection tab across reloads and visits without retain
 
 for (const theme of ['light', 'dark']) {
   for (const width of [320, 1440]) {
-    test(`JIRA connection entry guides users to Integration Hub (${theme}, ${width})`, async ({
+    test(`JIRA connection entry opens the dialog in place (${theme}, ${width})`, async ({
       page
     }) => {
       await page.setViewportSize({ width, height: 900 })
@@ -231,10 +232,14 @@ for (const theme of ['light', 'dark']) {
       )
 
       await page.goto('/app/jira?jira_tab=documents')
+      const modal = page.getByRole('dialog', { name: 'Connect to JIRA' })
+      await expect(modal).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(modal).toBeHidden()
       const entry = page.getByRole('region', { name: 'Connect to JIRA' })
       await expect(entry.getByRole('heading', { name: 'Connect to JIRA', level: 1 })).toBeVisible()
       await expect(entry).toContainText('Personal Access Token or Session ID')
-      const connect = entry.getByRole('button', { name: 'Connect in Integration Hub' })
+      const connect = entry.getByRole('button', { name: 'Connect to JIRA' })
       await expect(connect).toBeInViewport({ ratio: 1 })
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true
@@ -284,8 +289,7 @@ test('Session ID login displays its real account and failed PAT attempts clear t
   })
   await page.goto('/app/jira?jira_tab=documents')
   await expect(page.getByText('Documents', { exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Connect in Integration Hub' }).click()
-  await expect(page).toHaveURL(/\/app\/integrations\?connect=jira$/)
+  await expect(page).toHaveURL(/\/app\/jira\?jira_tab=documents$/)
   await page.getByRole('tab', { name: 'Personal Access Token', exact: true }).click()
   await page
     .getByLabel('Personal Access Token', { exact: true })
@@ -295,7 +299,7 @@ test('Session ID login displays its real account and failed PAT attempts clear t
   await expect(
     page.getByText('Use a personal access token belonging to your AW Center username.')
   ).toBeVisible()
-  await expect(page.locator('.integration-card')).toHaveAttribute('data-status', 'pending')
+  await expect(page.getByRole('dialog', { name: 'Connect to JIRA' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Open JIRA' })).toHaveCount(0)
   await expect(
     page.getByLabel('Personal Access Token', { exact: true }).and(page.locator('input'))
@@ -342,17 +346,18 @@ test('revalidates a saved token on entry and presents a replacement field after 
   await expect(page.getByText('Watcher', { exact: true })).toBeVisible()
   revoked = true
   await page.reload()
-  await expect(page.getByRole('alert').filter({ hasText: 'saved JIRA token' })).toBeVisible()
+  await expect(
+    page.getByRole('dialog').getByRole('alert').filter({ hasText: 'saved JIRA token' })
+  ).toBeVisible()
   await expect(page.getByText('Watcher', { exact: true })).toHaveCount(0)
   await page.screenshot({
     path: 'test-results/jira-connection-entry-warning-dark-390.png',
     animations: 'disabled'
   })
-  await page.getByRole('button', { name: 'Connect in Integration Hub' }).click()
   await expect(
     page.getByLabel('Personal Access Token', { exact: true }).and(page.locator('input'))
   ).toHaveValue('')
   await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeDisabled()
-  await expect(page.locator('.integration-card')).toHaveAttribute('data-status', 'pending')
-  expect(restoreCount).toBe(3)
+  await expect(page.getByRole('dialog', { name: 'Connect to JIRA' })).toBeVisible()
+  expect(restoreCount).toBe(2)
 })

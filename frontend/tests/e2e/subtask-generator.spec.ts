@@ -15,7 +15,7 @@ const fields = [
   }
 ]
 
-test('fields remain editable after a delayed saved-list response and field reload', async ({
+test('fields remain editable after a delayed saved-list response and automatic field lookup', async ({
   page
 }) => {
   const errors: string[] = []
@@ -28,38 +28,46 @@ test('fields remain editable after a delayed saved-list response and field reloa
   await page.goto('/app/jira')
   await page.getByText('Subtasks', { exact: true }).click()
   await expect(page.getByRole('status')).toContainText('Loading saved lists')
-  await page.getByRole('textbox', { name: 'Parent issue key or URL' }).fill('CHN-42')
-  await page.getByRole('button', { name: 'Load Fields', exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'Parent issue URL' })
+    .fill('https://jira.test/browse/CHN-42')
+  await page.getByRole('textbox', { name: 'Parent issue URL' }).press('Enter')
   await expect(page.getByText('Fields loaded for CHN-42.', { exact: true })).toBeVisible()
   releaseContent()
   await expect(page.getByText('Review checklist', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Load Fields', exact: true }).click()
   await page.locator('.subtask-tools > .n-select').click()
   await page
     .locator('.n-base-select-option:visible')
     .filter({ hasText: /^Due Date$/ })
     .click()
-  await page.getByRole('textbox', { name: 'Parent issue key or URL' }).click()
+  await page.getByRole('textbox', { name: 'Parent issue URL' }).click()
   await expect(page.getByPlaceholder('Due Date')).toHaveCount(3)
   expect(errors).toEqual([])
 })
 
-test('field loading belongs to the generator actions next to Generate', async ({ page }) => {
+test('only a valid parent URL triggers one automatic field request', async ({ page }) => {
   await jiraShell(page)
-  await page.goto('/app/jira')
-  await page.getByText('Subtasks', { exact: true }).click()
-  const actions = page.locator('.subtask-generator-actions')
-  const load = actions.getByRole('button', { name: 'Load Fields', exact: true })
-  await expect(load).toBeVisible()
-  await expect(load).toBeDisabled()
-  await expect(actions.getByRole('button', { name: 'Create subtasks', exact: true })).toBeVisible()
+  let calls = 0
+  page.on('request', (request) => {
+    if (request.url().endsWith('/subtasks/fields/')) calls++
+  })
+  await page.goto('/app/jira?jira_tab=subtask')
+  const parent = page.getByRole('textbox', { name: 'Parent issue URL' })
+  await expect(page.getByRole('button', { name: 'Load Fields' })).toHaveCount(0)
+  await parent.fill('CHN-42')
   await expect(
-    page.locator('.subtask-tools').getByRole('button', { name: 'Load Fields' })
-  ).toHaveCount(0)
-  await page.getByRole('textbox', { name: 'Parent issue key or URL' }).fill('CHN-42')
-  await expect(load).toBeEnabled()
-  await load.click()
+    page.getByRole('status').filter({ hasText: 'Enter a full JIRA issue URL' })
+  ).toBeVisible()
+  expect(calls).toBe(0)
+  await parent.fill('https://jira.test/browse/CHN-4')
+  await expect(page.getByRole('button', { name: 'Look up parent' })).toBeVisible()
+  expect(calls).toBe(0)
+  await parent.evaluate((field: HTMLInputElement) => {
+    field.value = 'https://jira.test/browse/CHN-42?view=all#history'
+    field.dispatchEvent(new InputEvent('input', { inputType: 'insertFromPaste', bubbles: true }))
+  })
   await expect(page.getByText('Fields loaded for CHN-42.', { exact: true })).toBeVisible()
+  expect(calls).toBe(1)
 })
 
 for (const theme of ['light', 'dark'] as const) {
@@ -74,16 +82,18 @@ for (const theme of ['light', 'dark'] as const) {
       await jiraShell(page)
       await page.goto('/app/jira?jira_tab=subtask')
       await expect(page.getByText('JIRA Subtask Generator', { exact: true })).toBeVisible()
-      await page.getByRole('textbox', { name: 'Parent issue key or URL' }).fill('CHN-42')
+      await page
+        .getByRole('textbox', { name: 'Parent issue URL' })
+        .fill('https://jira.test/browse/CHN-42')
+      await page.getByRole('textbox', { name: 'Parent issue URL' }).press('Enter')
       const actions = page.locator('.subtask-generator-actions')
-      await actions.getByRole('button', { name: 'Load Fields', exact: true }).click()
       await expect(page.getByText('Fields loaded for CHN-42.', { exact: true })).toBeVisible()
       await page.locator('.subtask-tools > .n-select').click()
       await page
         .locator('.n-base-select-option:visible')
         .filter({ hasText: /^Priority$/ })
         .click()
-      await page.getByRole('textbox', { name: 'Parent issue key or URL' }).click()
+      await page.getByRole('textbox', { name: 'Parent issue URL' }).click()
       await expect(page.locator('.n-base-select-option:visible')).toHaveCount(0)
       await expect(page.locator('.subtask-bulk-fields > *')).toHaveCount(3)
       const rowSummary = await page.locator('.n-dynamic-input-item .n-input').first().boundingBox()
@@ -92,16 +102,11 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByPlaceholder('Summary').nth(1)).toHaveValue('Release')
       await chooseList(page, 'Review checklist')
       await expect(page.getByPlaceholder('Summary').nth(1)).toHaveValue('Review one')
-      const load = await actions
-        .getByRole('button', { name: 'Load Fields', exact: true })
-        .boundingBox()
       const generate = await actions
-        .getByRole('button', { name: 'Create subtasks', exact: true })
+        .getByRole('button', { name: /^Create (?:\d+ )?subtasks?(?: for CHN-42)?$/ })
         .boundingBox()
-      expect(load).not.toBeNull()
       expect(generate).not.toBeNull()
-      expect(load!.y).toBe(generate!.y)
-      expect(generate!.x).toBeGreaterThanOrEqual(load!.x + load!.width)
+      expect(generate!.x + generate!.width).toBeLessThanOrEqual(width)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width
       )
@@ -132,15 +137,17 @@ for (const listKind of ['saved', 'new'] as const) {
       await page.getByRole('button', { name: 'Add subtask row', exact: true }).click()
       await page.getByPlaceholder('Summary').nth(1).fill('New review')
     }
-    await page.getByRole('textbox', { name: 'Parent issue key or URL' }).fill('CHN-42')
-    await page.getByRole('button', { name: 'Load Fields', exact: true }).click()
+    await page
+      .getByRole('textbox', { name: 'Parent issue URL' })
+      .fill('https://jira.test/browse/CHN-42')
+    await page.getByRole('textbox', { name: 'Parent issue URL' }).press('Enter')
     await expect(page.getByText('Fields loaded for CHN-42.', { exact: true })).toBeVisible()
     await page.locator('.subtask-tools > .n-select').click()
     await page
       .locator('.n-base-select-option:visible')
       .filter({ hasText: /^Description$/ })
       .click()
-    await page.getByRole('textbox', { name: 'Parent issue key or URL' }).click()
+    await page.getByRole('textbox', { name: 'Parent issue URL' }).click()
     await expect(page.getByPlaceholder('Description')).toHaveCount(2)
     await page.getByPlaceholder('Description').nth(1).fill('Dynamic details')
     await saveLists(page)
@@ -160,8 +167,10 @@ test('dynamic columns can be selected, cleared and selected again across list ta
   const state = await jiraShell(page)
   await page.goto('/app/jira')
   await page.getByText('Subtasks', { exact: true }).click()
-  await page.getByRole('textbox', { name: 'Parent issue key or URL' }).fill('CHN-42')
-  await page.getByRole('button', { name: 'Load Fields', exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'Parent issue URL' })
+    .fill('https://jira.test/browse/CHN-42')
+  await page.getByRole('textbox', { name: 'Parent issue URL' }).press('Enter')
   await expect(page.getByText('Fields loaded for CHN-42.', { exact: true })).toBeVisible()
   for (const title of ['Review checklist', 'Release checklist', 'Review checklist']) {
     await chooseList(page, title)
@@ -182,7 +191,7 @@ test('dynamic columns can be selected, cleared and selected again across list ta
         .locator('.n-base-select-option:visible')
         .filter({ hasText: new RegExp(`^${name}$`) })
         .click()
-      await page.getByRole('textbox', { name: 'Parent issue key or URL' }).click()
+      await page.getByRole('textbox', { name: 'Parent issue URL' }).click()
       const id = fields.find((field) => field.name === name)!.id
       if (selected.has(id)) selected.delete(id)
       else selected.add(id)
@@ -254,8 +263,10 @@ test('custom field values survive bulk editing, Save, reload and Generate', asyn
   state.content.lists[0].fields = []
   await page.goto('/app/jira')
   await page.getByText('Subtasks', { exact: true }).click()
-  await page.getByRole('textbox', { name: 'Parent issue key or URL' }).fill('CHN-42')
-  await page.getByRole('button', { name: 'Load Fields', exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'Parent issue URL' })
+    .fill('https://jira.test/browse/CHN-42')
+  await page.getByRole('textbox', { name: 'Parent issue URL' }).press('Enter')
   await expect(page.getByText('Fields loaded for CHN-42.', { exact: true })).toBeVisible()
   for (const field of metadata) {
     await page.locator('.subtask-tools > .n-select').click()
@@ -263,7 +274,7 @@ test('custom field values survive bulk editing, Save, reload and Generate', asyn
       .locator('.n-base-select-option:visible')
       .filter({ hasText: new RegExp(`^${field.name}$`) })
       .click()
-    await page.getByRole('textbox', { name: 'Parent issue key or URL' }).click()
+    await page.getByRole('textbox', { name: 'Parent issue URL' }).click()
     await expect(page.locator('.n-base-select-option:visible')).toHaveCount(0)
   }
   await page.getByText('Bulk edit', { exact: true }).click()
@@ -295,9 +306,11 @@ test('custom field values survive bulk editing, Save, reload and Generate', asyn
   await page.getByText('Subtasks', { exact: true }).click()
   await expect(page.getByPlaceholder('Acceptance criteria').nth(1)).toHaveValue('Approved criteria')
   await expect(page.getByPlaceholder('Estimate').nth(1)).toHaveValue('0')
-  await page.getByRole('textbox', { name: 'Parent issue key or URL' }).fill('CHN-42')
-  await page.getByRole('button', { name: 'Load Fields', exact: true }).click()
-  await page.getByRole('button', { name: 'Create subtasks', exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'Parent issue URL' })
+    .fill('https://jira.test/browse/CHN-42')
+  await page.getByRole('textbox', { name: 'Parent issue URL' }).press('Enter')
+  await page.getByRole('button', { name: /^Create (?:\d+ )?subtasks?(?: for CHN-42)?$/ }).click()
   await expect
     .poll(() => state.created)
     .toMatchObject({
@@ -357,8 +370,10 @@ test('live metadata can replace a saved editor type before adding another column
   await page.goto('/app/jira')
   await page.getByText('Subtasks', { exact: true }).click()
   await expect(page.getByPlaceholder('Category')).toHaveCount(2)
-  await page.getByRole('textbox', { name: 'Parent issue key or URL' }).fill('CHN-42')
-  await page.getByRole('button', { name: 'Load Fields', exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'Parent issue URL' })
+    .fill('https://jira.test/browse/CHN-42')
+  await page.getByRole('textbox', { name: 'Parent issue URL' }).press('Enter')
   await expect(page.getByText('Fields loaded for CHN-42.', { exact: true })).toBeVisible()
   await expect(page.getByText('Child option', { exact: true })).toHaveCount(1)
   await page.locator('.subtask-tools > .n-select').click()
@@ -366,7 +381,7 @@ test('live metadata can replace a saved editor type before adding another column
     .locator('.n-base-select-option:visible')
     .filter({ hasText: /^Notes$/ })
     .click()
-  await page.getByRole('textbox', { name: 'Parent issue key or URL' }).click()
+  await page.getByRole('textbox', { name: 'Parent issue URL' }).click()
   await expect(page.getByPlaceholder('Notes')).toHaveCount(2)
   await page.getByPlaceholder('Notes').nth(1).fill('Updated notes')
   await saveLists(page)
@@ -383,17 +398,19 @@ test('dynamic fields can change while a saved-content error is visible', async (
   await page.goto('/app/jira')
   await page.getByText('Subtasks', { exact: true }).click()
   await page.getByPlaceholder('Summary').nth(1).fill('Unsaved review')
-  await page.getByRole('textbox', { name: 'Parent issue key or URL' }).fill('CHN-42')
+  await page
+    .getByRole('textbox', { name: 'Parent issue URL' })
+    .fill('https://jira.test/browse/CHN-42')
+  await page.getByRole('textbox', { name: 'Parent issue URL' }).press('Enter')
   await saveLists(page)
   await expect(page.getByRole('alert')).toContainText('Saved lists could not be saved.')
-  await page.getByRole('button', { name: 'Load Fields', exact: true }).click()
   await expect(page.getByText('Fields loaded for CHN-42.', { exact: true })).toBeVisible()
   await page.locator('.subtask-tools > .n-select').click()
   await page
     .locator('.n-base-select-option:visible')
     .filter({ hasText: /^Due Date$/ })
     .click()
-  await page.getByRole('textbox', { name: 'Parent issue key or URL' }).click()
+  await page.getByRole('textbox', { name: 'Parent issue URL' }).click()
   await expect(page.getByPlaceholder('Due Date')).toHaveCount(3)
   state.failSave = false
   await saveLists(page)
@@ -412,15 +429,17 @@ test('duplicate saved field definitions do not prevent adding live fields', asyn
   state.content.lists[0].fields = [fields[0], fields[0]]
   await page.goto('/app/jira')
   await page.getByText('Subtasks', { exact: true }).click()
-  await page.getByRole('textbox', { name: 'Parent issue key or URL' }).fill('CHN-42')
-  await page.getByRole('button', { name: 'Load Fields', exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'Parent issue URL' })
+    .fill('https://jira.test/browse/CHN-42')
+  await page.getByRole('textbox', { name: 'Parent issue URL' }).press('Enter')
   await expect(page.getByText('Fields loaded for CHN-42.', { exact: true })).toBeVisible()
   await page.locator('.subtask-tools > .n-select').click()
   await page
     .locator('.n-base-select-option:visible')
     .filter({ hasText: /^Priority$/ })
     .click()
-  await page.getByRole('textbox', { name: 'Parent issue key or URL' }).click()
+  await page.getByRole('textbox', { name: 'Parent issue URL' }).click()
   await page.getByText('Bulk edit', { exact: true }).click()
   await expect(
     page.locator('.subtask-bulk-fields').getByText('Priority', { exact: true })
@@ -451,15 +470,17 @@ test('original named lists retain rename, bulk values, dynamic columns, Save and
   await expect(page.getByPlaceholder('Summary').nth(2)).toHaveValue('Batch review')
   await expect(page.getByPlaceholder('Description').nth(2)).toHaveValue('Bulk details')
 
-  await page.getByRole('textbox', { name: 'Parent issue key or URL' }).fill('CHN-42')
-  await page.getByRole('button', { name: 'Load Fields', exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'Parent issue URL' })
+    .fill('https://jira.test/browse/CHN-42')
+  await page.getByRole('textbox', { name: 'Parent issue URL' }).press('Enter')
   await expect(page.getByText('Fields loaded for CHN-42.', { exact: true })).toBeVisible()
   await page.locator('.subtask-tools > .n-select').click()
   await page
     .locator('.n-base-select-option:visible')
     .filter({ hasText: /^Priority$/ })
     .click()
-  await page.getByRole('textbox', { name: 'Parent issue key or URL' }).click()
+  await page.getByRole('textbox', { name: 'Parent issue URL' }).click()
   await expect(
     page.locator('.subtask-bulk-fields').getByText('Priority', { exact: true })
   ).toBeVisible()
@@ -481,9 +502,11 @@ test('original named lists retain rename, bulk values, dynamic columns, Save and
   await chooseList(page, 'Release checklist')
   await expect(page.getByPlaceholder('Summary').nth(1)).toHaveValue('Release')
   await chooseList(page, 'Renamed checklist')
-  await page.getByRole('textbox', { name: 'Parent issue key or URL' }).fill('CHN-42')
-  await page.getByRole('button', { name: 'Load Fields', exact: true }).click()
-  await page.getByRole('button', { name: 'Create subtasks', exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'Parent issue URL' })
+    .fill('https://jira.test/browse/CHN-42')
+  await page.getByRole('textbox', { name: 'Parent issue URL' }).press('Enter')
+  await page.getByRole('button', { name: /^Create (?:\d+ )?subtasks?(?: for CHN-42)?$/ }).click()
   await expect
     .poll(() => state.created)
     .toEqual({
@@ -507,7 +530,9 @@ test('original named lists retain rename, bulk values, dynamic columns, Save and
     })
   await expect(page.getByText('Subtasks created successfully.', { exact: true })).toBeVisible()
   await expect(page.locator('.subtask-progress .n-progress')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Create subtasks', exact: true })).toHaveCount(1)
+  await expect(
+    page.getByRole('button', { name: /^Create (?:\d+ )?subtasks?(?: for CHN-42)?$/ })
+  ).toHaveCount(1)
 })
 
 test('failed content saves retain unsaved edits and can be retried', async ({ page }) => {
@@ -516,7 +541,7 @@ test('failed content saves retain unsaved edits and can be retried', async ({ pa
   await page.goto('/app/jira')
   await page.getByText('Subtasks', { exact: true }).click()
   await page.getByPlaceholder('Summary').nth(1).fill('Unsaved review')
-  await page.getByRole('textbox', { name: 'Parent issue key or URL' }).click()
+  await page.getByRole('textbox', { name: 'Parent issue URL' }).click()
   await saveLists(page)
   await expect(page.getByRole('alert')).toContainText('Saved lists could not be saved.')
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled()
@@ -621,20 +646,20 @@ for (const theme of ['light', 'dark'] as const) {
       await jiraShell(page)
       await page.goto('/app/jira?jira_tab=excelSubtask')
       await page.waitForLoadState('networkidle')
-      const load = page.getByRole('button', { name: 'Load Fields', exact: true })
-      const generate = page.getByRole('button', { name: 'Create subtasks', exact: true })
-      const loadBox = (await load.boundingBox())!
+      await expect(page.getByRole('button', { name: 'Load Fields' })).toHaveCount(0)
+      const generate = page.getByRole('button', {
+        name: /^Create (?:\d+ )?subtasks?(?: for CHN-42)?$/
+      })
       const generateBox = (await generate.boundingBox())!
-      expect(loadBox.y).toBe(generateBox.y)
       expect(generateBox.x + generateBox.width).toBeLessThanOrEqual(width)
-      const parent = page.getByRole('textbox', { name: 'Parent issue key or URL' })
+      const parent = page.getByRole('textbox', { name: 'Parent issue URL' })
       const parentBox = (await parent.boundingBox())!
-      expect(parentBox.width).toBeGreaterThan(loadBox.width)
+      expect(parentBox.width).toBeGreaterThan(generateBox.width)
       if (width === 320) {
-        expect(parentBox.y + parentBox.height).toBeLessThanOrEqual(loadBox.y)
+        expect(parentBox.y + parentBox.height).toBeLessThanOrEqual(generateBox.y)
         await expect(page.getByRole('radio', { name: 'Excel' })).toBeInViewport()
       }
-      await parent.fill('CHN-42')
+      await parent.fill('https://jira.test/browse/CHN-42')
       await parent.press('Enter')
       await expect(
         page.getByRole('status').filter({ hasText: '4 subtask fields loaded' })
@@ -644,6 +669,44 @@ for (const theme of ['light', 'dark'] as const) {
   }
 }
 
+test('Excel inspects only on demand, prefills exact fields and leaves suggestions editable', async ({
+  page
+}) => {
+  const state = await jiraShell(page)
+  let inspections = 0
+  await page.route('**/api/integrations/jira/subtasks/workbook/', (route) => {
+    inspections++
+    return json(route, { columns: ['Summary', 'Description', 'Sorumlu', 'Target Date'] })
+  })
+  await page.goto('/app/jira?jira_tab=excelSubtask')
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'tasks.xlsx',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from('mocked-workbook')
+  })
+  const analyse = page.getByRole('button', { name: 'Analyse workbook' })
+  await expect(analyse).toBeVisible()
+  expect(inspections).toBe(0)
+  await analyse.click()
+  await expect(page.getByRole('textbox', { name: 'JIRA field for Summary' })).toBeVisible()
+  const parent = page.getByRole('textbox', { name: 'Parent issue URL' })
+  await parent.fill('https://jira.test/browse/CHN-42')
+  await parent.press('Enter')
+  await expect(page.getByText('2 matched automatically · 2 unmapped')).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'JIRA field for Summary' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Use Assignee' }).click()
+  await expect(page.getByRole('button', { name: 'Use Due Date' })).toBeVisible()
+  await page.getByRole('button', { name: 'Show all mappings' }).click()
+  await expect(page.getByRole('textbox', { name: 'JIRA field for Summary' })).toBeVisible()
+  expect(state.workbookBody).toBe('')
+  await page.getByRole('button', { name: 'Create subtasks for CHN-42' }).click()
+  await expect.poll(() => state.workbookBody).toContain('"column":"Summary","field":"summary"')
+  expect(state.workbookBody).toContain('"column":"Description","field":"description"')
+  expect(state.workbookBody).toContain('"column":"Sorumlu","field":"assignee"')
+  expect(state.workbookBody).not.toContain('"field":"duedate"')
+  expect(inspections).toBe(1)
+})
+
 test('original Excel tab keeps the four field mappings and clears them on file removal', async ({
   page
 }) => {
@@ -652,8 +715,10 @@ test('original Excel tab keeps the four field mappings and clears them on file r
   await page.getByText('Subtasks', { exact: true }).click()
   await page.getByText('Excel', { exact: true }).click()
   await expect(page.getByText('JIRA Subtask Generator from Excel', { exact: true })).toBeVisible()
-  await page.getByRole('textbox', { name: 'Parent issue key or URL' }).fill('CHN-42')
-  await page.getByRole('button', { name: 'Load Fields', exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'Parent issue URL' })
+    .fill('https://jira.test/browse/CHN-42')
+  await page.getByRole('textbox', { name: 'Parent issue URL' }).press('Enter')
   await expect(page.getByText('CHN-42: 4 subtask fields loaded.', { exact: false })).toBeVisible()
   const upload = {
     name: 'subtasks.xlsx',
@@ -663,6 +728,8 @@ test('original Excel tab keeps the four field mappings and clears them on file r
   const chooser = page.waitForEvent('filechooser')
   await page.getByRole('button', { name: 'Choose an Excel workbook' }).press('Enter')
   await (await chooser).setFiles(upload)
+  await expect(page.getByText('Excel Column Names', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Analyse workbook' }).click()
   await expect(page.getByText('Excel Column Names', { exact: true })).toBeVisible()
   await expect(page.getByText('JIRA Field Names', { exact: true })).toBeVisible()
   const mappings = page.locator('.n-select')
@@ -682,7 +749,7 @@ test('original Excel tab keeps the four field mappings and clears them on file r
     await expect(page.locator('.n-base-select-option:visible')).toHaveCount(0)
   }
   await page.screenshot({ path: test.info().outputPath('excel-generator.png'), fullPage: true })
-  await page.getByRole('button', { name: 'Create subtasks', exact: true }).click()
+  await page.getByRole('button', { name: /^Create (?:\d+ )?subtasks?(?: for CHN-42)?$/ }).click()
   await expect.poll(() => state.workbookBody).toContain('"column":"Title","field":"summary"')
   expect(state.workbookBody).toContain('"column":"Details","field":"description"')
   expect(state.workbookBody).toContain('"column":"Owner","field":"assignee"')
@@ -692,6 +759,7 @@ test('original Excel tab keeps the four field mappings and clears them on file r
   await page.locator('.n-upload-file-info__action button').click()
   await expect(mappings).toHaveCount(0)
   await page.locator('input[type="file"]').setInputFiles(upload)
+  await page.getByRole('button', { name: 'Analyse workbook' }).click()
   await expect(mappings).toHaveCount(4)
   await mappings.first().click()
   await expect(
@@ -745,14 +813,24 @@ for (const [theme, width] of [
         status: 'succeeded',
         progress: 100,
         message: '',
+        output_name: 'DCC-123.docx',
         download_url: '/api/jobs/dcc-job/download/'
       })
     })
+    await page.route('**/api/jobs/dcc-job/download/', (route) =>
+      route.fulfill({ body: 'fixture', contentType: 'application/octet-stream' })
+    )
     await page.goto('/app/jira?jira_tab=jira')
     await page.getByRole('textbox', { name: 'JIRA task URL or issue key' }).fill('DCC-123')
     await page.getByRole('button', { name: 'Review document preview' }).click()
-    await expect(page.getByText('Review source', { exact: true })).toBeVisible()
-    const confirm = page.getByRole('button', { name: 'Confirm and queue', exact: true })
+    await expect(
+      page.getByText('One field needs review. Check the source.', { exact: true })
+    ).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Next step' })).toHaveCount(0)
+    const confirm = page.getByRole('button', {
+      name: 'Confirm, generate and download',
+      exact: true
+    })
     await expect(confirm).toBeDisabled()
     const acknowledgement = page.getByRole('checkbox', {
       name: /I reviewed every readiness warning/
@@ -767,7 +845,9 @@ for (const [theme, width] of [
       path: test.info().outputPath(`dcc-${theme}-${width}.png`),
       fullPage: true
     })
+    const result = page.waitForEvent('download')
     await confirm.click()
+    expect((await result).suggestedFilename()).toBe('DCC-123.docx')
     await expect(page.getByRole('button', { name: 'Download DOCX' })).toBeVisible()
     await expect(page.getByRole('status').filter({ hasText: 'succeeded' })).toBeVisible()
     await expect(page.getByText('Waiting for a worker.')).toHaveCount(0)
@@ -783,32 +863,36 @@ test('mobile deep link selects Excel and keeps draft rows through field lookup f
   await expect(page.getByRole('radio', { name: 'Excel' })).toBeChecked()
   await expect(page.locator('.n-select').first()).toContainText('Subtasks')
   await page.getByText('List', { exact: true }).click()
-  const parent = page.getByRole('textbox', { name: 'Parent issue key or URL' })
+  const parent = page.getByRole('textbox', { name: 'Parent issue URL' })
   const summary = page.getByPlaceholder('Summary', { exact: true }).nth(1)
   await summary.fill('Keep this row')
-  await parent.fill('CHN-42')
   const fieldsUrl = '**/api/integrations/jira/subtasks/fields/'
-  const load = page.getByRole('button', { name: 'Load Fields' })
-  for (const [code, status] of [
-    ['JIRA_SUBTASK_FIELDS_UNAVAILABLE', 502],
-    ['JIRA_SESSION_REQUIRED', 409]
-  ] as const) {
-    await page.route(
-      fieldsUrl,
-      (route) => route.fulfill({ status, json: { code, detail: 'Lookup unavailable' } }),
-      { times: 1 }
-    )
-    await load.click()
-    const alert = page.getByRole('alert').filter({ hasText: 'Could not load subtask fields' })
-    await expect(alert).toBeVisible()
-    await expect(alert.getByRole('link', { name: 'Reconnect Jira in a new tab' })).toHaveCount(
-      status === 409 ? 1 : 0
-    )
-    await expect(parent).toHaveValue('CHN-42')
-    await expect(summary).toHaveValue('Keep this row')
-    await expect(page.getByRole('button', { name: 'Create subtasks', exact: true })).toBeDisabled()
-  }
-  await load.click()
+  let calls = 0
+  await page.route(fieldsUrl, (route) => {
+    calls++
+    if (calls > 2) return route.fallback()
+    return route.fulfill({
+      status: calls === 1 ? 502 : 409,
+      json: {
+        code: calls === 1 ? 'JIRA_SUBTASK_FIELDS_UNAVAILABLE' : 'JIRA_SESSION_REQUIRED',
+        detail: 'Lookup unavailable'
+      }
+    })
+  })
+  await parent.fill('https://jira.test/browse/CHN-42')
+  await page.getByRole('button', { name: 'Look up parent' }).click()
+  const alert = page.getByRole('alert').filter({ hasText: 'Could not load subtask fields' })
+  await expect(alert).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: /^Create (?:\d+ )?subtasks?(?: for CHN-42)?$/ })
+  ).toBeDisabled()
+  await alert.getByRole('button', { name: 'Retry' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Connect to JIRA' })
+  await dialog.locator('input').fill('fixture-session')
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await expect(parent).toHaveValue('https://jira.test/browse/CHN-42')
+  await expect.poll(() => calls).toBe(3)
   await expect(page.getByText('Fields loaded for CHN-42.', { exact: true })).toBeVisible()
   await expect(summary).toHaveValue('Keep this row')
 })
@@ -875,6 +959,7 @@ async function jiraShell(
       user: {
         id: 7,
         username: 'operator',
+        is_staff: true,
         permissions: [
           { codename: 'use_jira_watcher', content_type: { app_label: 'integrations' } },
           { codename: 'use_jira_subtasks', content_type: { app_label: 'integrations' } },
@@ -919,7 +1004,10 @@ async function jiraShell(
   )
   await page.route('**/api/integrations/jira/subtasks/fields/', (route) => {
     if (route.request().postDataJSON().include_summary) {
-      expect(route.request().postDataJSON()).toEqual({ issue: 'CHN-42', include_summary: true })
+      expect(route.request().postDataJSON()).toEqual({
+        issue: 'https://jira.test/browse/CHN-42',
+        include_summary: true
+      })
       return json(route, {
         issue: 'CHN-42',
         fields: [
@@ -930,7 +1018,7 @@ async function jiraShell(
         ]
       })
     }
-    expect(route.request().postDataJSON()).toEqual({ issue: 'CHN-42' })
+    expect(route.request().postDataJSON()).toEqual({ issue: 'https://jira.test/browse/CHN-42' })
     return json(route, { issue: 'CHN-42', fields: fieldMetadata })
   })
   await page.route('**/api/integrations/jira/subtasks/workbook/', (route) =>
@@ -989,3 +1077,33 @@ async function saveLists(page: Page) {
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await response
 }
+
+test('reconnecting after an expired subtask submission keeps the draft without replaying the write', async ({
+  page
+}) => {
+  await jiraShell(page)
+  let attempts = 0
+  await page.route('**/api/integrations/jira/subtasks/jobs/', (route) => {
+    attempts++
+    return route.fulfill({
+      status: 409,
+      json: { code: 'JIRA_SESSION_INVALID', detail: 'Session expired.' }
+    })
+  })
+  await page.goto('/app/jira?jira_tab=subtask')
+  await page
+    .getByRole('textbox', { name: 'Parent issue URL' })
+    .fill('https://jira.test/browse/CHN-42')
+  await page.getByRole('textbox', { name: 'Parent issue URL' }).press('Enter')
+  const summary = page.getByPlaceholder('Summary', { exact: true }).nth(1)
+  await summary.fill('Keep my review')
+  const create = page.getByRole('button', { name: /^Create (?:\d+ )?subtasks?(?: for CHN-42)?$/ })
+  await create.click()
+  const modal = page.getByRole('dialog', { name: 'Connect to JIRA' })
+  await modal.locator('input').fill('fixture-session')
+  await modal.getByRole('button', { name: 'Connect', exact: true }).click()
+  await expect(modal).toBeHidden()
+  await expect(summary).toHaveValue('Keep my review')
+  await expect(create).toBeEnabled()
+  expect(attempts).toBe(1)
+})

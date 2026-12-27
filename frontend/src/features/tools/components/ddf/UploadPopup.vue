@@ -2,7 +2,7 @@
   <n-modal
     v-model:show="showModal"
     preset="dialog"
-    title="Upload Word"
+    title="Import DDF"
     :mask-closable="!store.saving"
     :closable="!store.saving"
     :close-on-esc="!store.saving"
@@ -11,33 +11,52 @@
   >
     <div class="modal-content">
       <n-upload
-        ref="upload"
+        v-model:file-list="files"
         :disabled="store.saving"
-        directory-dnd
-        :show-file-list="false"
+        :default-upload="false"
         :max="1"
         accept=".docm,.docx"
-        :custom-request="handleUploadReq"
       >
         <n-upload-dragger>
-          <n-text style="font-size: 16px"> Click or drag a file to this area to upload </n-text>
-          <n-p depth="3" style="margin: 8px 0 0 0"> Upload DDF Word file </n-p>
+          <n-text>Choose or drop a DDF Word file (.docx, .docm)</n-text>
         </n-upload-dragger>
       </n-upload>
+      <n-alert v-if="files.length && !validFile" type="error" role="alert">
+        Select a non-empty .docx or .docm file.
+      </n-alert>
+      <n-p>Uploading creates a new DDF record.</n-p>
     </div>
+    <template #action>
+      <n-button
+        type="primary"
+        :loading="store.saving"
+        :disabled="!validFile || store.saving"
+        @click="uploadAndSave"
+      >
+        Upload and save
+      </n-button>
+    </template>
   </n-modal>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
-import { NModal, type UploadInst, type UploadCustomRequestOptions } from 'naive-ui'
+import { computed, ref } from 'vue'
+import { NModal, type UploadFileInfo } from 'naive-ui'
+import { selectedUploadFile } from '@/shared/utils/uploads'
 import { useDdfController } from '@/features/tools/composables/ddfController'
+import type { IDdf } from '@/features/tools/models/ddf'
 
+const emit = defineEmits<{ saved: [record: IDdf] }>()
 const showModal = ref(false)
-const upload = ref<UploadInst>()
+const files = ref<UploadFileInfo[]>([])
+const validFile = computed(() => {
+  const file = selectedUploadFile(files.value, false)
+  return file?.size && /\.doc[xm]$/i.test(file.name) ? file : null
+})
 const store = useDdfController()
 
 function setActive(show: boolean) {
+  files.value = []
   showModal.value = show
 }
 
@@ -45,26 +64,14 @@ defineExpose({
   setActive
 })
 
-async function handleUploadReq({ file, onFinish, onError }: UploadCustomRequestOptions) {
-  if (!file.file) {
-    onError()
-    upload.value?.clear()
-    return
-  }
+async function uploadAndSave() {
+  if (!validFile.value || store.saving) return
   const formData = new FormData()
-  formData.append('file', file.file)
-  window.$loadingBar.start()
+  formData.append('file', validFile.value)
   const result = await store.uploadDdf(formData)
   if (result.ok) {
-    onFinish()
-    window.$loadingBar.finish()
     setActive(false)
-  } else {
-    onError()
-    window.$loadingBar.error()
+    emit('saved', result.data)
   }
-  upload.value?.clear()
 }
 </script>
-
-<style scoped></style>

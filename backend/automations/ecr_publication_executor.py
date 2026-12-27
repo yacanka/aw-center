@@ -11,6 +11,7 @@ from rest_framework.exceptions import PermissionDenied
 
 from integrations.jira.contracts import JiraDraftPreflightBlocked, validate_issue_key
 from integrations.jira.failures import create_result_is_uncertain
+from integrations.transport_errors import transport_failure
 from integrations.jira.publisher import build_create_fields
 from integrations.jira.sessions import (
     JiraSessionError,
@@ -33,7 +34,7 @@ from .ecr_publication_state import (
     normalized_state,
     validate_ecr_publication_fence,
 )
-from .ecr_contracts import ecr_parent_description
+from .ecr_contracts import approved_snapshot, ecr_parent_description
 from .models import EcrWorkflowStatus
 
 
@@ -120,7 +121,7 @@ def ensure_parent_issue(job, workflow, client):
         fail_safe(
             job,
             "ECR_JIRA_MARKER_LOOKUP_FAILED",
-            "JIRA publication marker lookup failed.",
+            "AW Center could not check whether the ECR issue already exists in JIRA.",
             error,
         )
     if existing:
@@ -171,7 +172,7 @@ def ensure_pdf_attachment(job, workflow, client):
         fail_safe(
             job,
             "ECR_JIRA_ATTACHMENT_LOOKUP_FAILED",
-            "The ECR attachment marker could not be inspected.",
+            "AW Center could not check whether the ECR PDF is already attached in JIRA.",
             error,
         )
     if existing:
@@ -203,7 +204,7 @@ def ensure_subtasks(job, workflow, client):
             fail_safe(
                 job,
                 "ECR_JIRA_SUBTASK_LOOKUP_FAILED",
-                "A JIRA subtask marker could not be inspected.",
+                f"AW Center could not check whether subtask {index + 1} already exists in JIRA.",
                 error,
             )
         if existing:
@@ -279,10 +280,11 @@ def reconciliation_not_found(job):
 
 
 def parent_draft(workflow):
+    snapshot = approved_snapshot(workflow)
     return SimpleNamespace(
         project_key=workflow.project_key,
-        summary=workflow.snapshot["title"],
-        description=ecr_parent_description(workflow.snapshot),
+        summary=snapshot["title"],
+        description=ecr_parent_description(snapshot),
         extra_fields=workflow.extra_fields,
         marker_label=workflow.marker_label,
     )
@@ -366,11 +368,15 @@ def provider_write_failed(job, operation, error):
         if uncertain
         else "ECR_JIRA_WRITE_REJECTED"
     )
+    operation_label = {"parent": "the ECR issue", "attachment": "the ECR PDF attachment"}.get(operation)
+    if operation_label is None:
+        operation_label = f"ECR subtask {int(operation.split(':')[1]) + 1}"
     message = (
-        "JIRA may have committed the operation; reconcile its marker."
-        if uncertain
-        else "JIRA rejected the ECR publication operation."
+        f"AW Center could not confirm whether JIRA saved {operation_label}. Check JIRA before resuming."
+        if uncertain else f"JIRA rejected {operation_label}."
     )
+    if failure := transport_failure("JIRA", error):
+        message = f"{message} {failure[0]}"
     fail_ecr_publication(
         job,
         code,
@@ -386,6 +392,8 @@ def fail_safe(job, code, message, cause=None, *, reconciliation_resolved=False):
     # An interrupted read-only attempt cannot resolve the preceding write.
     # Only a completed negative marker lookup permits another writing attempt.
     uncertain = job.parameters.get("mode") == "reconcile" and not reconciliation_resolved
+    if cause is not None and (failure := transport_failure("JIRA", cause)):
+        message = f"{message} {failure[0]}"
     fail_ecr_publication(
         job, code, message, uncertain_operation="unknown" if uncertain else "",
     )

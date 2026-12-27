@@ -11,21 +11,13 @@
       class="transparent protected-sider"
       @update:collapsed="handleCollapsedUpdate"
     >
-      <div class="sider-navigation">
-        <n-menu
-          :options="menuOptions"
-          :value="currentPage"
-          :collapsed-width="64"
-          :collapsed-icon-size="22"
-          @update:value="handleMenuSelect"
-        />
-      </div>
+      <MainNavigation :options="menuOptions" :collapsed="collapsed" />
       <Profile :collapsed="collapsed" />
     </n-layout-sider>
 
     <div class="protected-main">
       <n-layout-content class="transparent protected-content" content-class="protected-scroll">
-        <main class="protected-page">
+        <main class="protected-page" :class="{ 'home-page': route.name === 'home' }">
           <RouterView />
         </main>
       </n-layout-content>
@@ -61,24 +53,29 @@
 import { ref, computed, provide, watch, defineAsyncComponent } from 'vue'
 import { Sparkle24Regular } from '@vicons/fluent'
 import { useThemeVars } from 'naive-ui'
-import { RouterView, useRouter, useRoute } from 'vue-router'
+import { RouterView, useRoute } from 'vue-router'
+import MainNavigation from '@/app/components/navigation/MainNavigation.vue'
 import ParticleBackground from '@/shared/components/ParticleBackground.vue'
 import Profile from '@/features/session/pages/Profile.vue'
 import Popup from '@/app/components/GlobalPopup.vue'
 import { useSessionStore } from '@/features/session/stores/session'
 import ReleaseNotesModal from '@/app/components/ReleaseNotesModal.vue'
 import { useReleaseNotesStore } from '@/app/stores/releaseNotes'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiError, formatApiErrorFeedback } from '@/shared/api/apiError'
+import { messageContent } from '@/shared/services/notify'
 import { createMainMenuOptions, MAIN_MENU_OPTIONS_KEY } from '@/app/services/mainMenu'
 import CommandPalette from '@/app/components/navigation/CommandPalette.vue'
+import { provideFollowMonitor } from '@/features/compliance/composables/useFollowMonitor'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import { useMediaQuery } from '@/shared/composables/mediaQuery'
 
 const themeVars = useThemeVars()
 const userStore = useSessionStore()
 const projectCatalog = useProjectCatalogStore()
+provideFollowMonitor(() =>
+  userStore.isAuthenticated && !userStore.getUser.dashboard_only ? userStore.getUser.id : undefined
+)
 
-const router = useRouter()
 const route = useRoute()
 const releaseNotes = useReleaseNotesStore()
 const AssistantPanel = defineAsyncComponent(
@@ -92,10 +89,6 @@ function openAssistant(): void {
   assistantVisible.value = true
 }
 
-function handleMenuSelect(key: string) {
-  router.push(key)
-}
-
 const menuOptions = computed(() =>
   createMainMenuOptions(
     projectCatalog.complianceProjects,
@@ -104,8 +97,6 @@ const menuOptions = computed(() =>
   )
 )
 provide(MAIN_MENU_OPTIONS_KEY, menuOptions)
-
-const currentPage = computed(() => route.path)
 
 const isNarrow = useMediaQuery('(max-width: 900px)')
 const desktopCollapsed = ref(false)
@@ -141,7 +132,12 @@ async function loadProjectRegistry() {
   try {
     await projectCatalog.load()
   } catch (error) {
-    window.$message.warning(`Project list could not be refreshed: ${formatApiError(error)}`)
+    const feedback = formatApiErrorFeedback(
+      error,
+      `Project list could not be refreshed: ${formatApiError(error)}`
+    )
+    if (typeof feedback === 'string') window.$message.warning(feedback)
+    else window.$message.warning(messageContent(feedback), { duration: 0, closable: true })
   }
 }
 </script>
@@ -183,13 +179,6 @@ async function loadProjectRegistry() {
   overflow: hidden;
 }
 
-.sider-navigation {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
 .protected-content {
   flex: 1;
   min-height: 0;
@@ -214,6 +203,10 @@ async function loadProjectRegistry() {
   max-width: var(--app-content-max-width);
   min-width: 0;
   width: 100%;
+}
+
+.home-page {
+  height: 100%;
 }
 
 .protected-footer {

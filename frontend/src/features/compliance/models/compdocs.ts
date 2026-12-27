@@ -16,6 +16,7 @@ export interface ICompDoc {
   discipline?: string
   title?: string
   document_name: string
+  company: string
   signature_panel: string[]
   ata: string | null
   cover_page_no: string
@@ -31,12 +32,6 @@ export interface ICompDoc {
   status_flow: IStatusFlow[]
   status_label?: string
   status: string
-  owner?: number | null
-  owner_group?: number | null
-  next_action_due_date?: string | null
-  is_archived?: boolean
-  archived_at?: string | null
-  archive_reason?: string
   target_date: string | null
   revised_target_date: string | null
   release_date: string | null
@@ -114,7 +109,7 @@ export interface IHistory {
 }
 
 export interface ICompDocActivity {
-  type: 'workflow' | 'review' | 'approval' | 'history'
+  type: 'workflow' | 'history'
   occurred_at: string
   actor: string
   reason: string

@@ -6,7 +6,7 @@
       title="Work overview could not be loaded"
       :bordered="false"
     >
-      {{ errorMessage }}
+      <ErrorMessage :message="errorMessage" />
     </n-alert>
     <n-grid cols="1 l:2" responsive="screen" :x-gap="16" :y-gap="16">
       <n-grid-item>
@@ -86,9 +86,11 @@
 </template>
 
 <script setup lang="ts">
+import { showErrorMessage } from '@/shared/services/notify'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { buildWorkMetrics, recentSuccessfulJobs } from '@/app/services/homeDashboard'
 import {
@@ -103,7 +105,7 @@ const router = useRouter()
 const jobs = ref<Job[]>([])
 const systemStatus = ref<JobSystemStatus | null>(null)
 const loading = ref(false)
-const errorMessage = ref('')
+const errorMessage = ref<ErrorFeedback>('')
 const downloadingJobId = ref('')
 const metrics = computed(() => buildWorkMetrics(systemStatus.value))
 const hasPendingWork = computed(() => metrics.value.some((metric) => metric.value > 0))
@@ -122,7 +124,7 @@ async function loadJobs(): Promise<void> {
     systemStatus.value = status
     errorMessage.value = ''
   } catch (error) {
-    errorMessage.value = formatApiError(error)
+    errorMessage.value = formatApiErrorFeedback(error)
   } finally {
     loading.value = false
   }
@@ -133,7 +135,7 @@ async function download(job: Job): Promise<void> {
   try {
     await downloadJob(job)
   } catch (error) {
-    window.$message.error(formatApiError(error))
+    showErrorMessage(formatApiErrorFeedback(error))
   } finally {
     downloadingJobId.value = ''
   }

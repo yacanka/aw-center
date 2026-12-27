@@ -202,7 +202,7 @@ describe('assistant panel interactions', () => {
     expect(api.sendAssistantMessage).not.toHaveBeenCalled()
   })
 
-  it('routes a rejected personal AI session to Integration Hub without losing guide access', async () => {
+  it('retains the rejected user message and guide access during an in-page connection', async () => {
     vi.mocked(api.sendAssistantMessage).mockRejectedValueOnce({
       response: {
         data: { code: 'INTEGRATION_CONNECTION_REQUIRED', detail: 'Reconnect AI Chat.' }
@@ -216,8 +216,10 @@ describe('assistant panel interactions', () => {
     expect(button('Open Compare')).toBeTruthy()
     button('Connect AI Chat').click()
     await flushPromises()
-    expect(wrapper.emitted('update:show')?.at(-1)).toEqual([false])
-    expect(router.currentRoute.value.fullPath).toBe('/integrations?connect=ai-chat')
+    expect(wrapper.emitted('update:show')).toBeUndefined()
+    expect(router.currentRoute.value.fullPath).toBe('/home?filter=private#fragment')
+    expect(store.messages.map((message) => message.content)).toEqual(['Help'])
+    expect(api.sendAssistantMessage).toHaveBeenCalledTimes(1)
   })
 
   it('preserves the reading position until the new reply is requested', async () => {
@@ -235,16 +237,23 @@ describe('assistant panel interactions', () => {
   it('shows shared errors and 429 guidance and retries without another user turn', async () => {
     vi.mocked(api.sendAssistantMessage).mockRejectedValueOnce({
       response: {
-        data: { code: 'THROTTLED', detail: 'Too many requests.', request_id: 'request-1' }
+        data: {
+          code: 'THROTTLED',
+          detail: 'Too many requests.',
+          recovery_hint: 'Wait a minute before trying again.',
+          request_id: 'request-1'
+        }
       }
     })
     const { store } = await panel()
     await typeMessage('Help')
     button('Send').click()
     await flushPromises()
-    expect(document.body.textContent).toContain('Too many requests.')
-    expect(document.body.textContent).toContain('Wait a minute before trying again.')
-    expect(document.body.textContent).toContain('request-1')
+    expect(document.body.textContent).toContain(
+      'Too many requests. Wait a minute before trying again.'
+    )
+    expect(document.body.textContent).not.toContain('Next step')
+    expect(document.body.textContent).not.toContain('request-1')
     button('Try again').click()
     await flushPromises()
     expect(store.messages.filter((row) => row.role === 'user')).toHaveLength(1)

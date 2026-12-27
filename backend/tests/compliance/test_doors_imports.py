@@ -98,6 +98,70 @@ class ComplianceDoorsImportTests(CatalogTestMixin, TestCase):
         self.assertEqual(remembered.status_code, 200)
         self.assertEqual(remembered.data["module_path"], "/Project/Compliance")
 
+    def test_company_groups_documents_by_publisher_and_preserves_mixed_tbd_positions(self):
+        job = self.export_job([
+            {"Document Name": "Alpha\nBravo\nCharlie", "Document No": "D1\r\n tBd \r\nD3",
+             "Issue": "1\n2\n3", "Company": "North"},
+            {"Document Name": "Alpha", "Document No": "D1", "Issue": "4", "Company": "South"},
+            {"Document Name": "Delta\nEcho", "Document No": "TBD\nTBD", "Issue": "", "Company": ""},
+        ])
+        source = self.client.get(self.source_url(job))
+        self.assertEqual(source.status_code, 200, source.data)
+        mapping = source.data["default_mapping"]
+        self.assertEqual(mapping.get("Company"), "company")
+        values = {"job_id": job.pk, "mapping": mapping}
+        preview = self.client.post(self.preview_url(), values, format="json")
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertEqual(preview.data["created_count"], 6, preview.data["invalid_documents"])
+        confirmed = self.client.post(self.confirm_url(), {
+            **values, "confirmation_token": preview.data["confirmation_token"],
+        }, format="json")
+        self.assertEqual(confirmed.status_code, 201, confirmed.data)
+        self.assertCountEqual(ComplianceDocument.objects.values_list(
+            "document_name", "document_no", "document_issue", "company",
+        ), [
+            ("Alpha", "D1", "1", "North"), ("Bravo", None, "2", "North"), ("Charlie", "D3", "3", "North"),
+            ("Alpha", "D1", "4", "South"), ("Delta", None, None, ""), ("Echo", None, None, ""),
+        ])
+        replay = self.client.post(self.preview_url(), values, format="json")
+        self.assertEqual(replay.data["unchanged_count"], 6, replay.data["invalid_documents"])
+
+    def test_company_mapping_requires_exact_header_and_one_publisher_per_source_row(self):
+        job = self.export_job([{"Title": "Alpha", "Company 2": "North"}])
+        self.assertEqual(self.client.get(self.source_url(job)).data["default_mapping"], {"Title": "document_name"})
+        job = self.export_job([
+            {"Title": "Alpha", "Şirket": "TBD"},
+            {"Title": "Bravo", "Şirket": "East\nWest"},
+        ])
+        mapping = self.client.get(self.source_url(job)).data["default_mapping"]
+        self.assertEqual(mapping, {"Title": "document_name", "Şirket": "company"})
+        values = {"job_id": job.pk, "mapping": mapping}
+        preview = self.client.post(self.preview_url(), values, format="json")
+        self.assertEqual(preview.data["rejected_count"], 1)
+        error, = preview.data["invalid_documents"]
+        self.assertEqual(error["doors_object"]["absolute_number"], 2)
+        self.assertIn("company", error["fields"])
+        confirmed = self.client.post(self.confirm_url(), {
+            **values, "confirmation_token": preview.data["confirmation_token"],
+        }, format="json")
+        self.assertEqual(confirmed.status_code, 201, confirmed.data)
+        self.assertEqual(ComplianceDocument.objects.get().company, "TBD")
+
+    def test_saved_mapping_suggests_new_company_column_without_overriding_prior_choices(self):
+        job = self.export_job([{"Title": "Alpha", "Company": "North", "Vendor": "South"}])
+        saved = DoorsImportMapping.objects.create(
+            project=self.project, module_path="/Project/Compliance", successful_at=timezone.now(),
+            source_columns=["Title", "Vendor"], mapping={"Title": "document_name"},
+        )
+        source = self.client.get(self.source_url(job))
+        self.assertEqual(source.data["default_mapping"], {"Title": "document_name", "Company": "company"})
+        saved.source_columns.append("Company")
+        saved.save(update_fields=["source_columns"])
+        self.assertEqual(self.client.get(self.source_url(job)).data["default_mapping"], saved.mapping)
+        saved.mapping["Vendor"] = "company"
+        saved.save(update_fields=["mapping"])
+        self.assertEqual(self.client.get(self.source_url(job)).data["default_mapping"], saved.mapping)
+
     def test_export_is_verified_once_per_request_and_again_at_confirmation(self):
         job = self.export_job([{"Title": "A"}])
         values = {"job_id": job.pk, "mapping": {"Title": "document_name"}}
@@ -312,10 +376,11 @@ class ComplianceDoorsImportTests(CatalogTestMixin, TestCase):
         try:
             header, values = book.active.values
             record = dict(zip(header, values))
-            self.assertEqual(record["id"], str(doc.pk))
-            state = json.loads(record["panel_assignments"])
-            self.assertEqual({p["name"]: p["ata_chapters"] for p in state["panel_assignments"]}, assigned)
-            self.assertEqual(state["unassigned_ata_chapters"], ["24-00"])
+            self.assertEqual(record["AW Center Kimliği"], str(doc.pk))
+            relation_rows = tuple(book["Panel Atamaları"].values)[1:]
+            self.assertCountEqual(
+                relation_rows, [(record["Belge Referansı"], panel, ata) for ata, panel in expected_links]
+            )
         finally:
             book.close()
 
@@ -686,7 +751,28 @@ class ComplianceDoorsImportTests(CatalogTestMixin, TestCase):
     @override_settings(MAX_DOORS_COLUMNS=2)
     def test_source_enforces_lower_configured_column_limit(self):
         job = self.export_job([{"Title": "Doc", "Cover": "CP", "Extra": "value"}])
-        self.assertEqual(self.client.get(self.source_url(job)).status_code, 400)
+        response = self.client.get(self.source_url(job))
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["code"], "DOORS_IMPORT_COLUMN_LIMIT")
+        self.assertIn("2-field", response.data["detail"])
+
+    def test_unreadable_storage_and_malformed_rows_have_distinct_causes(self):
+        job = self.export_job([{"Title": "Doc"}, {"Title": {"private-marker": True}}])
+        response = self.client.get(self.source_url(job))
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["code"], "DOORS_IMPORT_SOURCE_INVALID")
+        self.assertIn("row 2", response.data["detail"])
+        self.assertNotIn("private-marker", str(response.data))
+        for error, code, expected in (
+            (FileNotFoundError("private-marker"), "DOORS_IMPORT_SOURCE_UNAVAILABLE", "missing"),
+            (PermissionError("private-marker"), "DOORS_IMPORT_SOURCE_DENIED", "permission"),
+        ):
+            with self.subTest(code=code), patch("compliance.doors_imports.open_verified_private_file", side_effect=error):
+                response = self.client.get(self.source_url(job))
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.data["code"], code)
+                self.assertIn(expected, response.data["detail"])
+                self.assertNotIn("private-marker", str(response.data))
 
     @override_settings(MAX_DOORS_COLUMNS=250)
     def test_attribute_truncation_is_rejected_with_configured_limit(self):

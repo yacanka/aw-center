@@ -36,11 +36,12 @@
 </template>
 
 <script setup lang="ts">
+import { showErrorMessage } from '@/shared/services/notify'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { computed, ref } from 'vue'
 import type { FormInst, FormRules } from 'naive-ui'
 import type { IGroup } from '@/features/session/models/auth'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
 import {
   createUserInvitation,
   type CreatedInvitation
@@ -85,7 +86,7 @@ async function createLink(): Promise<void> {
   try {
     result.value = await createUserInvitation(model.value.email, model.value.groupIds)
   } catch (error) {
-    window.$message.error(formatApiError(error))
+    showErrorMessage(formatApiErrorFeedback(error))
   } finally {
     creating.value = false
   }

@@ -20,7 +20,7 @@
         Search Teamcenter
       </n-button>
     </n-form>
-    <n-alert v-if="error" type="error" :bordered="false">{{ error }}</n-alert>
+    <n-alert v-if="error" type="error" :bordered="false"><ErrorMessage :message="error" /></n-alert>
     <template v-if="page">
       <n-space align="center">
         <n-text strong>{{ pageTitle }}</n-text>
@@ -39,7 +39,7 @@
         size="small"
         :columns="columns"
         :data="page.results"
-        :scroll-x="850"
+        :scroll-x="1020"
         :row-key="rowKey"
         :max-height="410"
       />
@@ -112,10 +112,13 @@
 </template>
 
 <script setup lang="ts">
+import { useTeamcenterConnection } from '../composables/useConnectionPrompt'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, h, ref, watch } from 'vue'
 import { NButton, type DataTableColumns } from 'naive-ui'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { useMediaQuery } from '@/shared/composables/mediaQuery'
+import { formatTurkishDateTime } from '@/shared/utils/time'
 import {
   compareTeamcenterObjects,
   getTeamcenterProperties,
@@ -141,7 +144,7 @@ const relations = [
 ]
 const text = ref('')
 const busy = ref(false)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 const page = ref<TeamcenterPage>()
 const pageTitle = ref('')
 const history = ref<number[]>([])
@@ -188,6 +191,12 @@ const columns: DataTableColumns<TeamcenterHit> = [
   { title: 'Type', key: 'type', width: 155, ellipsis: { tooltip: true } },
   { title: 'Release status', key: 'statuses', render: (hit) => hit.statuses.join(', ') },
   {
+    title: 'Release date (TR)',
+    key: 'released_at',
+    width: 170,
+    render: (hit) => (hit.released_at ? formatTurkishDateTime(hit.released_at) : '—')
+  },
+  {
     title: '',
     key: 'compare',
     width: 110,
@@ -232,14 +241,15 @@ function select(hit: TeamcenterHit) {
   resetDetail()
 }
 
+const connection = useTeamcenterConnection()
 async function run(action: () => Promise<void>) {
   if (busy.value || props.disabled) return
   busy.value = true
   error.value = ''
   try {
-    await action()
+    await connection.read(action)
   } catch (reason) {
-    error.value = formatApiError(reason)
+    error.value = formatApiErrorFeedback(reason)
   } finally {
     busy.value = false
   }

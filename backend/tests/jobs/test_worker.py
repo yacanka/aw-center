@@ -1,15 +1,18 @@
+import errno
 import os
 import tempfile
 import shutil
 from datetime import timedelta
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from zipfile import BadZipFile
 
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import OperationalError
 from django.test import override_settings
 from django.utils import timezone
 from PIL import Image
@@ -41,6 +44,87 @@ from tests.jobs.base import JobTestCase
 
 class JobWorkerTests(JobTestCase):
     """Verify worker leasing, artifacts, cancellation, and recovery."""
+
+    def test_worker_reports_specific_causes_without_saving_exception_text(self):
+        marker = "sensitive-error-text"
+        for error, code, phrase in (
+            (MemoryError(marker), "JOB_MEMORY_EXHAUSTED", "memory"),
+            (OSError(errno.ENOSPC, marker), "JOB_STORAGE_FULL", "space"),
+            (FileNotFoundError(marker), "JOB_FILE_MISSING", "file"),
+            (PermissionError(marker), "JOB_ACCESS_DENIED", "permission"),
+            (ConnectionError(marker), "JOB_CONNECTION_FAILED", "service"),
+            (TimeoutError(marker), "JOB_OPERATION_TIMEOUT", "timed out"),
+            (OperationalError(marker), "JOB_DATABASE_ERROR", "database"),
+            (BadZipFile(marker), "JOB_ARCHIVE_INVALID", "archive"),
+            (OSError(marker), "JOB_FILE_IO_ERROR", "read or write"),
+            (RuntimeError(marker), "JOB_EXECUTION_FAILED", "processing"),
+        ):
+            with self.subTest(error=type(error).__name__):
+                job, _ = create_job(self.user, "media.convert", "Convert", {}, self.image_upload())
+                executor = Mock(side_effect=error)
+                with self.assertLogs("jobs.worker", "ERROR") as logs:
+                    execute_claimed_job(claim_next_job("worker-1"), lambda _kind: executor)
+                detail = self.client.get(f"/api/jobs/{job.id}/").data
+                self.assertEqual(detail["status"], JobStatus.FAILED)
+                self.assertEqual(detail["error_code"], code)
+                self.assertIn(phrase, detail["message"].lower())
+                self.assertTrue(detail["recovery_hint"])
+                self.assertNotEqual(detail["recovery_hint"], "Open Job Center and review the job details.")
+                self.assertEqual(detail["events"][-1]["message"], detail["message"])
+                self.assertNotIn(marker, str(detail))
+                self.assertNotIn(marker, str(logs.output))
+
+    def test_output_publication_error_reports_the_failed_stage(self):
+        job, _ = create_job(self.user, "media.convert", "Convert", {}, self.image_upload())
+        result = JobExecutionResult(self.output_file(b"result"), "result.png")
+        with patch("jobs.worker.stage_job_output", side_effect=OSError("sensitive path")):
+            execute_claimed_job(claim_next_job("worker"), lambda _kind: lambda _job: result)
+        job.refresh_from_db()
+        self.assertEqual(job.status, JobStatus.FAILED)
+        self.assertEqual(job.error_code, "JOB_OUTPUT_SAVE_FAILED")
+        self.assertIn("save", job.message.lower())
+        self.assertNotIn("sensitive path", job.message)
+        self.assertFalse(job.output_file)
+        self.assertFalse(result.path.exists())
+
+    def test_missing_stored_input_is_identified_before_the_executor_reads_it(self):
+        job, _ = create_job(self.user, "media.convert", "Convert", {}, self.image_upload())
+        with patch.object(job.input_file, "open", side_effect=FileNotFoundError("private")):
+            with self.assertRaises(JobExecutionFailure) as caught:
+                materialize_job_input(job)
+        self.assertEqual(caught.exception.code, "JOB_INPUT_MISSING")
+        self.assertFalse(caught.exception.retryable)
+        self.assertNotIn("private", str(caught.exception))
+
+        job.input_file = ""
+        with self.assertRaises(JobExecutionFailure) as missing:
+            materialize_job_input(job)
+        self.assertEqual(missing.exception.code, "JOB_INPUT_MISSING")
+
+    def test_empty_output_is_distinct_from_a_lost_download(self):
+        job, _ = create_job(self.user, "media.convert", "Convert", {}, self.image_upload())
+        result = JobExecutionResult(self.output_file(b""), "result.png")
+        execute_claimed_job(claim_next_job("worker"), lambda _kind: lambda _job: result)
+        job.refresh_from_db()
+        self.assertEqual(job.status, JobStatus.FAILED)
+        self.assertEqual(job.error_code, "JOB_OUTPUT_EMPTY")
+        self.assertIn("empty", job.message)
+        self.assertFalse(job.output_file)
+        self.assertFalse(result.path.exists())
+
+    def test_processing_errors_preserve_uncertainty_after_external_writes(self):
+        job, _ = create_job(
+            self.user, "teamcenter.set_properties", "Write", {}, self.image_upload(),
+            reconcile_on_lease_loss=True,
+        )
+        executor = Mock(side_effect=TimeoutError("sensitive details"))
+        execute_claimed_job(claim_next_job("worker"), lambda _kind: executor)
+        job.refresh_from_db()
+        self.assertEqual(job.status, JobStatus.RECONCILIATION_REQUIRED)
+        self.assertEqual(job.error_code, "RECONCILIATION_REQUIRED")
+        self.assertFalse(job.retryable)
+        self.assertIn("timed out", job.message)
+        self.assertNotIn("sensitive details", job.message)
 
     def test_submission_queue_claim_and_terminal_logs_share_the_http_reference(self):
         import logging

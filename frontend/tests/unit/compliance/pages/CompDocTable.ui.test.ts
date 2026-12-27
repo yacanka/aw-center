@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { flushPromises, shallowMount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import CompDocTable from '@/features/compliance/pages/CompDocTable.vue'
@@ -24,7 +25,7 @@ const table = {
   template:
     '<button v-for="row in data" :key="row.id" v-bind="rowProps(row)">{{ row.document_name }}</button>'
 }
-const row = { id: 'b', project_slug: 'hys', document_name: 'Manual', version: 1 }
+const row = { id: 'b', project_slug: 'hys', document_name: 'Manual', company: 'Acme', version: 1 }
 const page = (results: unknown[], count = results.length) => ({
   status: 200,
   data: { count, results, next: null, previous: null }
@@ -42,7 +43,16 @@ async function mountTable(query: Record<string, string>, detail?: Promise<unknow
         status: 200,
         data: {
           schema_version: 1,
-          fields: [{ key: 'document_name', label: 'Name', required: true, read_only: false }]
+          fields: [
+            { key: 'document_name', label: 'Name', required: true, read_only: false },
+            {
+              key: 'company',
+              label: 'Company',
+              required: false,
+              read_only: false,
+              filter_kind: 'text'
+            }
+          ]
         }
       }
     if (url.endsWith('/options/')) return page([])
@@ -52,7 +62,7 @@ async function mountTable(query: Record<string, string>, detail?: Promise<unknow
   notifyError.mockClear()
   const wrapper = shallowMount(CompDocTable, {
     global: {
-      plugins: [router],
+      plugins: [createPinia(), router],
       stubs: {
         NDataTable: table,
         NText: true,
@@ -67,6 +77,29 @@ async function mountTable(query: Record<string, string>, detail?: Promise<unknow
   await flushPromises()
   return { wrapper, router }
 }
+
+it('keeps company labels and filtering tied to the selected document', async () => {
+  const { wrapper } = await mountTable({})
+  try {
+    const grid = wrapper.getComponent(table)
+    const company = grid
+      .props('columns')
+      .find((column: { key: string }) => column.key === 'company')
+    expect(company.render(row)).toBe('Acme')
+    expect(company.render({ ...row, company: '' })).toBe('—')
+    company.renderFilterMenu().props['onUpdate:value']('Acme')
+    await flushPromises()
+    expect(get.mock.lastCall?.[1].params).toMatchObject({ company: 'Acme', page: 1 })
+    expect(wrapper.get('button').attributes('aria-label')).toContain('Manual · Acme')
+    await wrapper.get('button').trigger('dblclick')
+    expect(wrapper.getComponent(CompDocWorkspace).props('document')).toMatchObject({
+      id: 'b',
+      company: 'Acme'
+    })
+  } finally {
+    wrapper.unmount()
+  }
+})
 
 it.each([
   { event: 'dblclick', navigation: false, fails: false },

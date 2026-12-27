@@ -317,10 +317,12 @@ describe('cover page numbering in the document editor', () => {
     const state = await editor('update', 'MANUAL-1')
     const opened = { ...state.originalCompdoc.value }
     state.compdoc.value.document_name = 'Draft title'
+    state.compdoc.value.company = 'Draft issuer'
     mocks.controller.updateCompdoc.mockRejectedValueOnce(new RequestError('Stale', 409))
     mocks.controller.fetchCompdoc.mockResolvedValue({
       ...opened,
       document_name: 'Current title',
+      company: 'Current issuer',
       target_date: '2027-04-08',
       version: 7
     })
@@ -334,9 +336,15 @@ describe('cover page numbering in the document editor', () => {
         target_date: opened.target_date,
         version: opened.version
       },
-      attempted: { document_name: 'Draft title', target_date: opened.target_date }
+      attempted: {
+        document_name: 'Draft title',
+        company: 'Draft issuer',
+        target_date: opened.target_date
+      }
     })
     expect(state.originalCompdoc.value.document_name).toBe('Current title')
+    expect(state.originalCompdoc.value.company).toBe('Current issuer')
+    expect(state.compdoc.value.company).toBe('Draft issuer')
     expect(state.compdoc.value.target_date).toBe('2027-04-08')
     expect(mocks.controller.updateCompdoc).toHaveBeenCalledTimes(1)
   })

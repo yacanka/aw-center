@@ -16,7 +16,9 @@ from rest_framework.exceptions import ValidationError
 from orgs.models import normalize_panel_name
 
 from awcenter.file_security import calculate_upload_sha256
-from awcenter.spreadsheet_security import SpreadsheetLimitError, validate_worksheet_bounds
+from awcenter.spreadsheet_security import (
+    WORKBOOK_READ_ERRORS, SpreadsheetLimitError, validate_worksheet_bounds, workbook_read_detail,
+)
 
 from .compdoc_import import (
     HeaderMappingResult,
@@ -35,7 +37,7 @@ from .import_groups import UNREADABLE_CELL, document_groups, expand, load_target
 from .import_covers import plan_covers
 from .import_panels import ImportPanels, SourcePanels, apply_panel_changes
 from .import_progress import report_import_progress
-from .import_tracking import tracking_panel_errors
+from .import_workbook import read_editable_workbook
 from .models import ComplianceDocument, DocumentStatus, ImportAudit, WorkflowEvent
 from .panel_assignments import document_panel_data, with_document_panels
 from .serializers import ComplianceDocumentSerializer
@@ -44,12 +46,14 @@ from .services import (
     transition_document,
     update_document,
 )
+from .workbook_format import workbook_status_label
 
 
 CONFIRMATION_SALT = "awcenter.compliance-import.v3"
 MAX_IMPORT_COLUMNS = 100
 SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 IMPORT_FIELDS = {
+    "company",
     "id",
     "record_version",
     "document_name",
@@ -74,6 +78,7 @@ IMPORT_FIELDS = {
     "notes",
 }
 MODEL_FIELDS = {
+    "company",
     "document_name",
     "signature_panel",
     "responsible",
@@ -162,8 +167,8 @@ def parse_excel_mapping(request):
     return mapping
 
 
-def normalize_import_cell(value):
-    if isinstance(value, str) and (not value or value.strip().casefold() == "tbd"):
+def normalize_import_cell(value, *, field=None):
+    if isinstance(value, str) and (not value or (field != "company" and value.strip().casefold() == "tbd")):
         return None
     return value
 
@@ -213,12 +218,26 @@ def _mapped_header(header, source_columns, column_mapping):
 
 def read_workbook(uploaded_file, *, column_mapping=None):
     """Parse the bounded source once, before acquiring any import write lock."""
+
+    try:
+        return _read_workbook(uploaded_file, column_mapping)
+    except WORKBOOK_READ_ERRORS as error:
+        raise ValidationError({
+            "detail": workbook_read_detail(error, "the compliance workbook"),
+            "code": "COMPDOC_IMPORT_WORKBOOK_INVALID",
+        }) from error
+
+
+def _read_workbook(uploaded_file, column_mapping):
     import pandas as pd
 
     uploaded_file.seek(0)
     row_limit = max(int(settings.AWCENTER_MAX_COMPDOC_IMPORT_ROWS), 1)
     unreadable_cells = {}
     with pd.ExcelFile(uploaded_file) as workbook:
+        editable = read_editable_workbook(workbook, row_limit, column_mapping, import_target_fields())
+        if editable is not None:
+            return editable
         try:
             header = _workbook_header(workbook, pd)
             validate_worksheet_bounds(
@@ -278,7 +297,7 @@ def _workbook_rows(records, header, columns, unreadable_cells, row_limit):
 
 
 def _normalize_workbook_row(record, tracking_dates):
-    source = {field: normalize_import_cell(value) for field, value in record.items()}
+    source = {field: normalize_import_cell(value, field=field) for field, value in record.items()}
     populated = {field for field, value in source.items() if _scalar(value) not in (None, "")}
     if not populated:
         return None
@@ -298,6 +317,10 @@ def prepare_plan(
         workbook_source if workbook_source is not None
         else read_workbook(uploaded_file, column_mapping=column_mapping)
     )
+    workbook_project = mapping.get("workbook_project")
+    if workbook_project and workbook_project != project.slug:
+        raise ValidationError({"file": "This workbook belongs to a different project.",
+                               "code": "COMPDOC_IMPORT_WORKBOOK_PROJECT"})
     if mapping["missing_columns"]:
         return ImportPlan((), ({
             "row": None,
@@ -348,7 +371,7 @@ def _resolve_cover(data, target, covers, group):
         data.setdefault("issue", current.issue)
 
 
-def _merge_fields(parts, target):
+def _merge_fields(parts, target, *, editable=False):
     values = defaultdict(list)
     selections = []
     for part in parts:
@@ -361,7 +384,7 @@ def _merge_fields(parts, target):
             value = _scalar(value)
             if value in (None, ""):
                 continue
-            if field in {"cat", "document_issue", "cover_page_issue"}:
+            if field in {"cat", "document_issue", "cover_page_issue"} and not editable:
                 # An unchanged field on a UUID-bound record already has its
                 # canonical spelling, including alphanumeric vendor revisions.
                 stored = None
@@ -373,7 +396,7 @@ def _merge_fields(parts, target):
                         stored = target.cover_page.issue
                 column.append(str(value) if str(value) == stored else str(normalize_number_label(value)))
             elif field in LIST_FIELDS:
-                column.extend(_list_value(value))
+                column.extend(_read_editable_list(value) if editable else _list_value(value))
             elif field in {"effective_date", "target_date", "revised_target_date", "release_date"}:
                 column.append(_parse_import_date(value, field))
             elif field == "moc":
@@ -385,7 +408,9 @@ def _merge_fields(parts, target):
     for field, entries in values.items():
         if field in LIST_FIELDS:
             previous = getattr(target, field) if target else []
-            merged[field] = previous if set(previous) == set(entries) else sorted(set(entries))
+            merged[field] = list(dict.fromkeys(entries)) if editable else (
+                previous if set(previous) == set(entries) else sorted(set(entries))
+            )
             continue
         unique = sorted(set(entries), key=str)
         if not unique:
@@ -394,15 +419,18 @@ def _merge_fields(parts, target):
         if field == "moc" and len(unique) > 1:
             merged[field] = "M"
             continue
-        if field in {"document_no", "document_name", "cover_page_no"}:
+        if field in {"document_no", "document_name", "company", "cover_page_no"}:
             keys = {identity_value(entry) for entry in unique}
-        elif field == "status":
+        elif field == "status" and not editable:
             keys = {normalize_status(entry)[0] for entry in unique}
         else:
             keys = {str(entry) for entry in unique}
         if len(keys) > 1:
             conflicts[field] = [str(entry) for entry in unique]
-        merged[field] = unique[0]
+        if field == "company" and not editable and target and target.company_key in keys:
+            merged[field] = target.company
+        else:
+            merged[field] = unique[0]
     if conflicts:
         raise ImportRowProblem("IMPORT_FIELD_CONFLICT", conflicts)
     return merged, SourcePanels.combine(selections)
@@ -426,11 +454,16 @@ def _stale_document(source_version, target):
     })
 
 
-def _prepare_candidates(parts, project, request, errors, *, lock_existing):
+def _prepare_candidates(parts, project, request, errors, *, lock_existing, editable):
     documents, covers = load_targets(parts, project, lock_existing)
+    labels = dict(DocumentStatus.objects.filter(project=project).values_list("value", "label")) if editable else None
+    statuses_by_label = defaultdict(list)
+    if labels is not None:
+        for code in labels:
+            statuses_by_label[workbook_status_label(code, labels).casefold()].append(code)
     identities = defaultdict(set)
     for doc in documents:
-        identities[identity_key(doc.document_name, doc.document_no)].add(doc.pk)
+        identities[identity_key(doc.document_name, doc.document_no, doc.company)].add(doc.pk)
     planned = []
     groups = document_groups(parts, documents)
     for index, (group, target) in enumerate(groups):
@@ -441,17 +474,32 @@ def _prepare_candidates(parts, project, request, errors, *, lock_existing):
             if invalid:
                 fields = {field: value for part in invalid for field, value in part.problem.items()}
                 raise ImportRowProblem(invalid[0].error_code, fields)
-            if target and target.is_archived:
-                raise ImportRowProblem("IMPORT_TARGET_ARCHIVED", {"document": "Restore the archived document before import."})
-            source, selection = _merge_fields(group, target)
+            if editable and len(group) > 1:
+                raise ImportRowProblem("IMPORT_IDENTITY_CONFLICT", {
+                    "document_name": "Use one row per document in the editable workbook.",
+                })
+            source, selection = _merge_fields(group, target, editable=editable)
             source_version = _source_version(source, target)
-            row = _document_payload(source)
+            if editable and target and source_version is None:
+                raise ValidationError({"record_version": "Keep the exported record ID and version for existing documents."})
+            if editable and source.get("status"):
+                source["status"] = _editable_status(source["status"], target, labels, statuses_by_label)
+            row = _document_payload(source, editable=editable)
             payload = row["payload"]
             cover = payload["cover_page"]
             if target:
                 if "cover_page_no" not in source:
                     cover["number"] = target.cover_page.number
                 payload.setdefault("document_no", target.document_no)
+                if editable and identity_value(cover["number"]) == identity_value(target.cover_page.number):
+                    # An unchanged repeated issue is context for a shared cover, not another edit.
+                    if "issue" in cover and (cover["issue"] or "") == (target.cover_page.issue or ""):
+                        cover.pop("issue")
+                if editable:
+                    # Both stored blank representations display as an empty cell.
+                    for field in MODEL_FIELDS & payload.keys():
+                        if payload[field] is None and getattr(target, field) == "":
+                            payload[field] = ""
             _resolve_cover(cover, target, covers, group)
             serializer = ComplianceDocumentSerializer(
                 target, data=payload, partial=target is not None,
@@ -486,27 +534,23 @@ def _plan_panel_states(panels, candidates, errors):
             (selection, prior[row.target.pk] if row.target is not None else None)
             for row, selection in candidates
         ])
-        tracking_errors = tracking_panel_errors({
-            row.target.pk: state["panel_assignments"]
-            for (row, _), (old, state, _) in zip(candidates, choices)
-            if row.target is not None and state is not None and state != old
-        })
         rows, warnings, accepted = [], [], []
         for (row, selection), (old, state, unresolved) in zip(candidates, choices):
             changed = state is not None and state != old
             error = None
             if changed and row.source_version is not None and row.source_version != row.target.version:
                 error = _stale_document(row.source_version, row.target).at(row.row_number)
-            elif row.target is not None and row.target.pk in tracking_errors:
-                error = _row_error(row.row_number, tracking_errors[row.target.pk])
             if error:
                 errors.append({**error,
+                               "company": row.payload.get("company", ""),
                                "document_name": row.payload["document_name"], "document_no": row.payload.get("document_no"),
                                "source_rows": list(row.source_rows), "positions": list(row.positions)})
                 continue
             accepted.append((row, selection))
             if unresolved:
                 warnings.append({"row": row.row_number, "source_rows": list(row.source_rows),
+                                 "company": row.payload.get("company", ""),
+                                 "document_name": row.payload["document_name"], "document_no": row.payload.get("document_no"),
                                  "code": "IMPORT_ATA_UNASSIGNED", "fields": {"ata": sorted(unresolved)}})
             rows.append(replace(
                 row, panel_state=state,
@@ -531,16 +575,17 @@ def prepare_tabular_plan(
     cover_labels = {}
     row_limit = max(int(settings.AWCENTER_MAX_COMPDOC_IMPORT_ROWS), 1)
     source_count = 0
+    editable = "workbook_project" in mapping
     for number, source in source_rows:
         source_count += 1
-        expanded = expand(number, source, row_limit - len(parts))
+        expanded = expand(number, source, row_limit - len(parts), grouped=not editable)
         parts.extend(expanded)
         cover = expanded[0].key("cover_page_no")
         if cover:
             cover_sources[cover].add(number)
             label = str(expanded[0].values["cover_page_no"]).strip()
             cover_labels[cover] = min(label, cover_labels.get(cover, label))
-    candidates = _prepare_candidates(parts, project, request, errors, lock_existing=lock_existing)
+    candidates = _prepare_candidates(parts, project, request, errors, lock_existing=lock_existing, editable=editable)
     report_import_progress(request, "checking")
     while True:
         panel_errors = []
@@ -551,7 +596,7 @@ def prepare_tabular_plan(
             break
         errors.extend(cover_errors)
         # A rejected cover group can no longer supply panel evidence. Reconsider
-        # provisional tracking failures against the remaining groups.
+        # provisional panel conflicts against the remaining groups.
         rejected = {(error["row"], error["positions"][0]["line"]) for error in cover_errors}
         candidates = [(row, selection) for row, selection in candidates
                       if (row.row_number, row.positions[0]["line"]) not in rejected]
@@ -577,11 +622,25 @@ def prepare_tabular_plan(
     )
 
 
-def _document_payload(values):
+def _editable_status(value, target, labels, statuses_by_label):
+    key = value.casefold()
+    if target and key == workbook_status_label(target.status, labels).casefold():
+        return target.status
+    if len(matches := statuses_by_label[key]) == 1:
+        return matches[0]
+    raise ValidationError({"status": "Enter a unique status label from this project's status list."})
+
+
+def _document_payload(values, *, editable=False):
     name = values.get("document_name")
     if not name:
         raise ValidationError({"document_name": "Document name is required."})
-    payload = {field: values[field] for field in MODEL_FIELDS if values.get(field) not in (None, "")}
+    payload = {
+        field: values[field] for field in MODEL_FIELDS
+        if field in values and (editable or values[field] not in (None, ""))
+    }
+    if "company" in values:
+        payload["company"] = values["company"] or ""
     if "document_issue" in values:
         payload["document_issue"] = values["document_issue"]
     cover = {"number": values.get("cover_page_no") or ""}
@@ -597,7 +656,7 @@ def _document_payload(values):
         "payload": payload,
         "status": status,
         "status_label": status_label,
-        "status_provided": "status" in values,
+        "status_provided": bool(values.get("status")) if editable else "status" in values,
         "explicit_effective_date": effective_date is not None,
         "workflow_events": (PlannedWorkflowEvent(status, effective_date or timezone.localdate()),),
     }
@@ -652,8 +711,13 @@ def _list_value(value):
     return [part.strip() for part in re.split(r"[;,\n]", text) if part.strip()]
 
 
+def _read_editable_list(value):
+    # Only CR/LF delimit entries. Punctuation and Unicode line separators can be literal text.
+    return [line.strip() for line in re.split(r"\r\n|[\r\n]", str(value)) if line.strip()]
+
+
 def _payload_identity(payload):
-    return identity_key(payload["document_name"], payload.get("document_no"))
+    return identity_key(payload["document_name"], payload.get("document_no"), payload.get("company"))
 
 
 def _pending_workflow_events(target, normalized_row):
@@ -920,7 +984,6 @@ def _apply_plan(plan, project, request, audit):
                 document_id=row.target.pk,
                 expected_version=row.target.version,
                 serializer=serializer,
-                user=request.user,
             )
         for workflow_event in row.workflow_events:
             document, _event = transition_document(
@@ -929,7 +992,6 @@ def _apply_plan(plan, project, request, audit):
                 expected_version=document.version,
                 new_status=workflow_event.status,
                 effective_date=workflow_event.effective_date,
-                next_action_due_date=None,
                 reason=f"Compliance import {audit.pk}",
                 user=request.user,
                 source=WorkflowEvent.Source.IMPORT,

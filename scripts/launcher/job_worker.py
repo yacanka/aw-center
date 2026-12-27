@@ -10,7 +10,7 @@ from .process import non_notification_environment, retired_teamcenter_environmen
 
 WORKER_COMMAND_PATH = "jobs/management/commands/run_job_worker.py"
 NOTIFICATION_COMMAND_PATH = (
-    "compliance/management/commands/run_compdoc_notification_worker.py"
+    "integrations/management/commands/run_notification_worker.py"
 )
 CLEANUP_COMMAND_PATH = "jobs/management/commands/run_job_cleanup_worker.py"
 NOTIFICATION_READY_MARKER = "notification-ready"
@@ -55,7 +55,7 @@ def start_job_workers(
             worker_env = {**extra_env, **non_notification_environment()} if protect_credentials else extra_env
             workers.append(start(command, project.backend, extra_env=worker_env))
         if (project.backend / NOTIFICATION_COMMAND_PATH).is_file():
-            command = [project.python, "manage.py", "run_compdoc_notification_worker"]
+            command = [project.python, "manage.py", "run_notification_worker"]
             notification_env = auxiliary_env
             if heartbeat_dir is not None:
                 command += ["--heartbeat-file", str(heartbeat_dir / NOTIFICATION_HEARTBEAT_MARKER)]

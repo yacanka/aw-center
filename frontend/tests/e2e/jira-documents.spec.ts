@@ -38,6 +38,7 @@ async function shell(page: Page, theme: string, publisher = false) {
         user: {
           id: 7,
           username: 'document-user',
+          is_staff: true,
           permissions: [
             { codename: 'use_jira_documents', content_type: { app_label: 'integrations' } },
             { codename: 'use_jira_watcher', content_type: { app_label: 'integrations' } },
@@ -109,10 +110,11 @@ test('hides all tools until connected and opens the library without a project ro
     return route.fulfill({ json: { templates: [] } })
   })
   await page.goto('/app/home')
-  await page.getByRole('menuitem', { name: 'JIRA', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'JIRA Tools', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Track Issues', exact: true }).click()
   await expect(page.getByRole('menuitem', { name: 'Documents', exact: true })).toHaveCount(0)
-  await expect(page).toHaveURL(/\/app\/jira$/)
-  await expect(page.getByRole('button', { name: 'Connect in Integration Hub' })).toBeVisible()
+  await expect(page).toHaveURL(/\/app\/jira\?jira_tab=watcher$/)
+  await expect(page.getByRole('dialog', { name: 'Connect to JIRA' })).toBeVisible()
   await expect(page.getByText('Documents', { exact: true })).toHaveCount(0)
   await expect(page.getByText('Watcher', { exact: true })).toHaveCount(0)
   expect(templateRequests).toBe(0)
@@ -127,15 +129,20 @@ test('hides all tools until connected and opens the library without a project ro
   await expect(page.getByRole('button', { name: 'New template' })).toHaveCount(0)
 })
 
-test('connected user without grants sees every tool but sends no tool requests', async ({
-  page
-}) => {
+test('non-admin users see standard tools but cannot open document generation', async ({ page }) => {
   await shell(page, 'light')
   await page.route('**/api/session/', (route) =>
     route.fulfill({
       json: {
         state: 'authenticated',
-        user: { id: 7, username: 'connected', is_active: true, permissions: [] }
+        user: {
+          id: 7,
+          username: 'connected',
+          is_active: true,
+          permissions: [
+            { codename: 'use_jira_documents', content_type: { app_label: 'integrations' } }
+          ]
+        }
       }
     })
   )
@@ -145,11 +152,16 @@ test('connected user without grants sees every tool but sends no tool requests',
     if (path.startsWith('/api/integrations/jira/') && !path.endsWith('/session/')) calls.push(path)
   })
   await page.goto('/app/jira?jira_tab=excelSubtask')
-  for (const name of ['Subtasks', 'Watcher', 'DCC Creator', 'Meeting Minutes', 'Documents']) {
+  await expect(page.getByRole('link', { name: 'Documents', exact: true })).toHaveCount(0)
+  for (const name of ['Subtasks', 'Watcher', 'DCC Creator', 'Meeting Minutes']) {
     await page.getByRole('link', { name, exact: true }).click()
     await expect(
       page.getByText('Ask an administrator to grant access to ' + name, { exact: false })
     ).toBeVisible()
+  }
+  for (const query of ['jira_tab=documents', 'jira_tab=templateLibrary', 'document_job=test']) {
+    await page.goto('/app/jira?' + query)
+    await expect(page).toHaveURL(/\/unauthorized\?/)
   }
   expect(calls).toEqual([])
 })
@@ -346,7 +358,9 @@ for (const theme of ['light', 'dark']) {
         path: test.info().outputPath(`document-preview-${theme}-${width}.png`),
         animations: 'disabled'
       })
-      await page.getByRole('button', { name: 'Generate DOCX' }).click()
+      const automatic = page.waitForEvent('download')
+      await page.getByRole('button', { name: 'Generate DOCX and download' }).click()
+      expect((await automatic).suggestedFilename()).toBe('ABC-3.docx')
       await expect(page.getByRole('button', { name: 'Show in Job Center' })).toBeVisible()
       const downloaded = page.waitForEvent('download')
       await page.getByRole('button', { name: 'Download DOCX' }).click()
@@ -471,6 +485,9 @@ test('publisher replaces the source, retains matching fields and sees upload err
     mimeType: 'application/octet-stream',
     buffer: Buffer.from('invalid')
   })
+  await expect(page.getByRole('button', { name: 'Analyse DOCX' })).toBeVisible()
+  expect(upload).toBe(0)
+  await page.getByRole('button', { name: 'Analyse DOCX' }).click()
   await expect(page.getByText(/Select a Word DOCX file/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Save changes' })).toBeDisabled()
   await uploadInput.setInputFiles({
@@ -478,6 +495,7 @@ test('publisher replaces the source, retains matching fields and sees upload err
     mimeType: 'application/octet-stream',
     buffer: Buffer.from('fixture')
   })
+  await page.getByRole('button', { name: 'Analyse DOCX' }).click()
   await expect(
     page.getByText('Placeholders removed by the replacement: Notes, Owner')
   ).toBeVisible()
@@ -529,6 +547,7 @@ test('publisher creates a searchable mapping and archives the template', async (
     mimeType: 'application/octet-stream',
     buffer: Buffer.from('fixture')
   })
+  await page.getByRole('button', { name: 'Analyse DOCX' }).click()
   await lookup(page, 'ABC-3')
   const field = page.getByRole('textbox', { name: 'Field for Title' })
   await field.click()

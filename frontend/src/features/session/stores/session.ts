@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { isAxiosError } from 'axios'
 import type { IPermission, IPreferences, IUser, UserProfile } from '@/features/session/models/auth'
 import { hasEffectivePermission } from '@/features/session/services/accessPolicy'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
 import { notifyError, notifySuccess } from '@/shared/services/notify'
 import {
   changeSessionPassword,
@@ -93,7 +93,7 @@ export const useSessionStore = defineStore('session', {
         return response.user
       } catch (error) {
         this.markAnonymous()
-        notifyError(formatApiError(error))
+        notifyError(formatApiErrorFeedback(error))
         return null
       } finally {
         this.loading = false
@@ -104,7 +104,7 @@ export const useSessionStore = defineStore('session', {
       try {
         await deleteSession()
       } catch (error) {
-        notifyError(formatApiError(error))
+        notifyError(formatApiErrorFeedback(error))
         throw error
       } finally {
         this.loading = false
@@ -120,7 +120,7 @@ export const useSessionStore = defineStore('session', {
         if (this.user) this.user.preferences = updated
         notifySuccess('Preferences updated successfully.')
       } catch (error) {
-        notifyError(formatApiError(error))
+        notifyError(formatApiErrorFeedback(error))
         throw error
       } finally {
         this.loading = false

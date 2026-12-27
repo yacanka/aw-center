@@ -1,0 +1,16 @@
+{% extends "admin/delete_confirmation.html" %}
+{% load i18n %}
+{% block delete_confirm %}
+  <p>Permanently delete “{{ object.document_name }}”? This action cannot be undone.</p>
+  {% include "admin/includes/object_delete_summary.html" %}
+  <ul id="deleted-objects">{{ deleted_objects|unordered_list }}</ul>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="post" value="yes">
+    <input type="hidden" name="version" value="{{ object.version|stringformat:'d' }}">
+    {% if is_popup %}<input type="hidden" name="{{ is_popup_var }}" value="1">{% endif %}
+    {% if to_field %}<input type="hidden" name="{{ to_field_var }}" value="{{ to_field }}">{% endif %}
+    <input type="submit" value="{% translate 'Delete' %}">
+    <a href="#" class="button cancel-link">{% translate 'Cancel' %}</a>
+  </form>
+{% endblock %}

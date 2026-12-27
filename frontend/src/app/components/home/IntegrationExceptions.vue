@@ -8,7 +8,9 @@
         <n-button quaternary size="small" @click="openHub">View hub</n-button>
       </n-flex>
     </template>
-    <n-alert v-if="errorMessage" type="error" :bordered="false">{{ errorMessage }}</n-alert>
+    <n-alert v-if="errorMessage" type="error" :bordered="false"
+      ><ErrorMessage :message="errorMessage"
+    /></n-alert>
     <n-skeleton v-else-if="loading && !exceptions.length" text :repeat="3" />
     <n-alert v-else-if="checksPending" type="info" :bordered="false">
       {{ checksPending }} integration health check(s) are still refreshing.
@@ -32,9 +34,10 @@
 </template>
 
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { integrationExceptions } from '@/app/services/homeDashboard'
 import {
   fetchIntegrationCatalog,
@@ -45,7 +48,7 @@ const router = useRouter()
 const exceptions = ref<IntegrationItem[]>([])
 const integrations = ref<IntegrationItem[]>([])
 const loading = ref(false)
-const errorMessage = ref('')
+const errorMessage = ref<ErrorFeedback>('')
 const checksPending = computed(
   () => integrations.value.filter((item) => item.health?.status === 'checking').length
 )
@@ -68,7 +71,7 @@ async function loadExceptions(): Promise<void> {
     if (!disposed && checksPending.value) timer = setTimeout(loadExceptions, 3000)
     errorMessage.value = ''
   } catch (error) {
-    errorMessage.value = formatApiError(error)
+    errorMessage.value = formatApiErrorFeedback(error)
   } finally {
     loading.value = false
   }

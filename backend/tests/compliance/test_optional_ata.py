@@ -183,9 +183,9 @@ class OptionalAtaTests(CatalogTestMixin, TestCase):
         self.import_rows([{"name": "A", "cover_page_no": "CP", "panel": "New"}])
         response = self.client.get("/api/projects/hys/compliance-documents/export/")
         self.assertEqual(response.status_code, 200)
-        frame = pd.read_excel(BytesIO(response.content)).fillna("")
-        self.assertEqual(frame.iloc[0]["panel"], "New")
-        self.assertEqual(frame.iloc[0]["ata"], "")
+        frame = pd.read_excel(BytesIO(response.content), sheet_name="Panel Atamaları").fillna("")
+        self.assertEqual(frame.iloc[0]["Panel"], "New")
+        self.assertEqual(frame.iloc[0]["ATA"], "")
 
     def test_mixed_export_roundtrip_preserves_names_and_assignments(self):
         self.import_rows([

@@ -2,7 +2,7 @@ import { apiClient } from '@/shared/api/http'
 import { compdocCollectionPath } from '@/shared/api/apiPaths'
 import { fetchAllPages } from '@/shared/services/pagination'
 
-export type CompdocOptionKind = 'panel' | 'user' | 'group'
+export type CompdocOptionKind = 'panel'
 
 export interface CompdocAtaOption {
   label: string
@@ -13,7 +13,6 @@ export interface CompdocReferenceOption {
   id: number
   label: string
   name?: string
-  username?: string
   ata?: string
   ata_chapters?: { id: number; ata: string; discipline: string }[]
 }

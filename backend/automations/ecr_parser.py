@@ -4,6 +4,8 @@ from collections.abc import Callable
 import unicodedata
 
 import pdfplumber
+from pdfminer.pdfdocument import PDFPasswordIncorrect
+from pdfplumber.utils.exceptions import PdfminerException
 
 MAX_PAGES = 3
 MAX_TABLE_ROWS = 100
@@ -43,12 +45,14 @@ def parse_ecr_pdf(upload) -> dict[str, str]:
         upload.seek(0)
         with pdfplumber.open(upload) as pdf:
             if not 1 <= len(pdf.pages) <= MAX_PAGES:
-                raise EcrPdfParseError("The ECR PDF has an unsupported page count.")
+                raise EcrPdfParseError(f"The ECR PDF contains {len(pdf.pages)} pages. It must contain 1 to {MAX_PAGES} pages.")
             tables = extract_candidate_tables(pdf.pages)
     except EcrPdfParseError:
         raise
-    except Exception as error:
-        raise EcrPdfParseError("The ECR PDF could not be read.") from error
+    except (PdfminerException, PDFPasswordIncorrect, ValueError, EOFError) as error:
+        if isinstance(error, PDFPasswordIncorrect) or isinstance(error.__context__, PDFPasswordIncorrect):
+            raise EcrPdfParseError("The ECR PDF requires a password to open.") from error
+        raise EcrPdfParseError("The ECR PDF is damaged or has an unreadable page structure.") from error
     finally:
         upload.seek(0)
 
@@ -56,15 +60,24 @@ def parse_ecr_pdf(upload) -> dict[str, str]:
         parse_table_layout_one,
         parse_table_layout_two,
     )
+    if not tables:
+        raise EcrPdfParseError("No readable table was found on the ECR PDF pages.")
+    missing_identity = False
     for table in tables:
         for parser in parsers:
             try:
                 snapshot = complete_snapshot(parser(table))
-                validate_required_snapshot(snapshot)
-                return snapshot
             except (EcrPdfParseError, IndexError, TypeError, ValueError):
                 continue
-    raise EcrPdfParseError("The PDF does not contain a supported ECR table.")
+            try:
+                validate_required_snapshot(snapshot)
+            except EcrPdfParseError:
+                missing_identity = True
+                continue
+            return snapshot
+    if missing_identity:
+        raise EcrPdfParseError("The ECR table is missing its number or title.")
+    raise EcrPdfParseError("The PDF tables do not match either the 19-row or the 20-row ECR form.")
 
 
 def extract_candidate_tables(pages) -> list[list[list[str]]]:
@@ -79,11 +92,11 @@ def extract_candidate_tables(pages) -> list[list[list[str]]]:
             table = []
             for raw_row in raw_table:
                 if len(raw_row or ()) > MAX_TABLE_COLUMNS:
-                    raise EcrPdfParseError("The ECR table is too wide.")
+                    raise EcrPdfParseError(f"The ECR table exceeds the {MAX_TABLE_COLUMNS}-column limit.")
                 row = [normalize_cell(value) for value in raw_row or ()]
                 total_characters += sum(len(value) for value in row)
                 if total_characters > MAX_DOCUMENT_CHARACTERS:
-                    raise EcrPdfParseError("The ECR table contains too much text.")
+                    raise EcrPdfParseError(f"The ECR tables exceed the {MAX_DOCUMENT_CHARACTERS}-character limit.")
                 table.append(row)
             tables.append(table)
     return tables
@@ -98,7 +111,7 @@ def normalize_cell(value) -> str:
     )
     text = " ".join(printable.split())
     if len(text) > MAX_CELL_CHARACTERS:
-        raise EcrPdfParseError("An ECR table cell contains too much text.")
+        raise EcrPdfParseError(f"An ECR table cell exceeds the {MAX_CELL_CHARACTERS}-character limit.")
     return text
 
 

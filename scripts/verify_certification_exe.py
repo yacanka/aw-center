@@ -39,7 +39,7 @@ def seed(path, count, *, legacy=False):
             CREATE TABLE compliance_compliancedocument (
                 id TEXT PRIMARY KEY, project_id INTEGER, panel_id INTEGER, cover_page_id INTEGER, name TEXT,
                 number TEXT, issue TEXT, status TEXT, cat TEXT, moc TEXT, target_date TEXT, revised_target_date TEXT,
-                release_date TEXT, next_action_due_date TEXT, is_archived INTEGER, created_at TEXT, path TEXT);
+                release_date TEXT, created_at TEXT, path TEXT);
             INSERT INTO orgs_projectgroup VALUES (1, 'sample', 'Sample group');
             INSERT INTO orgs_project VALUES (1, 'demo_tc', 'Test project', 1, 'TC', 3, '', 1);
             INSERT INTO orgs_project VALUES (2, 'other', 'Other', 1, '', 1, '', NULL);
@@ -50,7 +50,7 @@ def seed(path, count, *, legacy=False):
         """)
         db.executemany(
             "INSERT INTO compliance_compliancedocument VALUES (?,1,1,1,?,?,'2','to_be_issued','A','1',"
-            "'2025-01-01',NULL,NULL,NULL,0,'2025-01-01','private/legacy/path')",
+            "'2025-01-01',NULL,NULL,'2025-01-01','private/legacy/path')",
             ((f'{i:032x}', f'Test document {i}', str(i)) for i in range(1, count + 1)),
         )
         if not legacy:
@@ -114,6 +114,9 @@ def run(directory, count, share=None, *, legacy=False):
     artwork = b64decode('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==')
     with closing(sqlite3.connect(db)) as connection, connection:
         connection.execute('UPDATE orgs_project SET artwork=? WHERE id=1', (artwork_key,))
+        if not legacy:
+            connection.execute("ALTER TABLE compliance_compliancedocument ADD COLUMN company TEXT NOT NULL DEFAULT ''")
+            connection.execute("UPDATE compliance_compliancedocument SET company='Test publisher' WHERE document_no='1'")
     selected = share / 'Dashboard yedeği.db' if share else db
     if share:
         publish_backup(db, selected)
@@ -190,6 +193,8 @@ def run(directory, count, share=None, *, legacy=False):
         dashboard = query('projects/demo_tc/dashboard')
         assert dashboard['total'] == count
         assert dashboard['risk']['priorities'][0]['document_name'] == 'Test document 1'
+        expected_company = '' if legacy else 'Test publisher'
+        assert dashboard['risk']['priorities'][0]['company'] == expected_company
         risk_page = query('projects/demo_tc/risks?page=2&level=very_high')
         assert (risk_page['page'], risk_page['count'], len(risk_page['results'])) == (2, count, 25)
         assert all(row['level'] == 'very_high' for row in risk_page['results'])
@@ -198,10 +203,11 @@ def run(directory, count, share=None, *, legacy=False):
         assert len(documents) == count
         document = next(item for item in documents if item['document_no'] == '1')
         assert document['document_name'] == 'Test document 1' and document['document_issue'] == '2'
+        assert document['company'] == expected_company
         assert document['cover_page_no'] == 'T-1' and document['cover_page_issue'] == '1'
         assert not {'name', 'number', 'issue', 'path'}.intersection(document)
         with closing(sqlite3.connect(db)) as writer:
-            writer.execute("UPDATE compliance_compliancedocument SET is_archived=1 WHERE id=?", (f'{1:032x}',))
+            writer.execute("DELETE FROM compliance_compliancedocument WHERE id=?", (f'{1:032x}',))
             writer.execute("UPDATE orgs_project SET label='Revised' WHERE id=1")
             writer.commit()
         if share:
@@ -222,7 +228,7 @@ def run(directory, count, share=None, *, legacy=False):
         with opener.open(download, timeout=10) as response:
             assert response.read() == pdf
         latest = query('projects/demo_tc/dashboard')
-        assert latest['total'] == count - 1 and latest['archived'] == 1
+        assert latest['total'] == count - 1 and 'archived' not in latest
         schema = 'legacy' if legacy else 'canonical'
         print(f'EXE {exe.stat().st_size:,} bytes; {schema} schema; {count} documents; '
               f'launch to first dashboard response {first_read:.2f}s; refresh {monotonic() - refresh:.2f}s.')

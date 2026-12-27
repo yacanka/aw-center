@@ -197,7 +197,7 @@ class ManagedWorkflowTests(unittest.TestCase):
                 start_job_workers(project, values, protect_credentials=True)
             for call in start.call_args_list:
                 child = call.kwargs["extra_env"]
-                if "run_compdoc_notification_worker" in call.args[0]:
+                if "run_notification_worker" in call.args[0]:
                     self.assertEqual(child["AWCENTER_MAIL_TRANSPORT"], "django")
                     self.assertEqual(child["EMAIL_HOST_PASSWORD"], "fixture-smtp-password")
                 else:

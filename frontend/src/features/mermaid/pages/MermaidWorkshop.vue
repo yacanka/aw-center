@@ -279,6 +279,7 @@ import { createProject, serializeProject, type MermaidProject } from '../models/
 import { templates } from '../models/templates'
 import { safeName } from '../services/sourceText'
 import { saveBlobAsFile } from '@/shared/services/download'
+import { viewPreferences } from '@/shared/utils/viewPreferences'
 import { useSessionStore } from '@/features/session/stores/session'
 import licenses from '../THIRD_PARTY_NOTICES.txt?raw'
 
@@ -306,6 +307,19 @@ const templatesVisible = ref(false),
 const exportFormat = ref<'svg' | 'png'>('svg'),
   exportScale = ref(2),
   transparent = ref(false)
+watch(
+  userId,
+  (id) => {
+    const saved = viewPreferences(id, 'mermaid-export').read()
+    exportFormat.value = saved.format === 'png' ? 'png' : 'svg'
+    exportScale.value = saved.scale === 1 || saved.scale === 3 ? saved.scale : 2
+    transparent.value = saved.transparent === true
+  },
+  { immediate: true }
+)
+watch([exportFormat, exportScale, transparent], ([format, scale, transparent]) => {
+  viewPreferences(userId.value, 'mermaid-export').save({ format, scale, transparent })
+})
 const previewStatus = ref({
   canExport: false,
   busy: false,

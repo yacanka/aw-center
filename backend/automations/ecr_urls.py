@@ -1,6 +1,8 @@
 from django.urls import path
 
+from .ecr_subtasks import ecr_workflow_subtasks
 from .ecr_views import (
+    ecr_preview,
     ecr_workflow_approve,
     ecr_workflow_collection,
     ecr_workflow_detail,
@@ -12,6 +14,7 @@ from .ecr_views import (
 
 urlpatterns = [
     path("", ecr_workflow_collection, name="ecr_workflow_collection"),
+    path("preview/", ecr_preview, name="ecr_preview"),
     path("<uuid:workflow_id>/", ecr_workflow_detail, name="ecr_workflow_detail"),
     path(
         "<uuid:workflow_id>/preflight/",
@@ -37,5 +40,10 @@ urlpatterns = [
         "<uuid:workflow_id>/resume/",
         ecr_workflow_resume,
         name="ecr_workflow_resume",
+    ),
+    path(
+        "<uuid:workflow_id>/subtasks/",
+        ecr_workflow_subtasks,
+        name="ecr_workflow_subtasks",
     ),
 ]

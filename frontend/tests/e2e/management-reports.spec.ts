@@ -8,11 +8,6 @@ const metrics = {
   scheduled_count: 4,
   schedule_variance: -3,
   high_risk_count: 0,
-  action_overdue_count: 0,
-  action_due_soon_count: 0,
-  unassigned_count: 0,
-  pending_review_count: 0,
-  pending_approval_count: 0,
   data_quality_issue_count: 0
 }
 
@@ -48,7 +43,7 @@ for (const theme of ['light', 'dark'] as const) {
             ? { state: 'anonymous', user: null }
             : {
                 state: 'authenticated',
-                user: { id: 1, username: 'report-viewer', is_active: true }
+                user: { id: 1, username: 'report-viewer', is_active: true, is_staff: true }
               }
         } else if (path === '/api/users/preferences/') {
           body = { theme, has_particles: false }
@@ -102,11 +97,15 @@ for (const theme of ['light', 'dark'] as const) {
       })
       await page.goto('/app/management-reports')
       await expect(
-        page.getByRole('heading', { name: 'Management Reports', exact: true })
+        page.getByRole('heading', { name: 'Project Reports', exact: true })
       ).toBeVisible()
       await expect(
         page.getByText('Captured 27.10.2026 12:30:00 · Week of 26.10.2026')
       ).toBeVisible()
+      await expect(page.getByText('Authority approved', { exact: true })).toBeVisible()
+      await expect(
+        page.getByText(/^(Overdue actions|Unassigned|Review tasks|Approval tasks|Due in 7 days)$/)
+      ).toHaveCount(0)
       await page.getByPlaceholder('Weekly executive review').fill('Weekly review')
       await page
         .getByPlaceholder('Add context and any decision you need from management.')

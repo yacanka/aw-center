@@ -49,6 +49,10 @@ def isolated_slow_executor(_job):
     return isolated_success_executor(_job)
 
 
+def isolated_permission_failure(_job):
+    raise PermissionError("sensitive path")
+
+
 def isolated_scratch_executor(job):
     """Allocate both shared-helper and library-style scratch before termination."""
 
@@ -115,6 +119,8 @@ time.sleep(60)
 def isolated_resolver(kind):
     """Resolve only test kinds without accepting a dotted path from job data."""
 
+    if kind.endswith(".denied"):
+        return isolated_permission_failure
     if kind.endswith(".scratch"):
         return isolated_scratch_executor
     if kind.endswith(".nested"):
@@ -159,6 +165,25 @@ class IsolatedWorkerTests(TransactionTestCase):
         import shutil
 
         shutil.rmtree(self.private_root, ignore_errors=True)
+
+    def test_child_failure_keeps_safe_cause_and_external_write_fence(self):
+        for external_write in (False, True):
+            with self.subTest(external_write=external_write):
+                job = self.create_job("test.denied", external_write=external_write)
+                execute_claimed_job(
+                    claim_next_job("worker-denied"), isolated_resolver,
+                    timeout_seconds=5, isolate=True,
+                )
+                job.refresh_from_db()
+                self.assertIn("permission", job.message.lower())
+                self.assertNotIn("sensitive path", job.message)
+                if external_write:
+                    self.assertEqual(job.status, JobStatus.RECONCILIATION_REQUIRED)
+                    self.assertEqual(job.error_code, "RECONCILIATION_REQUIRED")
+                    self.assertFalse(job.retryable)
+                else:
+                    self.assertEqual(job.status, JobStatus.FAILED)
+                    self.assertEqual(job.error_code, "JOB_ACCESS_DENIED")
 
     def test_isolated_executor_publishes_only_through_parent_fencing(self):
         job = self.create_job("test.success")
@@ -249,6 +274,8 @@ class IsolatedWorkerTests(TransactionTestCase):
                         "timeout": JobStatus.FAILED, "cancel": JobStatus.CANCELLED,
                         "crash": JobStatus.FAILED, "success": JobStatus.SUCCEEDED,
                     }[mode])
+                    if mode == "crash":
+                        self.assertEqual(job.error_code, "JOB_EXECUTOR_CRASHED")
                     if mode == "success":
                         with job.output_file.open("rb") as output:
                             self.assertEqual(output.read(), b"private scratch result")
@@ -307,6 +334,7 @@ class IsolatedWorkerTests(TransactionTestCase):
         job.refresh_from_db()
         self.assertEqual(job.status, JobStatus.RECONCILIATION_REQUIRED)
         self.assertEqual(job.error_code, "RECONCILIATION_REQUIRED")
+        self.assertIn("time limit", job.message)
         self.assertFalse(job.retryable)
 
     def test_containment_exit_timeout_never_publishes_or_retries_external_write(self):
@@ -639,6 +667,7 @@ class WorkerCompositionTests(SimpleTestCase):
                     assert envelope == {
                         "outcome": "unhandled",
                         "error_type": "OperationalError",
+                        "code": "JOB_DATABASE_ERROR",
                     }, envelope
                     assert exit_code == 0, exit_code
                 """

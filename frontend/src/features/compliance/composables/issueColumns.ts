@@ -1,18 +1,32 @@
-import { h, ref } from 'vue'
-import { NSpin, NTag, NText, type DataTableColumns } from 'naive-ui'
-import type { ICompDoc } from '@/features/compliance/models/compdocs'
-import { searchDocproof } from '@/features/integrations/api/docproof'
+import { h } from 'vue'
+import type { DataTableColumns } from 'naive-ui'
+import type { ICompDoc } from '../models/compdocs'
+import CompDocIssueCell from '../components/CompDocIssueCell.vue'
+import type { IssueChecks } from './issueChecks'
 
-export type IssueValues = Record<string, string | null | undefined>
-
-/** Build DocProof-aware table renderers and their shared lookup cache. */
-export function useCompdocIssueColumns() {
-  const issueValues = ref<IssueValues>({})
-  const columns: DataTableColumns<ICompDoc> = [
+/** Both issue fields use the same lookup, but compare against their own recorded issue. */
+export function useCompdocIssueColumns(checks: IssueChecks): DataTableColumns<ICompDoc> {
+  function issueCell(documentNumber: string, expectedIssue: string) {
+    const number = String(documentNumber || '').trim()
+    const expected = String(expectedIssue ?? '').trim()
+    if (!number) return expected || null
+    return h(CompDocIssueCell, {
+      key: number,
+      number,
+      expected,
+      results: checks.values.get(number),
+      connecting: checks.connecting.value,
+      onConnect: (provider) => void checks.connect(provider, number),
+      onCheck: () => void checks.checkOne(number),
+      // The rest of the row opens the document workspace.
+      onDblclick: (event: MouseEvent) => event.stopPropagation()
+    })
+  }
+  return [
     {
       key: 'cover_page_issue',
       align: 'center',
-      render: (row) => issueCell(row.cover_page_no, row.cover_page_issue, issueValues.value)
+      render: (row) => issueCell(row.cover_page_no, row.cover_page_issue)
     },
     {
       key: 'document_no',
@@ -21,56 +35,7 @@ export function useCompdocIssueColumns() {
     {
       key: 'document_issue',
       align: 'center',
-      render: (row) => issueCell(row.document_no, row.document_issue, issueValues.value)
+      render: (row) => issueCell(row.document_no, row.document_issue)
     }
   ]
-  return { columns, issueValues }
-}
-
-function issueCell(documentNumber: unknown, expectedIssue: unknown, values: IssueValues) {
-  const number = String(documentNumber || '')
-  if (!number) return expectedIssue ? String(expectedIssue) : null
-  const currentIssue = values[number]
-  if (currentIssue === null) return h(NSpin, { size: 22 })
-  if (currentIssue !== undefined) return issueTag(currentIssue, expectedIssue)
-  return lookupTrigger(number, expectedIssue, values)
-}
-
-function lookupTrigger(number: string, expectedIssue: unknown, values: IssueValues) {
-  return h(
-    NText,
-    {
-      title: 'Double click to check DocProof',
-      class: 'cell-color',
-      style: { userSelect: 'text', cursor: 'pointer' },
-      onMouseenter: toggleHovered(true),
-      onMouseleave: toggleHovered(false),
-      onDblclick: (event: MouseEvent) => {
-        event.stopPropagation()
-        lookupIssue(number, values)
-      }
-    },
-    () => (expectedIssue ? String(expectedIssue) : '')
-  )
-}
-
-function lookupIssue(number: string, values: IssueValues) {
-  values[number] = null
-  searchDocproof(number)
-    .then((issue) => (values[number] = String(issue)))
-    .catch(() => (values[number] = undefined))
-}
-
-function issueTag(currentIssue: string, expectedIssue: unknown) {
-  return h(
-    NTag,
-    { type: currentIssue === String(expectedIssue || '') ? 'success' : 'warning', size: 'small' },
-    () => currentIssue
-  )
-}
-
-function toggleHovered(hovered: boolean) {
-  return (event: MouseEvent) => {
-    ;(event.currentTarget as HTMLElement).classList.toggle('hovered', hovered)
-  }
 }

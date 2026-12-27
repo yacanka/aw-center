@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { ErrorFeedback } from '@/shared/api/apiError'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, ref } from 'vue'
 import { useThemeVars } from 'naive-ui'
 import { useJiraStore } from '@/features/integrations/jira/stores/jira'
@@ -13,7 +15,7 @@ const AUTH_METHODS = [
 const store = useJiraStore()
 const themeVars = useThemeVars()
 const sessionStore = useSessionStore()
-const props = defineProps<{ savedTokenInvalid: boolean; warning: string }>()
+const props = defineProps<{ savedTokenInvalid: boolean; warning: ErrorFeedback }>()
 const show = defineModel<boolean>('show', { required: true })
 const emit = defineEmits<{ connected: [] }>()
 const sessionId = ref('')
@@ -86,7 +88,9 @@ function handleAuthTabKeydown(event: KeyboardEvent): void {
     :mask-closable="!connecting"
     :close-on-esc="!connecting"
   >
-    <n-alert v-if="warning" type="warning" role="alert">{{ warning }}</n-alert>
+    <n-alert v-if="warning" type="warning" role="alert"
+      ><ErrorMessage :message="warning"
+    /></n-alert>
     <n-tabs
       :value="authMethod"
       type="segment"

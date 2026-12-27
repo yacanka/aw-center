@@ -142,6 +142,7 @@ class DDFPermissionTests(TestCase):
         )
         self.assertEqual(response.status_code, 502)
         self.assertEqual(response.data["code"], "ASSESSMENT_RESPONSE_INVALID")
+        self.assertIn("1 instead of 2", response.data["detail"])
         self.ddf.refresh_from_db()
         self.assertEqual(self.ddf.comment_types, ["Bilgi Görüşü"])
 

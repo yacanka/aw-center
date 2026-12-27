@@ -83,6 +83,7 @@ function mountPopup() {
       stubs: {
         NModal: Slot,
         NSpace: Slot,
+        NFlex: Slot,
         NAlert: Slot,
         NFormItem: Slot,
         NText: Slot,
@@ -142,6 +143,7 @@ describe('DOORS import field linking', () => {
     mocks.fetchJob.mockResolvedValue({ id: 'job-1', status: 'succeeded', progress: 100 })
     const wrapper = mountPopup()
     await wrapper.vm.setActive(true)
+    await click(wrapper, 'Use last module · /Project/Remembered')
     await click(wrapper, 'Load module fields')
     expect(vi.getTimerCount()).toBeGreaterThan(0)
     wrapper.unmount()
@@ -157,6 +159,7 @@ describe('DOORS import field linking', () => {
       await wrapper.vm.setActive(true)
       const queued = Promise.withResolvers<unknown>()
       mocks.enqueue.mockReturnValueOnce(queued.promise)
+      await click(wrapper, 'Use last module · /Project/Remembered')
       await click(wrapper, 'Load module fields')
       await wrapper.setProps({ collectionPath: 'projects/hys/compliance-documents/' })
       queued.resolve({ id: 'job-1', status: 'succeeded' })
@@ -172,7 +175,9 @@ describe('DOORS import field linking', () => {
     const wrapper = mountPopup()
     try {
       await wrapper.vm.setActive(true)
+      await click(wrapper, 'Use last module · /Project/Remembered')
       await click(wrapper, 'Load module fields')
+      await click(wrapper, 'Apply suggested links')
       mocks.preview.mockResolvedValueOnce({ confirmation_token: 'expired', invalid_documents: [] })
       await click(wrapper, 'Validate import')
       mocks.confirm.mockRejectedValueOnce({
@@ -193,7 +198,9 @@ describe('DOORS import field linking', () => {
   it('does not notify or reload the register for a late confirmation', async () => {
     const wrapper = mountPopup()
     await wrapper.vm.setActive(true)
+    await click(wrapper, 'Use last module · /Project/Remembered')
     await click(wrapper, 'Load module fields')
+    await click(wrapper, 'Apply suggested links')
     mocks.preview.mockResolvedValueOnce({ confirmation_token: 'reviewed', invalid_documents: [] })
     await click(wrapper, 'Validate import')
     const confirmed = Promise.withResolvers<unknown>()
@@ -205,6 +212,37 @@ describe('DOORS import field linking', () => {
     expect(mocks.confirm).toHaveBeenCalledOnce()
     expect(window.$notification.success).not.toHaveBeenCalled()
     expect(mocks.fetchCompdocs).not.toHaveBeenCalled()
+  })
+
+  it('previews an exact mapping without applying the import', async () => {
+    mocks.source.mockResolvedValueOnce({
+      module_path: '/Project/Remembered',
+      row_count: 1,
+      columns: [' Document Name ', 'Company'],
+      target_fields: [
+        { key: 'document_name', label: 'Document Name', required: true },
+        { key: 'company', label: 'Company', required: false }
+      ],
+      default_mapping: {}
+    })
+    mocks.preview.mockResolvedValueOnce({ confirmation_token: 'reviewed', invalid_documents: [] })
+    const wrapper = mountPopup()
+    try {
+      await wrapper.vm.setActive(true)
+      await click(wrapper, 'Use last module · /Project/Remembered')
+      await click(wrapper, 'Load module fields')
+      expect(mocks.preview).toHaveBeenCalledWith(
+        'projects/ozgur/compliance-documents/',
+        'job-1',
+        { ' Document Name ': 'document_name', Company: 'company' },
+        expect.any(Function),
+        expect.any(AbortSignal)
+      )
+      expect(mocks.confirm).not.toHaveBeenCalled()
+      expect(wrapper.text()).toContain('Confirm import')
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   it('shows actual source coverage, sends exact names, and invalidates a changed preview', async () => {
@@ -228,6 +266,7 @@ describe('DOORS import field linking', () => {
           code: 'IMPORT_FIELD_CONFLICT',
           document_no: 'DOC-47',
           document_name: 'Control plan',
+          company: 'Acme',
           fields: { document_issue: ['2', '3'], effective_date: ['2026-11-30', '2026-12-01'] },
           doors_objects: [
             { absolute_number: 42, identifier: 'REQ-42' },
@@ -252,13 +291,16 @@ describe('DOORS import field linking', () => {
     try {
       await wrapper.vm.setActive(true)
       await flushPromises()
-      expect((wrapper.find('input').element as HTMLInputElement).value).toBe('/Project/Remembered')
+      expect((wrapper.find('input').element as HTMLInputElement).value).toBe('')
+      expect(wrapper.text()).toContain('Use last module · /Project/Remembered')
       await wrapper.find('input').setValue('/Project/Module')
       await wrapper
         .findAll('button')
         .find((button) => button.text() === 'Load module fields')!
         .trigger('click')
       await flushPromises()
+      expect(mocks.preview).not.toHaveBeenCalled()
+      await click(wrapper, 'Apply suggested links')
       expect(wrapper.text()).toContain('1 / 2')
       expect(wrapper.text()).toContain('Document title')
       expect(
@@ -284,7 +326,7 @@ describe('DOORS import field linking', () => {
       expect(wrapper.text()).toContain('Rows 1, 2')
       expect(wrapper.text()).toContain('REQ-42 #42, REQ-55 #55')
       expect(wrapper.text()).toContain('Document issue: 2, 3')
-      expect(wrapper.text()).toContain('DOC-47 · Control plan')
+      expect(wrapper.text()).toContain('DOC-47 · Control plan · Acme')
       expect(wrapper.text()).toContain('Effective date: 30.11.2026, 01.12.2026')
       expect(wrapper.get('summary').text()).toContain('Import warnings (1)')
       expect(wrapper.text()).not.toContain('Hydraulics')

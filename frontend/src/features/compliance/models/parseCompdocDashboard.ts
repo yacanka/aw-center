@@ -12,7 +12,6 @@ export function parseCompdocDashboard(value: unknown): CompDocDashboardSummary {
     !isText(value.project) ||
     (value.certification_targets !== undefined &&
       !isCertificationTargets(value.certification_targets)) ||
-    !isCount(value.archived) ||
     !isText(value.generated_at) ||
     !Number.isFinite(Date.parse(value.generated_at)) ||
     !Array.isArray(value.panels) ||
@@ -28,7 +27,6 @@ export function parseCompdocDashboard(value: unknown): CompDocDashboardSummary {
   return {
     ...value,
     project: value.project,
-    archived: value.archived,
     generated_at: value.generated_at,
     panels: value.panels,
     panel_groups: value.panel_groups
@@ -66,7 +64,6 @@ function isAnalytics(value: unknown): value is DashboardAnalytics {
   return (
     isRecord(value) &&
     isCount(value.total) &&
-    isCount(value.overdue) &&
     isCounts(value.status_counts) &&
     isCounts(value.chart_status_counts) &&
     isCounts(value.cat_counts) &&
@@ -95,6 +92,8 @@ function isPanel(value: unknown): value is CompDocDashboardSummary['panels'][num
     (value.panel_id == null || isText(value.panel_id)) &&
     isText(value.panel) &&
     typeof value.ata === 'string' &&
+    (value.breakdown_counts === undefined ||
+      hasValues(value.breakdown_counts, ['document_name', 'cover_page_no'], isCounts)) &&
     isAnalytics(value.analytics)
   )
 }
@@ -172,7 +171,10 @@ function isPriority(value: unknown): value is DashboardRiskPriority {
   return (
     isRecord(value) &&
     hasValues(value, ['document_id', 'document_name', 'panel', 'status'], isText) &&
+    (value.company === undefined || typeof value.company === 'string') &&
     typeof value.ata === 'string' &&
+    (value.breakdown_counts === undefined ||
+      hasValues(value.breakdown_counts, ['document_name', 'cover_page_no'], isCounts)) &&
     isCount(value.score) &&
     isCount(value.stage_age_days) &&
     ['very_high', 'high', 'medium', 'low'].includes(String(value.level)) &&

@@ -15,11 +15,8 @@
       <n-button quaternary size="small" :loading="loading" @click="loadItems">Refresh</n-button>
     </template>
 
-    <n-button v-if="firstTask" block secondary @click="router.push(firstTask.path)">{{
-      firstTask.label
-    }}</n-button>
     <n-alert v-if="errorMessage" type="error" :bordered="false">
-      {{ errorMessage }}
+      <ErrorMessage :message="errorMessage" />
     </n-alert>
     <n-skeleton v-else-if="loading && !items.length" text :repeat="3" />
     <n-alert v-else-if="!items.length" type="success" :bordered="false">
@@ -27,14 +24,18 @@
     </n-alert>
     <n-list v-else hoverable clickable>
       <n-list-item v-for="item in items" :key="item.id" @click="openItem(item)">
-        <n-thing :title="item.title" :description="item.detail">
+        <n-thing :title="item.title" :description="item.kind === 'job' ? undefined : item.detail">
           <template #header-extra>
             <n-tag size="small" :type="item.severity === 'critical' ? 'error' : 'warning'">
               {{ attentionLabels[item.kind] }}
             </n-tag>
           </template>
           <n-space vertical size="small">
-            <n-text>{{ item.guidance }}</n-text>
+            <ErrorMessage
+              v-if="item.kind === 'job'"
+              :message="errorFeedback(item.detail, item.guidance)"
+            />
+            <n-text v-else>{{ item.guidance }}</n-text>
             <n-text depth="3">
               {{ item.due_at ? `Due ${formatDate(item.due_at)}` : formatDate(item.occurred_at) }}
             </n-text>
@@ -64,12 +65,13 @@
 </template>
 
 <script setup lang="ts">
-import { useSessionStore } from '@/features/session/stores/session'
-import { quickCommandStorageKey, readJson } from '@/shared/services/storage'
+import { showErrorMessage } from '@/shared/services/notify'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import { useFollowMonitor } from '@/features/compliance/composables/useFollowMonitor'
 import { formatTurkishDateTime } from '@/shared/utils/time'
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { formatApiError } from '@/shared/api/apiError'
+import { errorFeedback, formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import {
   attentionLabels,
   fetchActionCenter,
@@ -80,32 +82,47 @@ import {
 } from '@/features/attention/api/actionCenter'
 
 const router = useRouter()
-const session = useSessionStore()
-const firstTask = ref<{ label: string; path: string } | null>(null)
+const emit = defineEmits<{
+  summary: [value: AttentionSummary]
+  single: [value: AttentionItem | undefined]
+}>()
+const monitor = useFollowMonitor()
+let request = 0
 const items = ref<AttentionItem[]>([])
 const summary = ref<AttentionSummary>({ total: 0, critical: 0, warning: 0 })
 const loading = ref(false)
-const errorMessage = ref('')
+const errorMessage = ref<ErrorFeedback>('')
 const activeDecision = ref('')
 
+watch(
+  [items, summary],
+  () =>
+    emit(
+      'single',
+      summary.value.total === 1 && items.value.length === 1 ? items.value[0] : undefined
+    ),
+  { deep: true }
+)
+watch(summary, (value) => emit('summary', value), { deep: true })
 onMounted(loadItems)
+if (monitor) watch(monitor.attentionVersion, loadItems)
 
 async function loadItems(): Promise<void> {
+  const current = ++request
   loading.value = true
   try {
-    const firstVisit = !readJson<string[]>(quickCommandStorageKey(session.getUser.id), []).length
-    const response = await fetchActionCenter(firstVisit)
-    firstTask.value = response.first_task || null
+    const response = await fetchActionCenter()
+    if (current !== request) return
     items.value = response.items
     summary.value = response.summary
     errorMessage.value = ''
   } catch (error) {
-    firstTask.value = null
+    if (current !== request) return
     items.value = []
     summary.value = { total: 0, critical: 0, warning: 0 }
-    errorMessage.value = formatApiError(error)
+    errorMessage.value = formatApiErrorFeedback(error)
   } finally {
-    loading.value = false
+    if (current === request) loading.value = false
   }
 }
 
@@ -121,7 +138,7 @@ async function decide(item: AttentionItem, action: AttentionDecisionAction): Pro
     window.$message.success(action === 'snooze' ? 'Snoozed for 24 hours.' : 'Item dismissed.')
     await loadItems()
   } catch (error) {
-    window.$message.error(formatApiError(error))
+    showErrorMessage(formatApiErrorFeedback(error))
   } finally {
     activeDecision.value = ''
   }

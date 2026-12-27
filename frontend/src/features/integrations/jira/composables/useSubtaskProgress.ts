@@ -1,9 +1,11 @@
+import { useJiraConnectionNavigation } from './useJiraConnectionNavigation'
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { computed, ref, watch } from 'vue'
 import { usePageJob } from '@/features/jobs/composables/usePageJob'
 import { isActiveJobStatus, type Job } from '@/features/jobs/api/jobs'
 import { resumeSubtaskJob } from '@/features/integrations/jira/api/jiraSubtasks'
-import { formatApiError } from '@/shared/api/apiError'
+import { errorFeedback, formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
+import { messageContent } from '@/shared/services/notify'
 
 type ProgressStatus = 'default' | 'success' | 'warning' | 'error'
 
@@ -11,6 +13,7 @@ type ProgressStatus = 'default' | 'success' | 'warning' | 'error'
 export function useSubtaskProgress(queryKey: 'subtask_job' | 'excel_subtask_job') {
   const { job, active, errorMessage, setJob } = usePageJob(queryKey)
   const submitting = ref(false)
+  const { reconnectJira } = useJiraConnectionNavigation()
   const loadingBar = ref({
     show: false,
     status: 'success' as ProgressStatus,
@@ -21,11 +24,11 @@ export function useSubtaskProgress(queryKey: 'subtask_job' | 'excel_subtask_job'
   let notifiedResult = ''
   const submission = useIdempotentAction()
 
-  function notify(status: Exclude<ProgressStatus, 'default'>, description: string): void {
+  function notify(status: Exclude<ProgressStatus, 'default'>, description: ErrorFeedback): void {
     window.$notification[status]({
       title: status[0].toUpperCase() + status.slice(1),
-      description,
-      duration: 3000
+      description: messageContent(description),
+      duration: typeof description === 'string' ? 3000 : 0
     })
   }
 
@@ -56,14 +59,14 @@ export function useSubtaskProgress(queryKey: 'subtask_job' | 'excel_subtask_job'
     const result = `${current.id}:${current.status}`
     if (status !== 'default' && notifiedResult !== result) {
       notifiedResult = result
-      notify(status, current.message)
+      notify(status, errorFeedback(current.message, current.recovery_hint))
     }
   })
 
   watch(errorMessage, (message) => {
     if (!message) return
     loadingBar.value.status = 'error'
-    loadingBar.value.content = message
+    loadingBar.value.content = typeof message === 'string' ? message : message.detail
     notify('error', message)
   })
 
@@ -86,7 +89,8 @@ export function useSubtaskProgress(queryKey: 'subtask_job' | 'excel_subtask_job'
     } catch (error) {
       loadingBar.value.status = 'error'
       loadingBar.value.content = ''
-      notify('error', formatApiError(error))
+      notify('error', formatApiErrorFeedback(error))
+      void reconnectJira(error)
     } finally {
       submitting.value = false
     }

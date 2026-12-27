@@ -5,7 +5,6 @@ import re
 from types import SimpleNamespace
 
 from django.db import transaction
-from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from integrations.connections.service import (
@@ -27,10 +26,9 @@ from jobs.execution import cancellation_requested, current_execution_lease, lock
 from orgs.access_policy import has_project_role
 from orgs.models import Panel, PanelAtaChapter, ProjectRoleAssignment
 
-from .models import ComplianceDocument, CoverPage, CoverPageNumberAllocation, ReviewTask
+from .models import ComplianceDocument, CoverPage, CoverPageNumberAllocation
 from .identity import identity_value
 from .serializers import ComplianceDocumentSerializer
-from .services import require_tracking_panel_compatibility
 from .numbering_formats import validate_format_context
 from .status_catalog import lock_status_project
 
@@ -87,26 +85,22 @@ def execute_cover_page_number_allocation(job):
         else:
             _complete_existing_used_allocation(job, allocation.id)
     except NumaratorTemporaryError as error:
-        _record_error(job, allocation.id, "NUMARATOR_TEMPORARY_FAILURE", str(error))
-        raise JobExecutionFailure(
-            "Numarator is temporarily unavailable.",
-            "NUMARATOR_TEMPORARY_FAILURE",
-            True,
-        ) from error
+        detail = str(error)
+        if allocation.status == CoverPageNumberAllocation.Status.USE_PENDING:
+            detail = f"The document is saved, but number usage was not confirmed. {detail}"
+        _record_error(job, allocation.id, "NUMARATOR_TEMPORARY_FAILURE", detail)
+        raise JobExecutionFailure(detail, "NUMARATOR_TEMPORARY_FAILURE", True) from error
     except NumaratorAuthenticationError as error:
         invalidate_credential(allocation.actor, "numarator", token, version=job.parameters["connection_version"])
         _record_error(job, allocation.id, "INTEGRATION_CONNECTION_REQUIRED", str(error))
         raise JobExecutionFailure(str(error), "INTEGRATION_CONNECTION_REQUIRED") from error
     except NumaratorRejectedError as error:
         _record_error(job, allocation.id, "NUMARATOR_REQUEST_REJECTED", str(error))
-        raise JobExecutionFailure(
-            "Numarator rejected the cover page number request.",
-            "NUMARATOR_REQUEST_REJECTED",
-        ) from error
+        raise JobExecutionFailure(str(error), "NUMARATOR_REQUEST_REJECTED") from error
     except NumaratorConflictError as error:
         _record_reconciliation(job, allocation.id, str(error))
         raise JobExecutionUncertain(
-            "Confirm the Numarator allocation before continuing."
+            f"{error} Confirm the Numarator allocation before continuing."
         ) from error
     finally:
         client.close()
@@ -316,11 +310,6 @@ def _bind_existing_document(allocation):
         pk=allocation.document_id,
         project=allocation.project,
     )
-    if document.is_archived:
-        raise JobExecutionFailure(
-            "Restore the compliance document before assigning its number.",
-            "COMPDOC_ARCHIVED",
-        )
     if document.cover_page_id != allocation.cover_page_id:
         raise JobExecutionFailure(
             "The compliance document cover page changed while allocation ran.",
@@ -355,8 +344,6 @@ def _bind_existing_document(allocation):
     )
     try:
         serializer.is_valid(raise_exception=True)
-        if "panel_assignments" in serializer.validated_data:
-            require_tracking_panel_compatibility(document, serializer.validated_data["panel_assignments"])
     except ValidationError as error:
         raise NumaratorConflictError("The document must be reviewed before assigning its number.") from error
     cover_page.number = allocation.remote_number
@@ -366,16 +353,6 @@ def _bind_existing_document(allocation):
     cover_page.save(update_fields=["number", "issue", "version"])
     serializer.initial_data["change_reason"] = "Cover page number assigned"
     document = serializer.save(version=document.version + 1)
-    ReviewTask.objects.filter(
-        document=document,
-        status=ReviewTask.Status.PENDING,
-    ).exclude(source_version=document.version).update(
-        status=ReviewTask.Status.SUPERSEDED,
-        decision_note="Document changed after this review was requested.",
-        decided_by=allocation.actor,
-        decided_by_username=allocation.actor.get_username(),
-        decided_at=timezone.now(),
-    )
     allocation.status = CoverPageNumberAllocation.Status.USE_PENDING
     allocation.save(update_fields=["status", "updated_at"])
     return document

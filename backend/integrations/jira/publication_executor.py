@@ -5,7 +5,7 @@ import json
 from rest_framework.exceptions import PermissionDenied
 
 from integrations.jira.contracts import JiraDraftPreflightBlocked, validate_issue_key
-from integrations.jira.failures import create_result_is_uncertain
+from integrations.jira.failures import create_result_is_uncertain, jira_write_detail
 from integrations.jira.publisher import build_create_fields, find_existing_issue
 from integrations.jira.sessions import (
     JiraSessionError,
@@ -123,7 +123,7 @@ def find_marker(job, draft, client):
         return find_existing_issue(draft, client)
     except Exception as error:
         if job.parameters.get("mode") == "reconcile":
-            message = "JIRA publication marker reconciliation could not be completed."
+            message = "AW Center could not check whether this draft was already published."
             fail_and_raise(
                 job,
                 "JIRA_RECONCILIATION_LOOKUP_FAILED",
@@ -133,7 +133,7 @@ def find_marker(job, draft, client):
         fail_and_raise(
             job,
             "JIRA_MARKER_LOOKUP_FAILED",
-            "JIRA publication marker lookup failed.",
+            "AW Center could not check for a previous publication of this draft.",
             cause=error,
         )
 
@@ -168,7 +168,7 @@ def create_provider_issue(job, client, fields):
         uncertain = create_result_is_uncertain(error)
         code = "JIRA_PUBLICATION_RECONCILIATION_REQUIRED" if uncertain else "JIRA_DRAFT_PUBLISH_FAILED"
         message = (
-            "JIRA may have created the issue; reconcile the publication marker."
+            "JIRA may have created the issue. Check the original publication before trying again."
             if uncertain
             else "JIRA rejected issue publication."
         )
@@ -182,6 +182,8 @@ def fail_and_raise(job, code, message, cause=None, *, reconciliation_required=No
     # outcome. Only a completed marker lookup can permit a fresh publication.
     if reconciliation_required is None:
         reconciliation_required = job.parameters.get("mode") == "reconcile"
+    if cause is not None:
+        message = jira_write_detail(cause, message)
     fail_publication(job, code, message, reconciliation_required=reconciliation_required)
     error = (
         JobExecutionUncertain(message)

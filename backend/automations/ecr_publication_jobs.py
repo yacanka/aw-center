@@ -15,7 +15,7 @@ from jobs.persistence import (
 )
 
 from .ecr_access import PUBLISHER, require_ecr_role
-from .ecr_contracts import EcrStateConflict, validate_ecr_version
+from .ecr_contracts import EcrStateConflict, approved_snapshot, validate_ecr_version
 from .ecr_services import (
     lock_ecr_workflow,
     record_ecr_event,
@@ -85,7 +85,7 @@ def enqueue_ecr_publication(
         job, created = create_job(
             actor,
             JOB_KIND,
-            f"Publish ECR {workflow.snapshot.get('ecr_number', '')}"[:160],
+            f"Publish ECR {approved_snapshot(workflow).get('ecr_number', '')}"[:160],
             parameters,
             publication_input(parameters),
             key,
@@ -130,6 +130,7 @@ def prepare_publication_state(workflow, mode):
             "attachment_confirmed": False,
             "subtask_keys": {},
             "uncertain_operation": "",
+            **({"corrections": state["corrections"]} if state.get("corrections") else {}),
         }
     elif mode == "resume":
         state["uncertain_operation"] = ""

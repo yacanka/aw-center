@@ -1,9 +1,7 @@
 """Project-scoped compliance document CRUD, reference options and workbook export."""
 
-from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Group
 from django.conf import settings
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import OuterRef, Subquery
 from django.http import HttpResponse
 from rest_framework import serializers, status
 from rest_framework.response import Response
@@ -15,11 +13,12 @@ from orgs.access_policy import require_project_role
 from orgs.models import PanelAtaChapter, ProjectRoleAssignment
 
 from .status_catalog import create_status, delete_status, status_options, status_payload
-from .export_workbook import ExportCellLimitError, create_compliance_workbook
+from .export_workbook import ExportCellLimitError, ExportPanelLimitError, create_compliance_workbook
 from .project_scope import ProjectComplianceMixin
 from .models import ComplianceDocument, DocumentAtaChapter, WorkflowEvent
 from .panel_assignments import with_document_panels
 from .serializers import ComplianceDocumentSerializer, parse_expected_version
+from .purging import purge_document
 from .services import update_document
 from .document_filters import document_list_queryset, field_capabilities
 
@@ -80,6 +79,23 @@ class DocumentDetailView(ProjectComplianceMixin, APIView):
             ).data
         )
 
+    def delete(self, request, project_slug, document_id):
+        require_project_role(
+            request.user, self.project, ProjectRoleAssignment.Domain.COMPLIANCE,
+            ProjectRoleAssignment.Role.MANAGER,
+        )
+        version = parse_expected_version(request.data)
+        if request.data.get("confirm_document_id") != str(document_id):
+            raise serializers.ValidationError({"confirm_document_id": "Confirm the document ID to delete."})
+        purge_document(
+            project=self.project,
+            document_id=document_id,
+            expected_version=version,
+            operator=request.user,
+            reason="Deleted through Compliance Documents.",
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
     def put(self, request, project_slug, document_id):
         return self._update(request, document_id, partial=False)
 
@@ -94,7 +110,7 @@ class DocumentDetailView(ProjectComplianceMixin, APIView):
             ProjectRoleAssignment.Role.EDITOR,
         )
         expected_version = parse_expected_version(request.data)
-        instance = self.document(document_id, include_archived=False)
+        instance = self.document(document_id)
         serializer = ComplianceDocumentSerializer(
             instance,
             data=request.data,
@@ -107,7 +123,6 @@ class DocumentDetailView(ProjectComplianceMixin, APIView):
             document_id=document_id,
             expected_version=expected_version,
             serializer=serializer,
-            user=request.user,
         )
         return Response(
             ComplianceDocumentSerializer(updated, context=self.serializer_context()).data
@@ -140,7 +155,7 @@ class DocumentHistoryView(ProjectComplianceMixin, APIView):
 class DocumentFieldsView(ProjectComplianceMixin, APIView):
     def get(self, request, project_slug):
         options = status_options(self.project)
-        excluded = {"project", "history", "version", "document_name_key", "document_no_key", "panel_snapshot"}
+        excluded = {"project", "history", "version", "document_name_key", "document_no_key", "company_key", "panel_snapshot"}
         fields = [
             {
                 "key": field.name,
@@ -162,16 +177,9 @@ class ReferenceOptionCollectionView(ProjectComplianceMixin, APIView):
     """Expose project-scoped selectors without requiring organization access."""
 
     def get(self, request, project_slug):
-        kind = serializers.ChoiceField(choices=("panel", "ata", "user", "group")).run_validation(
+        kind = serializers.ChoiceField(choices=("panel", "ata")).run_validation(
             request.query_params.get("kind")
         )
-        if kind in {"user", "group"}:
-            require_project_role(
-                request.user,
-                self.project,
-                ProjectRoleAssignment.Domain.COMPLIANCE,
-                ProjectRoleAssignment.Role.EDITOR,
-            )
         queryset = self._queryset(kind)
         paginator = StandardResultsSetPagination()
         page = paginator.paginate_queryset(queryset, request)
@@ -180,40 +188,11 @@ class ReferenceOptionCollectionView(ProjectComplianceMixin, APIView):
         )
 
     def _queryset(self, kind):
-        valid_roles = ProjectRoleAssignment.VALID_ROLES[
-            ProjectRoleAssignment.Domain.COMPLIANCE
-        ]
         if kind == "panel":
             return self.project.panels.prefetch_related("ata_chapters").order_by("name", "id")
-        if kind == "ata":
-            return PanelAtaChapter.objects.filter(project=self.project).order_by().values_list("ata", flat=True).union(
-                DocumentAtaChapter.objects.filter(document__project=self.project).order_by().values_list("ata", flat=True),
-            ).order_by("ata")
-        if kind == "group":
-            return Group.objects.filter(
-                project_role_assignments__project=self.project,
-                project_role_assignments__domain=ProjectRoleAssignment.Domain.COMPLIANCE,
-                project_role_assignments__role__in=valid_roles,
-            ).order_by("name", "id")
-        return (
-            get_user_model()
-            .objects.filter(is_active=True)
-            .filter(
-                Q(is_superuser=True)
-                | Q(
-                    project_role_assignments__project=self.project,
-                    project_role_assignments__domain=ProjectRoleAssignment.Domain.COMPLIANCE,
-                    project_role_assignments__role__in=valid_roles,
-                )
-                | Q(
-                    groups__project_role_assignments__project=self.project,
-                    groups__project_role_assignments__domain=ProjectRoleAssignment.Domain.COMPLIANCE,
-                    groups__project_role_assignments__role__in=valid_roles,
-                )
-            )
-            .distinct()
-            .order_by("username", "id")
-        )
+        return PanelAtaChapter.objects.filter(project=self.project).order_by().values_list("ata", flat=True).union(
+            DocumentAtaChapter.objects.filter(document__project=self.project).order_by().values_list("ata", flat=True),
+        ).order_by("ata")
 
     @staticmethod
     def _option(kind, subject):
@@ -228,24 +207,12 @@ class ReferenceOptionCollectionView(ProjectComplianceMixin, APIView):
                     for chapter in subject.ata_chapters.all()
                 ],
             }
-        if kind == "ata":
-            return {"label": subject, "value": subject}
-        if kind == "user":
-            name = subject.get_full_name().strip()
-            return {
-                "id": subject.pk,
-                "label": f"{name} ({subject.username})" if name else subject.username,
-                "username": subject.username,
-            }
-        return {"id": subject.pk, "label": subject.name, "name": subject.name}
+        return {"label": subject, "value": subject}
 
 
 class ExportView(ProjectComplianceMixin, APIView):
     def get(self, request, project_slug):
-        queryset = ComplianceDocument.objects.filter(
-            project=self.project,
-            is_archived=False,
-        )
+        queryset = ComplianceDocument.objects.filter(project=self.project)
         export_limit = max(1, int(settings.AWCENTER_MAX_COMPDOC_EXPORT_ROWS))
         if queryset.order_by().values("pk")[: export_limit + 1].count() > export_limit:
             return error_response(
@@ -261,6 +228,8 @@ class ExportView(ProjectComplianceMixin, APIView):
         ))
         try:
             workbook = create_compliance_workbook(documents, self.project)
+        except ExportPanelLimitError as error:
+            return error_response(str(error), "COMPDOC_EXPORT_ROW_LIMIT", response_status=413)
         except ExportCellLimitError as error:
             return error_response(str(error), "COMPDOC_EXPORT_CELL_LIMIT", response_status=422)
         response = HttpResponse(

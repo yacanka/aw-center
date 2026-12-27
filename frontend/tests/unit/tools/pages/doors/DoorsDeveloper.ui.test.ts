@@ -119,16 +119,36 @@ describe('Developer DOORS operation results', () => {
     const page = await open()
     expect(page.text()).toContain('Object: 42')
     await button(page, 'Use this object for the next operation').trigger('click')
+    expect(button(page, 'Queue object update').attributes('disabled')).toBeDefined()
+    await page.get('input[type="textarea"]').setValue('{"Object Heading":"New heading"}')
     await button(page, 'Queue object update').trigger('click')
     await flushPromises()
     expect(api.enqueueDoorsObjectUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
         module_path: '/Project/Created',
-        absolute_number: 42
+        absolute_number: 42,
+        attributes: { 'Object Heading': 'New heading' }
       }),
       expect.any(String)
     )
     expect(page.text()).not.toContain('OBJECT_CREATED')
+  })
+
+  it('keeps example attributes and targets out of requests and validates inputs locally', async () => {
+    const page = await open()
+    await page.find('input').setValue('/P/M')
+    expect(button(page, 'Queue module check').attributes('disabled')).toBeUndefined()
+    expect(button(page, 'Queue object update').attributes('disabled')).toBeDefined()
+    expect(button(page, 'Queue object create').attributes('disabled')).toBeDefined()
+    const input = page.get('input[type="textarea"]')
+    expect(input.element).toHaveProperty('value', '')
+    await input.setValue('{"Heading":{"nested":true}}')
+    expect(page.text()).toContain('1–50 attributes')
+    await input.setValue('{"Heading":"Valid"}')
+    expect(page.text()).toContain('Enter the object number')
+    expect(button(page, 'Queue object update').attributes('disabled')).toBeDefined()
+    expect(api.enqueueDoorsObjectUpdate).not.toHaveBeenCalled()
+    expect(api.enqueueDoorsObjectCreate).not.toHaveBeenCalled()
   })
 
   it('shows execution failures without trying to download an operation result', async () => {
@@ -136,10 +156,13 @@ describe('Developer DOORS operation results', () => {
     jobs.fetchJob.mockResolvedValue({
       ...job('failed'),
       error_code: 'DOORS_DXL_FAILED',
+      recovery_hint: 'Check the module in the active DOORS session.',
       message: 'DXL execution could not be completed.'
     })
     const page = await open()
-    expect(page.text()).toContain('DOORS_DXL_FAILED')
+    expect(page.text()).toContain('DXL execution could not be completed.')
+    expect(page.text()).not.toContain('DOORS_DXL_FAILED')
+    expect(page.text()).toContain('Check the module in the active DOORS session.')
     expect(api.fetchDoorsDeveloperResult).not.toHaveBeenCalled()
   })
 

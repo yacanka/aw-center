@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { createMainMenuOptions, type ProjectMenuOption } from '@/app/services/mainMenu'
+import { buildNavigationCommands } from '@/app/services/commandSearch'
 import type { ProjectRegistryItem } from '@/features/projects/models/projectRegistry'
 
-const user = { id: 1, is_active: true, is_staff: true }
+const user = { id: 1, is_active: true }
 const project: ProjectRegistryItem = {
   slug: 'ozgur',
   name: 'Özgür',
@@ -10,80 +11,105 @@ const project: ProjectRegistryItem = {
   roles: { compliance: 'viewer', organization: 'viewer', jira: 'viewer' }
 }
 
+function flatten(options: ProjectMenuOption[]): ProjectMenuOption[] {
+  return options.flatMap((item) => [item, ...flatten(item.children ?? [])])
+}
+
 describe('project-aware main navigation', () => {
-  it('limits Administration and Developer to authorized children', () => {
-    const options = createMainMenuOptions([], { id: 2, is_active: true })
-    expect(menuKeys(options)).not.toContain('/projects')
-    expect(menuKeys(options)).not.toContain('/administration')
-    expect(menuKeys(options)).not.toContain('/developer')
-    const admin = createMainMenuOptions([], { ...user, is_superuser: true })
-    expect(admin.find((o) => o.key === '/administration')?.children?.map((o) => o.key)).toEqual([
+  it('limits administration, reports and JIRA Documents even with a direct grant', () => {
+    const permissions = [
+      { codename: 'use_jira_documents', content_type: { app_label: 'integrations' } }
+    ]
+    const guest = flatten(createMainMenuOptions([], { ...user, permissions })).map(
+      (item) => item.key
+    )
+    for (const key of [
+      '/projects',
+      '/administration',
+      '/developer',
+      '/management-reports',
+      '/jira?jira_tab=documents'
+    ]) {
+      expect(guest).not.toContain(key)
+    }
+    const staff = { ...user, is_staff: true }
+    const access = (account: typeof user) =>
+      createMainMenuOptions([], account)
+        .find((item) => item.key === '/administration')
+        ?.children?.map((item) => item.key)
+    expect(access(staff)).toEqual(['/management-reports'])
+    const editor = { ...staff, permissions }
+    expect(access(editor)).toEqual(['/management-reports', '/jira?jira_tab=documents'])
+    const admin = { ...user, is_superuser: true }
+    expect(access(admin)).toEqual([
+      '/management-reports',
+      '/jira?jira_tab=documents',
       '/projects',
       '/users'
     ])
-    expect(admin.find((o) => o.key === '/developer')?.children?.map((o) => o.key)).toEqual([
-      '/developer/teamcenter',
-      '/developer/doors',
-      '/developer/test-data'
-    ])
-    expect(menuKeys(admin.find((o) => o.key === '/office')!.children!)).toEqual([
-      '/compare',
-      '/pdf',
-      '/pdf/split'
-    ])
-    expect(menuKeys(admin.find((o) => o.key === '/tools')!.children!)).toEqual([
-      '/media-converter',
+    expect(
+      createMainMenuOptions([], admin)
+        .find((o) => o.key === '/developer')
+        ?.children?.map((o) => o.key)
+    ).toEqual(['/developer/teamcenter', '/developer/doors', '/developer/test-data'])
+  })
+
+  it('offers direct tools without a project role and prevents launching the disabled agent', () => {
+    const menu = createMainMenuOptions([], user)
+    const entries = flatten(menu)
+    const keys = entries.map((item) => item.key)
+    for (const key of [
+      '/accelerator/outlook',
+      '/task/ecr',
       '/mermaid',
+      '/compare',
+      '/pdf/split',
+      '/media-converter',
       '/pptxGallery',
+      '/teamcenter',
+      '/integrations'
+    ])
+      expect(keys).toContain(key)
+    for (const key of [
+      '/accelerator',
+      '/translator',
+      '/settings',
+      '/compdocs/home',
+      '/compdocs/coverpagecreator',
+      '/organization',
       '/ddfAssistant'
     ])
-  })
-
-  it('offers Outlook directly without local workflow entries or project roles', () => {
-    const options = createMainMenuOptions([], { id: 2, is_active: true })
-
-    expect(options.find((option) => option.key === '/accelerator/outlook')).toMatchObject({
-      label: 'Outlook'
+      expect(keys).not.toContain(key)
+    expect(entries.find((item) => item.key === '/jira')?.children?.map((item) => item.key)).toEqual(
+      [
+        '/jira?jira_tab=watcher',
+        '/jira?jira_tab=subtask',
+        '/jira?jira_tab=minutes',
+        '/jira?jira_tab=jira'
+      ]
+    )
+    expect(entries.find((item) => item.key === '/doors/agent')).toMatchObject({
+      label: 'DOORS Agent',
+      disabled: true
     })
-    expect(menuKeys(options)).not.toContain('/accelerator')
-    expect(menuKeys(options)).not.toContain('/translator')
+    expect(buildNavigationCommands(menu).some((c) => c.path === '/doors/agent')).toBe(false)
+    expect(buildNavigationCommands(createMainMenuOptions([], {}))).toEqual([])
   })
 
-  it('offers Mermaid to authenticated users without project roles', () => {
-    const options = createMainMenuOptions([], { id: 2, is_active: true })
-    expect(
-      options.find((o) => o.key === '/tools')?.children?.find((option) => option.key === '/mermaid')
-    ).toMatchObject({
-      label: 'Mermaid Atölyesi'
-    })
-    expect(menuKeys(createMainMenuOptions([], {}))).not.toContain('/mermaid')
-  })
-  it('keeps project domains hidden until the authorized catalog is ready', () => {
-    const options = createMainMenuOptions([], user)
-    const keys = menuKeys(options)
-
-    expect(keys).not.toContain('/settings')
-    expect(keys).not.toContain('/compdocs/home')
-    expect(keys).not.toContain('/organization')
-    expect(keys).not.toContain('/jira/documents')
-    expect(options.find((option) => option.label === 'JIRA')).toMatchObject({ key: '/jira' })
-    expect(options.find((option) => option.label === 'JIRA')?.children).toBeUndefined()
-    expect(menuKeys(createMainMenuOptions([], {}))).not.toContain('/jira')
-  })
-
-  it('shows only domains backed by validated catalog roles', () => {
-    const options = createMainMenuOptions([project], user, true)
-    const keys = menuKeys(options)
-
+  it('uses catalog access for the dashboard, documents, cover pages and organization', () => {
+    const options = createMainMenuOptions([project], { ...user, is_superuser: true }, true)
+    const keys = flatten(options).map((o) => o.key)
     expect(keys).toContain('/compdocs/home')
+    expect(keys).toContain('/compdocs/home?view=documents')
+    expect(keys).toContain('/compdocs/coverpagecreator')
     expect(keys).not.toContain('/compdocs/ozgur')
     expect(keys).toContain('/organization')
-    expect(keys).toContain('/jira')
-    expect(options.find((option) => option.label === 'JIRA')).toMatchObject({ key: '/jira' })
-    expect(options.find((option) => option.label === 'JIRA')?.children).toBeUndefined()
+    expect(keys).toContain('/ddfAssistant')
+    for (const entry of flatten(options).filter(
+      (item) => item.type !== 'group' && item.type !== 'divider'
+    )) {
+      expect(entry.hint).toBeTruthy()
+      expect(String(entry.label).length).toBeLessThanOrEqual(18)
+    }
   })
 })
-
-function menuKeys(options: ProjectMenuOption[]): string[] {
-  return options.flatMap((option) => [String(option.key || ''), ...menuKeys(option.children || [])])
-}

@@ -47,10 +47,41 @@
 </template>
 
 <script setup lang="ts">
+import { h, watch } from 'vue'
+import { NButton } from 'naive-ui'
+import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { useReleaseNotesStore } from '@/app/stores/releaseNotes'
 import MarkdownIt from 'markdown-it'
 
 const store = useReleaseNotesStore()
+
+const t = useInterfaceText()
+watch(
+  () => store.current,
+  (note, _, cleanup) => {
+    if (!note || note.requires_ack || store.show) return
+    const notice = window.$notification.info({
+      title: 'AW Center v' + note.version,
+      content: note.title,
+      duration: 8000,
+      action: () =>
+        h(
+          NButton,
+          {
+            text: true,
+            type: 'primary',
+            onClick: () => {
+              if (store.current?.id === note.id) store.show = true
+              notice.destroy()
+            }
+          },
+          () => t('View details')
+        )
+    })
+    cleanup(() => notice.destroy())
+  },
+  { immediate: true }
+)
 
 const md = new MarkdownIt({
   html: false,

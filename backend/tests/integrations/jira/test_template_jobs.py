@@ -31,6 +31,8 @@ READ = "integrations.jira.template_jobs.read_template_issue"
 class TemplateDocumentJobTests(JobTestCase):
     def setUp(self):
         super().setUp()
+        self.user.is_staff = True
+        self.user.save(update_fields=["is_staff"])
         grant_jira(self.user, "documents")
         document = Document()
         document.add_paragraph("{{Title}} / {{Note}} / {{Blank}} / {{Missing}}")
@@ -88,6 +90,21 @@ class TemplateDocumentJobTests(JobTestCase):
         self.client.force_authenticate(self.other_user)
         self.assertEqual(self.client.get(url).status_code, 404)
         self.assertEqual(read.call_count, 1)
+        self.user.is_staff = False
+        self.user.save(update_fields=["is_staff"])
+        self.client.force_authenticate(self.user)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.get(f"/api/jobs/{job.id}/").status_code, 404)
+
+    @patch(READ)
+    def test_worker_rechecks_staff_after_enqueue(self, read):
+        read.return_value = self.issue
+        self.assertEqual(self.post().status_code, 201)
+        self.user.is_staff = False
+        self.user.save(update_fields=["is_staff"])
+        job = self.run_worker()
+        self.assertEqual(job.status, JobStatus.FAILED)
+        self.assertEqual(job.error_code, "JIRA_APPLICATION_REQUIRED")
 
     @patch(READ)
     def test_enforces_live_authority_match_and_version_before_enqueue(self, read):

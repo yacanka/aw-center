@@ -11,6 +11,7 @@ from projects import configuration as project_configuration
 from requests.exceptions import RequestException, SSLError
 
 from integrations.tls import configure_session_tls
+from integrations.transport_errors import http_failure, transport_failure
 
 from awcenter.outbound_urls import normalize_outbound_base_url
 
@@ -223,27 +224,36 @@ class NumaratorClient:
                 "Numarator TLS verification failed. Check the CA bundle and certificate hostname."
             ) from error
         except RequestException as error:
-            raise NumaratorTemporaryError("Numarator is temporarily unavailable.") from error
+            failure = transport_failure("Numarator", error)
+            raise NumaratorTemporaryError(
+                failure[0] if failure else "AW Center could not send the number request to Numarator."
+            ) from error
         try:
             if response.status_code == 409:
                 raise NumaratorConflictError("Numarator reported a state conflict.")
             if response.status_code == 429 or response.status_code >= 500:
-                raise NumaratorTemporaryError("Numarator is temporarily unavailable.")
+                failure = http_failure("Numarator", response.status_code)
+                raise NumaratorTemporaryError(failure[0] if failure else "Numarator could not process the number request.")
             if response.status_code == 401:
                 raise NumaratorAuthenticationError("Numarator rejected your API key. Connect again.")
             if response.status_code < 200 or response.status_code >= 300:
                 message = {
+                    400: "Numarator rejected the supplied number format or field values.",
                     403: "Numarator denied permission (HTTP 403). Check API key scopes and format access.",
                     404: "Numarator format or endpoint was not found (HTTP 404). Check the base URL, format code and API key access.",
-                }.get(response.status_code, "Numarator rejected the request.")
+                    422: "Numarator could not validate the fields required by this number format.",
+                }.get(response.status_code, f"Numarator rejected the number request (HTTP {response.status_code}).")
                 raise NumaratorRejectedError(message)
             payload = json.loads(_read_bounded(response).decode("utf-8"))
             if not isinstance(payload, dict) or payload.get("success") is not True:
                 raise NumaratorConflictError("Numarator returned an invalid result.")
             payload["_request_id"] = response.headers.get("X-Request-ID", "")
             return payload
-        except (UnicodeError, json.JSONDecodeError) as error:
-            raise NumaratorConflictError("Numarator returned an invalid result.") from error
+        except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+            raise NumaratorConflictError("The Numarator response could not be decoded.") from error
+        except RequestException as error:
+            # A partial response cannot tell us whether a number was already issued.
+            raise NumaratorConflictError("The Numarator response was interrupted before the result could be verified.") from error
         finally:
             response.close()
 

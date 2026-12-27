@@ -280,7 +280,7 @@ class DccReminderTests(CatalogTestMixin, TestCase):
             recipients=["recipient@example.invalid"],
         )
 
-    @override_settings(COMPDOC_NOTIFICATION_BATCH_SIZE=1)
+    @override_settings(NOTIFICATION_BATCH_SIZE=1)
     def test_due_retry_and_expired_claim_obey_batch_exclusions_and_old_worker_fence(self):
         now = timezone.now()
         retry = self.create_delivery("retry")
@@ -330,7 +330,7 @@ class DccReminderTests(CatalogTestMixin, TestCase):
         self.assertEqual(delivery.error_code, "")
 
     @override_settings(
-        AWCENTER_MAIL_TRANSPORT="django", COMPDOC_NOTIFICATION_BATCH_SIZE=2,
+        AWCENTER_MAIL_TRANSPORT="django", NOTIFICATION_BATCH_SIZE=2,
         EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
     )
     def test_lease_overrun_is_not_reclaimed_again_in_same_pass(self):

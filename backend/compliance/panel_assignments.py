@@ -1,10 +1,10 @@
-"""Document panel memberships, ATA links and assignment-scoped recipients."""
+"""Document panel memberships and ATA links."""
 
-from django.db.models import Prefetch, Q, prefetch_related_objects
+from django.db.models import Prefetch, Q
 from rest_framework.exceptions import ValidationError
 
 from orgs.ata import normalize_ata_chapter
-from orgs.models import Panel, PanelAtaChapter, Person, ResponsibleAssignment, normalize_panel_name
+from orgs.models import Panel, PanelAtaChapter, normalize_panel_name
 
 from .models import DocumentAtaChapter, DocumentPanel
 
@@ -147,24 +147,3 @@ def store_panel_data(document, state):
     if hasattr(document, "_prefetched_objects_cache"):
         for related in ("panel_links", "ata_links"):
             document._prefetched_objects_cache.pop(related, None)
-
-
-def recipient_assignments(panel_ids):
-    return ResponsibleAssignment.objects.filter(panel_id__in=panel_ids).exclude(person__email="")
-
-
-def eligible_responsibles(document=None, assignments=None):
-    if assignments is None:
-        if document is not None:
-            prefetch_related_objects([document], *_panel_prefetches())
-        assignments = document_panel_data(document)["panel_assignments"]
-    panel_ids = {item["panel"] for item in assignments if item["panel"] is not None}
-    if not panel_ids:
-        return Person.objects.none()
-    scope = Q(ata_chapter__isnull=True)
-    for item in assignments:
-        if item["panel"] is not None and item["ata_chapters"]:
-            scope |= Q(
-                panel_id=item["panel"], ata_chapter__ata__in=item["ata_chapters"],
-            )
-    return Person.objects.filter(pk__in=recipient_assignments(panel_ids).filter(scope).values("person_id"))

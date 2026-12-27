@@ -20,7 +20,7 @@ CAT_PADDING = "[\x09-\x0d\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\
 
 
 def build_dashboard(project, *, today=None):
-    """Aggregate all active documents, independent of table pagination.
+    """Aggregate all documents, independent of table pagination.
 
     ATA, cover page and named-panel analytics share one snapshot so every chart and risk list
     can switch scope together without fetching document bodies in the browser.
@@ -30,9 +30,9 @@ def build_dashboard(project, *, today=None):
     current_day = today or timezone.localdate()
     documents = ComplianceDocument.objects.filter(project=project)
     summary = aggregate_dashboard(
-        project.slug, _active_dashboard_records(documents),
+        project.slug, _dashboard_records(documents),
         list(DocumentStatus.objects.filter(project=project).values("value", "label")),
-        documents.filter(is_archived=True).count(), current_day, timezone.now(),
+        current_day, timezone.now(),
     )
     summary["certification_targets"] = certification_targets(project)
     return summary
@@ -40,16 +40,15 @@ def build_dashboard(project, *, today=None):
 
 def build_dashboard_risk_page(project, query):
     documents = ComplianceDocument.objects.filter(project=project)
-    return paginate_dashboard_risks(_active_dashboard_records(documents), timezone.localdate(), query)
+    return paginate_dashboard_risks(_dashboard_records(documents), timezone.localdate(), query)
 
 
-def _active_dashboard_records(documents):
-    active = (
-        documents.filter(is_archived=False)
-        .select_related("panel", "cover_page")
+def _dashboard_records(documents):
+    rows = (
+        documents.select_related("panel", "cover_page")
         .only(
-            "id", "project_id", "document_name", "status", "cat", "moc", "target_date", "revised_target_date", "release_date",
-            "next_action_due_date",
+            "id", "project_id", "document_name", "company", "status", "cat", "moc",
+            "target_date", "revised_target_date", "release_date",
             "panel__id", "panel__name", "panel__ata", "panel__project_id", "cover_page__number", "cover_page__project_id",
         )
         .prefetch_related(Prefetch(
@@ -60,7 +59,7 @@ def _active_dashboard_records(documents):
             to_attr="dashboard_events",
         ))
     )
-    return (_dashboard_record(doc) for doc in _with_memberships(active).iterator(chunk_size=500))
+    return (_dashboard_record(doc) for doc in _with_memberships(rows).iterator(chunk_size=500))
 
 
 def _with_memberships(queryset):
@@ -77,6 +76,7 @@ def _dashboard_record(document):
     fields = {
         "id": document.pk,
         "document_name": document.document_name,
+        "company": document.company,
         "status": document.status,
         "cat": document.cat,
         "moc": document.moc,
@@ -87,7 +87,6 @@ def _dashboard_record(document):
         "target_date": document.target_date,
         "revised_target_date": document.revised_target_date,
         "release_date": document.release_date,
-        "next_action_due_date": document.next_action_due_date,
     }
     set_document_memberships(
         fields,
@@ -103,7 +102,6 @@ def _dashboard_record(document):
 def filter_dashboard_slice(queryset, *, delivery=None, cat=None, panel=None, panel_id=None, ata=None,
                            cover_page_no=None, risk=None, quality=None):
     """Match an active dashboard slice within an already project-scoped queryset."""
-    queryset = queryset.filter(is_archived=False)
     if panel is not None or panel_id is not None:
         queryset = _filter_panel_scope(queryset, panel, panel_id, ata)
     if cover_page_no is not None:

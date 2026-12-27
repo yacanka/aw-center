@@ -6,7 +6,7 @@ import {
   type RouteLocationNormalizedLoaded,
   type Router
 } from 'vue-router'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import {
   cancelJob,
   downloadJob,
@@ -20,7 +20,7 @@ import { usePolling } from '@/shared/composables/usePolling'
 
 class PageJobMonitor {
   readonly job = ref<Job | null>(null)
-  readonly errorMessage = ref('')
+  readonly errorMessage = ref<ErrorFeedback>('')
   readonly cancelling = ref(false)
   readonly downloading = ref(false)
   readonly active = computed(() => isActiveJobStatus(this.job.value?.status))
@@ -29,11 +29,15 @@ class PageJobMonitor {
   private readonly polling = usePolling(() => this.refresh())
   private pendingAction?: Ref<boolean>
   private disposed = false
+  // Ephemeral intent, never inferred from the URL, stored job or polling response.
+  private downloadId?: string
+  private navigation?: ReturnType<Router['replace']>
 
   constructor(
     private readonly queryKey: string,
     private readonly route: RouteLocationNormalizedLoaded,
-    private readonly router: Router
+    private readonly router: Router,
+    private readonly autoDownload: boolean
   ) {}
 
   readonly restore = async (): Promise<void> => {
@@ -53,32 +57,58 @@ class PageJobMonitor {
       if (clearError) this.errorMessage.value = ''
     } catch (error) {
       if (!current()) return
-      this.errorMessage.value = formatApiError(error)
+      this.errorMessage.value = formatApiErrorFeedback(error)
     }
   }
 
-  readonly setJob = (nextJob: Job, updateUrl = true): void => {
+  readonly setJob = (
+    nextJob: Job,
+    updateUrl = true,
+    downloadOnSuccess = this.autoDownload
+  ): void => {
     if (this.disposed) return
     this.invalidateRequests()
     if (updateUrl || this.job.value?.id !== nextJob.id) {
+      this.downloadId = updateUrl && downloadOnSuccess ? nextJob.id : undefined
       this.downloads.invalidate()
       this.cancelling.value = false
       this.downloading.value = false
     }
     this.job.value = nextJob
     if (updateUrl) {
-      void this.router.replace({
+      this.navigation = this.router.replace({
         query: { ...this.route.query, [this.queryKey]: nextJob.id }
       })
     }
     this.polling.schedule(this.active.value)
+    if (this.downloadId !== nextJob.id || ['queued', 'running'].includes(nextJob.status)) return
+    this.downloadId = undefined
+    if (nextJob.status === 'succeeded' && nextJob.download_url)
+      void this.downloadAfterNavigation(nextJob.id)
+  }
+
+  /** A fast result may arrive before the session guard finishes replacing the job URL. */
+  private async downloadAfterNavigation(id: string) {
+    const current = this.downloads.capture()
+    try {
+      const navigation = this.navigation
+      if (navigation) {
+        await navigation
+        // Confirming a DCC preview retains the same ID and can be a duplicate navigation.
+        if (this.route.query[this.queryKey] !== id) return
+      }
+      if (current() && this.job.value?.id === id) await this.download()
+    } catch (error) {
+      if (current()) this.errorMessage.value = formatApiErrorFeedback(error)
+    }
   }
 
   /** A new job action supersedes pending reads and actions, even before the new job is known. */
   readonly runAction = async (
     busy: Ref<boolean>,
     action: () => Promise<Job>,
-    onSuccess: () => void
+    onSuccess: () => void,
+    downloadOnSuccess = false
   ): Promise<void> => {
     if (this.disposed) return
     this.invalidateRequests()
@@ -92,18 +122,19 @@ class PageJobMonitor {
     } catch (error) {
       if (!current()) return
       this.invalidateRequests()
-      this.errorMessage.value = formatApiError(error)
+      this.errorMessage.value = formatApiErrorFeedback(error)
       this.polling.schedule(this.active.value)
       return
     }
     if (!current()) return
-    this.setJob(next)
+    this.setJob(next, true, downloadOnSuccess)
     onSuccess()
   }
 
   readonly cancel = async (): Promise<void> => {
     const currentJob = this.job.value
     if (!currentJob || this.cancelling.value) return
+    this.downloadId = undefined
     await this.runAction(
       this.cancelling,
       () => cancelJob(currentJob.id),
@@ -117,9 +148,9 @@ class PageJobMonitor {
     const current = this.downloads.begin()
     this.downloading.value = true
     try {
-      await downloadJob(currentJob)
+      await downloadJob(currentJob, current)
     } catch (error) {
-      if (current()) this.errorMessage.value = formatApiError(error)
+      if (current()) this.errorMessage.value = formatApiErrorFeedback(error)
     } finally {
       if (current()) this.downloading.value = false
     }
@@ -135,6 +166,8 @@ class PageJobMonitor {
   readonly reset = (queryUpdates: LocationQueryRaw = {}): void => {
     this.invalidateRequests()
     this.downloads.invalidate()
+    this.downloadId = undefined
+    this.navigation = undefined
     this.job.value = null
     this.cancelling.value = false
     this.downloading.value = false
@@ -176,8 +209,8 @@ class PageJobMonitor {
 }
 
 /** Keep one page-owned durable job current and expose its safe actions. */
-export function usePageJob(queryKey: string) {
-  const monitor = new PageJobMonitor(queryKey, useRoute(), useRouter())
+export function usePageJob(queryKey: string, { downloadOnSuccess = false } = {}) {
+  const monitor = new PageJobMonitor(queryKey, useRoute(), useRouter(), downloadOnSuccess)
   onMounted(monitor.restore)
   onBeforeUnmount(monitor.dispose)
   return monitor.bindings

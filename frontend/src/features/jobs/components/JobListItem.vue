@@ -11,11 +11,12 @@
           :status="progressStatus(job.status)"
           :indicator-placement="'inside'"
         />
-        <n-text>{{ job.message || 'Waiting for worker.' }}</n-text>
-        <n-text v-if="job.error_code" type="error">Code: {{ job.error_code }}</n-text>
-        <n-alert v-if="job.recovery_hint" type="info" :bordered="false">
-          {{ job.recovery_hint }}
+        <n-alert v-if="job.recovery_hint" type="error" :bordered="false">
+          <ErrorMessage
+            :message="errorFeedback(job.message || statusLabel(job.status), job.recovery_hint)"
+          />
         </n-alert>
+        <n-text v-else>{{ job.message || 'Waiting for worker.' }}</n-text>
         <n-alert
           v-if="job.result_summary.type === 'dcc_preview' && job.status === 'awaiting_confirmation'"
           type="warning"
@@ -62,6 +63,8 @@
 </template>
 
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import { errorFeedback } from '@/shared/api/apiError'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { isFailedJobStatus, type Job, type JobStatus } from '@/features/jobs/api/jobs'
 

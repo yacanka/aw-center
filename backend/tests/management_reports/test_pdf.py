@@ -18,11 +18,6 @@ def sample_report():
         "scheduled_count": 10,
         "schedule_variance": -1,
         "high_risk_count": 2,
-        "action_overdue_count": 3,
-        "action_due_soon_count": 4,
-        "unassigned_count": 1,
-        "pending_review_count": 2,
-        "pending_approval_count": 1,
         "data_quality_issue_count": 0,
     }
     return {
@@ -40,7 +35,6 @@ def sample_report():
             "project_name": "Özgür", "document_name": "Gövde inceleme dosyası",
             "status": "authority_review", "score": 65, "level": "high",
             "stage_age_days": 35, "reason": "Otorite incelemesi uzadı.",
-            "owner": "Çağrı Şahin", "next_action_due_date": "2026-10-30",
         }],
     }
 
@@ -60,8 +54,10 @@ class ManagementReportPdfTests(TestCase):
         text = self.text(data)
 
         self.assertTrue(data.startswith(b"%PDF-"))
-        for value in (report["title"], "Özgür", "Çağrı Şahin", "Gövde inceleme dosyası"):
+        for value in (report["title"], "Özgür", "Çözüm", "Gövde inceleme dosyası"):
             self.assertIn(value, text)
+        for label in ("Owner:", "Action due:", "Overdue actions", "Unassigned:", "Pending internal"):
+            self.assertNotIn(label, text)
         self.assertIn("27.10.2026", text)
         self.assertIn("No previous-week report", text)
         self.assertIn("Authority approved", text)
@@ -76,7 +72,7 @@ class ManagementReportPdfTests(TestCase):
             "deltas": {key: 0 for key in sample_report()["totals"]},
         }
         comparison["deltas"].update({"approved_count": 3, "approval_percentage": 25.0,
-                                      "action_overdue_count": -2, "document_count": 1})
+                                      "document_count": -2})
         text = self.text(build_report_pdf(sample_report(), comparison))
         self.assertIn("20.10.2026", text)
         self.assertIn("Net change", text)

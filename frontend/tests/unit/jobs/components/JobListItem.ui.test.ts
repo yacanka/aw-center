@@ -7,7 +7,7 @@ import JobListItem from '@/features/jobs/components/JobListItem.vue'
 import type { Job } from '@/features/jobs/api/jobs'
 
 describe('JobListItem', () => {
-  it('renders reconciliation as terminal and never exposes generic retry', () => {
+  it('renders reconciliation as terminal and never exposes generic retry', async () => {
     const wrapper = mount(JobListItem, {
       props: { job: reconciliationJob(), active: false },
       global: {
@@ -28,6 +28,8 @@ describe('JobListItem', () => {
     })
 
     expect(wrapper.text()).toContain('reconciliation required')
+    expect(wrapper.text()).toContain('Provider outcome is uncertain.')
+    expect(wrapper.text()).not.toContain('RECONCILIATION_REQUIRED')
     expect(wrapper.text()).toContain('Reconcile the provider result before continuing.')
     expect(wrapper.findAll('button').map((button) => button.text())).toEqual(['Details'])
   })

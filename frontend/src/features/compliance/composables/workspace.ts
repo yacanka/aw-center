@@ -1,15 +1,16 @@
-import { computed, h, ref, toRef } from 'vue'
-import { formatApiError } from '@/shared/api/apiError'
-import { NInput } from 'naive-ui'
+import { showErrorMessage } from '@/shared/services/notify'
+import { computed, ref, toRef } from 'vue'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
 import {
   currentCompdoc,
   type CompdocController
 } from '@/features/compliance/composables/compdocController'
 import { withCompdocDisplayStatus } from '@/features/compliance/api/compdocStatus'
+import { withCompany } from '../api/compdocWorkspace'
 
 /** Coordinate the selected row and its document workspace. */
-export function useCompdocWorkspace(store: CompdocController) {
+export function useCompdocWorkspace(store: CompdocController, onDeleted?: (id: string) => void) {
   const selectedDocument = toRef(store, 'selectedDocument')
   const workspaceVisible = ref(false)
   let selectionId = 0
@@ -50,16 +51,17 @@ export function useCompdocWorkspace(store: CompdocController) {
       // The controller updates the selection in place. Reopening would invalidate its dialog.
       await store.fetchCompdoc(documentId)
     } catch (error) {
-      if (isCurrent()) window.$message.error(formatApiError(error))
+      if (isCurrent()) showErrorMessage(formatApiErrorFeedback(error))
     }
   }
 
   function rowProps(document: ICompDoc) {
+    const label = withCompany(document.document_name, document.company)
     return {
       class: selectedDocument.value?.id === document.id ? 'compdoc-row--selected' : '',
       tabindex: 0,
-      title: `Double-click to open ${document.document_name}`,
-      'aria-label': `Double-click or press Enter to open document workspace for ${document.document_name}`,
+      title: `Double-click to open ${label}`,
+      'aria-label': `Double-click or press Enter to open document workspace for ${label}`,
       onDblclick: () => openWorkspace(document),
       onKeydown: (event: KeyboardEvent) => {
         if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
@@ -77,31 +79,34 @@ export function useCompdocWorkspace(store: CompdocController) {
       store.scope === scope &&
       selectionId === selection &&
       selectedDocument.value?.id === document.id
-    const reason = ref('')
-    const restoring = Boolean(document.is_archived)
-    window.$dialog.error({
-      title: restoring ? 'Restore compliance document' : 'Archive compliance document',
-      content: () =>
-        h(NInput, {
-          value: reason.value,
-          placeholder: `Reason for ${restoring ? 'restoring' : 'archiving'} “${document.document_name}” (optional)`,
-          maxlength: 255,
-          'onUpdate:value': (value: string) => (reason.value = value)
-        }),
-      positiveText: restoring ? 'Restore document' : 'Archive document',
+    const { id, version, document_name, document_no } = document
+    if (!id || !version || !isCurrent()) return
+    const label = withCompany(
+      document_no ? `${document_name} (${document_no})` : document_name,
+      document.company
+    )
+    const dialog = window.$dialog.error({
+      title: 'Delete document?',
+      content: `“${label}” will be permanently deleted. This action cannot be undone.`,
+      positiveText: 'Delete',
       negativeText: 'Cancel',
+      maskClosable: false,
       onPositiveClick: async () => {
-        if (!isCurrent() || !document.id || !document.version) return
+        if (!isCurrent()) return
+        if (dialog.loading) return false
+        dialog.loading = true
+        dialog.closable = false
+        dialog.closeOnEsc = false
+        dialog.negativeButtonProps = { disabled: true }
         try {
-          if (document.is_archived) {
-            await store.restoreCompdoc(document.id, document.version, reason.value)
-          } else {
-            await store.archiveCompdoc(document.id, document.version, reason.value)
-          }
-          if (isCurrent()) closeWorkspace()
+          await store.deleteCompdoc(id, version)
         } catch {
-          // The shared request handler presents the recoverable API error.
+          // The shared request handler presents the error. Keep the workspace open.
+          return
         }
+        if (scope !== store.scope) return
+        if (selectedDocument.value?.id === id) closeWorkspace()
+        onDeleted?.(id)
       }
     })
   }

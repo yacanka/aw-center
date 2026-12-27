@@ -8,6 +8,7 @@ from rest_framework.exceptions import ValidationError
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework.pagination import PageNumberPagination
+from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -42,12 +43,22 @@ def _envelope(request, report, explicit_baseline=False):
     return {"report": report, "comparison": compare_report(request.user, report, baseline)}
 
 
-class OptionsView(APIView):
+class ReportAdministrator(BasePermission):
+    def has_permission(self, request, view):
+        user = request.user
+        return user.is_active and (user.is_staff or user.is_superuser)
+
+
+class ReportView(APIView):
+    permission_classes = [IsAuthenticated, ReportAdministrator]
+
+
+class OptionsView(ReportView):
     def get(self, request):
         return Response({"projects": project_options(request.user)})
 
 
-class OverviewView(APIView):
+class OverviewView(ReportView):
     def get(self, request):
         report = build_report(_query_projects(request))
         latest = ReportSnapshot.objects.filter(owner=request.user, scope_key=scope_key(report["project_slugs"])).first()
@@ -63,7 +74,7 @@ class ReportsPagination(PageNumberPagination):
     page_size = 20
 
 
-class ReportsView(APIView):
+class ReportsView(ReportView):
     def get(self, request):
         queryset = ReportSnapshot.objects.filter(owner=request.user)
         if "projects" in request.query_params:
@@ -113,12 +124,12 @@ class ReportsView(APIView):
         return Response(envelope, status=201)
 
 
-class ReportDetailView(APIView):
+class ReportDetailView(ReportView):
     def get(self, request, pk):
         return Response(_envelope(request, _snapshot(request, pk).payload, explicit_baseline=True))
 
 
-class ReportPdfView(APIView):
+class ReportPdfView(ReportView):
     def get(self, request, pk):
         report = _envelope(request, _snapshot(request, pk).payload, explicit_baseline=True)
         from management_reports.pdf import build_report_pdf

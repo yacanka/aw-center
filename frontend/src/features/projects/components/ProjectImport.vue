@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, h, ref } from 'vue'
 import { NTag, type UploadFileInfo, type DataTableColumns } from 'naive-ui'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import {
   previewProjects,
   confirmProjects,
@@ -14,7 +15,7 @@ const emit = defineEmits<{ close: []; saved: [message: string] }>()
 const file = ref<File>()
 const preview = ref<ImportPreview>()
 const busy = ref(false)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 const selected = ref<string[]>([])
 const status = ref<ImportRow['status'] | null>(null)
 const statuses = { new: 'Yeni', changed: 'Değişmiş', same: 'Aynı', error: 'Hatalı' }
@@ -73,9 +74,13 @@ const columns: DataTableColumns<ImportRow & { id: number }> = [
 ]
 
 function choose(files: UploadFileInfo[]) {
-  file.value = files[0]?.file ?? undefined
+  const input = files[0]?.file
+  error.value =
+    input && (!input.size || !/\.json$/i.test(input.name))
+      ? 'Boş olmayan bir JSON dosyası seçin.'
+      : ''
+  file.value = error.value ? undefined : (input ?? undefined)
   preview.value = undefined
-  error.value = ''
   selected.value = []
   status.value = null
 }
@@ -89,7 +94,7 @@ async function inspect() {
   try {
     preview.value = await previewProjects(file.value)
   } catch (e) {
-    error.value = formatApiError(e)
+    error.value = formatApiErrorFeedback(e)
   } finally {
     busy.value = false
   }
@@ -116,7 +121,7 @@ async function confirm() {
         ' hatalı proje.'
     )
   } catch (e) {
-    error.value = formatApiError(e)
+    error.value = formatApiErrorFeedback(e)
     preview.value = undefined
     selected.value = []
   } finally {
@@ -173,7 +178,9 @@ async function confirm() {
       </n-space>
       <template #footer>
         <n-space vertical style="width: 100%">
-          <n-alert v-if="error" role="alert" type="error">{{ error }}</n-alert>
+          <n-alert v-if="error" role="alert" type="error"
+            ><ErrorMessage :message="error"
+          /></n-alert>
           <n-text v-if="hiddenCount" type="warning"
             >{{ hiddenCount }} seçili proje etkin filtrenin dışında.</n-text
           >

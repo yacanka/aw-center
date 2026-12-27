@@ -45,6 +45,14 @@ class ExcelMatchingTests(SimpleTestCase):
         with self.assertRaises(CompareError):
             self.inspect(rows, rows, {'matching': {'mode': 'keys', 'keys': [0]}})
 
+    def test_invalid_mapping_identifies_the_affected_pair_and_table(self):
+        rows = book([['ID', 'State'], [1, 'a'], [2, 'b']])
+        for pair, why in (([1, 2], 'missing from the new table'), ([0, 1], 'already mapped in the old table')):
+            with self.subTest(pair=pair), self.assertRaises(CompareError) as raised:
+                self.inspect(rows, rows, {'columns': [[0, 0], pair]})
+            self.assertIn('mapping 2', raised.exception.detail)
+            self.assertIn(why, raised.exception.detail)
+
     def test_added_columns_are_visible_even_when_existing_cells_unchanged(self):
         old = book([['ID', 'Name'], [1, 'Alpha']])
         new = book([['ID', 'Name', 'New field'], [1, 'Alpha', 'Value']])

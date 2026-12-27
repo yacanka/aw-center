@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { viewPreferences } from '@/shared/utils/viewPreferences'
 import { useDebouncedSearch } from '@/shared/composables/useDebouncedSearch'
 import { computed, h, ref, onMounted, onUnmounted, watch } from 'vue'
 import {
@@ -54,6 +55,11 @@ const accountOptions = [
   { label: 'Inactive', value: 'inactive' },
   { label: 'Administrators', value: 'admin' }
 ]
+const preferences = viewPreferences(session.getUser.id, 'users')
+const saved = preferences.read()
+account.value = accountOptions.find((option) => option.value === saved.account)?.value ?? 'all'
+if (canManageRoles.value && saved.view === 'roles') view.value = 'roles'
+watch([account, view], ([account, view]) => preferences.save({ account, view }))
 function canEdit(user: IUser) {
   return (
     session.hasEffectiveRole('auth', 'change_user') &&

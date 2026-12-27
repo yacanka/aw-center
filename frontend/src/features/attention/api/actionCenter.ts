@@ -6,11 +6,8 @@ export const attentionLabels = {
   import: 'Import',
   invitation: 'Invitation',
   jira_draft: 'JIRA draft',
-  compliance_owner: 'Document owner',
-  compliance_review: 'Review',
-  compliance_approval: 'Approval',
-  compliance_revision: 'DocProof revision',
-  compliance_notification: 'Notification delivery'
+  compliance_revision: 'Revision mismatch',
+  compliance_overdue: 'Overdue delivery'
 } as const
 export type AttentionKind = keyof typeof attentionLabels
 export type AttentionDecisionAction = 'snooze' | 'dismiss'
@@ -35,7 +32,6 @@ export interface AttentionSummary {
 }
 
 export interface ActionCenterResponse {
-  first_task?: { label: string; path: string } | null
   generated_at: string
   summary: AttentionSummary
   items: AttentionItem[]
@@ -80,22 +76,16 @@ export function normalizeActionCenter(value: unknown): ActionCenterResponse {
     ![total, critical, warning].every((n) => Number.isSafeInteger(n) && n >= 0)
   )
     throw new Error('Invalid Action Center counts.')
-  const task = value.first_task
-  if (task != null && !(record(task) && typeof task.label === 'string' && localRoute(task.path)))
-    throw new Error('Invalid first task.')
   return {
     generated_at: value.generated_at,
     summary: { total, critical, warning },
-    items: value.items,
-    first_task: task ? { label: String(task.label), path: String(task.path) } : null
+    items: value.items
   }
 }
 
 /** Return the current user's permission-aware cross-workflow attention queue. */
-export async function fetchActionCenter(firstTask = false): Promise<ActionCenterResponse> {
-  const response = await axios.get<unknown>('attention/', {
-    params: { first_task: firstTask || undefined }
-  })
+export async function fetchActionCenter(): Promise<ActionCenterResponse> {
+  const response = await axios.get<unknown>('attention/')
   return normalizeActionCenter(response.data)
 }
 

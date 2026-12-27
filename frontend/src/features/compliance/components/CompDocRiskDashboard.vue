@@ -37,7 +37,7 @@
     </div>
 
     <n-alert v-if="error" type="error" title="Risky documents could not be loaded">
-      {{ error }}
+      <ErrorMessage :message="error" />
       <n-button size="small" @click="retry++">Retry</n-button>
     </n-alert>
     <n-spin v-else-if="loading" aria-label="Loading risky documents" />
@@ -57,6 +57,7 @@
               <div class="priority-name">
                 <strong>{{ priority.document_name }}</strong>
                 <n-text depth="3">
+                  <template v-if="priority.company">{{ priority.company }} · </template>
                   {{ priority.panel }} · ATA {{ priority.ata || '—' }} ·
                   {{ statusLabel(priority.status) }}
                 </n-text>
@@ -144,6 +145,7 @@
 </template>
 
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { ChevronRight20Regular } from '@vicons/fluent'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRouter, type RouteLocationRaw } from 'vue-router'
@@ -158,7 +160,7 @@ import type {
   DashboardRiskSummary
 } from '@/features/compliance/models/compdocDashboard'
 import { STATUS_PRESENTATION } from '@/features/compliance/api/compdocChartData'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 
 const props = defineProps<{
   project: string
@@ -173,7 +175,7 @@ const selectedLevel = ref<DashboardRiskLevel | 'all'>('all')
 const page = ref(1)
 const result = shallowRef<DashboardRiskPage>()
 const loading = ref(false)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 const retry = ref(0)
 const levelOptions = [
   { label: 'All priorities', value: 'all' },
@@ -216,7 +218,7 @@ watch(
       const response = await props.loadRisks(project, params, controller.signal)
       if (!controller.signal.aborted) result.value = response
     } catch (problem) {
-      if (!controller.signal.aborted) error.value = formatApiError(problem)
+      if (!controller.signal.aborted) error.value = formatApiErrorFeedback(problem)
     } finally {
       if (!controller.signal.aborted) loading.value = false
     }

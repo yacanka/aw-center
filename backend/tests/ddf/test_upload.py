@@ -63,11 +63,12 @@ class DDFUploadTests(TestCase):
         short = Document()
         short.add_table(rows=6, cols=2)
         documents.append(short)
-        for document in documents:
+        for document, reason in zip(documents, ("no table", "row 3")):
             with self.subTest(document=document):
                 response = self.upload(document)
                 self.assertEqual(response.status_code, 400)
                 self.assertEqual(response.data["code"], "DDF_IMPORT_INVALID")
+                self.assertIn(reason, response.data["detail"])
         self.assertEqual(DDF.objects.count(), 0)
 
     def test_empty_metadata_labels_are_rejected_before_persisting(self):
@@ -76,6 +77,19 @@ class DDFUploadTests(TestCase):
         response = self.upload(document)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.data["code"], "DDF_IMPORT_INVALID")
+        self.assertIn("issue", response.data["detail"])
+        self.assertIn("row 3", response.data["detail"])
+        self.assertFalse(DDF.objects.exists())
+
+    def test_missing_comment_column_reports_the_row_without_its_content(self):
+        document = ddf_document()
+        document.tables[0].cell(5, 1).merge(document.tables[0].cell(5, 5))
+        response = self.upload(document)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["code"], "DDF_IMPORT_INVALID")
+        self.assertIn("row 6", response.data["detail"])
+        self.assertIn("three", response.data["detail"])
+        self.assertNotIn("Repeated", str(response.data))
         self.assertFalse(DDF.objects.exists())
 
     def test_invalid_office_xml_returns_safe_400(self):
@@ -89,5 +103,7 @@ class DDFUploadTests(TestCase):
         response = self.upload_bytes(rebuilt.getvalue())
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.data["code"], "DDF_IMPORT_INVALID")
+        self.assertIn("Word", response.data["detail"])
+        self.assertIn("damaged", response.data["detail"])
         self.assertNotIn("broken", str(response.data))
         self.assertFalse(DDF.objects.exists())

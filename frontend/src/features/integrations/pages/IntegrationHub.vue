@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import {
   ArrowClockwise16Regular,
@@ -26,7 +27,7 @@ import {
   type IntegrationItem
 } from '@/features/integrations/api/integrationHub'
 import { probeTeamcenter } from '@/features/integrations/api/teamcenter'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import IntegrationConnectionPanel from '@/features/integrations/components/IntegrationConnectionPanel.vue'
 import JiraIntegrationConnection from '@/features/integrations/jira/components/JiraIntegrationConnection.vue'
 import PersonalIntegrationConnection from '@/features/integrations/components/PersonalIntegrationConnection.vue'
@@ -43,8 +44,8 @@ const integrations = ref<IntegrationItem[]>([])
 const connections = reactive<Partial<Record<string, ConnectionState>>>({})
 const loading = ref(false)
 const verifyingTeamcenter = ref(false)
-const verificationError = ref('')
-const errorMessage = ref('')
+const verificationError = ref<ErrorFeedback>('')
+const errorMessage = ref<ErrorFeedback>('')
 const showDetails = ref(false)
 const selectedId = ref('')
 const router = useRouter()
@@ -123,7 +124,7 @@ async function loadIntegrations(probe = false, refresh = false) {
   try {
     integrations.value = await fetchIntegrationCatalog(probe, refresh)
   } catch (error) {
-    errorMessage.value = formatApiError(error)
+    errorMessage.value = formatApiErrorFeedback(error)
   } finally {
     loading.value = false
   }
@@ -154,7 +155,7 @@ async function verifyTeamcenter(refresh: () => Promise<void>) {
     verificationError.value = ''
     window.$message.success('Teamcenter connection verified.')
   } catch (error) {
-    verificationError.value = formatApiError(error)
+    verificationError.value = formatApiErrorFeedback(error)
     await refresh()
   } finally {
     verifyingTeamcenter.value = false
@@ -166,8 +167,8 @@ onMounted(() => loadIntegrations())
 
 <template>
   <n-space vertical size="large">
-    <n-page-header class="hub-header" subtitle="One center for engineering bridges">
-      <template #title><h1>Integration Hub</h1></template>
+    <n-page-header class="hub-header" subtitle="Integration Hub">
+      <template #title><h1>My Connections</h1></template>
     </n-page-header>
     <n-flex align="center" :size="8">
       <n-tag type="success" :bordered="false">
@@ -186,7 +187,7 @@ onMounted(() => loadIntegrations())
 
     <n-alert v-if="errorMessage" type="error" title="Integration catalog unavailable">
       <n-space vertical size="small">
-        <n-text>{{ errorMessage }}</n-text>
+        <n-text><ErrorMessage :message="errorMessage" /></n-text>
         <n-button size="small" @click="loadIntegrations()">Retry</n-button>
       </n-space>
     </n-alert>

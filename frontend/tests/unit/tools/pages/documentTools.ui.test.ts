@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { mount, flushPromises } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { nextTick, ref } from 'vue'
 import { describe, beforeEach, expect, it, vi } from 'vitest'
 import { NButton, NInputNumber, NSelect, NUpload, NDataTable } from 'naive-ui'
 import { naiveUi } from '@/app/plugins/naiveUi'
@@ -20,7 +20,9 @@ vi.mock('@/features/tools/api/outlookAttachmentFiles', () => ({
   downloadOutlookAttachmentBlob: vi.fn()
 }))
 vi.mock('@/shared/services/download', () => ({ saveBlobAsFile: vi.fn() }))
-vi.mock('@/features/jobs/composables/usePageJob', () => ({ usePageJob: () => ({}) }))
+vi.mock('@/features/jobs/composables/usePageJob', () => ({
+  usePageJob: () => ({ active: ref(false) })
+}))
 vi.mock('@/shared/composables/mediaQuery', () => ({ useMediaQuery: () => false }))
 vi.mock('vue-router', async (original) => ({
   ...(await original<object>()),
@@ -61,7 +63,11 @@ describe('document and media tools', () => {
     })
     const file = new File(['test'], 'ten.pages.pdf', { type: 'application/pdf' })
     wrapper.getComponent(NUpload).vm.$emit('change', { fileList: [{ name: file.name, file }] })
-    wrapper.findAllComponents(NInputNumber)[1].vm.$emit('update:value', 4)
+    expect(splitPdfArchive).not.toHaveBeenCalled()
+    wrapper.getComponent(NSelect).vm.$emit('update:value', 'pages_per_parts')
+    await nextTick()
+    expect(wrapper.findAllComponents(NInputNumber)).toHaveLength(1)
+    wrapper.getComponent(NInputNumber).vm.$emit('update:value', 4)
     let reject!: (error: Error) => void
     vi.mocked(splitPdfArchive).mockImplementationOnce(
       () =>
@@ -70,7 +76,9 @@ describe('document and media tools', () => {
         })
     )
     await nextTick()
-    const action = wrapper.findAllComponents(NButton).find((button) => button.text() === 'Split')!
+    const action = wrapper
+      .findAllComponents(NButton)
+      .find((button) => button.text() === 'Split and download')!
     action.vm.$emit('click')
     action.vm.$emit('click')
     await nextTick()
@@ -85,6 +93,21 @@ describe('document and media tools', () => {
     await flushPromises()
     expect(splitPdfArchive).toHaveBeenLastCalledWith(file, { parts: null, pages_per_parts: 4 })
     expect(saveBlobAsFile).toHaveBeenCalledWith(archive, 'ten.pages.zip')
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['a.jpg', 'png'],
+    ['a.wav', 'mp3'],
+    ['a.mov', 'mp4']
+  ])('chooses the default output for %s without uploading', async (name, extension) => {
+    const wrapper = mount(MediaConverter, { global })
+    wrapper
+      .getComponent({ name: 'MediaUploadDropzone' })
+      .vm.$emit('selected', new File(['a'], name))
+    await nextTick()
+    expect(wrapper.findComponent(NSelect).props('value')).toBe(extension)
+    expect(previewMediaConversion).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
@@ -136,10 +159,16 @@ describe('document and media tools', () => {
     })
     const upload = wrapper.getComponent(NUpload)
     async function parse() {
+      const calls = vi.mocked(parseOutlookMessage).mock.calls.length
       upload.vm.$emit('update:fileList', [{ file: new File(['msg'], 'one.msg') }])
       await nextTick()
-      await (upload.props('customRequest') as () => Promise<void>)()
+      expect(parseOutlookMessage).toHaveBeenCalledTimes(calls)
+      wrapper
+        .findAllComponents(NButton)
+        .find((button) => button.text() === 'Read message')!
+        .vm.$emit('click')
       await flushPromises()
+      expect(parseOutlookMessage).toHaveBeenCalledTimes(calls + 1)
     }
     await parse()
     const buttons = wrapper

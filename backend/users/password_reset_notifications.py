@@ -32,7 +32,6 @@ from .password_reset_tokens import (
 LOGGER = logging.getLogger(__name__)
 User = get_user_model()
 REQUEST_COOLDOWN_SECONDS = 60
-LEASE_SECONDS = 15 * 60
 RETRY_SECONDS = 5 * 60
 MIN_PUBLIC_RESPONSE_SECONDS = 0.2
 
@@ -109,7 +108,7 @@ def process_password_reset_deliveries():
 def claim_password_reset_deliveries(*, now=None, limit=None, exclude_ids=()):
     return claim_deliveries(
         PasswordResetDelivery.objects.order_by("requested_at", "id"),
-        lease_seconds=LEASE_SECONDS, now=now, limit=limit, exclude_ids=exclude_ids,
+        lease_seconds=settings.NOTIFICATION_LOCK_SECONDS, now=now, limit=limit, exclude_ids=exclude_ids,
     )
 
 

@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import type { ErrorFeedback } from '@/shared/api/apiError'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed } from 'vue'
 import type { WatcherStatus } from '../api/watcher'
-const props = defineProps<{ status?: WatcherStatus; error?: string; busy?: boolean }>()
+const props = defineProps<{ status?: WatcherStatus; error?: ErrorFeedback; busy?: boolean }>()
 const completedCount = computed(
   () => props.status?.subtasks.filter((task) => task.completed).length || 0
 )
@@ -13,8 +15,8 @@ const completedCount = computed(
     >
     <template v-else-if="error"
       ><n-text type="error">Check failed</n-text
-      ><n-text class="status-error">{{ error }}</n-text></template
-    >
+      ><n-text class="status-error"><ErrorMessage :message="error" /></n-text
+    ></template>
     <template v-else-if="status">
       <n-tag
         v-if="status.subtasks.length"

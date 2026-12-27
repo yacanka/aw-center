@@ -21,7 +21,7 @@ const integrations = [
     status: 'attention',
     description: 'Requirements modules and controlled DXL automation.',
     capabilities: ['requirements'],
-    route: '/doors/agent'
+    route: '/doors/poclinker'
   },
   {
     id: 'office',
@@ -98,11 +98,12 @@ for (const { theme, width } of [
     await page.setViewportSize({ width, height: 900 })
     await mockHub(page, theme)
     const connection = { mode: 'personal', can_connect: true, state: 'disconnected', version: 1 }
+    const docproofConnection = { ...connection, name: '' }
     await page.route('**/api/integrations/', (route) =>
       route.fulfill({
         json: {
           integrations: [
-            { ...integrations.find(({ id }) => id === 'docproof'), connection },
+            { ...integrations.find(({ id }) => id === 'docproof'), connection: docproofConnection },
             {
               id: 'numarator',
               name: 'Numarator',
@@ -131,8 +132,15 @@ for (const { theme, width } of [
       })
     )
     await page.route('**/api/integrations/docproof/connection/', async (route) => {
+      if (route.request().method() === 'DELETE') {
+        Object.assign(docproofConnection, { state: 'disconnected', version: 3, name: '' })
+        await route.fulfill({ status: 204 })
+        return
+      }
       expect(route.request().postDataJSON()).toEqual({ jsessionid: 'test-docproof-cookie' })
-      await route.fulfill({ json: { state: 'connected', version: 2 } })
+      const connected = { state: 'connected', version: 2, name: 'Deneme Üyesi' }
+      Object.assign(docproofConnection, connected)
+      await route.fulfill({ json: connected })
     })
     await page.route('**/api/integrations/numarator/connection/', async (route) => {
       switch (route.request().method()) {
@@ -181,8 +189,15 @@ for (const { theme, width } of [
     await expect(docproofCard.getByRole('button', { name: /^Open/ })).toHaveCount(0)
     await expect(docproofStatus.getByText('Configured', { exact: true })).toBeVisible()
     await expect(docproofStatus.getByText('Connected', { exact: true })).toBeVisible()
+    const memberName = docproofStatus.getByText('Deneme Üyesi', { exact: true })
+    await expect(memberName).toBeVisible()
+    await page.reload()
+    await expect(memberName).toBeVisible()
     await expect(docproofCard).toHaveAttribute('data-status', 'ready')
     await expect(docproofCard.getByRole('img', { name: /Sign-in.*DocProof/ })).toHaveCount(0)
+    await docproofCard.getByRole('button', { name: 'Disconnect from DocProof' }).click()
+    await expect(docproofStatus.getByText('Connection required', { exact: true })).toBeVisible()
+    await expect(memberName).toHaveCount(0)
 
     const numaratorCard = page.locator('.integration-card').filter({ hasText: 'Numarator' })
     await numaratorCard.getByRole('button', { name: 'Connect to Numarator' }).click()
@@ -274,6 +289,214 @@ async function mockHub(page: Page, theme: string) {
   return probeResults
 }
 
+test('Revision Lookup compares an Excel selection in order and isolates service failures', async ({
+  page
+}, testInfo) => {
+  await mockHub(page, 'dark')
+  await page.setViewportSize({ width: 1366, height: 768 })
+  const published: string[] = []
+  await page.route('**/api/integrations/*/connection/', (route) =>
+    route.fulfill({ json: { state: 'connected', configured: true, can_connect: true } })
+  )
+  await page.route('**/api/integrations/teamcenter/document-issue/', (route) => {
+    const query = route.request().postDataJSON().document_number
+    const number = query === 'Flight manual' ? 'DOC-2' : query
+    const name = number === 'DOC-2' ? 'Flight manual' : 'Test report'
+    const hit = {
+      name,
+      document_number: number,
+      issue: '3',
+      statuses: ['Released'],
+      released_at: '2026-01-01T01:05:00+06:00'
+    }
+    return route.fulfill({
+      json: {
+        results: [hit, { ...hit, issue: '4', statuses: ['In Work'], released_at: null }],
+        next_start: null
+      }
+    })
+  })
+  await page.route('**/api/integrations/docproof/search/**', (route) => {
+    const number = new URL(route.request().url()).searchParams.get('document_no')!
+    published.push(number)
+    if (number === 'DOC-3')
+      return route.fulfill({
+        status: 400,
+        json: { detail: 'Unpublished', code: 'DOCPROOF_UNPUBLISHED' }
+      })
+    return route.fulfill({ json: number === 'DOC-1' ? 3 : 2 })
+  })
+  await page.goto('/app/teamcenter')
+  const input = page.getByLabel('Document names or numbers')
+  await input.focus()
+  await page.keyboard.insertText(' DOC-1\tFlight manual\r\nDOC-3\r\nDOC-1\r\n')
+  await expect(page.getByText('3 unique documents')).toBeVisible()
+  await page.getByRole('button', { name: 'Check revisions' }).click()
+  await expect(page.getByText('3 of 3 checked')).toBeVisible()
+  expect(published.sort()).toEqual(['DOC-1', 'DOC-2', 'DOC-3'])
+  const rows = page.locator('.results tbody tr')
+  await expect(rows).toHaveCount(3)
+  await expect(rows.nth(0).getByRole('cell')).toHaveText([
+    'DOC-1Test report',
+    '3',
+    '3',
+    '31.12.2025 22:05',
+    '4',
+    'Match'
+  ])
+  await expect(rows.nth(1).getByRole('cell')).toHaveText([
+    'DOC-2Flight manual',
+    '2',
+    '3',
+    '31.12.2025 22:05',
+    '4',
+    'Different'
+  ])
+  await expect(rows.nth(2).getByRole('cell')).toHaveText([
+    'DOC-3Test report',
+    'Not published',
+    '3',
+    '31.12.2025 22:05',
+    '4',
+    'Unavailable'
+  ])
+  await page.screenshot({ path: testInfo.outputPath('batch.png'), animations: 'disabled' })
+  await rows.first().getByRole('button', { name: 'DOC-1' }).click()
+  const details = page.getByRole('dialog')
+  await expect(details.getByText('31.12.2025 22:05')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(details).toBeHidden()
+  await input.fill('DOC-4')
+  await expect(rows).toHaveCount(0)
+  await expect(page.getByText('Administration', { exact: true })).toHaveCount(0)
+  await page.goto('/app/management-reports')
+  await expect(page).toHaveURL(/\/unauthorized\?/)
+})
+
+test('Revision Lookup checks a pasted number once and resolves ambiguous titles in place', async ({
+  page
+}) => {
+  await mockHub(page, 'light')
+  const searches: string[] = []
+  await page.route('**/api/integrations/*/connection/', (route) =>
+    route.fulfill({ json: { state: 'connected', configured: true, can_connect: true } })
+  )
+  await page.route('**/api/integrations/teamcenter/document-issue/', (route) => {
+    const query = route.request().postDataJSON().document_number
+    searches.push(query)
+    const numbers = query === 'Flight manual' ? ['DOC-1', 'DOC-2'] : [query]
+    return route.fulfill({
+      json: {
+        results: numbers.map((document_number) => ({
+          name: 'Flight manual',
+          document_number,
+          issue: '3',
+          statuses: ['Released']
+        })),
+        next_start: null
+      }
+    })
+  })
+  await page.route('**/api/integrations/docproof/search/**', (route) => route.fulfill({ json: 3 }))
+  await page.goto('/app/teamcenter')
+  const input = page.getByLabel('Document names or numbers')
+  await input.fill('DOC-8')
+  await expect(page.getByText('1 unique document', { exact: true })).toBeVisible()
+  expect(searches).toEqual([])
+  await input.press('Enter')
+  await expect(page.getByText('1 of 1 checked')).toBeVisible()
+  await input.fill('')
+  await input.evaluate((node) => {
+    const data = new DataTransfer()
+    data.setData('text/plain', 'DOC-9\r\n')
+    node.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+    )
+  })
+  await expect(input).toHaveValue('DOC-9')
+  await expect(page.getByText('1 of 1 checked')).toBeVisible()
+  expect(searches).toEqual(['DOC-8', 'DOC-9'])
+  await input.fill('DOC-3\nFlight manual')
+  await input.press('Control+Enter')
+  await page.getByRole('button', { name: 'DOC-2', exact: true }).click()
+  await expect(input).toHaveValue('DOC-3\nDOC-2')
+  await expect(page.getByText('2 of 2 checked')).toBeVisible()
+  expect(searches.slice(2, 4).sort()).toEqual(['DOC-3', 'Flight manual'])
+  expect(searches.slice(4)).toEqual(['DOC-2'])
+})
+
+test('Revision Lookup explains missing DocProof access without offering a dead end', async ({
+  page
+}) => {
+  await mockHub(page, 'light')
+  let dpCalls = 0
+  await page.route('**/api/integrations/docproof/connection/', (route) =>
+    route.fulfill({ json: { configured: true, can_connect: false, state: 'disconnected' } })
+  )
+  await page.route('**/api/integrations/docproof/search/**', (route) => {
+    dpCalls++
+    return route.abort()
+  })
+  await page.route('**/api/integrations/teamcenter/document-issue/', (route) =>
+    route.fulfill({
+      json: {
+        results: [{ document_number: 'DOC-1', issue: 'A', statuses: ['Released'], name: 'Manual' }],
+        next_start: null
+      }
+    })
+  )
+  await page.goto('/app/teamcenter')
+  await expect(
+    page.getByText('DocProof requires Compliance editor access on a project.')
+  ).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Connect DocProof' })).toHaveCount(0)
+  await page.getByLabel('Document names or numbers').fill('DOC-1')
+  await page.getByRole('button', { name: 'Check revisions' }).click()
+  await expect(page.locator('.results tbody td')).toHaveText([
+    'DOC-1Manual',
+    'Access required',
+    'A',
+    '—',
+    '—',
+    'Unavailable'
+  ])
+  expect(dpCalls).toBe(0)
+})
+
+test('Revision Lookup allows DocProof alone and can cancel a running batch', async ({ page }) => {
+  await mockHub(page, 'light')
+  let tcCalls = 0
+  await page.route('**/api/integrations/teamcenter/connection/', (route) =>
+    route.fulfill({ json: { state: 'disconnected', configured: true } })
+  )
+  await page.route('**/api/integrations/teamcenter/document-issue/', (route) => {
+    tcCalls++
+    return route.abort()
+  })
+  await page.route('**/api/integrations/docproof/search/**', (route) => route.fulfill({ json: 5 }))
+  await page.goto('/app/teamcenter')
+  await expect(page.getByRole('button', { name: 'Connect Teamcenter' })).toBeVisible()
+  const input = page.getByLabel('Document names or numbers')
+  await input.fill('DOC-1')
+  await input.press('Control+Enter')
+  await expect(page.locator('.results tbody td')).toHaveText([
+    'DOC-1',
+    '5',
+    'Connection required',
+    '—',
+    '—',
+    'Unavailable'
+  ])
+  expect(tcCalls).toBe(0)
+  const hold = new Promise<void>((resolve) => page.once('close', () => resolve()))
+  await page.route('**/api/integrations/docproof/search/**', () => hold)
+  await input.fill('DOC-2\nDOC-3\nDOC-4')
+  await input.press('Control+Enter')
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(input).toBeEditable()
+  await expect(page.getByText('Cancelled · 0 of 3 checked')).toBeVisible()
+})
+
 test('JIRA keeps Disconnect available when a live check fails', async ({ page }) => {
   const probeResults = await mockHub(page, 'light')
   probeResults.set('jira', docproofHealth)
@@ -345,7 +568,7 @@ test('desktop catalog keeps all eight services in three rows and marks the offli
   const services = [
     ['jira', 'JIRA', 'Issues, subtasks and change control.', '/jira'],
     ['teamcenter', 'Teamcenter', 'PLM queries and object properties.', '/teamcenter'],
-    ['doors', 'IBM Rational DOORS', 'Requirements and DXL automation.', '/doors/agent'],
+    ['doors', 'IBM Rational DOORS', 'Requirements and DXL automation.', '/doors/poclinker'],
     ['docproof', 'DocProof', 'Published document issue lookup.', null],
     ['numarator', 'Numarator', 'Controlled document numbering.', null],
     ['office', 'Office Document Toolkit', 'Excel, Word, PDF and Outlook tools.', '/compare/excel'],
@@ -558,8 +781,16 @@ for (const [theme, width] of [
       }
       return route.fulfill({ json: state() })
     })
+    const offsets: number[] = []
+    await page.route('**/api/integrations/docproof/connection/', (route) =>
+      route.fulfill({ json: state() })
+    )
+    await page.route('**/api/integrations/docproof/search/**', (route) =>
+      route.fulfill({ json: 2 })
+    )
     await page.route('**/api/integrations/teamcenter/document-issue/', (route) => {
       const input = route.request().postDataJSON()
+      offsets.push(input.start)
       expect(input.document_number).toBe('DOC-1')
       expect(connected).toBe(true)
       return route.fulfill({
@@ -579,22 +810,32 @@ for (const [theme, width] of [
       })
     })
     await page.goto('/app/teamcenter')
-    await page.getByRole('button', { name: 'Open Integration Hub' }).click()
+    const first = page.getByRole('dialog', { name: 'Connect to DocProof' })
+    await expect(first).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(first).toBeHidden()
+    await page.getByRole('button', { name: 'Connect Teamcenter' }).click()
     await page.getByLabel('JSESSIONID', { exact: true }).fill('session-example')
     await page.getByLabel('XSRF-TOKEN', { exact: true }).fill('xsrf-example')
     await page.getByLabel('_csrf (optional)', { exact: true }).fill('csrf-example')
     await page.getByRole('button', { name: 'Connect', exact: true }).click()
-    await page.getByRole('button', { name: 'Open Teamcenter' }).click()
-    const field = page.getByLabel('Document number', { exact: true })
+    await expect(page.getByRole('dialog', { name: 'Connect to Teamcenter' })).toBeHidden()
+    await expect(page).toHaveURL(/\/app\/teamcenter$/)
+    await expect(page.getByRole('button', { name: 'Connect DocProof' })).toBeVisible()
+    const field = page.getByLabel('Document names or numbers', { exact: true })
     await expect(field).toBeVisible()
     await expect(page.getByRole('button', { name: 'Queue property update' })).toHaveCount(0)
     await field.fill('DOC-1')
-    await field.press('Enter')
+    await field.press('Control+Enter')
     await expect(page.getByText('Example manual')).toBeVisible()
+    expect(offsets).toEqual([0, 5])
+    await page.getByRole('button', { name: 'Connect DocProof' }).click()
+    await expect(page.getByText('Different', { exact: true })).toBeVisible()
+    await expect(field).toHaveValue('DOC-1')
+    expect(offsets).toEqual([0, 5])
+    await page.getByRole('button', { name: 'DOC-1', exact: true }).click()
     await expect(page.getByText('Released', { exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'Next', exact: true }).click()
-    await expect(page.getByText('No revisions on this page.')).toBeVisible()
-    await page.getByRole('button', { name: 'Previous', exact: true }).click()
+    await page.keyboard.press('Escape')
     await expect(page.getByText('Example manual')).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width

@@ -8,7 +8,6 @@ from django.conf import settings
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.utils import timezone
-from jira import JIRAError
 from jobs.contracts import JobExecutionFailure
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import APIException
@@ -23,14 +22,13 @@ from jobs.models import Job
 from jobs.services import IdempotencyConflict, find_idempotent_job, require_idempotency_key
 
 from .permissions import DCC, application_access
-from .session_http import jira_session_error_response, reject_jira_credentials
+from .failures import JIRA_READ_ERRORS
+from .session_http import jira_read_error_response, jira_session_error_response, reject_jira_credentials
 from .document_preview import prepare_dcc_preview
 from .document_snapshot import (
     DccSnapshotError, capture_dcc_snapshot, extract_issue_key, validate_snapshot_size,
 )
-from .job_error_responses import (
-    jira_unavailable_response, snapshot_error_response, unexpected_capture_response,
-)
+from .job_error_responses import snapshot_error_response, unexpected_capture_response
 from .job_parameters import build_preview_parameters
 from .access_policy import require_project_scope
 from .access_policy import enabled_projects_by_ids
@@ -67,14 +65,14 @@ def capture_preview_response(request, connector, issue_reference):
         return snapshot_error_response(error)
     except DccProjectResolutionError:
         return error_response("The JIRA task project is not supported.", code="DCC_PROJECT_INVALID")
-    except JIRAError:
-        return jira_unavailable_response()
+    except JIRA_READ_ERRORS as error:
+        return jira_read_error_response(error, "load the JIRA issue for the DCC preview", "DCC_JIRA_UNAVAILABLE")
     except IdempotencyConflict:
         raise
     except APIException:
         raise
-    except Exception:
-        return unexpected_capture_response(logger)
+    except Exception as error:
+        return unexpected_capture_response(logger, error)
 
 
 def create_snapshot_preview(request, connector, issue_reference):

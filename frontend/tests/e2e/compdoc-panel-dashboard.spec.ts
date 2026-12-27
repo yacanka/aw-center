@@ -175,7 +175,7 @@ for (const theme of ['light', 'dark'] as const) {
       hasCertificate = true
       await refresh.click()
       await expect(refresh).toBeEnabled()
-      await page.getByRole('menuitem', { name: 'Certification Dashboard', exact: true }).click()
+      await page.getByRole('menuitem', { name: 'Dashboard', exact: true }).click()
       await expect(certificateAction).toBeVisible()
       expect(
         await certificateAction.evaluate(
@@ -213,6 +213,8 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(preview).toBeHidden()
       await expect(certificateAction).toBeFocused()
       await projectCard.click()
+      await expect(page.getByText('Active documents', { exact: true })).toBeVisible()
+      await expect(page.getByText('Overdue actions', { exact: true })).toHaveCount(0)
       expect(page.context().pages()).toHaveLength(1)
       await expect(page).toHaveURL(/\/app\/compdocs\/mmu\/dashboard$/)
       await expect(page.getByRole('button', { name: /^Tip sertifikasını önizle/ })).toHaveCount(0)
@@ -368,11 +370,11 @@ for (const theme of ['light', 'dark'] as const) {
       const tabsBox = await tabs.boundingBox()
       const tableBox = await card.locator('.n-data-table').boundingBox()
       expect(tabsBox!.y + tabsBox!.height).toBeLessThanOrEqual(tableBox!.y)
-      const panelTab = tabs.getByRole('tab', { name: 'Panel based' })
+      const panelTab = tabs.getByRole('tab', { name: 'Document Name' })
       expect(await tabs.getByRole('tab').allTextContents()).toEqual([
-        'Panel based',
-        'ATA based',
-        'Cover Page Number'
+        'Document Name',
+        'Cover Page Number',
+        'ATA based'
       ])
       await expect(panelTab).toHaveAttribute('aria-selected', 'true')
       await expect(panelTab).toHaveClass(/n-tabs-tab--active/)
@@ -432,13 +434,14 @@ for (const theme of ['light', 'dark'] as const) {
       await page.locator('.risk-card').scrollIntoViewIfNeeded()
       await page.screenshot({ path: `test-results/risk-${theme}-${width}.png` })
       await tabs.getByRole('tab', { name: 'Cover Page Number' }).click()
-      await expect(rows).toHaveCount(1)
+      await expect(rows).toHaveCount(2)
+      await expect(rows.first().locator('td').last()).toHaveText('2')
       await rows.first().press('Enter')
-      await expect(page.locator('.summary-meta')).toContainText('Cover Page · CP-1')
-      await expect(page.locator('.metrics .n-statistic').first()).toContainText('2')
+      await expect(page.locator('.summary-meta')).toContainText('Systems · 27, 28')
+      await expect(page.locator('.metrics .n-statistic').first()).toContainText('3')
       await expect(catCard.getByRole('link', { name: 'A', exact: true })).toHaveAttribute(
         'href',
-        /dashboard_cover_page_no=CP-1/
+        /dashboard_panel=Systems/
       )
       await tabs.getByRole('tab', { name: 'ATA based' }).click()
       await expect(rows).toHaveCount(3)
@@ -475,9 +478,12 @@ for (const theme of ['light', 'dark'] as const) {
       expect(listQueries[requestsBeforeReload].get('dashboard_delivery')).toBe('delayed')
       await page.goBack()
       await expect(page).toHaveURL(/\/app\/compdocs\/mmu\/dashboard$/)
-      await tabs.getByRole('tab', { name: 'ATA based' }).click()
+      await expect(tabs.getByRole('tab', { name: 'ATA based' })).toHaveAttribute(
+        'aria-selected',
+        'true'
+      )
       await expect(rows).toHaveCount(3)
-      await rows.first().dblclick()
+      await expect(rows.first()).toHaveAttribute('aria-selected', 'true')
       const catLink = catCard.getByRole('link', { name: 'Unspecified', exact: true })
       await catLink.focus()
       await catLink.press('Enter')

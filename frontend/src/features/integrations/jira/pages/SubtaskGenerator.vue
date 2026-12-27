@@ -4,37 +4,59 @@
       <n-grid-item span="6">
         <div class="subtask-generator-header">
           <n-form-item
-            label="Parent issue key or URL"
+            label="Parent issue URL"
+            @input="pasted"
             :label-props="{ for: 'manual-parent' }"
             :show-feedback="false"
           >
             <n-input
               v-model:value="generator.url"
+              @keydown.enter.prevent="retry"
+              :disabled="busy"
               :input-props="{ id: 'manual-parent' }"
-              placeholder="e.g. TEST-1"
-              @keydown.enter.prevent="loadSubtaskFields"
+              placeholder="https://jira.example.com/browse/TEST-1"
           /></n-form-item>
           <n-flex class="subtask-generator-actions">
             <n-button
-              :type="loadedTarget ? 'default' : 'primary'"
+              v-if="generator.url.trim() && !invalidUrl && !fieldsReady && !fieldError"
               :loading="fieldLoading"
-              :disabled="isFieldLoadDisabled"
-              @click="loadSubtaskFields"
+              :disabled="busy"
+              @click="retry"
+              >Look up parent</n-button
             >
-              Load Fields
-            </n-button>
             <n-button
-              :type="loadedTarget ? 'primary' : 'default'"
-              :disabled="checkGenerateStatus()"
+              :type="fieldsReady ? 'primary' : 'default'"
+              :disabled="busy || !fieldsReady || !!missing"
               @click="createSubtasks"
             >
-              Create subtasks
+              {{
+                fieldsReady && generator.list.length
+                  ? 'Create ' +
+                    generator.list.length +
+                    (generator.list.length === 1 ? ' subtask' : ' subtasks') +
+                    ' for ' +
+                    loadedIssue
+                  : 'Create subtasks'
+              }}
             </n-button>
           </n-flex>
         </div>
-        <SubtaskFieldError v-if="fieldError" :error="fieldError" class="field-error" />
-        <n-text v-else-if="loadedTarget" type="success" role="status"
+        <n-text v-if="invalidUrl" type="warning" role="status"
+          >Enter a full JIRA issue URL, such as https://jira.example.com/browse/TEST-1.</n-text
+        >
+        <n-text v-else-if="fieldLoading" role="status">Loading fields…</n-text>
+        <SubtaskFieldError
+          v-else-if="fieldError"
+          :error="fieldError"
+          @retry="retry"
+          class="field-error"
+        />
+        <n-text v-else-if="fieldsReady" type="success" role="status"
           >Fields loaded for {{ loadedIssue }}.</n-text
+        >
+        <n-text v-if="fieldsReady && missing" type="warning"> {{ missing }}</n-text>
+        <n-text v-else-if="!fieldsReady && !fieldLoading && !fieldError && !invalidUrl" depth="3"
+          >Paste a full JIRA URL or type it and press Enter.</n-text
         >
       </n-grid-item>
       <n-grid-item v-if="loadingBar.show" span="6">
@@ -64,91 +86,61 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, ref } from 'vue'
 import SubtaskList from '@/features/integrations/jira/components/SubtaskList.vue'
-import { useJiraStore } from '@/features/integrations/jira/stores/jira'
+import { useSubtaskFields } from '../composables/useSubtaskFields'
 import { useSubtaskProgress } from '@/features/integrations/jira/composables/useSubtaskProgress'
-import type { IJiraField, ISubtaskItem } from '@/features/integrations/jira/models/jira'
+import type { ISubtaskItem } from '@/features/integrations/jira/models/jira'
 import { toSubtaskRequest } from '@/features/integrations/jira/models/subtaskItems'
-import {
-  createManualSubtaskJob,
-  fetchSubtaskFields
-} from '@/features/integrations/jira/api/jiraSubtasks'
+import { createManualSubtaskJob } from '@/features/integrations/jira/api/jiraSubtasks'
 import SubtaskFieldError from '../components/SubtaskFieldError.vue'
 const emit = defineEmits<{ dirty: [value: boolean] }>()
-const fieldError = shallowRef<unknown>()
 
-const jiraStore = useJiraStore()
 const generator = ref({ url: '', list: [] as ISubtaskItem[] })
-const subtaskFields = ref<IJiraField[]>([])
-const fieldLoading = ref(false)
+const {
+  fields: subtaskFields,
+  fieldError,
+  fieldLoading,
+  loadedIssue,
+  fieldsReady,
+  invalidUrl,
+  pasted,
+  retry
+} = useSubtaskFields(() => generator.value.url)
 const { loadingBar, busy, submit } = useSubtaskProgress('subtask_job')
-const isUrlEmpty = computed(() => !generator.value.url.trim())
-const isFieldLoadDisabled = computed(
-  () => isUrlEmpty.value || fieldLoading.value || !jiraStore.isJiraConnected
-)
-
-const loadedIssue = ref('')
-const loadedTarget = ref('')
-let fieldRequest = 0
-watch(
-  () => generator.value.url,
-  () => {
-    fieldError.value = undefined
-    fieldRequest++
-    loadedTarget.value = ''
-    subtaskFields.value = []
-    fieldLoading.value = false
-  },
-  { flush: 'sync' }
-)
-onBeforeUnmount(() => {
-  fieldRequest++
+const missing = computed(() => {
+  if (!generator.value.list.length) return 'Add at least one subtask.'
+  const row = generator.value.list.findIndex((item) => !item.summary?.trim())
+  if (row >= 0) return 'Enter a summary for subtask ' + (row + 1) + '.'
+  const required = subtaskFields.value.filter(
+    (f) => f.required && !f.hasDefaultValue && f.id !== 'labels'
+  )
+  const unsupported = required.find((field) => field.supported === false)
+  if (unsupported) return 'Unsupported required field: ' + unsupported.name + '.'
+  for (const [index, source] of generator.value.list.entries()) {
+    const item = toSubtaskRequest(source)
+    const values: Record<string, unknown> = {
+      ...item.fields,
+      description: item.description,
+      assignee: item.assignee,
+      duedate: item.due_date
+    }
+    for (const field of required) {
+      const value = values[field.id]
+      if (
+        value == null ||
+        (typeof value === 'string' && !value.trim()) ||
+        (Array.isArray(value) && !value.length)
+      )
+        return 'Fill in ' + field.name + ' for subtask ' + (index + 1) + '.'
+    }
+  }
+  return ''
 })
 
-function checkGenerateStatus(): boolean {
-  return (
-    busy.value ||
-    loadedTarget.value !== generator.value.url ||
-    fieldLoading.value ||
-    isUrlEmpty.value ||
-    !jiraStore.isJiraConnected
-  )
-}
-
-async function loadSubtaskFields(): Promise<void> {
-  if (isFieldLoadDisabled.value) return
-  fieldError.value = undefined
-  const request = ++fieldRequest
-  const target = generator.value.url
-  loadedTarget.value = ''
-  fieldLoading.value = true
-  try {
-    const result = await fetchSubtaskFields(target)
-    if (request !== fieldRequest) return
-    loadedTarget.value = target
-    subtaskFields.value = result.fields
-    loadedIssue.value = result.issue
-  } catch (error) {
-    if (request !== fieldRequest) return
-    subtaskFields.value = []
-    fieldError.value = error
-  } finally {
-    if (request === fieldRequest) fieldLoading.value = false
-  }
-}
-
 async function createSubtasks(): Promise<void> {
-  if (checkGenerateStatus()) return
-  if (!generator.value.list.length) {
-    window.$notification.warning({
-      title: 'Warning',
-      description: 'No subtask to create.',
-      duration: 3000
-    })
-    return
-  }
-  const issue = generator.value.url
+  if (busy.value || !fieldsReady.value || missing.value) return
+  const issue = loadedIssue.value
   const items = generator.value.list.map(toSubtaskRequest)
   await submit((key) => createManualSubtaskJob(issue, items, key), JSON.stringify([issue, items]))
 }
@@ -178,6 +170,15 @@ async function createSubtasks(): Promise<void> {
 
   .subtask-generator-actions > .n-button {
     flex: 1;
+    max-width: 100%;
+    min-height: 34px;
+    height: auto;
+    padding-block: 8px;
+  }
+  .subtask-generator-actions :deep(.n-button__content) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.3;
   }
 }
 </style>

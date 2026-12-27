@@ -128,10 +128,10 @@ export async function cancelJob(jobId: string): Promise<Job> {
 }
 
 /** Download an owned completed job artifact. */
-export async function downloadJob(job: Job): Promise<void> {
+export async function downloadJob(job: Job, isCurrent: () => boolean = () => true): Promise<void> {
   if (!job.download_url) return
   const response = await axios.get<Blob>(job.download_url, { responseType: 'blob' })
-  saveBlobAsFile(response.data, job.output_name || 'job-output')
+  if (isCurrent()) saveBlobAsFile(response.data, job.output_name || 'job-output')
 }
 
 /** Enqueue a validated media conversion with request idempotency. */

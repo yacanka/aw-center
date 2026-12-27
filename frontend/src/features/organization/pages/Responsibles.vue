@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
+import { useSessionStore } from '@/features/session/stores/session'
+import { viewPreferences } from '@/shared/utils/viewPreferences'
 import { provideOrganizationDirectory } from '../composables/organizationController'
 import type { IResponsible } from '../models/orgs'
 import OrganizationDirectory from '../components/OrganizationDirectory.vue'
@@ -11,11 +13,17 @@ const store = provideOrganizationDirectory(props.project)
 const canManage = computed(() => store.canManageProject(props.project))
 const editor = ref<InstanceType<typeof ResponsiblePopup>>()
 const panel = ref(props.initialPanel)
+const preferences = viewPreferences(
+  useSessionStore().getUser.id,
+  'responsible-filters',
+  props.project
+)
+let explicitPanel = props.initialPanel !== null
 const options = computed(() =>
   store.getPanels.flatMap((p) => (p.id === undefined ? [] : [{ label: p.name, value: p.id }]))
 )
 const page = ref(1)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 const loading = ref(false)
 let revision = 0
 async function load() {
@@ -25,7 +33,7 @@ async function load() {
   try {
     await store.fetchResponsibles(String(panel.value ?? ''), page.value)
   } catch (e) {
-    if (request === revision) error.value = formatApiError(e)
+    if (request === revision) error.value = formatApiErrorFeedback(e)
   } finally {
     if (request === revision) loading.value = false
   }
@@ -36,13 +44,24 @@ async function initialize() {
   try {
     await store.fetchPanels()
   } catch (e) {
-    error.value = formatApiError(e)
+    error.value = formatApiErrorFeedback(e)
     loading.value = false
     return
+  }
+  if (!explicitPanel && panel.value === null) {
+    const saved = preferences.read().panel
+    const available = options.value.find((option) => option.value === saved)
+    // Restored filters are for browsing only. Do not reuse them for a new assignment.
+    if (available) {
+      panel.value = available.value
+      return
+    }
   }
   await load()
 }
 function selectPanel(id: number | null) {
+  explicitPanel = true
+  preferences.save({ panel: id })
   panel.value = id
   page.value = 1
 }
@@ -51,7 +70,7 @@ function add() {
   editor.value?.openModal(
     {
       project: props.project,
-      panel: panel.value,
+      panel: explicitPanel ? panel.value : null,
       person_id: '',
       name: '',
       email: '',

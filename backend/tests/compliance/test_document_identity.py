@@ -47,6 +47,71 @@ class DocumentIdentityTests(CatalogTestMixin, TestCase):
             "file": self.upload(), "confirmation_token": preview.data["confirmation_token"],
         }, format="multipart")
 
+    def test_company_scopes_numbers_and_drafts_and_preserves_the_display_name(self):
+        for number in (None, "D-01"):
+            for company in (" Ağaç ", "Other", ""):
+                response = self.create(company=company, document_no=number)
+                self.assertEqual(response.status_code, 201, response.data)
+                self.assertEqual(response.data["company"], company.strip())
+                self.assertNotIn("company_key", response.data)
+            self.assertEqual(self.create(company="AĞAÇ", document_no=number).status_code, 400)
+        for field in ("company", "search"):
+            result = self.client.get(self.base, {field: "ĞA"})
+            self.assertEqual(result.data["count"], 2)
+            self.assertEqual({row["company"] for row in result.data["results"]}, {"Ağaç"})
+        for company in ("One\nTwo", "x" * 129):
+            self.assertEqual(self.create(name="Invalid", company=company).status_code, 400)
+
+    def test_company_changes_preserve_identity_and_reject_collisions(self):
+        first = self.create(company="One", document_no="01").data
+        self.create(company="Two", document_no="01")
+        url = self.base + first["id"] + "/"
+        self.assertEqual(self.client.patch(url, {"company": " TWO ", "version": 1}, format="json").status_code, 400)
+        result = self.client.patch(url, {"company": "Three", "version": 1}, format="json")
+        self.assertEqual(result.status_code, 200, result.data)
+        document = ComplianceDocument.objects.get(pk=first["id"])
+        self.assertEqual((document.company_key, document.version), ("three", 2))
+        self.assertCountEqual(document.history.values_list("company", flat=True), ["One", "Three"])
+
+    def test_company_import_groups_drafts_and_numbers_independent_of_order(self):
+        for company in ("One", "Two", ""):
+            self.assertEqual(self.create(company=company).status_code, 201)
+        rows = [
+            {"Document Name": "Document", "Document No": "01", "Company": company}
+            for company in ("one", " ONE ", "Two", "Three")
+        ]
+        preview = self.preview(rows)
+        self.assertEqual((preview.data["created_count"], preview.data["updated_count"]), (1, 2))
+        self.assertEqual(self.confirm(preview).status_code, 201)
+        self.assertCountEqual(ComplianceDocument.objects.values_list("company", "document_no"), [
+            ("One", "01"), ("Two", "01"), ("Three", "01"), ("", None),
+        ])
+        self.assertEqual(self.preview(rows[::-1]).data["unchanged_count"], 3)
+        no_column = self.preview([{"Document Name": "Document", "Document No": "01"}])
+        self.assertEqual(no_column.data["updated_count"], 1)
+        self.assertEqual(self.confirm(no_column).status_code, 201)
+        self.assertEqual(self.preview(rows).data["unchanged_count"], 3)
+
+    def test_company_shared_across_lines_and_stale_preview_cannot_change_a_different_target(self):
+        rows = [
+            {"Document Name": "A\nB", "Document No": "TBD\nD2", "Company": "One"},
+            {"Document Name": "C\nD", "Document No": "D3\nD4", "Company": "One\nTwo"},
+        ]
+        preview = self.preview(rows)
+        self.assertEqual(preview.data["created_count"], 2)
+        self.assertEqual(preview.data["rejected_count"], 2)
+        self.assertTrue(all("company" in item["fields"] for item in preview.data["invalid_documents"]))
+        self.assertEqual(self.confirm(preview).status_code, 201)
+        self.assertCountEqual(ComplianceDocument.objects.values_list("company", "document_no"), [
+            ("One", None), ("One", "D2"),
+        ])
+        preview = self.preview(rows[:1])
+        target = ComplianceDocument.objects.get(document_no="D2")
+        target.company = "Two"
+        target.save(update_fields=["company"])
+        self.assertEqual(self.confirm(preview).status_code, 409)
+        self.assertEqual(ComplianceDocument.objects.get(company_key="two").pk, target.pk)
+
     def test_matching_is_independent_of_source_and_candidate_order(self):
         cover = CoverPage.objects.create(project=self.project, number="Shared")
         draft, numbered = [

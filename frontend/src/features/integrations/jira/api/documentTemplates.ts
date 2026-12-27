@@ -1,5 +1,10 @@
 import { apiClient } from '@/shared/api/http'
-import { formatApiError, isApiErrorPayload } from '@/shared/api/apiError'
+import {
+  formatApiError,
+  formatApiErrorFeedback,
+  isApiErrorPayload,
+  type ErrorFeedback
+} from '@/shared/api/apiError'
 import { saveBlobAsFile } from '@/shared/services/download'
 import type { Job } from '@/features/jobs/api/jobs'
 
@@ -123,15 +128,17 @@ export async function generateJiraDocument(
   ).data
 }
 
-/** Include the server's public validation messages beside its normal error and reference. */
-export function documentError(error: unknown): string {
+/** Include the server's public validation messages beside the error detail. */
+export function documentError(error: unknown): ErrorFeedback {
   const detail = formatApiError(error)
   const payload = (error as { response?: { data?: unknown } } | null)?.response?.data
-  if (!isApiErrorPayload(payload) || !payload.errors) return detail
+  if (!isApiErrorPayload(payload) || !payload.errors) return formatApiErrorFeedback(error)
   const lines = Object.entries(payload.errors).flatMap(([field, errors]) =>
     (Array.isArray(errors) ? errors : [errors])
-      .filter((message): message is string => typeof message === 'string')
+      .filter(
+        (message): message is string => typeof message === 'string' && !detail.includes(message)
+      )
       .map((message) => field + ': ' + message)
   )
-  return [detail, ...lines].join('\n')
+  return formatApiErrorFeedback(error, [detail, ...lines].join('\n'))
 }

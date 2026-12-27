@@ -12,7 +12,11 @@ DOCUMENTS = "integrations.use_jira_documents"
 
 
 def can_use(user, permission):
-    return bool(user and user.is_authenticated and user.is_active and user.has_perm(permission))
+    if not user or not user.is_authenticated or not user.is_active:
+        return False
+    if permission == DOCUMENTS and not (user.is_staff or user.is_superuser):
+        return False
+    return user.has_perm(permission)
 
 
 def require_application(user, permission):

@@ -5,16 +5,14 @@ from rest_framework.response import Response
 
 import json
 from io import BytesIO
-from xml.etree.ElementTree import ParseError
-from zipfile import BadZipFile
-from lxml.etree import XMLSyntaxError
-from openpyxl.utils.exceptions import InvalidFileException
 from awcenter.api_errors import error_response
 from awcenter.file_security import EXCEL_POLICY, validate_request_upload
 from awcenter.spreadsheet_security import (
+    WORKBOOK_READ_ERRORS,
     SpreadsheetLimitError,
     spreadsheet_safe_dataframe,
     validate_worksheet_bounds,
+    workbook_read_detail,
 )
 from .cover_pages import inspect_workbook_columns
 from comparison.contracts import MAX_ROWS, MAX_COLUMNS, MAX_CHARACTERS, MAX_SHEETS
@@ -28,13 +26,13 @@ class ExcelCompareInputError(Exception):
         self.detail = detail
         self.code = code
 
-def read_excel_first_sheet(path):
+def read_excel_first_sheet(path, subject="the workbook"):
     import pandas as pd
 
     try:
         with pd.ExcelFile(path) as workbook:
             if len(workbook.sheet_names) > MAX_SHEETS:
-                raise ExcelCompareInputError("The workbook has too many worksheets.", "EXCEL_COMPARE_LIMIT_EXCEEDED")
+                raise ExcelCompareInputError(f"{subject.capitalize()} exceeds the {MAX_SHEETS}-worksheet limit.", "EXCEL_COMPARE_LIMIT_EXCEEDED")
             if workbook.engine == "xlrd":
                 sheet = workbook.book.sheet_by_index(0)
                 rows, columns = sheet.nrows, sheet.ncols
@@ -43,17 +41,19 @@ def read_excel_first_sheet(path):
                 rows, columns = sheet.max_row, sheet.max_column
             if ((rows and rows > MAX_ROWS + 1) or (columns and columns > MAX_COLUMNS)
                     or (rows and columns and max(0, rows - 1) * columns > MAX_SYNCHRONOUS_CELLS)):
-                raise ExcelCompareInputError("The worksheet exceeds synchronous comparison limits.", "EXCEL_COMPARE_LIMIT_EXCEEDED")
+                raise ExcelCompareInputError(f"The first worksheet in {subject} exceeds the comparison limit of {MAX_ROWS} data rows, {MAX_COLUMNS} columns or {MAX_SYNCHRONOUS_CELLS} cells.", "EXCEL_COMPARE_LIMIT_EXCEEDED")
             validate_worksheet_bounds(workbook, max_columns=MAX_COLUMNS, max_rows=MAX_ROWS + 1,
                                       max_characters=MAX_CHARACTERS, max_cells=MAX_SYNCHRONOUS_CELLS)
             df = workbook.parse(dtype=str, nrows=MAX_ROWS + 1)
     except SpreadsheetLimitError as error:
         raise ExcelCompareInputError(
-            "The worksheet exceeds synchronous comparison limits. Use the comparison job tool.",
+            f"The first worksheet in {subject} exceeds the comparison limit for {error.limit_kind}.",
             "EXCEL_COMPARE_LIMIT_EXCEEDED",
         ) from error
-    except (ValueError, BadZipFile, ParseError, XMLSyntaxError, InvalidFileException, KeyError, EOFError) as error:
-        raise ExcelCompareInputError("Upload readable Excel workbooks.") from error
+    except WORKBOOK_READ_ERRORS as error:
+        raise ExcelCompareInputError(workbook_read_detail(error, subject)) from error
+    except ImportError as error:
+        raise ExcelCompareInputError(f"The server cannot read the Excel format of {subject}. Save it as an XLSX file.") from error
     if (len(df) > MAX_ROWS or len(df.columns) > MAX_COLUMNS
             or sum(len(str(value)) for value in df.columns) + sum(len(str(value)) for value in df.to_numpy().flat) > MAX_CHARACTERS):
         raise ExcelCompareInputError("The worksheet exceeds synchronous comparison limits.", "EXCEL_COMPARE_LIMIT_EXCEEDED")
@@ -67,7 +67,7 @@ def pick_key_columns(df, key_cols=None):
     if key_cols:
         missing = [c for c in key_cols if c not in df.columns]
         if missing:
-            raise ExcelCompareInputError("A selected key column is missing from the workbook.")
+            raise ExcelCompareInputError("A selected key column is missing from the first workbook.")
         return key_cols
     for k in ["id", "ID", "Id", "iD"]:
         if k in df.columns:
@@ -108,8 +108,8 @@ def compare(request):
 
         key_columns = parse_compare_parameters(request)
 
-        old_df = read_excel_first_sheet(first_excel)
-        new_df = read_excel_first_sheet(second_excel)
+        old_df = read_excel_first_sheet(first_excel, "the first workbook")
+        new_df = read_excel_first_sheet(second_excel, "the second workbook")
         # Each changed cell creates a long-form row plus copies in both value
         # sheets. Bound source cells before materializing those report objects.
         if old_df.size + new_df.size > MAX_SYNCHRONOUS_CELLS:
@@ -121,7 +121,7 @@ def compare(request):
 
         for k in key_cols:
             if k not in new_df.columns:
-                raise ExcelCompareInputError("A selected key column is missing from the workbook.")
+                raise ExcelCompareInputError("A selected key column is missing from the second workbook.")
 
         if old_df.duplicated(key_cols).any():
             raise ExcelCompareInputError(

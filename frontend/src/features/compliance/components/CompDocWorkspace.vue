@@ -1,18 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useThemeVars } from 'naive-ui'
-import { ArrowReset24Regular, Delete24Regular } from '@vicons/fluent'
+import { Delete24Regular } from '@vicons/fluent'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
-import { provideDocumentOptions } from '@/features/compliance/composables/useDocumentOptions'
 import { useSessionStore } from '@/features/session/stores/session'
+import InlinePersonalIntegrationConnection from '@/features/integrations/components/InlinePersonalIntegrationConnection.vue'
 import CompDocActivity from '@/features/compliance/components/CompDocActivity.vue'
 import CompDocContextHelp from '@/features/compliance/components/CompDocContextHelp.vue'
 import CompDocOverview from '@/features/compliance/components/CompDocOverview.vue'
-import CompDocReviewPanel from '@/features/compliance/components/CompDocReviewPanel.vue'
 import CompDocTrackingPanel from '@/features/compliance/components/CompDocTrackingPanel.vue'
 import CompDocTransitionPanel from '@/features/compliance/components/CompDocTransitionPanel.vue'
-import CompDocWorkPanel from '@/features/compliance/components/CompDocWorkPanel.vue'
 import { withCompdocDisplayStatus } from '@/features/compliance/api/compdocStatus'
 import { statusTagColors } from '@/features/compliance/api/compdocStatusColors'
 import {
@@ -21,7 +18,7 @@ import {
 } from '@/features/compliance/api/compdocWorkspace'
 import './CompDocWorkspace.css'
 
-type WorkspaceTab = 'overview' | 'tracking' | 'ownership' | 'reviews' | 'transition' | 'activity'
+type WorkspaceTab = 'overview' | 'tracking' | 'transition' | 'activity'
 
 const props = defineProps<{
   show: boolean
@@ -35,13 +32,11 @@ const emit = defineEmits<{
   'update:show': [value: boolean]
   view: [document: ICompDoc]
   edit: [document: ICompDoc]
-  export: []
   delete: [document: ICompDoc]
   changed: []
 }>()
 
 const session = useSessionStore()
-provideDocumentOptions(props, () => session.getUser.id)
 const displayDocument = computed(() =>
   props.document ? withCompdocDisplayStatus(props.document) : null
 )
@@ -59,45 +54,25 @@ const statusColor = computed(() =>
   )
 )
 const activeTab = ref<WorkspaceTab>('overview')
+const canFollow = computed(() => !session.getUser.dashboard_only)
 
-const trackingPanel = ref<InstanceType<typeof CompDocTrackingPanel>>()
-const confirmLeave = async () =>
-  !props.show || (await trackingPanel.value?.confirmLeave()) !== false
-onBeforeRouteLeave(confirmLeave)
-onBeforeRouteUpdate((to, from) => {
-  if (to.params.project !== from.params.project || to.query.document !== from.query.document)
-    return confirmLeave()
+function initialTab() {
+  if (props.initialTab === 'tracking' && !canFollow.value) return 'overview'
+  if (props.initialTab === 'transition' && !props.canEdit) return 'overview'
+  return props.initialTab || 'overview'
+}
+
+watch(
+  [() => props.document?.id, () => props.initialTab, () => props.show],
+  () => {
+    activeTab.value = props.show ? initialTab() : 'overview'
+  },
+  { immediate: true }
+)
+watch([canFollow, () => props.canEdit], ([tracking, edit]) => {
+  if ((!edit && activeTab.value === 'transition') || (!tracking && activeTab.value === 'tracking'))
+    activeTab.value = 'overview'
 })
-async function changeVisibility(visible: boolean) {
-  if (visible || (await confirmLeave())) emit('update:show', visible)
-}
-
-async function changeArchive() {
-  if (props.document && (await confirmLeave())) emit('delete', props.document)
-}
-
-watch(
-  () => props.document?.id,
-  () => (activeTab.value = props.initialTab || 'overview')
-)
-watch(
-  () => props.initialTab,
-  (tab) => {
-    if (props.show && tab) activeTab.value = tab
-  }
-)
-watch(
-  () => props.show,
-  (show) => {
-    if (!show) activeTab.value = 'overview'
-  }
-)
-watch(
-  () => props.canEdit,
-  (canEdit) => {
-    if (!canEdit && activeTab.value === 'transition') activeTab.value = 'overview'
-  }
-)
 </script>
 
 <template>
@@ -106,7 +81,7 @@ watch(
     width="min(720px, 96vw)"
     placement="right"
     :trap-focus="true"
-    @update:show="changeVisibility"
+    @update:show="emit('update:show', $event)"
   >
     <n-drawer-content v-if="document" :key="session.getUser.id" closable :native-scrollbar="false">
       <template #header>
@@ -137,46 +112,27 @@ watch(
             :can-edit="canEdit"
             @view="emit('view', document)"
             @edit="emit('edit', document)"
-            @export="emit('export')"
+          />
+          <InlinePersonalIntegrationConnection
+            v-if="show && activeTab === 'overview' && canEdit && session.getUser.dashboard_only"
+            provider="docproof"
+            name="DocProof"
           />
         </n-tab-pane>
-        <n-tab-pane name="tracking" tab="Tracking & Alerts" display-directive="show:lazy">
+        <n-tab-pane
+          v-if="canFollow"
+          name="tracking"
+          tab="Tracking & Alerts"
+          display-directive="show:lazy"
+        >
           <div class="workspace-pane-heading">
             <n-text strong>Tracking & alerts</n-text>
             <CompDocContextHelp tab="tracking" :active="show && activeTab === 'tracking'" />
           </div>
           <CompDocTrackingPanel
-            ref="trackingPanel"
             :show="show && activeTab === 'tracking'"
             :document="document"
             :project="project"
-            :can-edit="canEdit"
-          />
-        </n-tab-pane>
-        <n-tab-pane name="ownership" tab="Ownership" display-directive="show:lazy">
-          <div class="workspace-pane-heading">
-            <n-text strong>Ownership & next action</n-text>
-            <CompDocContextHelp tab="ownership" :active="show && activeTab === 'ownership'" />
-          </div>
-          <CompDocWorkPanel
-            :show="show && activeTab === 'ownership'"
-            :project="project"
-            :document="document"
-            :can-edit="canEdit"
-            @changed="emit('changed')"
-          />
-        </n-tab-pane>
-        <n-tab-pane name="reviews" tab="Review & Approval" display-directive="show:lazy">
-          <div class="workspace-pane-heading">
-            <n-text strong>Review & approval</n-text>
-            <CompDocContextHelp tab="reviews" :active="show && activeTab === 'reviews'" />
-          </div>
-          <CompDocReviewPanel
-            :show="show && activeTab === 'reviews'"
-            :project="project"
-            :document="document"
-            :can-edit="canEdit"
-            @changed="emit('changed')"
           />
         </n-tab-pane>
         <n-tab-pane v-if="canEdit" name="transition" tab="Transition" display-directive="show:lazy">
@@ -209,15 +165,15 @@ watch(
           <n-text depth="3">Select another row to switch context.</n-text>
           <n-button
             v-if="canDelete"
-            :type="document.is_archived ? 'success' : 'error'"
+            type="error"
+            :disabled="!document.id || !document.version"
             ghost
-            @click="changeArchive"
+            @click="emit('delete', document)"
           >
             <template #icon>
-              <ArrowReset24Regular v-if="document.is_archived" />
-              <Delete24Regular v-else />
+              <Delete24Regular aria-hidden="true" />
             </template>
-            {{ document.is_archived ? 'Restore' : 'Archive' }}
+            Delete
           </n-button>
         </n-flex>
       </template>

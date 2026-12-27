@@ -195,10 +195,21 @@ describe('JIRA workflow request lifetimes', () => {
       return { config, data: { count: 0, results: [] }, status: 200, statusText: 'OK', headers: {} }
     }
     const { wrapper } = await screen('ecr')
+    useProjectCatalogStore().projects = ['a', 'b'].map((slug) => ({
+      slug,
+      name: slug.toUpperCase(),
+      capabilities: ['jira'],
+      roles: { compliance: null, organization: null, jira: 'operator' }
+    }))
     const file = new File(['pdf'], 'document.pdf')
     wrapper
       .findComponent(NUpload)
       .vm.$emit('update:fileList', [{ id: 'pdf', file, name: file.name, status: 'pending' }])
+    wrapper.findComponent(NSelect).vm.$emit('update:value', ['unauthorized'])
+    await flushPromises()
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(keys).toHaveLength(0)
     for (const selection of [['a', 'b'], ['b', 'a'], ['a']]) {
       wrapper.findComponent(NSelect).vm.$emit('update:value', selection)
       await flushPromises()
@@ -440,7 +451,7 @@ describe('JIRA workflow request lifetimes', () => {
     await flushPromises()
     await wrapper
       .findAll('button')
-      .find((button) => button.text() === 'Confirm and queue')!
+      .find((button) => button.text() === 'Confirm, generate and download')!
       .trigger('click')
     await flushPromises()
     expect(confirmed).toBe('integrations/jira/jobs/create-document/reviewed/confirm/')
@@ -479,7 +490,7 @@ describe('JIRA workflow request lifetimes', () => {
       const initialStatus = action === 'cancel' ? 'running' : 'awaiting_confirmation'
       const initialJob = { ...job('old', initialStatus), can_cancel: true }
       const newJob = { ...job('new', initialStatus), can_cancel: true }
-      const actionLabel = action === 'cancel' ? 'Cancel' : 'Confirm and queue'
+      const actionLabel = action === 'cancel' ? 'Cancel' : 'Confirm, generate and download'
       let newActions = 0
       apiClient.defaults.adapter = async (config) => {
         let data: Job

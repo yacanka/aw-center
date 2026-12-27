@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from awcenter.api_errors import error_response
 from awcenter.private_files import PrivateFileIntegrityError, open_verified_private_file
-from awcenter.job_links import job_links
+from awcenter.job_links import job_links, visible_owned_jobs
 from awcenter.job_executors import queue_job_kinds
 from .models import Job, JobStatus, WorkerHeartbeat
 from .serializers import JobDetailSerializer, JobSerializer
@@ -25,7 +25,7 @@ from .services import request_cancellation
 def owned_jobs(request):
     """Return jobs visible to the authenticated caller."""
 
-    return Job.objects.filter(owner=request.user)
+    return visible_owned_jobs(request.user, Job.objects)
 
 
 class JobFilters(serializers.Serializer):
@@ -39,7 +39,8 @@ class JobFilters(serializers.Serializer):
     def validate_status(self, value):
         statuses = value.split(",")
         if not set(statuses).issubset(JobStatus.values):
-            raise serializers.ValidationError("Unknown job status.")
+            choices = ", ".join(JobStatus.values)
+            raise serializers.ValidationError(f"Use one or more comma-separated job statuses ({choices}).")
         return statuses
 
 
@@ -100,18 +101,42 @@ def cancel_job(request, job_id):
 def download_job_output(request, job_id):
     """Stream the completed output artifact to its owner."""
 
-    job = get_object_or_404(owned_jobs(request), pk=job_id, status="succeeded")
+    job = get_object_or_404(owned_jobs(request), pk=job_id)
+    if job.status != JobStatus.SUCCEEDED:
+        return error_response(
+            f"This job has no downloadable result. Its status is {job.get_status_display().lower()}.",
+            "JOB_OUTPUT_NOT_READY",
+            response_status=404,
+        )
     if not job.output_file:
         return error_response(
-            "Job output is unavailable.",
+            "This completed job has no saved output file.",
             "JOB_OUTPUT_MISSING",
             response_status=404,
         )
     try:
         output = open_verified_private_file(job.output_file, job.output_sha256)
-    except (OSError, PrivateFileIntegrityError):
+    except FileNotFoundError:
         return error_response(
-            "Job output failed integrity verification.",
+            "The saved output file for this job is missing.",
+            "JOB_OUTPUT_MISSING",
+            response_status=409,
+        )
+    except PermissionError:
+        return error_response(
+            "AW Center lacks permission to read the saved job output.",
+            "JOB_OUTPUT_READ_FAILED",
+            response_status=409,
+        )
+    except OSError:
+        return error_response(
+            "AW Center could not read the saved job output from storage.",
+            "JOB_OUTPUT_READ_FAILED",
+            response_status=409,
+        )
+    except PrivateFileIntegrityError:
+        return error_response(
+            "Download blocked because the saved file could not be verified against the original result.",
             "JOB_OUTPUT_INTEGRITY_FAILED",
             response_status=409,
         )

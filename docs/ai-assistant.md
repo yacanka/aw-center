@@ -171,15 +171,20 @@ kendi modülünde kalır.
 
 ## AW Center Asistanı kullanımı ve veri akışı
 
-Oturum açılmış ortak kabuktaki `Assistant` düğmesi paneli ilk kullanımda lazy
-yükler. Türkçe veya İngilizce uygulama sorusu girin; yanıt düz metin, uygulama
-kartları ve rehber kaynakları olarak gösterilir. Kartlar yalnız kullanıcı
-tıklayınca kayıtlı uygulama route'una gider. Kaynak bir kullanım rehberidir;
-cevabın doğruluğu garantisi değildir. Asistan belge/iş kayıtlarını okumaz,
-upload veya JIRA/DOORS işlemi başlatmaz.
+Ana sayfada örnek soruyu seçmek metin kutusunu doldurur. Yazarken tarayıcı
+yetkili menüdeki uygulamaları ve erişilebilir kısayolları yerel olarak eşleştirir.
+Uygulama önerisine tıklamak mesajı göndermeden ilgili sayfayı açar. Metni
+silince örnekler geri gelir. Yapay zekâ bağlantısı olmadan da bu arama çalışır.
+
+Enter veya gönder düğmesi mesajı asistana iletir. Shift+Enter yeni satır açar.
+Yanıt aynı sayfada düz metin olarak görünür. Asistanın önerdiği uygulama
+kartları tıklanınca açılır. Ortak kabuktaki `Assistant` düğmesi aynı konuşmayı
+yan panelde açar. Ana sayfadaki `İş özeti` düğmesi bildirimlere, son sonuçlara
+ve kısayollara götürür. Asistan kullanım rehberlerinden yararlanır. Canlı belge
+ve iş kayıtlarını okumaz, dosya yüklemez ve JIRA veya DOORS işlemi başlatmaz.
 
 `GET /api/integrations/assistant/catalog/` yetkili uygulamaları ve
-`configured`/`unconfigured`/`invalid` yapılandırma durumunu verir.
+`configured`/`unconfigured`/`invalid`/`disconnected` durumunu verir.
 `POST /api/integrations/assistant/chat/` `message`, `history` ve `current_path`
 alır; ikisi de authenticated session kullanır, POST ayrıca CSRF ister. Sunucu
 erişilebilir rehberleri ve doğrulanmış açık sayfayı seçer, prompt'u oluşturur,

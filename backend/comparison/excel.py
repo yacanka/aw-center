@@ -6,13 +6,16 @@ from .contracts import CompareError, ComparisonResult, Difference, TextBlock
 from .excel_reading import read_tables, column_pairs, display
 from .excel_matching import match_rows, cell_score, cell_identity
 from .matching import difference
+from .readers import reading_input
 
 
 def prepare(old_content, new_content, selection, options, checkpoint):
     if not isinstance(selection, dict):
-        raise CompareError('Select valid table options.')
-    old, first = read_tables(old_content, selection.get('first', {}), checkpoint)
-    new, second = read_tables(new_content, selection.get('second', {}), checkpoint)
+        raise CompareError('Select a worksheet and header row for each table.')
+    with reading_input('old', 'excel'):
+        old, first = read_tables(old_content, selection.get('first', {}), checkpoint)
+    with reading_input('new', 'excel'):
+        new, second = read_tables(new_content, selection.get('second', {}), checkpoint)
     mappings = column_pairs(old, new, selection.get('columns'))
     pairs, matching = match_rows(old, new, mappings, selection.get('matching', {}), options, checkpoint)
     if first['header_confirmation_required'] or second['header_confirmation_required']:

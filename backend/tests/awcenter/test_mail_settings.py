@@ -20,10 +20,10 @@ class MailTimeoutSettingsTests(SimpleTestCase):
                 AWCENTER_DEPLOYMENT_MODE="development",
                 AWCENTER_ENV_FILE=str(environment_file),
                 EMAIL_TIMEOUT=timeout,
-                COMPDOC_NOTIFICATION_LOCK_SECONDS=lease,
+                NOTIFICATION_LOCK_SECONDS=lease,
             )
             return subprocess.run(
-                [sys.executable, "-c", "from awcenter import settings as s; print(s.EMAIL_TIMEOUT, s.COMPDOC_NOTIFICATION_LOCK_SECONDS)"],
+                [sys.executable, "-c", "from awcenter import settings as s; print(s.EMAIL_TIMEOUT, s.NOTIFICATION_LOCK_SECONDS)"],
                 cwd=Path(__file__).resolve().parents[2],
                 env=environment,
                 capture_output=True,

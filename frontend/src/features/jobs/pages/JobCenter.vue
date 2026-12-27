@@ -57,12 +57,15 @@
           placeholder="Created through"
           aria-label="Created through"
         />
-        <n-button @click="applyFilters">Apply filters</n-button>
+        <n-button @click="clearFilters">Clear filters</n-button>
+        <n-text v-if="invalidDates" type="error" role="alert"
+          >End date must be on or after the start date.</n-text
+        >
       </n-flex>
     </n-card>
 
     <n-alert v-if="errorMessage" type="error" closable @close="errorMessage = ''">
-      {{ errorMessage }}
+      <ErrorMessage :message="errorMessage" />
     </n-alert>
     <n-alert v-if="systemStatus && !systemStatus.available" type="warning" :bordered="false">
       No background worker is currently reporting. Queued jobs are safe and will start when a worker
@@ -113,14 +116,19 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { showErrorMessage } from '@/shared/services/notify'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { formatTurkishDateTime } from '@/shared/utils/time'
+import { useSessionStore } from '@/features/session/stores/session'
+import { viewPreferences } from '@/shared/utils/viewPreferences'
+import { useDebouncedSearch } from '@/shared/composables/useDebouncedSearch'
 import { useRoute } from 'vue-router'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
 import { usePolling } from '@/shared/composables/usePolling'
 import JobListItem from '@/features/jobs/components/JobListItem.vue'
 import JobDetailDrawer from '@/features/jobs/components/JobDetailDrawer.vue'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import {
   cancelJob,
   downloadJob,
@@ -135,14 +143,8 @@ import {
 
 const jobs = ref<Job[]>([])
 const route = useRoute()
-const filterStatus = ref<string | null>(
-  typeof route.query.status === 'string' ? route.query.status : null
-)
-const filterKind = ref('')
-const filterReference = ref('')
-const dateFrom = ref<string | null>(null)
-const dateTo = ref<string | null>(null)
-const filters = ref<JobFilters>(filterStatus.value ? { status: filterStatus.value } : {})
+const preferences = viewPreferences(useSessionStore().getUser.id, 'jobs')
+const saved = preferences.read()
 const statusOptions = [
   'awaiting_confirmation',
   'queued',
@@ -156,14 +158,50 @@ const statusOptions = [
   'running,cancel_requested'
 ].map((value) => ({ value, label: value.replaceAll('_', ' ').replaceAll(',', ' / ') }))
 
-function applyFilters() {
-  filters.value = {
+const linked = Boolean(route.query.status || route.query.job)
+function validStatus(status: unknown) {
+  return statusOptions.find((item) => item.value === status)?.value ?? null
+}
+function restoreDate(value: unknown) {
+  return !linked &&
+    typeof value === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().startsWith(value)
+    ? value
+    : null
+}
+const filterStatus = ref(validStatus(linked ? route.query.status : saved.status))
+const filterKind = ref('')
+const filterReference = ref('')
+const dateFrom = ref(restoreDate(saved.dateFrom))
+const dateTo = ref(restoreDate(saved.dateTo))
+const invalidDates = computed(
+  () => !!(dateFrom.value && dateTo.value && dateFrom.value > dateTo.value)
+)
+const filters = ref<JobFilters>(currentFilters())
+function currentFilters(): JobFilters {
+  return {
     status: filterStatus.value || undefined,
     kind: filterKind.value.trim() || undefined,
     reference: filterReference.value.trim() || undefined,
     date_from: dateFrom.value || undefined,
     date_to: dateTo.value || undefined
   }
+}
+
+function clearFilters() {
+  filterStatus.value = dateFrom.value = dateTo.value = null
+  filterKind.value = filterReference.value = ''
+}
+
+const cancelSearch = useDebouncedSearch([filterKind, filterReference], applyFilters)
+watch([filterStatus, dateFrom, dateTo], applyFilters)
+function applyFilters() {
+  cancelSearch()
+  if (invalidDates.value) return
+  preferences.save({ status: filterStatus.value, dateFrom: dateFrom.value, dateTo: dateTo.value })
+  filters.value = currentFilters()
   currentPage.value = 1
   void loadJobs()
 }
@@ -171,14 +209,14 @@ function applyFilters() {
 watch(
   () => route.query.status,
   (status) => {
-    filterStatus.value = typeof status === 'string' ? status : null
-    applyFilters()
+    clearFilters()
+    filterStatus.value = validStatus(status)
   }
 )
 
 const loading = ref(false)
 const autoRefresh = ref(true)
-const errorMessage = ref('')
+const errorMessage = ref<ErrorFeedback>('')
 const activeJobId = ref('')
 const systemStatus = ref<JobSystemStatus | null>(null)
 const currentPage = ref(1)
@@ -244,7 +282,7 @@ async function loadJobs(): Promise<void> {
       await showJobDetails(selectedJob.value.id, true)
     }
   } catch (error) {
-    if (isCurrent()) errorMessage.value = formatApiError(error)
+    if (isCurrent()) errorMessage.value = formatApiErrorFeedback(error)
   } finally {
     if (isCurrent()) {
       loading.value = false
@@ -262,7 +300,7 @@ async function download(job: Job): Promise<void> {
   try {
     await downloadJob(job)
   } catch (error) {
-    if (!isDisposed()) window.$message.error(formatApiError(error))
+    if (!isDisposed()) showErrorMessage(formatApiErrorFeedback(error))
   }
 }
 
@@ -282,7 +320,7 @@ async function showJobDetails(jobId: string, refreshing = false): Promise<void> 
     const job = await fetchJob(jobId)
     if (isCurrent()) selectedJob.value = job
   } catch (error) {
-    if (isCurrent()) window.$message.error(formatApiError(error))
+    if (isCurrent()) showErrorMessage(formatApiErrorFeedback(error))
   } finally {
     if (isCurrent()) detailsLoading.value = false
   }
@@ -301,7 +339,7 @@ async function runAction(
     window.$message.success(successMessage)
     await loadJobs()
   } catch (error) {
-    if (!isDisposed()) window.$message.error(formatApiError(error))
+    if (!isDisposed()) showErrorMessage(formatApiErrorFeedback(error))
   } finally {
     if (!isDisposed()) activeJobId.value = ''
   }

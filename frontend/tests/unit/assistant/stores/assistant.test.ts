@@ -93,7 +93,7 @@ describe('session-scoped assistant conversation', () => {
     const store = useAssistantStore()
     await store.send('Help', '/home')
     expect(store.errorCode).toBe('THROTTLED')
-    expect(store.error).toContain('request-1')
+    expect(store.error).toBe('Try later.')
     await store.retry()
     expect(store.messages.map((row) => row.role)).toEqual(['user', 'assistant'])
     expect(api.sendAssistantMessage).toHaveBeenLastCalledWith(

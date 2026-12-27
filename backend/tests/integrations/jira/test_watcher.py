@@ -5,6 +5,8 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
+from jira import JIRAError
+from requests.exceptions import ConnectionError as RequestConnectionError
 from rest_framework.test import APIClient
 
 from orgs.models import Project, ProjectRoleAssignment
@@ -181,12 +183,28 @@ class WatcherTests(CatalogTestMixin, TestCase):
 
     @patch("integrations.jira.watcher_service.jira_connector_for")
     def test_jira_failure_does_not_expose_upstream_text(self, factory):
-        from jira import JIRAError
         factory.return_value.get_issue.side_effect = JIRAError(status_code=500, text="private upstream details")
         response = self.client.post("/api/integrations/jira/records/import/", {"issue": "CHN-42"})
         self.assertEqual(response.status_code, 502)
         self.assertNotIn("private upstream", str(response.data))
         self.assertIn("request_id", response.data)
+
+    @patch("integrations.jira.watcher_service.jira_connector_for")
+    def test_watcher_distinguishes_session_access_missing_issue_and_transport(self, factory):
+        for error, code in (
+            (JIRAError(status_code=401, text="private"), "JIRA_SESSION_INVALID"),
+            (JIRAError(status_code=403, text="private"), "JIRA_ACCESS_DENIED"),
+            (JIRAError(status_code=404, text="private"), "JIRA_RESOURCE_NOT_FOUND"),
+            (RequestConnectionError("private"), "JIRA_CONNECTION_FAILED"),
+        ):
+            with self.subTest(code=code):
+                factory.return_value.get_issue.side_effect = error
+                response = self.client.post("/api/integrations/jira/records/import/", {"issue": "CHN-42"})
+                self.assertEqual(response.status_code, 502)
+                self.assertEqual(response.data["code"], code)
+                self.assertIn("Watcher", response.data["detail"])
+                self.assertNotIn("private", str(response.data))
+                self.assertFalse(JiraTrackedIssue.objects.exists())
 
     @patch("integrations.jira.watcher_assessment.parse_ecr_pdf")
     def test_assessment_access_and_upload_validation_happen_before_parsing(self, parse):

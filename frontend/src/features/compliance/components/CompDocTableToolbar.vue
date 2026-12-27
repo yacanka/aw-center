@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
+import type { IssueProvider, IssueSource } from '../api/issueLookup'
 import {
   Add24Regular,
   Branch24Regular,
@@ -13,6 +14,7 @@ import {
   Settings24Regular
 } from '@vicons/fluent'
 import { NIcon, type DropdownOption } from 'naive-ui'
+import { useDebouncedSearch } from '@/shared/composables/useDebouncedSearch'
 import { computed, h, ref, watch, type Component } from 'vue'
 import CertificationTargetsEditor from './CertificationTargetsEditor.vue'
 import CompDocOpenAllocations from '@/features/compliance/components/CompDocOpenAllocations.vue'
@@ -20,35 +22,40 @@ import ImportAuditHistory from '@/features/compliance/components/ImportAuditHist
 
 const props = defineProps<{
   searchValue: string
-  quickFilterValue: string | null
   project: string
   canImport: boolean
+  canExportDoors?: boolean
+  exportingExcel?: boolean
   canCreate: boolean
   canOpenAllocations: boolean
   numberingDisabled?: boolean
-  canDelete: boolean
   canViewAudits: boolean
   count: number
   pageSize: number
   loadingSummary?: boolean
+  missingProviders: IssueProvider[]
   checking: boolean
-  progress: { completed: number; total: number }
+  allowTeamcenter: boolean
+  progress: { completed: number; total: number; failed: number }
 }>()
 const t = useInterfaceText()
 const emit = defineEmits<{
   import: []
   importDoors: []
+  exportExcel: []
+  exportDoors: []
+  checkExportAvailability: []
   create: []
   numberMissing: []
   summary: []
-  check: []
-  export: []
+  check: [source: IssueSource]
+  connect: [provider: IssueProvider]
   settings: []
   pageSize: [value: number]
   search: [value: string]
-  quickFilter: [value: string]
 }>()
 const importMenuOpen = ref(false)
+const exportMenuOpen = ref(false)
 const importHistory = ref<InstanceType<typeof ImportAuditHistory>>()
 const numberingMenuOpen = ref(false)
 const openAllocations = ref<InstanceType<typeof CompDocOpenAllocations>>()
@@ -66,6 +73,12 @@ const importOptions = computed<DropdownOption[]>(() => {
   }
   return options
 })
+const exportOptions = computed<DropdownOption[]>(() => [
+  { key: 'excel', label: t('Export Excel'), icon: importIcon(DocumentArrowDown20Regular) },
+  ...(props.canExportDoors
+    ? [{ key: 'doors', label: t('Export DOORS'), icon: importIcon(DatabaseLink20Regular) }]
+    : [])
+])
 const numberingOptions = computed<DropdownOption[]>(() => {
   const options: DropdownOption[] = []
   if (props.canOpenAllocations)
@@ -79,10 +92,21 @@ const numberingOptions = computed<DropdownOption[]>(() => {
   return options
 })
 const search = ref(props.searchValue)
+const cancelSearch = useDebouncedSearch([search], () => submitSearch(), { delayMs: 350 })
+function submitSearch() {
+  cancelSearch()
+  const term = search.value.trim()
+  if (term !== props.searchValue) emit('search', term)
+}
+function updateSearch(value: string) {
+  search.value = value
+  if (!value.trim()) submitSearch()
+}
 watch(
   () => props.searchValue,
   (value) => {
     search.value = value
+    cancelSearch()
   }
 )
 
@@ -94,6 +118,16 @@ function selectImportAction(key: string) {
   if (key === 'excel') emit('import')
   if (key === 'doors') emit('importDoors')
   if (key === 'history') importHistory.value?.openModal()
+}
+
+function setExportMenu(open: boolean) {
+  exportMenuOpen.value = open
+  if (open) emit('checkExportAvailability')
+}
+
+function selectExportAction(key: string) {
+  if (key === 'excel') emit('exportExcel')
+  if (key === 'doors' && props.canExportDoors) emit('exportDoors')
 }
 
 function selectNumberingAction(key: string) {
@@ -127,6 +161,27 @@ function updatePageSize(value: number | null) {
         >
           <template #icon><ChevronDown20Regular aria-hidden="true" /></template>
           {{ t('Import') }}
+        </n-button>
+      </n-dropdown>
+      <n-dropdown
+        :show="exportMenuOpen"
+        trigger="click"
+        placement="bottom-start"
+        :options="exportOptions"
+        :menu-props="() => ({ role: 'menu', 'aria-label': t('Export') })"
+        :node-props="() => ({ role: 'menuitem' })"
+        @update:show="setExportMenu"
+        @select="selectExportAction"
+      >
+        <n-button
+          icon-placement="right"
+          aria-haspopup="menu"
+          :aria-expanded="exportMenuOpen"
+          :loading="exportingExcel"
+          @keydown.tab="exportMenuOpen = false"
+        >
+          <template #icon><ChevronDown20Regular aria-hidden="true" /></template>
+          {{ t('Export') }}
         </n-button>
       </n-dropdown>
       <ImportAuditHistory ref="importHistory" :allowed="canViewAudits" :project="project" />
@@ -174,14 +229,42 @@ function updatePageSize(value: number | null) {
         ></template>
         {{ t('Summary') }}
       </n-button>
-      <n-button :loading="checking" :disabled="checking" @click="emit('check')">
-        <template #icon
-          ><n-icon size="24"><Branch24Regular /></n-icon
-        ></template>
-        {{ t('Check Issues') }}
+      <n-dropdown
+        trigger="click"
+        :disabled="checking || !allowTeamcenter"
+        :options="[
+          { key: 'both', label: t('Both sources') },
+          { key: 'docproof', label: 'DocProof' },
+          { key: 'teamcenter', label: 'Teamcenter' }
+        ]"
+        @select="(source: IssueSource) => emit('check', source)"
+      >
+        <n-button
+          :loading="checking"
+          :disabled="checking"
+          @click="!allowTeamcenter && emit('check', 'docproof')"
+        >
+          <template #icon
+            ><n-icon size="24"><Branch24Regular /></n-icon
+          ></template>
+          {{ t('Check Issues') }}
+          <n-icon v-if="allowTeamcenter"><ChevronDown20Regular /></n-icon>
+        </n-button>
+      </n-dropdown>
+      <n-button
+        v-for="provider in missingProviders"
+        :key="provider"
+        :disabled="checking"
+        size="small"
+        @click="emit('connect', provider)"
+      >
+        {{ t('Connect') }} · {{ provider === 'docproof' ? 'DocProof' : 'Teamcenter' }}
       </n-button>
-      <n-text v-if="checking || progress.total" depth="3">
-        Checked {{ progress.completed }}/{{ progress.total }}
+      <n-text v-if="checking || progress.total" depth="3" role="status">
+        {{ t('Checked') }} {{ progress.completed }}/{{ progress.total }}
+        <n-text v-if="progress.failed" type="warning">
+          · {{ t('Failed') }} {{ progress.failed }}</n-text
+        >
       </n-text>
     </n-flex>
     <n-flex align="center">
@@ -202,32 +285,18 @@ function updatePageSize(value: number | null) {
           {{ t('Project charts') }}
         </n-button>
       </router-link>
-      <n-button ghost type="success" @click="emit('export')">
-        <template #icon
-          ><n-icon size="24"><DocumentArrowDown20Regular /></n-icon
-        ></template>
-        {{ t('Export Excel') }}
-      </n-button>
     </n-flex>
   </n-flex>
   <n-flex justify="end" class="toolbar-filters">
+    <slot name="saved-views" />
     <n-input
-      v-model:value="search"
+      :value="search"
+      @update:value="updateSearch"
       clearable
       :placeholder="t('Search documents')"
       :input-props="{ 'aria-label': t('Search documents') }"
       style="width: min(280px, 100%)"
-      @keyup.enter="emit('search', search.trim())"
-      @clear="emit('search', '')"
-    />
-    <n-select
-      clearable
-      :placeholder="t('Quick filter')"
-      :value="quickFilterValue"
-      :aria-label="t('Quick filter')"
-      style="width: 180px"
-      :options="[{ label: t('Archived'), value: 'archived' }]"
-      @update:value="emit('quickFilter', $event || '')"
+      @keyup.enter="!$event.isComposing && submitSearch()"
     />
     <n-space>
       <strong>{{ t('Page Size') }}:</strong>

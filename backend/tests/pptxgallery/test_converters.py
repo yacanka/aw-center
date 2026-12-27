@@ -54,6 +54,18 @@ class PresentationConverterTests(SimpleTestCase):
             self.assertEqual(raster[-2:], [str(work / "deck.pdf"), str(work / "slide")])
 
     @patch("pptxgallery.converters._run_command")
+    def test_raster_failure_identifies_poppler_without_process_output(self, run):
+        run.side_effect = [None, converters.subprocess.CalledProcessError(1, ["private"])]
+        with TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "input.pdf").touch()
+            with self.assertRaises(converters.PresentationConversionError) as raised:
+                converters.render_pptx_to_images(work / "input.pptx", work)
+        self.assertIn("Poppler", str(raised.exception))
+        self.assertIn("slide images", str(raised.exception))
+        self.assertNotIn("private", str(raised.exception))
+
+    @patch("pptxgallery.converters._run_command")
     def test_renderer_rejects_missing_libreoffice_output(self, _run_command):
         with TemporaryDirectory() as directory:
             with self.assertRaisesRegex(RuntimeError, "did not produce"):

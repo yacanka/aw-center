@@ -2,7 +2,6 @@ from django.http import HttpResponse
 
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.response import Response
 
 import json
 from math import isfinite
@@ -57,11 +56,15 @@ def parse_compare_parameters(request):
     return equal, weak, parameters["output_type"]
 
 
-def bounded_document_lines(upload):
+def bounded_document_lines(upload, position):
     try:
         lines = read_docx_lines_with_index(upload)
-    except (BadZipFile, ParseError, KeyError) as error:
-        raise WordCompareInputError("Upload readable Word documents.") from error
+    except (BadZipFile, EOFError) as error:
+        raise WordCompareInputError(f"The {position} Word document is incomplete or cannot be unpacked.") from error
+    except ParseError as error:
+        raise WordCompareInputError(f"The {position} Word document contains damaged document data.") from error
+    except KeyError as error:
+        raise WordCompareInputError(f"The {position} Word document is missing a required document component.") from error
     if (len(lines) > MAX_BLOCKS or sum(len(text) for _, text in lines) > MAX_CHARACTERS
             or any(len(text) > MAX_FUZZY_LENGTH for _, text in lines)):
         raise WordCompareInputError("The document exceeds synchronous comparison limits. Use the comparison job tool.",
@@ -78,8 +81,8 @@ def compare(request):
     file2 = validate_request_upload(request, "second", WORD_POLICY)
     try:
         equal_ratio, weak_equal_ratio, output_type = parse_compare_parameters(request)
-        lines1 = bounded_document_lines(file1)
-        lines2 = bounded_document_lines(file2)
+        lines1 = bounded_document_lines(file1, "first")
+        lines2 = bounded_document_lines(file2, "second")
         # Legacy SequenceMatcher runs on every candidate with autojunk disabled;
         # pair count alone does not bound the quadratic character work.
         character_work = sum(len(text) for _, text in lines1) * sum(len(text) for _, text in lines2)
@@ -173,7 +176,7 @@ def compare(request):
         res["Content-Disposition"] = 'attachment; filename="Comparison Result.xlsx"'
         return res
 
-    return Response("Error while comparing files.", status=400)
+    return error_response("Select a Word or Excel comparison report.", "WORD_COMPARE_INVALID")
 
 
 

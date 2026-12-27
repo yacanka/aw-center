@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import type { UploadCustomRequestOptions } from 'naive-ui'
-import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, getApiErrorCode } from '@/shared/api/apiError'
+import { notifyError } from '@/shared/services/notify'
 import {
   confirmCompdocImport,
   previewCompdocImport,
@@ -233,10 +234,7 @@ export function useCompdocImport(uploadUrl: () => string) {
 
 function showUploadError(error: unknown) {
   window.$loadingBar.error()
-  window.$notification.error({
-    title: 'Error',
-    description: `Error while uploading file: ${formatApiError(error)}`
-  })
+  notifyError(formatApiErrorFeedback(error), 'Error while uploading file', 0)
 }
 
 function showInvalidDocuments(documents: ImportDiagnostic[]) {

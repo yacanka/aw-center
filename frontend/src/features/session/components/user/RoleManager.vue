@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { showErrorMessage } from '@/shared/services/notify'
 import { computed, ref } from 'vue'
 import { NButton, NModal, NInput, NCheckbox, NAlert, NEmpty, useThemeVars } from 'naive-ui'
 import { useUserAdministrationController } from '@/features/session/composables/userAdministrationController'
 import type { IGroup } from '@/features/session/models/auth'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
 import { roleDescription } from '@/features/session/services/userAccess'
 import RoleBadge from './RoleBadge.vue'
 import PermissionLabel from './PermissionLabel.vue'
@@ -52,7 +53,7 @@ async function load(group: IGroup) {
   try {
     return await store.loadGroup(Number(group.id))
   } catch (error) {
-    window.$message.error(formatApiError(error))
+    showErrorMessage(formatApiErrorFeedback(error))
   } finally {
     pending.value = false
   }

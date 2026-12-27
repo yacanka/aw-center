@@ -18,6 +18,7 @@ from awcenter.cache_policy import production_cache_is_valid
 from integrations.credential_keys import credential_cipher
 
 from .credential_models import JiraSavedToken
+from .failures import JIRA_READ_ERRORS, jira_read_failure, jira_status_code
 from .client import (
     JiraConfigurationError, JiraConnector, validated_personal_access_token, validated_session_id,
 )
@@ -59,9 +60,12 @@ class JiraSavedTokenInvalid(JiraSessionInvalid):
 
 
 class JiraSessionUpstreamError(JiraSessionError):
-    detail = "JIRA session validation is unavailable."
     code = "JIRA_SESSION_UNAVAILABLE"
     response_status = 502
+
+    def __init__(self, error):
+        self.detail, self.code = jira_read_failure(error, "verify your JIRA account", self.code)
+        super().__init__(self.detail)
 
 
 class JiraAccountMismatch(JiraSessionError):
@@ -113,9 +117,9 @@ def verify_jira_credential(owner, credential, auth_method):
     except JIRAError as error:
         if jira_status_code(error) in {401, 403}:
             raise JiraSessionInvalid() from error
-        raise JiraSessionUpstreamError() from error
+        raise JiraSessionUpstreamError(error) from error
     except Exception as error:
-        raise JiraSessionUpstreamError() from error
+        raise JiraSessionUpstreamError(error) from error
     if not identity:
         raise JiraSessionInvalid()
     if auth_method == "personal_access_token":
@@ -212,10 +216,10 @@ def jira_connector_for(owner):
         return JiraConnector(
             settings.JIRA_URL, **connector_credentials(record.credential, record.auth_method),
         )
+    except JIRA_READ_ERRORS as error:
+        raise JiraSessionUpstreamError(error) from error
     except (JiraConfigurationError, ValueError) as error:
         raise JiraSessionConfigurationError() from error
-    except JIRAError as error:
-        raise JiraSessionUpstreamError() from error
 
 
 def store_jira_session(owner, credential, identity, *, auth_method="session_id"):
@@ -340,13 +344,3 @@ def sanitize_cached_identity(value):
     if not username and not display_name:
         raise ValueError("Invalid cached JIRA identity.")
     return {"username": username, "display_name": display_name}
-
-
-def jira_status_code(error):
-    status = getattr(error, "status_code", None)
-    if status is None:
-        status = getattr(getattr(error, "response", None), "status_code", None)
-    try:
-        return int(status)
-    except (TypeError, ValueError):
-        return None

@@ -1,3 +1,4 @@
+import type { ErrorFeedback } from '@/shared/api/apiError'
 import { apiClient as axios } from '@/shared/api/http'
 import { handleRequest } from '@/shared/composables/promise'
 import type { IPerson } from '@/features/organization/models/orgs'
@@ -170,7 +171,7 @@ function requestPeople(
 function notifyPeopleRequestError(
   state: OrganizationState,
   requestId: number,
-  message: string
+  message: ErrorFeedback
 ): void {
   if (requestId == state.peopleRequestId) notifyError(message)
 }

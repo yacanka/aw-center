@@ -12,6 +12,7 @@
           <n-input
             type="password"
             v-model:value="passwords.current_password"
+            :input-props="{ autocomplete: 'current-password' }"
             placeholder="Enter password"
             @keydown.enter.prevent
           />
@@ -20,6 +21,7 @@
           <n-input
             type="password"
             v-model:value="passwords.new_password"
+            :input-props="{ autocomplete: 'new-password' }"
             placeholder="Enter new password"
             @keydown.enter.prevent
           />
@@ -28,6 +30,7 @@
           <n-input
             type="password"
             v-model:value="passwords.confirm_password"
+            :input-props="{ autocomplete: 'new-password' }"
             placeholder="Enter new password again"
             @keydown.enter.prevent
           />

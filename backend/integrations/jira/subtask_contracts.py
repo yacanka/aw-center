@@ -1,5 +1,7 @@
 """Shared validation and JIRA inspection helpers for subtask workflows."""
 
+from rest_framework.exceptions import ValidationError
+
 from orgs.access_policy import enabled_for_module
 
 from integrations.jira.create_contract import field_supported, value_supported
@@ -8,9 +10,10 @@ from integrations.jira.field_values import option_label, option_token
 from integrations.jira.sessions import jira_connector_for
 
 from .permissions import SUBTASKS
+from .template_issue import template_issue_key
 from .access_policy import require_project_scope
 from .document_fields import field
-from .document_snapshot import DccSnapshotError, extract_issue_key, resolve_enabled_projects, validate_parent_issue
+from .document_snapshot import DccSnapshotError, resolve_enabled_projects, validate_parent_issue
 from .services.project_resolver import DccProjectResolutionError, resolve_projects_from_jira_components
 
 RESERVED_METADATA_FIELDS = frozenset({"project", "parent", "issuetype", "summary"})
@@ -22,8 +25,13 @@ MAX_ALLOWED_VALUES = 100
 def inspect_subtask_target(actor, issue_reference, *, include_summary=False):
     """Resolve one authorized parent issue and its bounded create metadata."""
 
+    try:
+        issue_key = template_issue_key(issue_reference)
+    except ValidationError as error:
+        raise DccSnapshotError(
+            "Enter a valid task URL from the configured JIRA site or an issue key.", "DCC_ISSUE_INVALID"
+        ) from error
     connector = jira_connector_for(actor)
-    issue_key = extract_issue_key(issue_reference)
     connector.set_issue(issue_key)
     issue = connector.get_issue()
     validate_parent_issue(issue)

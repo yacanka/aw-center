@@ -14,6 +14,7 @@ from .panel_assignments import with_document_panels
 TEXT_FILTER_FIELDS = frozenset(
     {
         "document_name",
+        "company",
         "cover_page_no",
         "cover_page_issue",
         "document_no",
@@ -26,9 +27,10 @@ TEXT_FILTER_FIELDS = frozenset(
 )
 SELECT_FILTER_FIELDS = frozenset({"panel", "panel_name", "ata", "status"})
 DATE_FILTER_FIELDS = frozenset(
-    {"target_date", "revised_target_date", "release_date", "next_action_due_date", "created_at", "updated_at"}
+    {"target_date", "revised_target_date", "release_date", "created_at", "updated_at"}
 )
 FILTER_FIELD_LOOKUPS = {
+    "company": "company_key",
     "cover_page_no": "cover_page__number",
     "cover_page_issue": "cover_page__issue",
     "ata": "panel__ata",
@@ -42,7 +44,6 @@ ORDERING_FIELDS = {
     **{field: FILTER_FIELD_LOOKUPS.get(field, field) for field in TEXT_FILTER_FIELDS},
     **{field: FILTER_FIELD_LOOKUPS.get(field, field) for field in SELECT_FILTER_FIELDS | DATE_FILTER_FIELDS},
     "ata": "panel__ata",
-    "is_archived": "is_archived",
 }
 DATE_FILTER_SUFFIXES = {"": "", "__not": "", "__gt": "__gt", "__gte": "__gte", "__lt": "__lt", "__lte": "__lte"}
 
@@ -50,17 +51,8 @@ DATE_FILTER_SUFFIXES = {"": "", "__not": "", "__gt": "__gt", "__gte": "__gte", "
 def document_list_queryset(project, query_params):
     """Apply list-only defaults, then filter and order a single project's documents."""
     queryset = with_document_panels(ComplianceDocument.objects.filter(project=project).select_related(
-        "project", "panel", "cover_page", "owner", "owner_group"
+        "project", "panel", "cover_page"
     ))
-    archived = query_params.get("archived")
-    if archived not in (None, "", "false", "true", "all"):
-        raise serializers.ValidationError(
-            {"archived": "Use false, true, or all."}
-        )
-    if archived == "true":
-        queryset = queryset.filter(is_archived=True)
-    elif archived != "all":
-        queryset = queryset.filter(is_archived=False)
     missing_cover_page = query_params.get("missing_cover_page")
     if missing_cover_page not in (None, "", "true", "false"):
         raise serializers.ValidationError(
@@ -74,6 +66,7 @@ def document_list_queryset(project, query_params):
     if search:
         queryset = queryset.filter(
             Q(document_name__icontains=search)
+            | Q(company_key__contains=search.casefold())
             | Q(cover_page__number__icontains=search)
             | Q(document_no__icontains=search)
         )
@@ -85,6 +78,8 @@ def document_list_queryset(project, query_params):
 def _apply_document_filters(queryset, query_params):
     for field in TEXT_FILTER_FIELDS:
         value = str(query_params.get(field, "")).strip()
+        if field == "company":
+            value = value.casefold()
         if value:
             queryset = queryset.filter(
                 **{f"{FILTER_FIELD_LOOKUPS.get(field, field)}__icontains": value[:200]}
@@ -93,9 +88,6 @@ def _apply_document_filters(queryset, query_params):
         values = [str(value).strip() for value in query_params.getlist(field) if str(value).strip()]
         if values:
             queryset = _filter_selection(queryset, field, values[:100])
-    archived_filter = query_params.get("is_archived")
-    if archived_filter is not None:
-        queryset = queryset.filter(is_archived=_parse_query_boolean(archived_filter, "is_archived"))
     return _filter_dates(queryset, query_params)
 
 
@@ -200,23 +192,12 @@ def _apply_document_ordering(queryset, raw_ordering):
     return queryset.order_by(f"{prefix}{lookup}", "id")
 
 
-def _parse_query_boolean(value, field):
-    normalized = str(value).strip().casefold()
-    if normalized in {"true", "1"}:
-        return True
-    if normalized in {"false", "0"}:
-        return False
-    raise serializers.ValidationError({field: "Use true or false."})
-
-
 def field_capabilities(field, statuses=()):
     public_field = "cover_page_no" if field == "cover_page" else field
     if public_field in DATE_FILTER_FIELDS:
         filter_kind = "date"
     elif public_field in SELECT_FILTER_FIELDS:
         filter_kind = "select"
-    elif public_field == "is_archived":
-        filter_kind = "boolean"
     elif public_field in TEXT_FILTER_FIELDS:
         filter_kind = "text"
     else:

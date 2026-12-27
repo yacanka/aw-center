@@ -32,7 +32,7 @@ def add_auxiliary_worker_commands(project: Project) -> None:
     """Add notification and cleanup lifecycle commands to a synthetic project."""
 
     for relative_path in (
-        "compliance/management/commands/run_compdoc_notification_worker.py",
+        "integrations/management/commands/run_notification_worker.py",
         "jobs/management/commands/run_job_cleanup_worker.py",
     ):
         command = project.backend / relative_path
@@ -157,13 +157,13 @@ class LauncherJobWorkerTests(unittest.TestCase):
         commands = [call.args[0] for call in worker_start.call_args_list]
         self.assertEqual(len(commands), 3)
         self.assertTrue(any("run_job_worker" in command for command in commands))
-        self.assertTrue(any("run_compdoc_notification_worker" in command for command in commands))
+        self.assertTrue(any("run_notification_worker" in command for command in commands))
         self.assertTrue(any("run_job_cleanup_worker" in command for command in commands))
         self.assertNotIn("NUMARATOR_API_KEY", backend_start.call_args.kwargs["extra_env"])
         self.assertEqual(backend_start.call_args.kwargs["extra_env"]["EMAIL_HOST_PASSWORD"], "")
         for call in worker_start.call_args_list:
             env = call.kwargs["extra_env"]
-            if "run_compdoc_notification_worker" in call.args[0]:
+            if "run_notification_worker" in call.args[0]:
                 self.assertNotIn("EMAIL_HOST_PASSWORD", env)
                 self.assertEqual(env["TEAMCENTER_PASSWORD"], "")
             else:

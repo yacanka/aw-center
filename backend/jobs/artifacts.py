@@ -30,19 +30,33 @@ class StagedJobArtifact:
     digest: str
 
 
+def _open_stored_input(input_file):
+    if not input_file:
+        raise JobExecutionFailure("This job has no stored input file.", "JOB_INPUT_MISSING")
+    try:
+        return input_file.open("rb")
+    except FileNotFoundError as error:
+        raise JobExecutionFailure(
+            "The stored input file for this job is missing.", "JOB_INPUT_MISSING"
+        ) from error
+
+
 def materialize_job_input(job):
     """Copy and integrity-check a stored job input into a temporary file."""
 
     suffix = Path(job.input_name).suffix.lower()
-    temporary = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
     digest = hashlib.sha256()
-    with job.input_file.open("rb") as source, temporary:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            temporary.write(chunk)
-            digest.update(chunk)
-    if digest.hexdigest() != job.input_sha256:
-        Path(temporary.name).unlink(missing_ok=True)
-        raise JobExecutionFailure("Stored input failed integrity verification.", "JOB_INPUT_CORRUPT")
+    temporary = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+    try:
+        with temporary, _open_stored_input(job.input_file) as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                temporary.write(chunk)
+                digest.update(chunk)
+        if digest.hexdigest() != job.input_sha256:
+            raise JobExecutionFailure("Stored input failed integrity verification.", "JOB_INPUT_CORRUPT")
+    except Exception:
+        remove_temporary_artifact(temporary.name)
+        raise
     return Path(temporary.name)
 
 

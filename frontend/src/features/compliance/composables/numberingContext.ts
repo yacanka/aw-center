@@ -1,6 +1,6 @@
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { fetchNumberingFormat, type NumberingContextField } from '../api/compdocNumbering'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import type { ICompDoc } from '../models/compdocs'
 import { resolvedChapters } from '../models/documentPanels'
 
@@ -47,14 +47,22 @@ export function useNumberingContext(
 ) {
   const fields = ref<NumberingContextField[]>([])
   const values = ref<Record<string, string>>({})
-  const displayValues = computed(() =>
-    documents?.value.length === 1
-      ? documentNumberingContext(values.value, documents.value[0])
-      : values.value
-  )
+  const displayValues = computed(() => {
+    const selected = documents?.value
+    if (!selected?.length) return values.value
+    const common = documentNumberingContext(values.value, selected[0])
+    for (const key of ['ata', 'moc'] as const) {
+      if (
+        Object.hasOwn(common, key) &&
+        selected.some((document) => documentKeywordValue(document, key) !== common[key])
+      )
+        common[key] = ''
+    }
+    return common
+  })
   const loading = ref(false)
   const loaded = ref(false)
-  const error = ref('')
+  const error = ref<ErrorFeedback>('')
   let controller: AbortController | undefined
   const valid = computed(
     () =>
@@ -109,8 +117,7 @@ export function useNumberingContext(
       )
       loaded.value = true
     } catch (cause) {
-      if (!current.signal.aborted)
-        error.value = cause instanceof Error ? cause.message : formatApiError(cause)
+      if (!current.signal.aborted) error.value = formatApiErrorFeedback(cause)
     } finally {
       if (!current.signal.aborted) loading.value = false
     }

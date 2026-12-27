@@ -117,7 +117,6 @@ def _summary(metrics):
         ("Authority approved", f'{metrics["approval_percentage"]:.1f}%',
          f'{metrics["approved_count"]} of {metrics["document_count"]} documents'),
         ("High risk", str(metrics["high_risk_count"]), "Policy-based priorities"),
-        ("Overdue actions", str(metrics["action_overdue_count"]), "Past next-action date"),
         ("Plan variance", f'{metrics["schedule_variance"]:+d}', "Issued minus scheduled"),
     ])
 
@@ -140,7 +139,6 @@ def _comparison_section(comparison):
     result.append(_cards([
         ("Approved documents", f'{delta["approved_count"]:+d}', "Net change"),
         ("Approval rate", f'{delta["approval_percentage"]:+.1f} pp', "Percentage points"),
-        ("Overdue actions", f'{delta["action_overdue_count"]:+d}', "Net change"),
         ("Scope", f'{delta["document_count"]:+d}', "Net active-document change"),
     ]))
     result.append(Spacer(1, 4))
@@ -152,8 +150,7 @@ def _comparison_section(comparison):
 
 
 def _project_table(projects):
-    headers = ["Project", "Active", "Approved", "Approval rate", "Issued / plan",
-               "Overdue actions", "High risk"]
+    headers = ["Project", "Active", "Approved", "Approval rate", "Issued / plan", "High risk"]
     rows = [[_paragraph(value, "tablehead") for value in headers]]
     for project in projects:
         rows.append([
@@ -162,10 +159,9 @@ def _project_table(projects):
             _paragraph(str(project["approved_count"])),
             _ApprovalBar(project["approval_percentage"]),
             _paragraph(f'{project["issued_count"]} / {project["scheduled_count"]}'),
-            _paragraph(str(project["action_overdue_count"])),
             _paragraph(str(project["high_risk_count"])),
         ])
-    table = Table(rows, colWidths=[CONTENT_WIDTH - 420, 45, 60, 80, 75, 85, 75],
+    table = Table(rows, colWidths=[CONTENT_WIDTH - 335, 45, 60, 80, 75, 75],
                   repeatRows=1, hAlign="LEFT")
     table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), NAVY),
@@ -189,9 +185,7 @@ def _priorities(priorities):
             _paragraph(f'{item["project_name"]} / {item["document_name"]}'),
             _paragraph(
                 f'{item["level"].upper()} ({item["score"]}/100) | '
-                f'{item["stage_age_days"]} days in stage | '
-                f'Owner: {item.get("owner") or "Unassigned"} | '
-                f'Action due: {_calendar_date(item.get("next_action_due_date"))}', "muted",
+                f'{item["stage_age_days"]} days in stage', "muted",
             ),
             _paragraph(item["reason"], "muted"),
             *([_paragraph("Decision reference: " + item["decision_reference"], "muted")]
@@ -251,14 +245,7 @@ def build_report_pdf(report, comparison):
             "priorities, not delay probabilities. Data-quality counts represent issues, "
             "not unique documents. Capture time does not assert external-source freshness.", "muted",
         ),
-        _paragraph(
-            f'Data-quality issues: {report["totals"]["data_quality_issue_count"]} | '
-            f'Unassigned: {report["totals"]["unassigned_count"]} | '
-            f'Actions due within 7 days: {report["totals"]["action_due_soon_count"]} | '
-            f'Pending internal review / approval tasks: '
-            f'{report["totals"]["pending_review_count"]} / '
-            f'{report["totals"]["pending_approval_count"]}', "muted",
-        ),
+        _paragraph(f'Data-quality issues: {report["totals"]["data_quality_issue_count"]}', "muted"),
     ])
     document.build(story, onFirstPage=_footer, onLaterPages=_footer)
     return output.getvalue()

@@ -23,7 +23,7 @@ from jobs.models import Job, JobStatus
 from jobs.worker import claim_next_job, execute_claimed_job
 from orgs.models import Panel, PanelAtaChapter, Project, ProjectRoleAssignment
 
-from compliance.models import ComplianceDocument, CoverPage, CoverPageNumberAllocation, ReviewTask, TrackingProfile
+from compliance.models import ComplianceDocument, CoverPage, CoverPageNumberAllocation, DocumentFollow
 
 
 NUMARATOR_SETTINGS = {
@@ -103,6 +103,21 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
         payload = self.payload()
         payload["document"]["document_no"] = "TD-2"
         self.assertEqual(self.client.post(self.url, payload, format="json").status_code, 202)
+
+    def test_company_scopes_drafts_and_distinguishes_open_allocations(self):
+        cover = CoverPage.objects.create(project=self.project, number="CP-1")
+        ComplianceDocument.objects.create(
+            project=self.project, cover_page=cover, document_name="Generated document", company="First",
+        )
+        payload = self.payload()
+        payload["document"]["company"] = " FIRST "
+        self.assertEqual(self.client.post(self.url, payload, format="json").status_code, 400)
+        self.assertFalse(Job.objects.exists())
+        payload["document"]["company"] = "Second"
+        response = self.client.post(self.url, payload, format="json")
+        self.assertEqual(response.status_code, 202, response.data)
+        allocation, = self.client.get(self.url).data["results"]
+        self.assertEqual(allocation["company"], "Second")
 
     def test_editor_can_enqueue_idempotently_but_viewer_cannot(self):
         payload = self.payload()
@@ -431,23 +446,9 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
             panel=self.panel,
             cover_page=cover_page,
             document_name="Waiting for a number",
-            owner=self.editor,
             document_no="TD-ORIGINAL",
         )
-        profile = TrackingProfile.objects.create(
-            document=document, docproof_issue="A", docproof_status="current",
-            docproof_checked_at=timezone.now(),
-        )
-        review = ReviewTask.objects.create(
-            document=document,
-            kind=ReviewTask.Kind.REVIEW,
-            assignee=self.editor,
-            assignee_username=self.editor.username,
-            requested_by=self.editor,
-            requested_by_username=self.editor.username,
-            request_note="Review the unnumbered document.",
-            source_version=document.version,
-        )
+        follow = DocumentFollow.objects.create(user=self.editor, document=document)
         client = client_class.return_value
         client.generate_number.return_value = GeneratedNumber(
             43, "CP-2026-0043", "COVER_PAGE", "active", "num-request-1"
@@ -466,29 +467,39 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
         self.assertEqual(response.status_code, 202)
         self.assertEqual(document.cover_page.number, "CP-2026-0043")
         self.assertEqual(document.version, 2)
-        review.refresh_from_db()
-        self.assertEqual(review.status, ReviewTask.Status.SUPERSEDED)
         self.assertEqual(ComplianceDocument.objects.count(), 1)
-        profile.refresh_from_db()
-        self.assertEqual(profile.docproof_status, "never_checked")
-        self.assertEqual(profile.version, 2)
+        self.assertTrue(DocumentFollow.objects.filter(pk=follow.pk, document=document).exists())
 
-    def test_existing_document_allocation_rejects_archived_or_shared_cover_page(self):
+    def test_deleted_target_cannot_start_numbering_after_validation(self):
+        from compliance.numbering import create_allocation
+
+        document, payload = self.existing_payload()
+
+        def delete_before_enqueue(**kwargs):
+            document.delete()
+            return create_allocation(**kwargs)
+
+        with patch("compliance.numbering_views.create_allocation", side_effect=delete_before_enqueue):
+            response = self.client.post(self.url, payload, format="json")
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["code"], "VERSION_CONFLICT")
+        self.assertFalse(CoverPageNumberAllocation.objects.exists())
+        self.assertFalse(Job.objects.exists())
+
+    def test_existing_document_allocation_rejects_missing_document_or_shared_cover_page(self):
         cover_page = CoverPage.objects.create(project=self.project, number="", issue="A")
-        archived = ComplianceDocument.objects.create(
+        existing = ComplianceDocument.objects.create(
             project=self.project,
             panel=self.panel,
             cover_page=cover_page,
-            document_name="Archived document",
-            is_archived=True,
+            document_name="Existing document",
         )
-        archived_response = self.client.post(
+        missing_response = self.client.post(
             self.url,
-            {**self.payload(name=archived.document_name), "document_id": str(archived.pk)},
+            {**self.payload(name=existing.document_name), "document_id": str(uuid4())},
             format="json",
         )
-        archived.is_archived = False
-        archived.save(update_fields=["is_archived"])
         ComplianceDocument.objects.create(
             project=self.project,
             panel=self.panel,
@@ -497,11 +508,11 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
         )
         shared_response = self.client.post(
             self.url,
-            {**self.payload(name=archived.document_name), "document_id": str(archived.pk)},
+            {**self.payload(name=existing.document_name), "document_id": str(existing.pk)},
             format="json",
         )
 
-        self.assertEqual(archived_response.status_code, 400)
+        self.assertEqual(missing_response.status_code, 400)
         self.assertEqual(shared_response.status_code, 400)
         self.assertEqual(CoverPageNumberAllocation.objects.count(), 0)
         self.assertEqual(Job.objects.count(), 0)
@@ -532,7 +543,7 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
         client.generate_number.return_value = GeneratedNumber(
             42, "CP-2026-0042", "COVER_PAGE", "active", "num-request-1"
         )
-        client.mark_used.side_effect = NumaratorTemporaryError("temporary")
+        client.mark_used.side_effect = NumaratorTemporaryError("Numarator did not respond in time.")
         response = self.client.post(self.url, self.payload(), format="json")
         execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
         allocation = CoverPageNumberAllocation.objects.get(pk=response.data["id"])
@@ -540,6 +551,8 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
         self.assertEqual(allocation.status, CoverPageNumberAllocation.Status.USE_PENDING)
         self.assertEqual(ComplianceDocument.objects.count(), 1)
         self.assertEqual(allocation.current_job.status, JobStatus.FAILED)
+        self.assertIn("document is saved", allocation.current_job.message)
+        self.assertIn("did not respond in time", allocation.error_detail)
 
         client.mark_used.side_effect = None
         client.mark_used.return_value = GeneratedNumber(
@@ -673,12 +686,11 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
         self.assertEqual(document.document_name, "Another editor's change")
         client_class.return_value.mark_used.assert_not_called()
 
-    def test_missing_cover_page_filter_is_scoped_paginated_and_excludes_archived(self):
+    def test_missing_cover_page_filter_is_scoped_paginated_and_excludes_deleted(self):
         first, _ = self.existing_payload("First")
         second, _ = self.existing_payload("Second")
-        archived, _ = self.existing_payload("Archived")
-        archived.is_archived = True
-        archived.save()
+        removed, _ = self.existing_payload("Removed")
+        removed.delete()
         numbered, _ = self.existing_payload("Numbered")
         numbered.cover_page.number = "CP-EXISTING"
         numbered.cover_page.save()

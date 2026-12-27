@@ -125,7 +125,7 @@ describe('compliance dashboard scope', () => {
     return wrapper
   }
 
-  it('scopes charts and risks to a cover number and resets unavailable modes on project change', async () => {
+  it('keeps panel scope for cover counts and clears focus on project change', async () => {
     const summary = dashboardSummary()
     summary.cover_page_groups = [{ cover_page_no: 'CP.+1', analytics: summary.panels[0].analytics }]
     summary.panels = [{ ...summary.panels[0], ata: '   ' }]
@@ -136,20 +136,20 @@ describe('compliance dashboard scope', () => {
     expect(breakdown.props('hasCover')).toBe(true)
     await wrapper.find('tr').trigger('dblclick')
     await flushPromises()
-    expect(mocks.risks.mock.lastCall![1]).toMatchObject({ page: 1, cover_page_no: 'CP.+1' })
-    expect(wrapper.findComponent(CompDocTimelineDashboard).props('documentCount')).toBe(1)
+    expect(mocks.risks.mock.lastCall![1]).toMatchObject({ page: 1, panel: 'Systems' })
+    expect(wrapper.findComponent(CompDocTimelineDashboard).props('documentCount')).toBe(3)
     const cat = wrapper.findAllComponents({ name: 'DoughnutChart' })[1]
     cat.props('options').onClick({}, [{ datasetIndex: 0, index: 0 }])
     expect(mocks.push).toHaveBeenLastCalledWith({
       name: 'compdocs',
       params: { project: 'ozgur' },
-      query: { dashboard_cat: 'A', dashboard_cover_page_no: 'CP.+1' }
+      query: { dashboard_cat: 'A', dashboard_panel: 'Systems' }
     })
     await wrapper.setProps({ project: 'aesa' })
     await flushPromises()
     const next = wrapper.findComponent(CompDocPanelDashboard)
-    expect(next.props('mode')).toBe('panel')
-    expect(next.props('hasCover')).toBe(false)
+    expect(next.props('mode')).toBe('cover')
+    expect(next.props('hasCover')).toBe(true)
     expect(next.props('selectedPanel')).toBeUndefined()
   })
 
@@ -446,6 +446,7 @@ describe('compliance dashboard scope', () => {
       ...source,
       document_id: `priority-${index}`,
       document_name: `Priority ${index}`,
+      company: `Publisher ${index}`,
       level,
       score: [90, 70, 30, 20][index]
     }))
@@ -475,6 +476,7 @@ describe('compliance dashboard scope', () => {
     expect(risk.text()).toContain('The list includes scores above zero.')
     const headers = risk.findAll('.priority-header')
     expect(headers).toHaveLength(4)
+    expect(headers[0].text()).toContain('Publisher 0')
     const colors = headers.map((header) => header.findComponent({ name: 'NTag' }).props('color'))
     expect(new Set(colors.map((color) => color.color)).size).toBe(4)
     const select = risk.findComponent(stubs.NSelect)

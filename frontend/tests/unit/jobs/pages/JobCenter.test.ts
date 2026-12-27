@@ -27,6 +27,9 @@ import {
 import type { Job } from '@/features/jobs/api/jobs'
 
 const route = reactive({ query: {} as { job?: string } })
+vi.mock('@/features/session/stores/session', () => ({
+  useSessionStore: () => ({ getUser: { id: 71 } })
+}))
 vi.mock('vue-router', () => ({ useRoute: () => route }))
 vi.mock('@/features/jobs/api/jobs', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/features/jobs/api/jobs')>()),
@@ -112,6 +115,7 @@ function center() {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   vi.clearAllMocks()
+  localStorage.clear()
   route.query = {}
   vi.mocked(api.fetchJobs).mockResolvedValue(page('current'))
   vi.mocked(api.fetchJobSystemStatus).mockResolvedValue({
@@ -127,6 +131,26 @@ afterEach(() => {
 })
 
 describe('Job Center polling lifecycle', () => {
+  it('applies filters without a submit, remembers status and keeps free text private', async () => {
+    const wrapper = center()
+    await flushPromises()
+    wrapper.getComponent(NSelect).vm.$emit('update:value', 'failed')
+    await flushPromises()
+    expect(api.fetchJobs).toHaveBeenLastCalledWith(
+      1,
+      20,
+      expect.objectContaining({ status: 'failed' })
+    )
+    wrapper.findAllComponents(NInput)[0].vm.$emit('update:value', 'private-reference')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(api.fetchJobs).toHaveBeenLastCalledWith(
+      1,
+      20,
+      expect.objectContaining({ kind: 'private-reference' })
+    )
+    expect(JSON.stringify(localStorage)).not.toContain('private-reference')
+    expect(center().getComponent(NSelect).props('value')).toBe('failed')
+  })
   it('does not reopen linked job details after closing them during initialization', async () => {
     const pending = deferred<Awaited<ReturnType<typeof api.fetchJobs>>>()
     vi.mocked(api.fetchJobs).mockReturnValueOnce(pending.promise)

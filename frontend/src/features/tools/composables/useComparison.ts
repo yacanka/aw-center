@@ -1,7 +1,7 @@
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { usePageJob } from '@/features/jobs/composables/usePageJob'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import {
   comparisonFamily,
   enqueueComparison,
@@ -13,6 +13,21 @@ import {
   type ExcelSelection,
   type ComparisonInput
 } from '@/features/tools/api/unifiedComparison'
+
+/** A suggested worksheet, header or row identity needs explicit review when uncertain. */
+export function canSkipTableReview(data: ComparisonInspection) {
+  return (
+    !data.matching.requires_input &&
+    !data.matching.ambiguous_count &&
+    ['keys', 'content'].includes(data.matching.method) &&
+    [data.first, data.second].every(
+      (table) =>
+        table.sheets.length === 1 &&
+        table.excluded_rows === 0 &&
+        table.header_confirmation_required === false
+    )
+  )
+}
 
 /** Keep uploads, inspected snapshots and requests tied to one visible file pair. */
 export function useComparison() {
@@ -31,11 +46,11 @@ export function useComparison() {
   const selection = ref<ExcelSelection>({})
   const queueing = ref(false)
   const loadingInspection = ref(false)
-  const error = ref('')
+  const error = ref<ErrorFeedback>('')
   const inspectedSignature = ref('')
   let generation = 0
   let disposed = false
-  let downloadOnCompletion: string | null = null
+  let continueInspection: string | null = null
   const submission = useIdempotentAction()
   let inspectedJobId = ''
 
@@ -43,6 +58,7 @@ export function useComparison() {
     first.value ? comparisonFamily(first.value.name) : inspectionId.value ? 'excel' : null
   )
   const fileError = computed(() => {
+    if (first.value?.size === 0 || second.value?.size === 0) return 'Choose non-empty files.'
     if (
       (first.value && !comparisonFamily(first.value.name)) ||
       (second.value && !comparisonFamily(second.value.name))
@@ -95,7 +111,9 @@ export function useComparison() {
       validOptions.value &&
       presets.value.length > 0 &&
       (family.value !== 'excel' ||
-        Boolean(inspection.value && !dirty.value && !inspection.value.matching.requires_input))
+        !inspection.value ||
+        dirty.value ||
+        (!inspection.value.matching.requires_input && !inspection.value.matching.ambiguous_count))
   )
 
   function setFile(side: 'first' | 'second', file: File | null) {
@@ -109,9 +127,9 @@ export function useComparison() {
     inspectedJobId = ''
     monitor.reset()
     error.value = ''
-    downloadOnCompletion = null
+    continueInspection = null
     submission.reset()
-    options.value.output_type = family.value === 'excel' ? 'excel' : 'word'
+    if (side === 'first') options.value.output_type = family.value === 'excel' ? 'excel' : 'word'
   }
 
   function setPreset(preset: string) {
@@ -127,7 +145,7 @@ export function useComparison() {
     selection.value = value
   }
 
-  async function start(inspecting: boolean) {
+  async function start(inspecting: boolean, proceed = false) {
     if (!(inspecting ? canInspect.value : canCompare.value)) return
     const input: ComparisonInput = inspectionId.value
       ? { inspectionId: inspectionId.value }
@@ -153,11 +171,11 @@ export function useComparison() {
         )
       )
       if (disposed || generation !== version) return
-      downloadOnCompletion = inspecting ? null : next.id
+      continueInspection = inspecting && proceed ? next.id : null
       if (inspecting) inspectedJobId = ''
-      monitor.setJob(next)
+      monitor.setJob(next, true, !inspecting)
     } catch (caught) {
-      if (!disposed && generation === version) error.value = formatApiError(caught)
+      if (!disposed && generation === version) error.value = formatApiErrorFeedback(caught)
     } finally {
       queueing.value = false
     }
@@ -165,6 +183,8 @@ export function useComparison() {
 
   async function loadInspection(id: string) {
     const version = generation
+    const proceed = continueInspection === id
+    continueInspection = null
     inspectedJobId = id
     loadingInspection.value = true
     try {
@@ -175,9 +195,13 @@ export function useComparison() {
       selection.value = structuredClone(data.selection)
       options.value = { ...data.options }
       inspectedSignature.value = signature()
+      if (proceed && canSkipTableReview(data)) {
+        loadingInspection.value = false
+        await start(false)
+      }
     } catch (caught) {
       if (!disposed && generation === version) {
-        error.value = formatApiError(caught)
+        error.value = formatApiErrorFeedback(caught)
         inspectedJobId = ''
       }
     } finally {
@@ -192,17 +216,13 @@ export function useComparison() {
       if (job?.status !== 'succeeded') return
       if (job.kind === 'comparison.inspect' && inspectedJobId !== job.id)
         await loadInspection(job.id)
-      if (job.kind === 'comparison.compare' && downloadOnCompletion === job.id) {
-        downloadOnCompletion = null
-        await monitor.download()
-      }
     }
   )
   onMounted(async () => {
     try {
       presets.value = (await fetchComparisonPresets()).presets
     } catch (caught) {
-      error.value = formatApiError(caught)
+      error.value = formatApiErrorFeedback(caught)
     }
   })
   onBeforeUnmount(() => {
@@ -232,7 +252,7 @@ export function useComparison() {
     setPreset,
     updateSelection,
     inspect: () => start(true),
-    compare: () => start(false),
+    compare: () => start(family.value === 'excel' && (!inspection.value || dirty.value), true),
     retryInspection: () => monitor.job.value && loadInspection(monitor.job.value.id)
   }
 }

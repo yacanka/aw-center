@@ -1,6 +1,7 @@
 from django.contrib import admin
 from django.core.exceptions import PermissionDenied
 from django.utils.text import capfirst
+from rest_framework.exceptions import APIException
 from simple_history.admin import SimpleHistoryAdmin
 
 from .models import (
@@ -10,13 +11,9 @@ from .models import (
     CoverPageNumberAllocation,
     DocumentPurgeAudit,
     ImportAudit,
-    NotificationLog,
-    NotificationPolicy,
-    ReviewTask,
-    TrackingProfile,
     WorkflowEvent,
 )
-from .purging import DocumentPurgeError, purge_document
+from .purging import purge_document
 
 
 class ReadOnlyAdminMixin:
@@ -42,7 +39,7 @@ class ImmutableHistoryAdmin(ReadOnlyAdminMixin, SimpleHistoryAdmin):
 
 @admin.register(ComplianceDocument)
 class ComplianceDocumentAdmin(ImmutableHistoryAdmin):
-    """Allow superusers to purge archived documents through a fenced path."""
+    """Allow superusers to purge documents through a fenced path."""
 
     actions = None
 
@@ -51,7 +48,6 @@ class ComplianceDocumentAdmin(ImmutableHistoryAdmin):
             request.user.is_active
             and request.user.is_staff
             and request.user.is_superuser
-            and (obj is None or obj.is_archived)
         )
 
     def get_deleted_objects(self, objs, request):
@@ -60,8 +56,11 @@ class ComplianceDocumentAdmin(ImmutableHistoryAdmin):
         )
         allocation_label = CoverPageNumberAllocation._meta.verbose_name
         allocation_prefix = f"{capfirst(allocation_label)}:"
-        # The purge service retains the allocation and clears its protected
-        # document link before deletion, so it must not block admin confirmation.
+        # Only completed allocations can be detached while preserving the number.
+        if CoverPageNumberAllocation.objects.filter(document__in=objs).exclude(
+            status=CoverPageNumberAllocation.Status.COMPLETED,
+        ).exists():
+            return deleted_objects, model_count, perms_needed, protected
         protected = [
             related
             for related in protected
@@ -71,14 +70,17 @@ class ComplianceDocumentAdmin(ImmutableHistoryAdmin):
         return deleted_objects, model_count, perms_needed, protected
 
     def delete_model(self, request, obj):
+        if request.POST.get("post") != "yes" or request.POST.get("version") != str(obj.version):
+            raise PermissionDenied("Reopen the confirmation for the current document version.")
         try:
             purge_document(
+                project=obj.project,
                 document_id=obj.pk,
                 expected_version=obj.version,
                 operator=request.user,
                 reason="Deleted through Django admin.",
             )
-        except DocumentPurgeError as error:
+        except APIException as error:
             raise PermissionDenied(str(error)) from error
 
 
@@ -92,9 +94,5 @@ class CertificationTargetRevisionAdmin(ImmutableEvidenceAdmin):
 admin.site.register(CoverPage, ImmutableHistoryAdmin)
 admin.site.register(CoverPageNumberAllocation, ImmutableEvidenceAdmin)
 admin.site.register(WorkflowEvent, ImmutableEvidenceAdmin)
-admin.site.register(ReviewTask, ImmutableEvidenceAdmin)
-admin.site.register(TrackingProfile, ImmutableEvidenceAdmin)
-admin.site.register(NotificationLog, ImmutableEvidenceAdmin)
-admin.site.register(NotificationPolicy, ImmutableEvidenceAdmin)
 admin.site.register(ImportAudit, ImmutableEvidenceAdmin)
 admin.site.register(DocumentPurgeAudit, ImmutableEvidenceAdmin)

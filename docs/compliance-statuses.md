@@ -16,7 +16,7 @@ Status names are single-line strings of at most 128 characters. Codes retain the
 
 The compliance settings page separates shared status options from browser-local table preferences. Viewers can read the catalog. Managers can add options and delete unused options; editors can introduce options through imports.
 
-Any current use, including an archived document, prevents deletion. Historical use alone does not prevent deletion, and historical text remains intact. Unused options remain until a manager deletes them; options are never automatically garbage-collected. Development test-data reset clears non-default options alongside documents.
+Any current use prevents deletion. Historical use alone does not prevent deletion, and historical text remains intact. Unused options remain until a manager deletes them; options are never automatically garbage-collected. Development test-data reset clears non-default options alongside documents.
 
 ## API and migration
 
@@ -51,7 +51,7 @@ and `cover_page_no`. Path headers and retired secondary reference headers are
 excluded from automatic mapping. Preview the import again if its confirmation
 token was issued before the upgrade.
 
-The initial schema in `compliance/0001_baseline` creates the current document and
+The initial schema in `compliance/0001_baseline_20261225` creates the current document and
 history columns and enforces project-scoped document identity. Use an empty database
 for the first installation. See the [deployment runbook](deployment.md).
 

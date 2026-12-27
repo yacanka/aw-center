@@ -47,11 +47,13 @@ def authorized_guides(user) -> tuple[GuideEntry, ...]:
 
 
 def _menu_access(user, path):
+    if path == "/doors/agent":
+        return False
     if user.is_superuser:
         return True
     if path in {"/developer/test-data", "/projects"}:
         return False
-    if path in {"/developer/doors", "/developer/teamcenter"}:
+    if path in {"/developer/doors", "/developer/teamcenter", "/management-reports"}:
         return user.is_staff
     if path == "/users":
         return user.is_staff and any(user.has_perm(name) for name in ("auth.view_user", "auth.add_user"))

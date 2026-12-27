@@ -1,5 +1,6 @@
 """Active Workspace 2025-06 Finder request and bounded result projection."""
 
+from datetime import datetime
 from typing import Any
 
 from .exceptions import TeamcenterProtocolError
@@ -24,7 +25,7 @@ def search_body(text: str, start: int, limit: int) -> dict[str, Any]:
         "searchInput": {
             "attributesToInflate": [
                 "object_name", "checked_out_user", "object_desc", "release_status_list",
-                "fnd0InProcess", "awp0CellProperties",
+                "date_released", "fnd0InProcess", "awp0CellProperties",
             ],
             "columnFilters": [],
             "cursor": {"endIndex": 0, "endReached": False, "startIndex": 0, "startReached": False},
@@ -74,6 +75,17 @@ def property_values(model, name, *, display=False):
     return values
 
 
+def release_timestamp(values):
+    """Keep the vendor offset, normalizing compact offsets for browser ISO parsing."""
+    if not values:
+        return None
+    try:
+        timestamp = datetime.fromisoformat(values[0].strip())
+    except ValueError:
+        return None
+    return timestamp.isoformat() if timestamp.tzinfo is not None else None
+
+
 def cell_fields(model):
     """Parse label\\:value, splitting only once so descriptions can contain delimiters."""
     fields = {}
@@ -90,6 +102,7 @@ def summary(uid, model):
         raise TeamcenterProtocolError("Missing Teamcenter result object.")
     fields = cell_fields(model)
     statuses = property_values(model, "release_status_list", display=True)
+    dates = property_values(model, "date_released")
     return {
         "uid": uid,
         "type": model.get("type") if isinstance(model.get("type"), str) else "",
@@ -97,6 +110,7 @@ def summary(uid, model):
         "revision": next(iter(property_values(model, "item_revision_id") or []), fields.get("Revision", "")),
         "description": next(iter(property_values(model, "object_desc") or []), ""),
         "statuses": statuses or property_values(model, "release_status_list") or [],
+        **({"released_at": release_timestamp(dates)} if dates is not None else {}),
         "cells": fields,
     }
 

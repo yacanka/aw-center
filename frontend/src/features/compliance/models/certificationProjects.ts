@@ -13,6 +13,11 @@ export type CertificationCard = {
   members: CertificationProject[]
 }
 
+/** A sole visible group still requires a choice when it has more than one member. */
+export function onlyCertificationProject(cards: CertificationCard[]) {
+  return cards.length === 1 && cards[0].members.length === 1 ? cards[0].members[0].slug : undefined
+}
+
 export function certificationCards(projects: readonly CertificationProject[]): CertificationCard[] {
   const entries = projects.flatMap((project) =>
     project.selection ? [{ project, selection: project.selection }] : []
@@ -41,6 +46,13 @@ export function certificationCards(projects: readonly CertificationProject[]): C
         members: [project]
       })
     }
+  }
+  for (const card of cards.values()) {
+    if (!card.grouped || card.members.length !== 1) continue
+    const member = card.members[0]
+    const label = member.selection?.label ?? member.name
+    if (card.label !== label) card.label += ' · ' + label
+    card.grouped = false
   }
   return [...cards.values()]
 }

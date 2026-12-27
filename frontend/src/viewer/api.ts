@@ -17,6 +17,7 @@ export interface ViewerDocument {
   id: string
   document_name: string
   document_no: string | null
+  company: string
   status: string
   panel: string
   panel_id: string
@@ -35,7 +36,6 @@ export interface ViewerDocument {
   target_date: string | null
   revised_target_date: string | null
   release_date: string | null
-  next_action_due_date: string | null
 }
 
 async function request(
@@ -60,25 +60,47 @@ async function request(
     credentials: 'same-origin',
     cache: 'no-store',
     signal
+  }).catch((error: unknown) => {
+    if (signal?.aborted || !(error instanceof TypeError)) throw error
+    throw new Error(
+      'Masaüstü görüntüleyicisine bağlanılamadı. Uygulamanın açık olduğunu kontrol edip panoyu yeniden açın.'
+    )
   })
   if (!response.ok) {
     if (response.status === 403) throw new Error('Oturumu masaüstü uygulamasından yeniden açın.')
     if (response.status === 404 && accept === 'application/pdf') {
-      throw new Error('TC sertifikası şu anda kullanılamıyor.')
+      throw new Error(
+        'Seçili projenin tip sertifikası bulunamadı. Veri kaynağını yenileyin ve sertifikanın projeye eklendiğini kontrol edin.'
+      )
     }
     if (response.status === 409) {
       const problem = await response.json().catch(() => null)
       if (typeof problem?.detail === 'string') throw new Error(problem.detail)
     }
+    if (method === 'POST' && path !== '/viewer/refresh') {
+      throw new Error(
+        'Görüntüleyici ayarı kaydedilemedi. Masaüstü uygulamasını yeniden açıp ayarı kontrol edin.'
+      )
+    }
+    if (response.status === 404)
+      throw new Error('Seçili kayıt bu veri kaynağında bulunamadı. Proje listesini yenileyin.')
     throw new Error(
-      'Veri kaynağı okunamadı. Masaüstü uygulamasındaki kaynak seçimini kontrol edin.'
+      'Görüntüleyici seçili veri kaynağını okuyamadı. Masaüstü uygulamasında kaynak dosyasının erişilebilir olduğunu kontrol edin.'
     )
   }
   return response
 }
 
 async function read(path: string, method: 'GET' | 'POST', signal: AbortSignal) {
-  return (await request(path, method, signal)).json()
+  const response = await request(path, method, signal)
+  try {
+    return await response.json()
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    throw new Error(
+      'Görüntüleyiciden eksik veya geçersiz veri geldi. Masaüstü uygulamasından kaynağı yenileyin.'
+    )
+  }
 }
 
 export type ViewerTheme = 'light' | 'dark' | 'system'

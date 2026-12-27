@@ -67,9 +67,9 @@ class StatusCatalogTests(CatalogTestMixin, TestCase):
             self.assertEqual(self.add("Not allowed").status_code, 403)
             self.assertEqual(self.client.delete(self.base + f'statuses/{response.data["id"]}/').status_code, 403)
 
-    def test_current_and_archived_use_blocks_delete_but_history_does_not(self):
+    def test_current_use_blocks_delete_but_history_does_not(self):
         option = self.add("Custom Review").data
-        document = self.document("custom_review", is_archived=True)
+        document = self.document("custom_review")
         url = self.base + f'statuses/{option["id"]}/'
         self.assertEqual(self.client.delete(url).status_code, 409)
         WorkflowEvent.objects.create(document=document, sequence=1, status="custom_review", effective_date=date.today())
@@ -150,17 +150,14 @@ class StatusCatalogTests(CatalogTestMixin, TestCase):
         project = Project.objects.create(slug="status-test", name="Status test")
         self.assertEqual(list(DocumentStatus.objects.filter(project=project).values_list("value", flat=True)), ["unknown"])
 
-    def test_default_seed_preserves_custom_options_and_workflow_history(self):
-        from importlib import import_module
-        from django.apps import apps
-        from django.db import connection
+    def test_ensuring_default_status_preserves_custom_options_and_workflow_history(self):
         from compliance.models import DocumentStatus
+        from compliance.status_catalog import ensure_status
         document = self.document("existing_status")
         event = WorkflowEvent.objects.create(document=document, sequence=1, status="historical_only", effective_date=date.today())
         DocumentStatus.objects.create(project=self.project, value="existing_status", label="Custom label")
-        migration = import_module("compliance.migrations.0002_seed_default_statuses")
-        migration.seed_default_statuses(apps, connection.schema_editor())
-        migration.seed_default_statuses(apps, connection.schema_editor())
+        ensure_status(self.project, "unknown", "Unknown")
+        ensure_status(self.project, "unknown", "Unknown")
         self.assertEqual(DocumentStatus.objects.get(project=self.project, value="existing_status").label, "Custom label")
         self.assertEqual(set(DocumentStatus.objects.filter(project=self.project).values_list("value", flat=True)), {"unknown", "existing_status"})
         document.refresh_from_db()

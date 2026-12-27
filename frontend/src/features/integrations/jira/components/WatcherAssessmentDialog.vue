@@ -1,19 +1,24 @@
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useConnectionPrompt } from '@/features/integrations/composables/useConnectionPrompt'
 import type { UploadFileInfo } from 'naive-ui'
 import type { JiraProject } from '../api/jiraProjects'
-import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, getApiErrorCode, type ErrorFeedback } from '@/shared/api/apiError'
 import { assessWatcherPdf } from '../api/watcher'
 
 const props = defineProps<{ projects: JiraProject[] }>()
-const router = useRouter()
+const promptConnection = useConnectionPrompt()
 const visible = ref(false)
 const busy = ref(false)
 const selectedProjects = ref<string[]>([])
 const files = ref<UploadFileInfo[]>([])
+const validPdf = computed(() => {
+  const file = files.value[0]?.file
+  return !!file?.size && /\.pdf$/i.test(file.name)
+})
 const answer = ref('')
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 const reconnect = ref(false)
 const assessedFile = ref('')
 watch(
@@ -39,7 +44,7 @@ function open(): void {
 }
 async function submit(): Promise<void> {
   const file = files.value[0]?.file
-  if (!file || !selectedProjects.value.length || busy.value) return
+  if (!file || !validPdf.value || !selectedProjects.value.length || busy.value) return
   busy.value = true
   error.value = ''
   reconnect.value = false
@@ -48,15 +53,18 @@ async function submit(): Promise<void> {
     answer.value = (await assessWatcherPdf(file, selectedProjects.value)).assessment
     assessedFile.value = file.name
   } catch (reason) {
-    error.value = formatApiError(reason)
+    error.value = formatApiErrorFeedback(reason)
     reconnect.value = getApiErrorCode(reason) === 'INTEGRATION_CONNECTION_REQUIRED'
+    if (visible.value && reconnect.value) void openAiConnection()
   } finally {
     busy.value = false
   }
 }
-function openAiConnection() {
-  visible.value = false
-  void router.push({ name: 'integrations', query: { connect: 'ai-chat' } })
+async function openAiConnection() {
+  if (await promptConnection('ai-chat')) {
+    reconnect.value = false
+    error.value = ''
+  }
 }
 async function copyAssessment(): Promise<void> {
   try {
@@ -116,7 +124,7 @@ defineExpose({ open })
         </n-upload>
       </n-form-item>
       <n-alert v-if="error" type="error" role="alert">
-        {{ error }}
+        <ErrorMessage :message="error" />
         <n-button v-if="reconnect" text type="primary" @click="openAiConnection">
           Connect AI Chat
         </n-button>
@@ -124,9 +132,12 @@ defineExpose({ open })
       <n-button
         type="primary"
         :loading="busy"
-        :disabled="!files.length || !selectedProjects.length"
+        :disabled="!validPdf || !selectedProjects.length"
         @click="submit"
         >Assess document</n-button
+      >
+      <n-text v-if="files.length && !validPdf" role="alert" type="error"
+        >Choose a non-empty PDF file.</n-text
       >
       <n-text v-if="busy" role="status"
         >Reviewing nine disciplines. This may take a few minutes.</n-text

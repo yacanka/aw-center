@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+from dataclasses import asdict, dataclass
 from datetime import timedelta
 
 from cryptography.fernet import InvalidToken
@@ -15,6 +16,7 @@ from integrations.credential_keys import credential_cipher, decode_master_key
 from orgs.access_policy import authorized_project_ids
 from orgs.models import Project, ProjectRoleAssignment
 
+from .identity import DocProofUser
 from .models import PersonalIntegrationConnection
 
 
@@ -78,18 +80,29 @@ def _cipher(provider):
         raise _storage_unavailable() from None
 
 
-def seal_credential(owner, provider, credential):
-    payload = json.dumps([str(owner.pk), provider, provider_origin(provider), credential])
+@dataclass(frozen=True, repr=False)
+class _ConnectionData:
+    credential: str
+    docproof_user: DocProofUser | None = None
+
+
+def seal_credential(owner, provider, credential, *, docproof_user: DocProofUser | None = None):
+    data = [str(owner.pk), provider, provider_origin(provider), credential]
+    if docproof_user is not None:
+        if provider != "docproof":
+            raise ValueError("Unexpected DocProof profile.")
+        data.append(asdict(docproof_user))
+    payload = json.dumps(data)
     return CIPHERTEXT_PREFIX + _cipher(provider).encrypt(payload.encode()).decode("ascii")
 
 
-def _unseal(record):
+def _unseal(record) -> _ConnectionData:
     cipher = _cipher(record.provider)
     if not record.ciphertext.startswith(CIPHERTEXT_PREFIX):
         # Older records cannot be opened with the derived key. Let their owner reconnect.
         raise _required()
     try:
-        owner_id, provider, origin, credential = json.loads(
+        owner_id, provider, origin, credential, *profile = json.loads(
             cipher.decrypt(record.ciphertext.removeprefix(CIPHERTEXT_PREFIX).encode("ascii"))
         )
         if (
@@ -99,7 +112,11 @@ def _unseal(record):
             or not credential
         ):
             raise ValueError
-        return credential
+        if not profile:
+            return _ConnectionData(credential)
+        if provider != "docproof" or len(profile) != 1:
+            raise ValueError
+        return _ConnectionData(credential, DocProofUser(**profile[0]))
     except InvalidToken:
         raise _storage_unavailable() from None
     except (ValueError, TypeError, UnicodeError):
@@ -161,23 +178,25 @@ def _terminal_check(record):
 
 def connection_status(owner, provider):
     record = _records(owner, provider).first()
+    data = None
     if record and record.state != State.DISCONNECTED:
         try:
-            valid = (
-                not _expired(record)
-                and not (record.state == State.CHECKING and _terminal_check(record))
-                and bool(_unseal(record))
-            )
+            valid = not _expired(record) and not (record.state == State.CHECKING and _terminal_check(record))
+            if valid:
+                data = _unseal(record)
         except ConnectionsError as error:
             # A temporarily missing or mismatched key must not erase stored credentials.
             valid = error.code == "INTEGRATION_STORAGE_UNAVAILABLE"
         if not valid:
             _clear(record)
             record.refresh_from_db()
-    return {"state": record.state if record else State.DISCONNECTED, "version": record.version if record else 0}
+    status = {"state": record.state if record else State.DISCONNECTED, "version": record.version if record else 0}
+    if data and data.docproof_user and record.state == State.CONNECTED:
+        status["name"] = data.docproof_user.name
+    return status
 
 
-def _active_credential(owner, provider, *, fence=False, with_version=False):
+def _active_record(owner, provider, *, fence=False):
     records = _records(owner, provider)
     # On SQLite acquire the writer lock before reading the credential snapshot.
     if fence and not records.filter(state=State.CONNECTED).update(version=F("version")):
@@ -187,7 +206,21 @@ def _active_credential(owner, provider, *, fence=False, with_version=False):
     record = records.first()
     if not record or record.state != State.CONNECTED or _expired(record):
         raise _required()
-    credential = _unseal(record)
+    return record
+
+
+def require_docproof_user(owner) -> DocProofUser:
+    """Read the member verified with this owner's active DocProof session."""
+    user = _unseal(_active_record(owner, "docproof")).docproof_user
+    if user is None:
+        # Sessions established before currentuser validation need a reconnect.
+        raise _required()
+    return user
+
+
+def _active_credential(owner, provider, *, fence=False, with_version=False):
+    record = _active_record(owner, provider, fence=fence)
+    credential = _unseal(record).credential
     return (credential, record.version) if with_version else credential
 
 
@@ -209,7 +242,7 @@ def invalidate_credential(owner, provider, credential, *, version=None):
     record = records.first()
     if record:
         try:
-            if hmac.compare_digest(_unseal(record), credential):
+            if hmac.compare_digest(_unseal(record).credential, credential):
                 _clear(record)
         except ConnectionsError:
             return
@@ -226,15 +259,18 @@ def pending_credential(owner, provider, version):
     record = _records(owner, provider).filter(version=version, state=State.CHECKING).first()
     if not record or _expired(record) or not can_connect(owner, provider):
         raise _required()
-    return _unseal(record)
+    return _unseal(record).credential
 
 
-def finish_validation(owner, provider, version, valid):
+def finish_validation(owner, provider, version, valid, *, validated_ciphertext=None):
     rows = _records(owner, provider).filter(version=version, state=State.CHECKING)
     if valid:
+        # Attach verified member data only if this validation still owns the slot.
+        changes = {"ciphertext": validated_ciphertext} if validated_ciphertext is not None else {}
         return bool(rows.filter(expires_at__gt=timezone.now()).update(
             state=State.CONNECTED,
             expires_at=timezone.now() + timedelta(hours=1) if provider in {"docproof", "teamcenter"} else None,
+            **changes,
         ))
     return bool(rows.update(
         state=State.DISCONNECTED, version=F("version") + 1, ciphertext="", expires_at=None,
@@ -272,7 +308,7 @@ def disconnect(owner, provider, *, confirm=False, version=None, before_clear=Non
         raise connection_changed()
     if before_clear is not None and record.state == State.CONNECTED:
         try:
-            fingerprint = credential_fingerprint(owner, provider, _unseal(record))
+            fingerprint = credential_fingerprint(owner, provider, _unseal(record).credential)
         except ConnectionsError:
             fingerprint = None
         if fingerprint:

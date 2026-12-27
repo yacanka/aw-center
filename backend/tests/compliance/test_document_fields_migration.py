@@ -37,6 +37,17 @@ class ComplianceDocumentFieldsMigrationTests(CatalogTestMixin, TestCase):
         self.assertEqual(document.history.count(), 2)
         call_command("check_compliance_identity", stdout=StringIO())
 
+    def test_company_keys_apply_to_bulk_creation_database_constraints_and_identity_check(self):
+        def document(company, number):
+            return ComplianceDocument(project=self.project, cover_page=self.cover, document_name="Same",
+                                      document_no=number, company=company)
+
+        for number in (None, "01"):
+            ComplianceDocument.objects.bulk_create([document("A", number), document("B", number)])
+            with self.assertRaises(IntegrityError), transaction.atomic():
+                document(" a ", number).save()
+        call_command("check_compliance_identity", stdout=StringIO())
+
     def test_identity_check_reports_conflicts_even_when_stored_keys_are_stale(self):
         first = self.document("First", "TD-1")
         second = self.document("Other", "TD-2")

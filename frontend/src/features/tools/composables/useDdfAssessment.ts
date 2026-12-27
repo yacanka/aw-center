@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useConnectionPrompt } from '@/features/integrations/composables/useConnectionPrompt'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
 import type { IDdf } from '../models/ddf'
 import type { DdfController } from './ddfController'
@@ -8,7 +8,7 @@ import type { DdfController } from './ddfController'
 export function useDdfAssessment(store: DdfController, showResult: (data: string[]) => void) {
   const request = useLatestRequest()
   const reconnectAi = ref(false)
-  const router = useRouter()
+  const promptConnection = useConnectionPrompt()
 
   async function analyze(row: IDdf) {
     if (store.isAssessing(row.id)) return
@@ -19,11 +19,14 @@ export function useDdfAssessment(store: DdfController, showResult: (data: string
     const saved = store.getList.find((entry) => entry.id === row.id)
     if (!saved || saved.comments_revision !== row.comments_revision) return
     if (result.ok) showResult(result.data)
-    else reconnectAi.value = result.code === 'INTEGRATION_CONNECTION_REQUIRED'
+    else if (result.code === 'INTEGRATION_CONNECTION_REQUIRED') {
+      reconnectAi.value = true
+      void openAiConnection()
+    }
   }
 
-  function openAiConnection() {
-    void router.push({ name: 'integrations', query: { connect: 'ai-chat' } })
+  async function openAiConnection() {
+    if (await promptConnection('ai-chat')) reconnectAi.value = false
   }
 
   return { analyze, reconnectAi, openAiConnection, invalidate: request.invalidate }

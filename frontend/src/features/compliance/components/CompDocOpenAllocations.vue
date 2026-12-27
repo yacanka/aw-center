@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { showErrorMessage } from '@/shared/services/notify'
 import { ref, watch } from 'vue'
 import { isActiveJobStatus } from '@/features/jobs/api/jobs'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
-import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, getApiErrorCode } from '@/shared/api/apiError'
 import { formatTurkishDateTime } from '@/shared/utils/time'
+import { withCompany } from '../api/compdocWorkspace'
 import {
   fetchNumberingOptions,
   listOpenAllocations,
@@ -39,7 +41,7 @@ async function load() {
       count.value = data.count
     }
   } catch (error) {
-    if (isCurrent()) window.$message.error(formatApiError(error))
+    if (isCurrent()) showErrorMessage(formatApiErrorFeedback(error))
   } finally {
     if (isCurrent()) loading.value = false
   }
@@ -71,7 +73,7 @@ async function refreshConnection() {
     const options = await fetchNumberingOptions(props.project)
     if (isCurrent()) connectionRequired.value = options.configured === true && !options.available
   } catch (error) {
-    if (isCurrent()) window.$message.error(formatApiError(error))
+    if (isCurrent()) showErrorMessage(formatApiErrorFeedback(error))
   }
 }
 
@@ -87,7 +89,7 @@ async function resume(row: OpenAllocation) {
       if (getApiErrorCode(error) === 'INTEGRATION_CONNECTION_REQUIRED') {
         connectionRequired.value = true
       }
-      window.$message.error(formatApiError(error))
+      showErrorMessage(formatApiErrorFeedback(error))
     }
   } finally {
     if (isCurrent()) {
@@ -111,7 +113,7 @@ defineExpose({ openModal })
     class="app-modal app-modal--large"
   >
     <n-space vertical>
-      <NumaratorConnectionPrompt v-if="connectionRequired" @refresh="refreshConnection" />
+      <NumaratorConnectionPrompt required v-if="connectionRequired" @refresh="refreshConnection" />
       <n-flex
         ><n-select
           v-model:value="status"
@@ -124,7 +126,7 @@ defineExpose({ openModal })
         <n-list v-if="rows.length"
           ><n-list-item v-for="row in rows" :key="row.id">
             <n-thing
-              :title="row.document_name || row.number || row.id"
+              :title="withCompany(row.document_name || row.number || row.id, row.company)"
               :description="formatTurkishDateTime(row.updated_at)"
             >
               {{ row.status.replaceAll('_', ' ') }} · {{ row.job_status || 'No queued job' }}

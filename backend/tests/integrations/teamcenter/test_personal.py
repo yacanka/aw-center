@@ -7,6 +7,7 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from requests import Session
+from requests.exceptions import ReadTimeout, SSLError
 from rest_framework.test import APIClient
 
 from integrations.connections.models import PersonalIntegrationConnection
@@ -88,6 +89,40 @@ class PersonalTeamcenterTests(TestCase):
         self.assertEqual(PersonalIntegrationConnection.objects.get(owner=self.user).ciphertext, "")
         self.post.assert_called_once()
 
+    @patch("integrations.teamcenter.transport.TeamcenterTransport.backoff")
+    def test_connection_reports_tls_failure_without_storing_session(self, _backoff):
+        self.post.side_effect = SSLError("private")
+        response = self.client.post(CONNECTION, COOKIES, format="json")
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.data["code"], "TEAMCENTER_TLS_FAILED")
+        self.assertIn("secure connection", response.data["detail"])
+        self.assertNotIn("private", str(response.data))
+        self.assertEqual(PersonalIntegrationConnection.objects.get(owner=self.user).ciphertext, "")
+
+    @patch("integrations.teamcenter.transport.TeamcenterTransport.backoff")
+    def test_lookup_reports_causes_without_losing_the_session_or_exposing_service_data(self, _backoff):
+        self.connect()
+        oversized = reply({})
+        oversized.headers["Content-Length"] = str(2**31)
+        for result, code, detail in (
+            (ReadTimeout("private"), "TEAMCENTER_TIMEOUT", "respond"),
+            (reply({"private": True}, 404), "TEAMCENTER_ENDPOINT_NOT_FOUND", "endpoint"),
+            (reply({"private": True}, 429), "TEAMCENTER_RATE_LIMITED", "too many requests"),
+            (reply({"private": True}, 503), "TEAMCENTER_SERVICE_UNAVAILABLE", "service"),
+            (reply(["private"]), "TEAMCENTER_INVALID_RESPONSE", "response"),
+            (oversized, "TEAMCENTER_RESPONSE_TOO_LARGE", "size limit"),
+            (reply({"partialErrors": [{"messages": ["private"]}]}), "TEAMCENTER_SERVICE_REJECTED", "part"),
+        ):
+            with self.subTest(code=code):
+                self.post.side_effect = result if isinstance(result, Exception) else None
+                self.post.return_value = result
+                response = self.lookup()
+                self.assertEqual(response.status_code, 502)
+                self.assertEqual(response.data["code"], code)
+                self.assertIn(detail, response.data["detail"].lower())
+                self.assertNotIn("private", str(response.data))
+                self.assertEqual(self.client.get(CONNECTION).data["state"], "connected")
+
     def test_invalid_session_disconnected_and_no_fallback(self):
         self.connect()
         self.post.return_value = reply({}, 401)
@@ -95,6 +130,64 @@ class PersonalTeamcenterTests(TestCase):
         self.assertEqual(self.client.get(CONNECTION).data["state"], "disconnected")
         self.assertEqual(self.lookup().status_code, 409)
         self.assertEqual(self.post.call_count, 2)
+
+    def test_document_issue_reads_only_offset_aware_release_dates_from_finder(self):
+        self.connect()
+
+        def model(value, status="Released"):
+            return {"props": {
+                "awp0CellProperties": {"dbValues": [r"ID\:DOC-1", r"Revision\:A"]},
+                "release_status_list": {"uiValues": [status]},
+                "date_released": {"dbValues": [value], "uiValues": ["localized"]},
+            }}
+
+        models = {
+            "A": model("2026-12-31T23:15:00-0500"),
+            "B": model("2026-12-31T23:15:00"),
+            "C": model("2026-02-30T12:00:00Z"),
+            "D": model("2026-12-31T23:15:00Z", "In Work"),
+        }
+        self.post.return_value = reply({"plain": list(models), "modelObjects": models})
+        rows = self.lookup().json()["results"]
+        self.assertEqual([row["released_at"] for row in rows], ["2026-12-31T23:15:00-05:00", None, None, None])
+        search = self.post.call_args.kwargs["json"]["body"]["searchInput"]
+        self.assertIn("date_released", search["attributesToInflate"])
+        self.assertEqual(self.post.call_count, 2)
+
+    def test_missing_finder_dates_are_read_together_by_revision_uid(self):
+        self.connect()
+        models = {
+            uid: {"type": "ItemRevision", "props": {
+                "awp0CellProperties": {"dbValues": [r"ID\:DOC-1", r"Revision\:" + uid]},
+                "release_status_list": {"uiValues": ["Released"]},
+            }}
+            for uid in ("A", "B")
+        }
+        self.post.side_effect = [
+            reply({"plain": list(models), "modelObjects": models}),
+            reply({"modelObjects": {"B": {"props": {"date_released": {"dbValues": ["2026-01-01T00:15:00Z"]}}}}}),
+        ]
+        rows = self.lookup().json()["results"]
+        self.assertEqual([row["released_at"] for row in rows], [None, "2026-01-01T00:15:00+00:00"])
+        self.assertEqual(self.post.call_args.kwargs["json"]["body"], {
+            "objects": [{"uid": uid, "type": "ItemRevision"} for uid in models],
+            "attributes": ["date_released"],
+        })
+
+    def test_optional_date_error_preserves_issue_but_expired_session_is_rejected(self):
+        self.connect()
+        finder = {"plain": ["A"], "modelObjects": {"A": {"props": {
+            "awp0CellProperties": {"dbValues": [r"ID\:DOC-1", r"Revision\:A"]},
+            "release_status_list": {"uiValues": ["Released"]},
+        }}}}
+        self.post.side_effect = [
+            reply(finder), reply({"partialErrors": ["private"]}), reply(finder), reply({}, 401),
+        ]
+        with self.assertLogs("integrations.teamcenter.operations", level="WARNING") as logged:
+            row, = self.lookup().json()["results"]
+        self.assertNotIn("private", str(logged.output))
+        self.assertEqual((row["issue"], row["released_at"]), ("A", None))
+        self.assertEqual(self.lookup().data["code"], "TEAMCENTER_AUTH_FAILED")
 
     def test_document_issue_uses_only_direct_revision_hits_in_server_order(self):
         self.connect()

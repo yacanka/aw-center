@@ -5,7 +5,10 @@ from typing import Any
 
 from requests import RequestException
 
-from .exceptions import TeamcenterAuthenticationError, TeamcenterConnectionError, TeamcenterProtocolError
+from .exceptions import (
+    TeamcenterAuthenticationError, TeamcenterConnectionError, TeamcenterHTTPError,
+    TeamcenterProtocolError, TeamcenterResponseTooLarge,
+)
 from .protocol import raise_for_partial_errors
 
 
@@ -17,7 +20,7 @@ def validate_response_status(response) -> None:
     # An expired Active Workspace session can redirect to interactive sign-in.
     if response.status_code in {301, 302, 303, 307, 308, 401, 403}:
         raise TeamcenterAuthenticationError("Teamcenter rejected the session.")
-    raise TeamcenterProtocolError("Teamcenter returned an HTTP error.")
+    raise TeamcenterHTTPError(response.status_code)
 
 
 def declared_content_length(response) -> int:
@@ -32,14 +35,14 @@ def read_bounded_content(response, limit: int) -> bytes:
     """Read streamed response content without exceeding a byte limit."""
     if declared_content_length(response) > limit:
         response.close()
-        raise TeamcenterProtocolError("Teamcenter response exceeded the configured size limit.")
+        raise TeamcenterResponseTooLarge("Teamcenter response exceeded the configured size limit.")
     chunks = []
     total = 0
     try:
         for chunk in response.iter_content(chunk_size=64 * 1024):
             total += len(chunk)
             if total > limit:
-                raise TeamcenterProtocolError("Teamcenter response exceeded the configured size limit.")
+                raise TeamcenterResponseTooLarge("Teamcenter response exceeded the configured size limit.")
             chunks.append(chunk)
         return b"".join(chunks)
     except RequestException as error:

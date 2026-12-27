@@ -47,6 +47,15 @@
           :status="changed('mom_no')"
         />
       </n-form-item-gi>
+      <n-form-item-gi span="12" path="responsible" label="External responsible">
+        <n-input
+          v-model:value="compdoc.responsible"
+          maxlength="64"
+          :readonly="readonly"
+          :status="changed('responsible')"
+          @keydown.enter.prevent
+        />
+      </n-form-item-gi>
       <n-form-item-gi span="12" path="requirements" label="Requirements">
         <n-dynamic-tags v-model:value="compdoc.requirements" :disabled="readonly" />
       </n-form-item-gi>

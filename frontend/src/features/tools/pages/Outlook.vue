@@ -1,17 +1,30 @@
 <script setup lang="ts">
 import { formatTurkishDateTime } from '@/shared/utils/time'
-import { h, ref, reactive } from 'vue'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
+import { showErrorMessage } from '@/shared/services/notify'
+import { computed, defineAsyncComponent, h, ref, reactive, watch } from 'vue'
 import { NUpload, NUploadDragger, NButton, NCard, NDataTable } from 'naive-ui'
-import type { NotificationType } from 'naive-ui'
+import type { NotificationType, UploadFileInfo } from 'naive-ui'
 import { useRouter } from 'vue-router'
 import { IAttachment, IMsg } from '@/features/tools/models/outlook'
 import { saveBlobAsFile } from '@/shared/services/download'
 import { downloadOutlookAttachmentBlob } from '@/features/tools/api/outlookAttachmentFiles'
+import { isPdfAttachment } from '@/features/tools/api/outlookAttachmentPolicy'
 import { parseOutlookMessage } from '@/features/tools/api/outlookMessages'
 
 const router = useRouter()
-const fileList = ref<any[]>([])
+const EcrMailTask = defineAsyncComponent(
+  () => import('@/features/integrations/jira/components/EcrMailTask.vue')
+)
+const inMailTask = computed(() => router.currentRoute?.value.query.task === 'ecr')
+const fileList = ref<UploadFileInfo[]>([])
+const reading = ref(false)
+const validFile = computed(() => {
+  const file = fileList.value[0]?.file
+  return !!file?.size && /\.msg$/i.test(file.name)
+})
 const msg = ref<null | IMsg>(null)
+const pdfCount = computed(() => msg.value?.attachments.filter(isPdfAttachment).length ?? 0)
 const taskStatus = ref<{
   visible: boolean
   title: string
@@ -27,6 +40,13 @@ const taskStatus = ref<{
 })
 
 const downloads = reactive(new Map<string, 'pending' | 'downloaded' | 'expired' | 'invalid'>())
+
+// Returning to the message must not offer to start the same consumed attachments again.
+watch(inMailTask, (active) => {
+  if (!active && taskStatus.value.status === 'success' && downloads.size) {
+    taskStatus.value.status = ''
+  }
+})
 
 const columns = [
   { title: 'Name', key: 'name' },
@@ -67,10 +87,9 @@ function classifyWithMsgSubject(str: string) {
   const rules = [
     {
       regex: /crb\s+\d+/i, // regex: /^[a-zçğıöşü]+\s+crb+\s+\d+\s+call$/i,
-      module: 'ecrTask',
+      module: 'ecr',
       label: 'CRB CALL detected',
-      message:
-        'Open the server-owned ECR workflow to review the PDF snapshot, approve the publication plan, and follow its durable JIRA job.'
+      message: 'Review each ECR before publishing to JIRA.'
     }
   ]
 
@@ -97,7 +116,9 @@ function runMailTask(message: IMsg) {
     taskStatus.value.description = classified.description
     taskStatus.value.module = classified.module
   } else {
-    window.$message.warning('Unknown mail task')
+    window.$message.warning(
+      'The message subject does not match a supported task. You can still download its attachments.'
+    )
   }
 }
 
@@ -114,18 +135,23 @@ async function download(attachment: IAttachment): Promise<void> {
     else if (status === 409) downloads.set(key, 'invalid')
     else {
       downloads.delete(key)
-      window.$message.error('Download failed. Retry or read the message again.')
+      showErrorMessage(formatApiErrorFeedback(error))
     }
   }
 }
 
 async function sendFile() {
-  taskStatus.value.status = ''
-  if (fileList.value.length === 0) {
-    window.$message.warning('Önce .msg dosyası seçin.')
+  const file = fileList.value[0]?.file
+  if (
+    !file ||
+    !validFile.value ||
+    reading.value ||
+    Array.from(downloads.values()).includes('pending')
+  )
     return
-  }
-  const file = fileList.value[0].file as File
+  reading.value = true
+  taskStatus.value.status = ''
+  msg.value = null
   const fd = new FormData()
   fd.append('file', file)
 
@@ -135,20 +161,29 @@ async function sendFile() {
     downloads.clear()
     msg.value = res
     runMailTask(res)
-  } catch (e: any) {
-    window.$message.error('The Outlook message could not be read safely.')
+    fileList.value = []
+  } catch (error) {
+    showErrorMessage(formatApiErrorFeedback(error))
     window.$loadingBar.error()
   } finally {
+    reading.value = false
     window.$loadingBar.finish()
   }
-  fileList.value = []
 }
 
-function handleItemHeaderClick() {}
+function startTask() {
+  if (!msg.value) return
+  void router.push({ name: 'acceleratorOutlook', query: { task: taskStatus.value.module } })
+}
+
+function markConsumed(key: string) {
+  downloads.set(key, 'downloaded')
+}
 </script>
 
 <template>
-  <n-space vertical size="large">
+  <EcrMailTask v-if="inMailTask" :message="msg" @consumed="markConsumed" />
+  <n-space v-else vertical size="large">
     <n-card>
       <n-flex justify="space-between" align="center">
         <n-h2 style="margin: 0">Outlook Task</n-h2>
@@ -156,7 +191,7 @@ function handleItemHeaderClick() {}
       </n-flex>
     </n-card>
     <n-alert
-      v-show="taskStatus.status != ''"
+      v-if="!fileList.length && taskStatus.status"
       :title="taskStatus.title"
       :type="taskStatus.status"
       closable
@@ -165,26 +200,42 @@ function handleItemHeaderClick() {}
       <n-flex justify="center" style="margin: 8px">
         <n-button
           v-if="taskStatus.status == 'success'"
-          @click="router.push({ name: taskStatus.module })"
+          :disabled="Array.from(downloads.values()).includes('pending')"
+          @click="startTask"
         >
-          Start Task
+          {{
+            pdfCount
+              ? 'Review ' + pdfCount + (pdfCount === 1 ? ' PDF' : ' PDFs')
+              : 'Choose an ECR PDF'
+          }}
         </n-button>
       </n-flex>
     </n-alert>
-    <n-card title="Upload MSG file and Parse">
+    <n-card title="Read Outlook message">
       <NUpload
         v-model:file-list="fileList"
         accept=".msg"
         :max="1"
         :show-file-list="true"
-        :custom-request="sendFile"
-        :default-upload="true"
+        :disabled="reading || Array.from(downloads.values()).includes('pending')"
+        :default-upload="false"
       >
-        <NUploadDragger> Click or drag .msg file to this area to upload </NUploadDragger>
+        <NUploadDragger> Choose or drop an Outlook .msg file here </NUploadDragger>
       </NUpload>
+      <n-text v-if="fileList.length && !validFile" type="error" role="alert"
+        >Choose a non-empty .msg file.</n-text
+      >
+      <n-button
+        v-if="fileList.length"
+        type="primary"
+        :loading="reading"
+        :disabled="!validFile"
+        @click="sendFile"
+        >Read message</n-button
+      >
     </n-card>
 
-    <n-card v-if="msg" title="Mail Info">
+    <n-card v-if="msg && !fileList.length" title="Mail Info">
       <div>
         <div><b>Subject:</b> {{ msg.mail.subject }}</div>
         <div><b>From:</b> {{ msg.mail.sender }}</div>
@@ -199,7 +250,7 @@ function handleItemHeaderClick() {}
         <div><b>Date:</b> {{ formatTurkishDateTime(msg.mail.date, true) }}</div>
       </div>
       <div v-if="msg.mail.body_plain">
-        <n-collapse @item-header-click="handleItemHeaderClick" arrow-placement="right">
+        <n-collapse arrow-placement="right">
           <n-collapse-item title="Body" name="body" display-directive="if">
             <n-card>
               <pre class="app-preformatted">{{ msg.mail.body_plain }}</pre>
@@ -209,7 +260,7 @@ function handleItemHeaderClick() {}
       </div>
     </n-card>
 
-    <n-card v-if="msg" title="Attachments">
+    <n-card v-if="msg && !fileList.length" title="Attachments">
       <NDataTable :columns="columns" :data="msg.attachments" :bordered="false" :scroll-x="720" />
     </n-card>
   </n-space>
@@ -217,7 +268,6 @@ function handleItemHeaderClick() {}
 
 <style scoped>
 pre {
-  background: #f6f6f6;
   padding: 8px;
   border-radius: 6px;
 }

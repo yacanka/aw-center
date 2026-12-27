@@ -116,17 +116,19 @@ def column_pairs(old, new, selected=None):
         return [[index, lookup[label.strip().casefold()]] for index, label in enumerate(old.columns)
                 if left[label.strip().casefold()] == right[label.strip().casefold()] == 1]
     if not isinstance(selected, list) or len(selected) > MAX_COLUMNS:
-        raise CompareError('Select valid column mappings.')
+        raise CompareError(f'Select at most {MAX_COLUMNS} pairs of old and new columns.')
     used_old, used_new = set(), set()
-    for pair in selected:
+    for number, pair in enumerate(selected, 1):
         if (not isinstance(pair, list) or len(pair) != 2
                 or any(type(index) is not int for index in pair)):
-            raise CompareError('Select valid column mappings.')
+            raise CompareError(f'Column mapping {number} needs one column from each table.')
         first, second = pair
         if not 0 <= first < len(old.columns) or not 0 <= second < len(new.columns):
-            raise CompareError('A selected column does not exist.')
+            side = 'old' if not 0 <= first < len(old.columns) else 'new'
+            raise CompareError(f'Column mapping {number} refers to a column missing from the {side} table.')
         if first in used_old or second in used_new:
-            raise CompareError('Each column may be mapped only once.')
+            side = 'old' if first in used_old else 'new'
+            raise CompareError(f'Column mapping {number} reuses a column already mapped in the {side} table.')
         used_old.add(first)
         used_new.add(second)
     return selected

@@ -2,6 +2,7 @@ from datetime import timedelta
 from io import BytesIO
 import json
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
@@ -103,9 +104,18 @@ class ComparisonJobTests(JobTestCase):
     def test_integrity_and_expired_inspections_rejected(self):
         content = book([['ID'], [1]])
         job = self.run_job(self.enqueue('inspections/', content, content, 'input.xlsx'))
+        with patch('comparison.views.open_verified_private_file', side_effect=FileNotFoundError('private-path')):
+            missing = self.client.get(BASE + f'inspections/{job.id}/')
+        self.assertEqual(missing.status_code, 409)
+        self.assertEqual(missing.data['code'], 'COMPARE_ARTIFACT_UNAVAILABLE')
+        self.assertIn('inspection result is missing', missing.data['detail'])
+        self.assertNotIn('private-path', str(missing.data))
         with job.output_file.open('wb') as handle:
             handle.write(b'{}')
-        self.assertEqual(self.client.get(BASE + f'inspections/{job.id}/').status_code, 409)
+        tampered = self.client.get(BASE + f'inspections/{job.id}/')
+        self.assertEqual(tampered.status_code, 409)
+        self.assertEqual(tampered.data['code'], 'COMPARE_ARTIFACT_UNAVAILABLE')
+        self.assertIn('could not be verified', tampered.data['detail'])
         Job.objects.filter(pk=job.pk).update(completed_at=timezone.now() - timedelta(days=1000))
         self.assertEqual(self.client.get(BASE + f'inspections/{job.id}/').status_code, 404)
 
@@ -127,6 +137,40 @@ class ComparisonJobTests(JobTestCase):
             execute_claimed_job(claim_next_job('comparison-error-worker'), resolve_job_executor)
         job.refresh_from_db()
         self.assertEqual(job.status, 'failed')
+        self.assertIn('old Word document', job.message)
+        self.assertNotIn('private-data', job.message)
+
+    def test_damaged_file_is_identified_without_exposing_the_contents(self):
+        for extension, first, marker, code in (
+            ('docx', word('First'), 'word/document.xml', 'COMPARE_WORD_INVALID'),
+            ('xlsx', book([['ID'], [1]]), 'xl/workbook.xml', 'COMPARE_EXCEL_INVALID'),
+            ('pdf', b'%PDF-1.7\nprivate-malformed', None, 'COMPARE_PDF_INVALID'),
+        ):
+            with self.subTest(extension=extension):
+                second = BytesIO()
+                if marker:
+                    with ZipFile(second, 'w') as archive:
+                        archive.writestr(marker, '<private-malformed')
+                else:
+                    second.write(b'%PDF-1.7\n')
+                response = self.enqueue(
+                    'inspections/' if extension == 'xlsx' else 'jobs/', first, second.getvalue(),
+                    f'input.{extension}', key=f'bad-input-{extension}',
+                )
+                execute_claimed_job(claim_next_job('comparison-error-worker'), resolve_job_executor)
+                job = Job.objects.get(pk=response.data['id'])
+                self.assertEqual(job.status, 'failed')
+                self.assertEqual(job.error_code, code)
+                self.assertIn('old PDF' if extension == 'pdf' else 'new', job.message)
+                self.assertNotIn('private-malformed', job.message)
+
+    def test_unwritable_report_is_distinct_from_an_unreadable_document(self):
+        response = self.enqueue('jobs/', word('A'), word('B'))
+        with patch('comparison.executor.write_report', side_effect=ValueError('private-data')):
+            execute_claimed_job(claim_next_job('comparison-error-worker'), resolve_job_executor)
+        job = Job.objects.get(pk=response.data['id'])
+        self.assertEqual(job.error_code, 'COMPARE_REPORT_FAILED')
+        self.assertIn('Word report', job.message)
         self.assertNotIn('private-data', job.message)
 
     def test_all_document_and_report_pairs_execute(self):
@@ -172,7 +216,23 @@ class ComparisonJobTests(JobTestCase):
         response = self.enqueue('inspections/', content, content, 'input.xlsx',
                                 {'selection': {'matching': {'mode': 'auto', 'unrelated': 'must-not-persist'}}})
         self.assertEqual(response.status_code, 400)
+        self.assertIn('row matching', response.data['detail'])
         self.assertEqual(Job.objects.count(), 0)
+
+    def test_invalid_options_identify_the_control_before_queuing(self):
+        content = book([['ID'], [1]])
+        for parameters, reason in (
+            ({'preset': 'custom', 'equal_ratio': 10**400, 'weak_equal_ratio': .5}, 'strong match threshold'),
+            ({'preset': 'custom', 'equal_ratio': .6, 'weak_equal_ratio': .7}, 'possible match threshold'),
+            ({'selection': {'second': {'header_row': 22}}}, 'new table'),
+            ({'selection': {'columns': [[0, 1], [2]]}}, 'mapping 2'),
+        ):
+            with self.subTest(reason=reason):
+                response = self.enqueue('inspections/', content, content, 'input.xlsx', parameters)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.data['code'], 'COMPARE_INVALID')
+                self.assertIn(reason, response.data['detail'])
+        self.assertFalse(Job.objects.exists())
 
     def test_excel_and_macro_workbooks_support_both_report_types(self):
         content = book([['ID', 'Value'], [1, '=1+1']])

@@ -200,7 +200,7 @@ bool SetObjectAttribute(Object target, string attributeName, string value, strin
 
 APPEND_HELPER = r'''
 // Scan the entire hierarchy so filters and nested last objects cannot change placement.
-Object awc_append_object(Module source) {
+Object awc_find_tail(Module source) {
     Object awc_tail = null
     Object awc_candidate
     for awc_candidate in entire(source) do {
@@ -211,6 +211,10 @@ Object awc_append_object(Module source) {
             awc_tail = awc_candidate
         }
     }
+    return awc_tail
+}
+
+Object awc_append_object(Module source, Object awc_tail, int excelRow) {
     noError
     Object o = null
     if (null awc_tail) {
@@ -220,7 +224,7 @@ Object awc_append_object(Module source) {
     }
     string awc_create_error = lastError
     if (!null awc_create_error || null o) {
-        awc_stop("Object creation failed")
+        awc_stop("Excel row " excelRow ": Object creation failed")
     }
     return o
 }
@@ -243,6 +247,7 @@ def build_script(mappings, rows, excel_row_numbers, mode, date_rows):
     row_numbers = ",".join(str(number) for number in excel_row_numbers)
     match_helper = MATCH_HELPER if unique_indexes else ""
     append_helper = APPEND_HELPER if mode == "create" else ""
+    append_setup = "Object awc_tail = awc_find_tail(refModule)\n" if mode == "create" else ""
     validations = "\n".join(
         f"    awc_validate_value(refModule, {dxl_quote(item['doors'])}, "
         f"awc_arr_{index}[awc_row], awc_dates_{index}[awc_row], awc_excel_rows[awc_row])"
@@ -250,6 +255,8 @@ def build_script(mappings, rows, excel_row_numbers, mode, date_rows):
         if not item["search"] or item.get("match_mode", "exact") == "exact" or mode == "create"
     )
     return f'''// Run in the current module opened for edit. Review and save changes manually.
+pragma runLim, 0
+
 {HELPERS}
 
 {match_helper}
@@ -277,7 +284,7 @@ for (awc_row = 0; awc_row < {len(rows)}; awc_row++) {{
 
 {append_helper}
 
-Object o
+{append_setup}Object o
 int i = 0
 for (i = 0; i < {len(rows)}; i++) {{
 {build_empty_key_guard(unique_indexes, "i", warn=True)}{operation}
@@ -365,7 +372,8 @@ def build_operation(assignments, mode, has_keys):
     if (!awc_found) {{
         awc_warn(awc_excel_rows[i], "Object not found; row skipped")
     }}'''
-    append = f'''    o = awc_append_object(refModule)
+    append = f'''    o = awc_append_object(refModule, awc_tail, awc_excel_rows[i])
+    awc_tail = o
 {assignments}'''
     if not has_keys:
         return append

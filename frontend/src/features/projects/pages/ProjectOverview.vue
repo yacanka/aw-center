@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { ref } from 'vue'
 import { useSessionStore } from '@/features/session/stores/session'
 import ProjectActionButton from '../components/ProjectActionButton.vue'
@@ -11,14 +12,14 @@ import {
   statusLabels,
   type ProjectOverview
 } from '../api/projectOverview'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { useProjectCatalogStore } from '../stores/projectCatalog'
 
 const session = useSessionStore()
 const catalog = useProjectCatalogStore()
 const projects = ref<ProjectOverview[]>([])
 const loading = ref(false)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 async function load(refresh = false) {
   if (loading.value) return
   loading.value = true
@@ -27,7 +28,7 @@ async function load(refresh = false) {
     projects.value = refresh ? await catalog.refreshConfiguration() : await fetchProjectOverview()
   } catch (cause) {
     projects.value = []
-    error.value = formatApiError(cause)
+    error.value = formatApiErrorFeedback(cause)
   } finally {
     loading.value = false
   }
@@ -54,7 +55,9 @@ function changeTab(value: string) {
           <ProjectActionButton action="refresh" :loading="loading" @click="load(true)" />
         </template>
         <n-spin v-if="loading && !projects.length" aria-label="Projeler yükleniyor" />
-        <n-alert v-else-if="error" type="error" role="alert">{{ error }}</n-alert>
+        <n-alert v-else-if="error" type="error" role="alert"
+          ><ErrorMessage :message="error"
+        /></n-alert>
         <n-empty v-else-if="!projects.length" description="Erişebildiğiniz proje bulunmuyor." />
         <n-space v-else vertical :size="16" :aria-busy="loading">
           <n-collapse>

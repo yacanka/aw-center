@@ -4,7 +4,7 @@ import type {
   DashboardBreakdownMode,
   DashboardPanel
 } from '@/features/compliance/models/compdocDashboard'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 
 export type DashboardLoader = (
   project: string,
@@ -12,12 +12,21 @@ export type DashboardLoader = (
   refresh: boolean
 ) => Promise<CompDocDashboardSummary>
 
+export interface DashboardPreferences {
+  read(): Record<string, unknown>
+  save(value: Record<string, unknown>): void
+}
+
 /** Load analytics for the authorized project selected by the route. */
-export function useCompdocDashboard(project: () => string, fetchDashboard: DashboardLoader) {
+export function useCompdocDashboard(
+  project: () => string,
+  fetchDashboard: DashboardLoader,
+  preferences?: () => DashboardPreferences | undefined
+) {
   const activeProject = computed(project)
   const summary = ref<CompDocDashboardSummary | null>(null)
   const loading = ref(false)
-  const error = ref('')
+  const error = ref<ErrorFeedback>('')
   const breakdownMode = ref<DashboardBreakdownMode>('panel')
   const breakdowns = computed<Record<DashboardBreakdownMode, DashboardPanel[]>>(() => {
     const data = summary.value
@@ -33,14 +42,7 @@ export function useCompdocDashboard(project: () => string, fetchDashboard: Dashb
       ata: [...(data?.panels || []), ...unresolved].filter(
         (row) => row.ata.trim() && row.analytics.total
       ),
-      cover: (data?.cover_page_groups || [])
-        .filter((row) => row.cover_page_no.trim() && row.analytics.total)
-        .map(({ cover_page_no, analytics }) => ({
-          id: `cover:${cover_page_no}`,
-          panel: cover_page_no,
-          ata: '',
-          analytics
-        }))
+      cover: data?.panel_groups || []
     }
   })
   const displayedPanels = computed(() => breakdowns.value[breakdownMode.value])
@@ -48,7 +50,11 @@ export function useCompdocDashboard(project: () => string, fetchDashboard: Dashb
   const selectedPanel = computed(
     () => displayedPanels.value.find((panel) => panel.id === selectedPanelId.value) || null
   )
-  watch(breakdownMode, () => (selectedPanelId.value = null))
+  watch(breakdownMode, () => (selectedPanelId.value = null), { flush: 'sync' })
+  watch([breakdownMode, selectedPanelId], ([mode, panel]) => {
+    if (summary.value && !loading.value && summary.value.project === activeProject.value)
+      preferences?.()?.save({ mode, panel })
+  })
   const focusedAnalytics = computed(() => selectedPanel.value?.analytics || summary.value)
   let activeController: AbortController | null = null
   let requestSequence = 0
@@ -58,7 +64,8 @@ export function useCompdocDashboard(project: () => string, fetchDashboard: Dashb
     activeController?.abort()
     const controller = new AbortController()
     activeController = controller
-    if (projectSlug !== summary.value?.project) {
+    const entering = projectSlug !== summary.value?.project
+    if (entering) {
       summary.value = null
       selectedPanelId.value = null
     }
@@ -68,13 +75,23 @@ export function useCompdocDashboard(project: () => string, fetchDashboard: Dashb
       const result = await fetchDashboard(projectSlug, controller.signal, refresh)
       if (sequence === requestSequence) {
         summary.value = result
+        if (entering) {
+          const saved = preferences?.()?.read()
+          if (saved?.mode === 'ata' || saved?.mode === 'cover' || saved?.mode === 'panel')
+            breakdownMode.value = saved.mode
+          selectedPanelId.value =
+            typeof saved?.panel === 'string' &&
+            displayedPanels.value.some((row) => row.id === saved.panel)
+              ? saved.panel
+              : null
+        }
         if (!displayedPanels.value.length) breakdownMode.value = 'panel'
         if (!selectedPanel.value) selectedPanelId.value = null
       }
     } catch (requestError) {
       if (controller.signal.aborted || sequence !== requestSequence) return
       summary.value = null
-      error.value = formatApiError(requestError)
+      error.value = formatApiErrorFeedback(requestError)
     } finally {
       if (sequence === requestSequence) loading.value = false
     }

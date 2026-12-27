@@ -5,6 +5,7 @@ from django.urls import include, path
 
 from compliance.dashboard_export import DashboardExportView
 from compliance.developer import DeveloperResetView
+from compliance.follow_views import FollowListView, RevisionCheckView
 
 from attention.api import action_center, action_center_decision
 from users.session_api import SessionView
@@ -20,6 +21,8 @@ urlpatterns = [
     path("api/session/", SessionView.as_view(), name="session"),
     path("api/management-reports/", include("management_reports.urls")),
     path("api/projects/", include("projects.urls")),
+    path("api/compliance/follows/", FollowListView.as_view(), name="compliance-follows"),
+    path("api/compliance/follows/check/", RevisionCheckView.as_view(), name="compliance-follow-check"),
     path("api/compliance/dashboard/export/", DashboardExportView.as_view(), name="compliance-dashboard-export"),
     path(
         "api/projects/<slug:project_slug>/organization/",

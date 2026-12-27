@@ -1,5 +1,5 @@
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
@@ -8,6 +8,8 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from integrations.connections import service
+from integrations.connections.identity import DocProofUser
 from integrations.connections.models import PersonalIntegrationConnection
 from integrations.connections.service import (
     ConnectionsError, credential_fingerprint, finish_validation, invalidate_credential,
@@ -15,6 +17,8 @@ from integrations.connections.service import (
 )
 from integrations.credential_keys import credential_cipher
 from integrations.jira.sessions import session_cipher
+from orgs.models import Project, ProjectRoleAssignment
+from tests.fixtures.workflow import seed_projects
 
 
 BASE = "/api/integrations/"
@@ -131,14 +135,93 @@ class PersonalConnectionTests(TestCase):
                 self.assertEqual(record.ciphertext, ciphertext)
         self.assertEqual(require_credential(self.owner, "ai-chat"), "synthetic-token")
 
+    @patch("requests.Session.send")
+    def test_docproof_remembers_only_the_connected_owners_member(self, send):
+        seed_projects()
+        ProjectRoleAssignment.objects.create(
+            project=Project.objects.get(slug="hys"), user=self.owner, domain="compliance", role="editor",
+        )
+        url = BASE + "docproof/connection/"
+        member = DocProofUser("demo-login", "Deneme Üyesi", "demo@example.test")
+        upstream = Mock(status_code=200, headers={"Content-Type": "application/json"})
+        upstream.iter_content.return_value = [
+            '{"content":{"properties":{"name":"Deneme Üyesi","login_name":"demo-login",'
+            '"member_email":"demo@example.test","user_privileges":16}}}'.encode()
+        ]
+        send.side_effect = [upstream, Mock(status_code=401)]
+        response = self.client.post(url, {"jsessionid": "demo.session"}, content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"state": "connected", "version": 1, "name": member.name})
+        self.assertEqual(send.call_args_list[0].args[0].headers["Cookie"], "JSESSIONID=demo.session")
+        self.assertEqual(service.require_docproof_user(self.owner), member)
+        self.assertEqual(require_credential(self.owner, "docproof", with_version=True), ("demo.session", 1))
+        record = PersonalIntegrationConnection.objects.get(owner=self.owner, provider="docproof")
+        for field in ("demo.session", member.name, member.login_name, member.member_email):
+            self.assertNotIn(field, record.ciphertext)
+        for path in (url, BASE):
+            result = self.client.get(path)
+            self.assertEqual(result.status_code, 200)
+            data = result.json()
+            if path == BASE:
+                data = next(item["connection"] for item in data["integrations"] if item["id"] == "docproof")
+            self.assertEqual(data["name"], member.name)
+            for private in ("demo.session", member.login_name, member.member_email):
+                self.assertNotIn(private, result.content.decode())
+        self.client.force_login(self.other)
+        self.assertNotIn("name", self.client.get(url).json())
+        self.assertEqual(send.call_count, 2)
+        with self.assertRaises(ConnectionsError):
+            service.require_docproof_user(self.other)
+        self.client.force_login(self.owner)
+        self.assertEqual(self.client.delete(url).status_code, 204)
+        record.refresh_from_db()
+        self.assertEqual(record.ciphertext, "")
+        self.assertNotIn("name", self.client.get(url).json())
+        with self.assertRaises(ConnectionsError):
+            service.require_docproof_user(self.owner)
+
+    @patch("integrations.connections.service.can_connect", return_value=True)
+    @patch("requests.Session.send")
+    def test_docproof_login_page_does_not_establish_a_connection(self, send, allowed):
+        send.return_value = Mock(status_code=200, headers={"Content-Type": "text/html; charset=UTF-8"})
+        url = BASE + "docproof/connection/"
+        response = self.client.post(url, {"jsessionid": "rejected.session"}, content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["code"], "INTEGRATION_CREDENTIAL_INVALID")
+        send.assert_called_once()
+        record = PersonalIntegrationConnection.objects.get(owner=self.owner, provider="docproof")
+        self.assertEqual((record.state, record.ciphertext), ("disconnected", ""))
+        self.assertNotIn("name", self.client.get(url).json())
+
+    @patch("integrations.connections.service.can_connect", return_value=True)
+    @patch("integrations.docproof.validate_connection")
+    def test_docproof_reconnect_replaces_member_and_stale_failure_cannot_clear_it(self, validate, allowed):
+        url = BASE + "docproof/connection/"
+        old = DocProofUser("previous", "Previous User", "old@example.test")
+        new = DocProofUser("new", "New User", "")
+        validate.side_effect = [old, new]
+        for member in (old, new):
+            response = self.client.post(url, {"jsessionid": "same.session"}, content_type="application/json")
+            self.assertEqual(response.json()["name"], member.name)
+            if member == old:
+                self.assertEqual(self.client.delete(url).status_code, 204)
+        invalidate_credential(self.owner, "docproof", "same.session", version=1)
+        self.assertEqual(service.require_docproof_user(self.owner), new)
+        invalidate_credential(self.owner, "docproof", "same.session", version=3)
+        self.assertNotIn("name", self.client.get(url).json())
+
     def test_docproof_expired_session_is_not_exposed(self):
         record = PersonalIntegrationConnection.objects.create(
             owner=self.owner, provider="docproof", state="connected", version=1,
-            ciphertext=seal_credential(self.owner, "docproof", "synthetic-session"),
+            ciphertext=seal_credential(
+                self.owner, "docproof", "synthetic-session",
+                docproof_user=DocProofUser("test", "Test Member", "test@example.test"),
+            ),
             expires_at=timezone.now() - timedelta(seconds=1),
         )
         response = self.client.get(BASE + "docproof/connection/")
         self.assertEqual(response.json()["state"], "disconnected")
+        self.assertNotIn("name", response.json())
         self.assertNotIn("synthetic-session", response.content.decode())
         record.refresh_from_db()
         self.assertEqual(record.ciphertext, "")

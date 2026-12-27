@@ -1,5 +1,7 @@
 from django.urls import path
 
+from .follow_views import FollowView
+from .doors_export_views import DoorsExportApplyView, DoorsExportAvailabilityView, DoorsExportPreviewView
 from .api import (
     DocumentCollectionView,
     DocumentDetailView,
@@ -23,18 +25,7 @@ from .dashboard_views import (
     DashboardTcCertificateView,
     DashboardView,
 )
-from .lifecycle_views import (
-    ActivityView,
-    ArchiveView,
-    DocProofRefreshView,
-    NotificationPolicyView,
-    RestoreView,
-    ReviewCollectionView,
-    ReviewDecisionView,
-    TrackingView,
-    TransitionView,
-    WorkView,
-)
+from .lifecycle_views import ActivityView, TransitionView
 from .import_views import (
     DoorsImportConfirmView,
     DoorsImportPreviewView,
@@ -59,7 +50,6 @@ urlpatterns = [
     path("dashboard/risks/", DashboardRiskPageView.as_view(), name="compliance-dashboard-risks"),
     path("dashboard/executable/", DashboardExecutableView.as_view(), name="compliance-dashboard-executable"),
     path("dashboard/tc-certificate/", DashboardTcCertificateView.as_view(), name="compliance-dashboard-tc-certificate"),
-    path("notification-policy/", NotificationPolicyView.as_view(), name="compliance-notification-policy"),
     path("numbering-options/", NumberingOptionsView.as_view(), name="compliance-numbering-options"),
     path(
         "number-allocations/",
@@ -77,6 +67,9 @@ urlpatterns = [
         name="compliance-cover-page-allocation-resume",
     ),
     path("export/", ExportView.as_view(), name="compliance-export"),
+    path("exports/doors/availability/", DoorsExportAvailabilityView.as_view(), name="compliance-doors-export-availability"),
+    path("exports/doors/preview/", DoorsExportPreviewView.as_view(), name="compliance-doors-export-preview"),
+    path("exports/doors/apply/", DoorsExportApplyView.as_view(), name="compliance-doors-export-apply"),
     path("imports/doors/settings/", DoorsImportSettingsView.as_view(), name="compliance-doors-import-settings"),
     path("imports/preview/", ImportPreviewView.as_view(), name="compliance-import-preview"),
     path("imports/confirm/", ImportConfirmView.as_view(), name="compliance-import-confirm"),
@@ -102,15 +95,5 @@ urlpatterns = [
     path("<uuid:document_id>/history/", DocumentHistoryView.as_view(), name="compliance-document-history"),
     path("<uuid:document_id>/activity/", ActivityView.as_view(), name="compliance-document-activity"),
     path("<uuid:document_id>/transitions/", TransitionView.as_view(), name="compliance-document-transition"),
-    path("<uuid:document_id>/work/", WorkView.as_view(), name="compliance-document-work"),
-    path("<uuid:document_id>/archive/", ArchiveView.as_view(), name="compliance-document-archive"),
-    path("<uuid:document_id>/restore/", RestoreView.as_view(), name="compliance-document-restore"),
-    path("<uuid:document_id>/tracking/", TrackingView.as_view(), name="compliance-document-tracking"),
-    path(
-        "<uuid:document_id>/tracking/docproof/",
-        DocProofRefreshView.as_view(),
-        name="compliance-document-docproof-refresh",
-    ),
-    path("<uuid:document_id>/reviews/", ReviewCollectionView.as_view(), name="compliance-document-reviews"),
-    path("<uuid:document_id>/reviews/<uuid:review_id>/decision/", ReviewDecisionView.as_view(), name="compliance-review-decision"),
+    path("<uuid:document_id>/follow/", FollowView.as_view(), name="compliance-document-follow"),
 ]

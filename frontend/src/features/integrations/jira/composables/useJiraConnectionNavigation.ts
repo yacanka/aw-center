@@ -1,49 +1,30 @@
-import { useRoute, useRouter } from 'vue-router'
-import { useJiraStore } from '../stores/jira'
+import { getApiErrorCode, formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
+import { readWithConnection, useConnectionPrompt } from '../../composables/useConnectionPrompt'
 
-const jiraQueryKeys = [
-  'jira_tab',
-  'jira_document_tab',
-  'document_job',
-  'minutes_job',
-  'subtask_job',
-  'excel_subtask_job',
-  'dcc_job'
-]
-const connectionReturnKeys = {
-  jira: jiraQueryKeys,
-  ecrTask: ['ecr_workflow'],
-  jobs: ['job', 'status']
+export function isJiraConnectionError(error: unknown) {
+  return [
+    'JIRA_SESSION_REQUIRED',
+    'JIRA_SESSION_INVALID',
+    'JIRA_SAVED_TOKEN_INVALID',
+    'JIRA_RECONNECT_REQUIRED',
+    'DCC_SESSION_INVALID'
+  ].includes(getApiErrorCode(error) || '')
 }
 
 export function useJiraConnectionNavigation() {
-  const route = useRoute()
-  const router = useRouter()
-  const jira = useJiraStore()
-
-  function openJiraConnection(jobId?: string) {
-    const name = route.name
-    if (name === 'jira' || name === 'ecrTask' || name === 'jobs') {
-      const query = Object.fromEntries(
-        connectionReturnKeys[name].flatMap((key) => {
-          const value = route.query[key]
-          return typeof value === 'string' ? [[key, value]] : []
-        })
-      )
-      if (name === 'jira') {
-        const value = route.query.url
-        if (typeof value === 'string') {
-          const issueKey = value
-            .trim()
-            .match(/^(?:https?:\/\/[^?#]+\/browse\/)?([A-Z][A-Z0-9_]*-\d+)\/?$/i)
-          if (issueKey) query.url = issueKey[1]
-        }
-      }
-      if (name === 'jobs' && jobId) query.job = jobId
-      jira.connectionReturn = { name, query }
-    }
-    return router.push({ name: 'integrations', query: { connect: 'jira' } })
+  const connect = useConnectionPrompt()
+  function openJiraConnection(savedTokenInvalid = false, warning: ErrorFeedback = '') {
+    return connect('jira', { savedTokenInvalid, warning })
   }
-
-  return { openJiraConnection }
+  function reconnectJira(error: unknown) {
+    if (!isJiraConnectionError(error)) return Promise.resolve(false)
+    return openJiraConnection(
+      getApiErrorCode(error) === 'JIRA_SAVED_TOKEN_INVALID',
+      formatApiErrorFeedback(error)
+    )
+  }
+  function readJira<T>(read: () => Promise<T>, current: () => boolean) {
+    return readWithConnection(read, reconnectJira, current)
+  }
+  return { openJiraConnection, reconnectJira, readJira }
 }

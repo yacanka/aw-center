@@ -54,7 +54,7 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/doors/agent',
     name: 'doorsAgent',
-    component: lazyRoute(() => import('@/features/tools/pages/doors/DoorsAgent.vue'))
+    redirect: '/home'
   },
   {
     path: '/developer/test-data',

@@ -1,7 +1,6 @@
 """Shared comparison options and lossless report entries."""
 
 from dataclasses import dataclass, field
-from math import isfinite
 
 PRESETS = {
     'strict': {'label': 'Strict matching', 'description': 'Reduce false matches between similar content.',
@@ -72,17 +71,18 @@ class ComparisonResult:
 
 def resolve_options(parameters, family='word'):
     if not isinstance(parameters, dict):
-        raise CompareError('Select valid comparison options.')
+        raise CompareError('The comparison settings must be submitted as one object.')
     preset = parameters.get('preset', 'balanced')
     if not isinstance(preset, str) or preset not in (*PRESETS, 'custom'):
-        raise CompareError('Select a supported matching preset.')
+        raise CompareError('Choose Strict matching, Balanced, Extensive revision or Custom as the matching preset.')
     thresholds = parameters if preset == 'custom' else PRESETS[preset]
     equal = thresholds.get('equal_ratio')
     weak = thresholds.get('weak_equal_ratio')
-    if any(type(value) not in (int, float) or not isfinite(value) for value in (equal, weak)):
-        raise CompareError('Thresholds must be finite numbers.')
-    if not 0 < weak <= equal <= 1:
-        raise CompareError('Use 0 < possible threshold <= strong threshold <= 1.')
+    for label, value in (('strong', equal), ('possible', weak)):
+        if type(value) not in (int, float) or not 0 < value <= 1:
+            raise CompareError(f'The {label} match threshold must be a number greater than 0 and at most 1.')
+    if weak > equal:
+        raise CompareError('The possible match threshold cannot exceed the strong match threshold.')
     output = parameters.get('output_type', 'excel' if family == 'excel' else 'word')
     if output not in ('word', 'excel'):
         raise CompareError('Select a Word or Excel report.')

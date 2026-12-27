@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { ref } from 'vue'
 import { ArrowDownload24Regular } from '@vicons/fluent'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { saveBlobAsFile } from '@/shared/services/download'
 import { fetchDashboardExecutable } from '../api/dashboardExecutable'
 
@@ -9,7 +10,7 @@ const props = defineProps<{ project: string }>()
 const show = ref(false)
 const databasePath = ref('')
 const busy = ref(false)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 function setVisible(value: boolean) {
   if (busy.value) return
   databasePath.value = ''
@@ -26,7 +27,7 @@ async function download() {
     show.value = false
     databasePath.value = ''
   } catch (cause) {
-    error.value = formatApiError(cause)
+    error.value = formatApiErrorFeedback(cause)
   } finally {
     busy.value = false
   }
@@ -68,7 +69,7 @@ async function download() {
           placeholder="C:\AWCenter\db.sqlite3 veya \\sunucu\paylaşım\db.sqlite3"
         />
       </n-form-item>
-      <n-alert v-if="error" type="error" role="alert">{{ error }}</n-alert>
+      <n-alert v-if="error" type="error" role="alert"><ErrorMessage :message="error" /></n-alert>
       <n-flex justify="end">
         <n-button :disabled="busy" @click="setVisible(false)">Vazgeç</n-button>
         <n-button

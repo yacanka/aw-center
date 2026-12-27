@@ -28,7 +28,7 @@ def sensitive_exception(module_name="awcenter.test_safe_logging.fixture"):
 
 
 class SafeDiagnosticLoggingTests(SimpleTestCase):
-    def test_api_error_outside_except_logs_location_and_preserves_generic_response(self):
+    def test_api_error_outside_except_logs_location_and_keeps_diagnostics_private(self):
         exception = sensitive_exception()
         request = SimpleNamespace(
             request_id="request-safe-123",
@@ -54,7 +54,7 @@ class SafeDiagnosticLoggingTests(SimpleTestCase):
         )
         self.assertEqual(response.status_code, 500)
         self.assertEqual(response.data["code"], "INTERNAL_ERROR")
-        self.assertEqual(response.data["detail"], "An unexpected server error occurred.")
+        self.assertEqual(response.data["detail"], "AW Center stopped processing the request before it could confirm the result.")
         self.assertEqual(response.data["request_id"], "request-safe-123")
         self.assertTrue(response.data["retryable"])
         self.assertNotIn("exception_location", response.data)

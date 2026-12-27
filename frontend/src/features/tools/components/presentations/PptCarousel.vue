@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { useFilePreview } from '@/shared/composables/useFilePreview'
+import { showErrorMessage } from '@/shared/services/notify'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useThemeVars, type UploadFileInfo } from 'naive-ui'
 import { usePresentationController } from '@/features/tools/composables/presentationController'
 import type { PresentationSlide } from '@/features/tools/models/presentation'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 
 const props = defineProps<{ presentationId: string; title: string }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -14,7 +17,7 @@ const position = ref(0)
 const current = computed(() => slides.value[position.value])
 const loading = ref(true)
 const saving = ref(false)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 const strip = ref<HTMLElement>()
 
 async function load() {
@@ -23,7 +26,7 @@ async function load() {
   try {
     slides.value = (await controller.loadPresentation(props.presentationId)).slides
   } catch (cause) {
-    error.value = formatApiError(cause)
+    error.value = formatApiErrorFeedback(cause)
   } finally {
     loading.value = false
   }
@@ -38,10 +41,28 @@ async function removeSlide(slide: PresentationSlide) {
     position.value = Math.max(0, Math.min(position.value, slides.value.length - 1))
     emit('changed')
   } catch (cause) {
-    window.$message.error(formatApiError(cause))
+    showErrorMessage(formatApiErrorFeedback(cause))
   } finally {
     saving.value = false
   }
+}
+
+const staged = ref<File>()
+const preview = useFilePreview(staged)
+watch(
+  () => current.value?.id,
+  () => {
+    staged.value = undefined
+  },
+  { flush: 'sync' }
+)
+function stage({ file }: { file: UploadFileInfo }) {
+  staged.value = undefined
+  if (!file.file?.size || !/\.(png|jpe?g|gif|webp)$/i.test(file.name)) {
+    window.$message.error('Select a non-empty PNG, JPEG, GIF or WebP image.')
+    return
+  }
+  staged.value = file.file
 }
 
 async function updateSlide(slide: PresentationSlide, file?: File | null) {
@@ -51,10 +72,11 @@ async function updateSlide(slide: PresentationSlide, file?: File | null) {
   form.append('image', file)
   try {
     const updated = await controller.updateSlide(slide.id, form)
+    if (staged.value === file) staged.value = undefined
     slides.value = slides.value.map((item) => (item.id === slide.id ? updated : item))
     emit('changed')
   } catch (cause) {
-    window.$message.error(formatApiError(cause))
+    showErrorMessage(formatApiErrorFeedback(cause))
   } finally {
     saving.value = false
   }
@@ -74,13 +96,13 @@ onMounted(load)
 <template>
   <n-spin v-if="loading" aria-label="Loading slides" />
   <n-alert v-else-if="error" type="error"
-    >{{ error }} <n-button text @click="load">Retry</n-button></n-alert
+    ><ErrorMessage :message="error" /> <n-button text @click="load">Retry</n-button></n-alert
   >
   <n-empty v-else-if="!current" description="This presentation has no slides." />
   <div v-else class="viewer" @keydown.left.prevent="move(-1)" @keydown.right.prevent="move(1)">
     <div class="stage">
       <img
-        :src="current.image_url + '?v=' + encodeURIComponent(current.updated_at)"
+        :src="preview || current.image_url + '?v=' + encodeURIComponent(current.updated_at)"
         :alt="title + ', slide ' + current.index"
       />
     </div>
@@ -97,13 +119,19 @@ onMounted(load)
           :default-upload="false"
           :show-file-list="false"
           :disabled="saving"
-          @change="
-            ({ file }: { file: UploadFileInfo }) => current && updateSlide(current, file.file)
-          "
+          :file-list="[]"
+          @change="stage"
         >
-          <n-button :disabled="saving">Replace image</n-button>
+          <n-button :disabled="saving">Choose image</n-button>
         </n-upload>
+        <template v-if="staged">
+          <n-button type="primary" :loading="saving" @click="updateSlide(current, staged)"
+            >Replace image on slide {{ current.index }}</n-button
+          >
+          <n-button :disabled="saving" @click="staged = undefined">Cancel preview</n-button>
+        </template>
         <n-popconfirm
+          v-else
           positive-text="Delete slide"
           negative-text="Cancel"
           @positive-click="removeSlide(current)"

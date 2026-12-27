@@ -137,6 +137,14 @@
         </n-collapse-item>
       </n-collapse>
     </n-form>
+    <n-alert
+      v-if="canManageAccess && changes.length"
+      type="warning"
+      title="Access changes"
+      role="status"
+    >
+      <div v-for="change in changes" :key="change">{{ change }}</div>
+    </n-alert>
     <ProjectAccess :user="user" class="editor-projects" />
 
     <template #action>
@@ -276,6 +284,38 @@ function togglePermission(id: number, checked: boolean) {
   user.value.user_permissions = [...selected]
 }
 
+const original = ref<IUser>({})
+const changes = computed(() => {
+  const result: string[] = []
+  function diff(
+    label: string,
+    before: number[] = [],
+    after: number[] = [],
+    name: (id: number) => string
+  ) {
+    for (const id of after) if (!before.includes(id)) result.push('Add ' + label + ' · ' + name(id))
+    for (const id of before)
+      if (!after.includes(id)) result.push('Remove ' + label + ' · ' + name(id))
+  }
+  diff(
+    'role',
+    original.value.groups,
+    user.value.groups,
+    (id) => groupOptions.value.find((group) => group.value === id)?.label || String(id)
+  )
+  diff(
+    'direct permission',
+    original.value.user_permissions,
+    user.value.user_permissions,
+    (id) => store.getPermissions.find((item) => Number(item.id) === id)?.name || String(id)
+  )
+  if (original.value.is_staff !== user.value.is_staff)
+    result.push(user.value.is_staff ? 'Grant administrator access' : 'Remove administrator access')
+  if (original.value.is_active !== user.value.is_active)
+    result.push(user.value.is_active ? 'Activate account' : 'Deactivate account')
+  return result
+})
+
 function openModal(value: IUser) {
   user.value = {
     ...value,
@@ -284,6 +324,11 @@ function openModal(value: IUser) {
       ...(value.user_permissions ||
         (value.permissions || []).map((permission) => Number(permission.id)))
     ]
+  }
+  original.value = {
+    ...user.value,
+    groups: [...(user.value.groups ?? [])],
+    user_permissions: [...(user.value.user_permissions ?? [])]
   }
   permissionSearch.value = ''
   showModal.value = true

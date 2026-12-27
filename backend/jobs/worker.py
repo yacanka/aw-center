@@ -35,6 +35,7 @@ from .execution import (
     touch_worker,
     update_progress,
 )
+from .failures import worker_failure, worker_failure_code
 from .models import Job, JobStatus
 from .process_bootstrap import bootstrap_executor_process
 from .process_tree import ExecutorProcessTree
@@ -112,7 +113,7 @@ def execute_claimed_job(
     """Dispatch a claim, monitor optional shutdown intent, and fence terminal state."""
 
     result = None
-    failure_stage = "executor"
+    failure_stage = "startup"
     with bind_execution(job) as lease:
         heartbeat = ExecutionHeartbeat(lease)
         child = None
@@ -126,6 +127,7 @@ def execute_claimed_job(
                 child = start_executor_process(job, resolve_executor)
                 await_executor_ready(job, lease, child, stop_requested=stop_requested)
                 heartbeat.start()
+                failure_stage = "executor"
                 result = await_executor_process(
                     job,
                     lease,
@@ -137,15 +139,13 @@ def execute_claimed_job(
                 # verifies its digest and publishes it under the execution fence.
                 stop_executor_process(child)
                 if not child.tree.wait_for_exit():
-                    if job.reconcile_on_lease_loss:
-                        raise JobExecutionUncertain()
-                    raise JobExecutionFailure(
-                        "The executor processes could not stop safely.",
-                        "JOB_EXECUTOR_STOP_FAILED", True,
+                    raise worker_failure(
+                        "JOB_EXECUTOR_STOP_FAILED", external_write=job.reconcile_on_lease_loss
                     )
             else:
                 heartbeat.start()
                 executor = resolve_executor(job.kind)
+                failure_stage = "executor"
                 result = executor(job)
             if cancellation_requested(job.id) and not job.reconcile_on_lease_loss:
                 raise JobCancelled()
@@ -194,21 +194,14 @@ def execute_claimed_job(
                     "failure_stage": failure_stage,
                 },
             )
-            if job.reconcile_on_lease_loss:
-                publish_terminal(
-                    mark_reconciliation_required,
-                    job,
-                    "Confirm the external system state before submitting another write.",
-                    "RECONCILIATION_REQUIRED",
-                )
+            failure = worker_failure(
+                worker_failure_code(error, failure_stage),
+                external_write=job.reconcile_on_lease_loss,
+            )
+            if isinstance(failure, JobExecutionUncertain):
+                publish_terminal(mark_reconciliation_required, job, str(failure), failure.code)
             else:
-                publish_terminal(
-                    mark_failed,
-                    job,
-                    "The worker could not complete this job.",
-                    "JOB_EXECUTION_FAILED",
-                    True,
-                )
+                publish_terminal(mark_failed, job, str(failure), failure.code, failure.retryable)
         finally:
             heartbeat.stop()
             close_executor_process(child)
@@ -306,23 +299,32 @@ def await_executor_ready(job, lease, child, *, stop_requested=None):
     deadline = monotonic() + min(10.0, lease_duration().total_seconds() / 2)
     while monotonic() < deadline:
         check_worker_shutdown(job, stop_requested)
-        if child.connection.poll(CHILD_POLL_SECONDS):
-            envelope = child.connection.recv()
+        envelope = receive_child_result(job, child, CHILD_POLL_SECONDS, startup=True)
+        if envelope is not None:
             if isinstance(envelope, dict) and envelope.get("outcome") == "ready":
                 return
             decode_child_outcome(job, lease, envelope)
         if not child.process.is_alive():
-            if child.connection.poll():
-                decode_child_outcome(job, lease, child.connection.recv())
+            envelope = receive_child_result(job, child, 0, startup=True)
+            if envelope is not None:
+                decode_child_outcome(job, lease, envelope)
             break
     stop_executor_process(child)
-    if job.reconcile_on_lease_loss:
-        raise JobExecutionUncertain()
-    raise JobExecutionFailure(
-        "The isolated executor could not start.",
-        "JOB_EXECUTOR_START_FAILED",
-        True,
+    raise worker_failure(
+        "JOB_EXECUTOR_START_FAILED", external_write=job.reconcile_on_lease_loss
     )
+
+
+def receive_child_result(job, child, timeout, *, startup=False):
+    """Distinguish a closed worker pipe from an executor's own network errors."""
+
+    try:
+        if not child.connection.poll(timeout):
+            return None
+        return child.connection.recv() or {}
+    except (EOFError, OSError) as error:
+        code = "JOB_EXECUTOR_START_FAILED" if startup else "JOB_EXECUTOR_CRASHED"
+        raise worker_failure(code, external_write=job.reconcile_on_lease_loss) from error
 
 
 def await_executor_process(job, lease, child, timeout_seconds, *, stop_requested=None):
@@ -331,20 +333,17 @@ def await_executor_process(job, lease, child, timeout_seconds, *, stop_requested
     deadline = monotonic() + timeout_seconds
     while True:
         check_worker_shutdown(job, stop_requested)
-        if child.connection.poll(CHILD_POLL_SECONDS):
-            envelope = child.connection.recv()
+        envelope = receive_child_result(job, child, CHILD_POLL_SECONDS)
+        if envelope is not None:
             child.process.join(timeout=1)
             return decode_child_outcome(job, lease, envelope)
         if not child.process.is_alive():
             child.process.join(timeout=1)
-            if child.connection.poll():
-                return decode_child_outcome(job, lease, child.connection.recv())
-            if job.reconcile_on_lease_loss:
-                raise JobExecutionUncertain()
-            raise JobExecutionFailure(
-                "The isolated executor stopped unexpectedly.",
-                "JOB_EXECUTOR_CRASHED",
-                True,
+            envelope = receive_child_result(job, child, 0)
+            if envelope is not None:
+                return decode_child_outcome(job, lease, envelope)
+            raise worker_failure(
+                "JOB_EXECUTOR_CRASHED", external_write=job.reconcile_on_lease_loss
             )
         status = execution_status(lease)
         if status == JobStatus.CANCEL_REQUESTED and not job.reconcile_on_lease_loss:
@@ -352,12 +351,8 @@ def await_executor_process(job, lease, child, timeout_seconds, *, stop_requested
             raise JobCancelled()
         if monotonic() >= deadline:
             stop_executor_process(child)
-            if job.reconcile_on_lease_loss:
-                raise JobExecutionUncertain()
-            raise JobExecutionFailure(
-                "The job exceeded its execution time limit.",
-                "JOB_EXECUTION_TIMEOUT",
-                True,
+            raise worker_failure(
+                "JOB_EXECUTION_TIMEOUT", external_write=job.reconcile_on_lease_loss
             )
 
 
@@ -366,13 +361,7 @@ def check_worker_shutdown(job, stop_requested):
 
     if stop_requested is None or not stop_requested():
         return
-    if job.reconcile_on_lease_loss:
-        raise JobExecutionUncertain()
-    raise JobExecutionFailure(
-        "The worker stopped before the job completed. Retry the job when a worker is available.",
-        "JOB_WORKER_STOPPED",
-        True,
-    )
+    raise worker_failure("JOB_WORKER_STOPPED", external_write=job.reconcile_on_lease_loss)
 
 
 def decode_child_outcome(job, lease, envelope):
@@ -408,6 +397,8 @@ def decode_child_outcome(job, lease, envelope):
         raise JobLeaseLost()
     if outcome == "uncertain":
         raise JobExecutionUncertain(str(envelope.get("message") or ""))
+    if outcome == "unhandled":
+        raise worker_failure(envelope.get("code"), external_write=job.reconcile_on_lease_loss)
     if outcome == "failed":
         if job.reconcile_on_lease_loss and execution_status(lease) == JobStatus.CANCEL_REQUESTED:
             raise JobExecutionUncertain()
@@ -416,13 +407,7 @@ def decode_child_outcome(job, lease, envelope):
             str(envelope.get("code") or "JOB_EXECUTION_FAILED"),
             bool(envelope.get("retryable", False)),
         )
-    if job.reconcile_on_lease_loss:
-        raise JobExecutionUncertain()
-    raise JobExecutionFailure(
-        "The isolated executor stopped unexpectedly.",
-        "JOB_EXECUTOR_CRASHED",
-        True,
-    )
+    raise worker_failure("JOB_EXECUTOR_CRASHED", external_write=job.reconcile_on_lease_loss)
 
 
 def stop_executor_process(child):
@@ -556,9 +541,16 @@ def persist_result(job_id, result, *, allow_cancel_requested=False):
 def validate_result_artifact(path):
     """Reject absent, empty, or oversized executor output."""
 
-    size = path.stat().st_size if path.exists() else 0
+    try:
+        size = path.stat().st_size
+    except FileNotFoundError as error:
+        raise JobExecutionFailure(
+            "The worker finished processing but produced no output file.", "JOB_OUTPUT_EMPTY"
+        ) from error
     if size == 0:
-        raise JobExecutionFailure("The executor produced no output.", "JOB_OUTPUT_MISSING")
+        raise JobExecutionFailure(
+            "The worker produced an empty file, so no result is available.", "JOB_OUTPUT_EMPTY"
+        )
     if size > settings.JOB_MAX_OUTPUT_BYTES:
         raise JobExecutionFailure(
             "Generated output exceeds the safety limit.", "JOB_OUTPUT_TOO_LARGE"

@@ -59,7 +59,7 @@ class DoorsScriptGenerationTests(SimpleTestCase):
         operation = script[script.index("for (i ="):]
         self.assertLess(
             operation.index("if (awc_found)"),
-            operation.index("o = awc_append_object(refModule)"),
+            operation.index("o = awc_append_object(refModule, awc_tail, awc_excel_rows[i])"),
         )
         self.assertRegex(script, r"if \(null awc_tail\)\s*\{\s*o = create\(source\)\s*\}")
         self.assertRegex(script, r"else\s*\{\s*o = create after awc_tail\s*\}")
@@ -71,6 +71,29 @@ class DoorsScriptGenerationTests(SimpleTestCase):
         self.assertLess(
             script.index("for (i ="), script.index("for o in entire(refModule)")
         )
+
+    def test_standalone_script_sets_the_dxl_cycle_limit_before_work(self):
+        for mode in ("create", "update"):
+            with self.subTest(mode=mode):
+                script = self.generate(mode)["script"]
+                first_statement = next(line for line in script.splitlines() if line and not line.startswith("//"))
+                self.assertEqual(first_statement, "pragma runLim, 0")
+
+    def test_create_finds_the_module_tail_once_and_advances_only_after_creation(self):
+        for mappings in (self.mappings, self.mappings[:1]):
+            with self.subTest(keyed=any(item["search"] for item in mappings)):
+                script = self.generate("create", mappings=mappings)["script"]
+                setup, operation = script.split("for (i =", 1)
+                tail_finder, append_helper = setup.split("Object awc_append_object(", 1)
+                self.assertIn("for awc_candidate in entire(source) do", tail_finder)
+                self.assertNotIn("entire(source)", append_helper)
+                self.assertIn("Object awc_tail = awc_find_tail(refModule)", setup)
+                self.assertNotIn("awc_find_tail", operation)
+                self.assertIn('awc_stop("Excel row " excelRow ": Object creation failed")', setup)
+                self.assertRegex(
+                    operation,
+                    r"o = awc_append_object\(refModule, awc_tail, awc_excel_rows\[i\]\)\s*awc_tail = o",
+                )
 
     def test_create_without_keys_appends_each_nonempty_mapped_row_including_duplicates(self):
         result = self.generate(
@@ -85,7 +108,7 @@ class DoorsScriptGenerationTests(SimpleTestCase):
         self.assertIn('awc_validate_value(refModule, "Object Text"', script)
         self.assertRegex(
             script,
-            r"for \(i = 0; i < 2; i\+\+\) \{\s*o = awc_append_object\(refModule\)",
+            r"for \(i = 0; i < 2; i\+\+\) \{\s*o = awc_append_object\(refModule, awc_tail, awc_excel_rows\[i\]\)",
         )
         self.assertIn('SetObjectAttribute(o, "Object Text", awc_arr_1[i], awc_dates_1[i])', script)
         for fragment in ("awc_matches", "Object already exists", "Empty Unique Attribute", "if ()"):

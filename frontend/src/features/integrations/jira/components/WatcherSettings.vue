@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, onMounted, ref } from 'vue'
 import { NAlert, NButton, NFormItem, NSelect, NSpace, NText } from 'naive-ui'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
 import { useWatcherComponentDiscovery } from '../composables/useWatcherComponentDiscovery'
 import {
@@ -31,7 +32,7 @@ const selected = ref<string[]>([])
 const loading = ref(false)
 const saving = ref(false)
 const initialized = ref(false)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 const success = ref('')
 const discoveryNotice = ref('')
 const request = useLatestRequest()
@@ -84,7 +85,7 @@ async function initialize() {
     if (next) await selectComponent(next)
     else component.value = null
   } catch (reason) {
-    if (current()) error.value = formatApiError(reason)
+    if (current()) error.value = formatApiErrorFeedback(reason)
   } finally {
     if (current()) loading.value = false
   }
@@ -101,14 +102,14 @@ async function selectComponent(key: string) {
   success.value = ''
   try {
     const candidates = records.value.filter((record) => belongsToComponent(record, key))
-    let lastError = ''
+    let lastError: ErrorFeedback = ''
     for (const record of candidates) {
       let status: WatcherStatus
       try {
         status = await readStatus(record.id)
       } catch (reason) {
         if (!current()) return
-        lastError = formatApiError(reason)
+        lastError = formatApiErrorFeedback(reason)
         continue
       }
       if (!current()) return
@@ -131,7 +132,7 @@ async function selectComponent(key: string) {
       lastError ||
       'No tracked issue has this component anymore. Reload components to refresh the list.'
   } catch (reason) {
-    if (current()) error.value = formatApiError(reason)
+    if (current()) error.value = formatApiErrorFeedback(reason)
   } finally {
     if (current()) loading.value = false
   }
@@ -161,7 +162,7 @@ async function save() {
     preferences.value = settings
     success.value = 'Detail fields saved for this component.'
   } catch (reason) {
-    if (current()) error.value = formatApiError(reason)
+    if (current()) error.value = formatApiErrorFeedback(reason)
   } finally {
     if (current()) saving.value = false
   }
@@ -211,7 +212,7 @@ onMounted(initialize)
       issues with multiple components, the selected fields are combined.</n-text
     >
     <n-alert v-if="discoveryNotice" type="warning">{{ discoveryNotice }}</n-alert>
-    <n-alert v-if="error" type="error" role="alert">{{ error }}</n-alert>
+    <n-alert v-if="error" type="error" role="alert"><ErrorMessage :message="error" /></n-alert>
     <n-alert v-if="success" type="success" role="status">{{ success }}</n-alert>
     <n-space>
       <n-button :disabled="loading || saving" @click="initialize">{{

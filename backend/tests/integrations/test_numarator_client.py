@@ -100,6 +100,36 @@ class NumaratorClientTests(SimpleTestCase):
         self.assertIn("TLS", str(raised.exception))
         self.assertNotIn("private host", str(raised.exception))
 
+    def test_transport_and_overload_causes_are_preserved_without_raw_server_text(self):
+        for cause, expected in (
+            (requests.exceptions.ReadTimeout("private-marker"), "respond in time"),
+            (requests.exceptions.ConnectionError("private-marker"), "could not connect"),
+        ):
+            with self.subTest(cause=type(cause)), requests.Session() as session, patch.object(
+                session, "request", side_effect=cause,
+            ):
+                with self.assertRaises(NumaratorTemporaryError) as raised:
+                    NumaratorClient(token="dnk_secret", session=session).describe_format("COVER_PAGE")
+                self.assertIn(expected, str(raised.exception))
+                self.assertNotIn("private-marker", str(raised.exception))
+        for status, expected in ((429, "too many"), (503, "service"), (504, "timed out")):
+            with self.subTest(status=status):
+                response = FakeResponse({"detail": "private-marker"}, status_code=status)
+                with self.assertRaises(NumaratorTemporaryError) as raised:
+                    NumaratorClient(token="dnk_secret", session=FakeSession(response)).describe_format("COVER_PAGE")
+                self.assertIn(expected, str(raised.exception))
+                self.assertNotIn("private-marker", str(raised.exception))
+                self.assertTrue(response.closed)
+
+    def test_unreadable_response_remains_uncertain_and_is_closed(self):
+        response = FakeResponse({})
+        with patch.object(response, "iter_content", side_effect=requests.exceptions.ChunkedEncodingError("private-marker")):
+            with self.assertRaises(NumaratorConflictError) as raised:
+                NumaratorClient(token="dnk_secret", session=FakeSession(response)).describe_format("COVER_PAGE")
+        self.assertIn("interrupted", str(raised.exception))
+        self.assertNotIn("private-marker", str(raised.exception))
+        self.assertTrue(response.closed)
+
     def test_generate_uses_private_endpoint_and_idempotency_header(self):
         response = FakeResponse(
             {

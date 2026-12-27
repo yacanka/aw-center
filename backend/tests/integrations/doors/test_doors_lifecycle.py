@@ -270,6 +270,53 @@ class DoorsDesktopLifecycleTests(SimpleTestCase):
         self.assertIs(transport.application, application)
         self.assertEqual(len(application.scripts), 1)
 
+    def test_second_job_reuses_client_with_an_unowned_dialog_and_enabled_main_window(self):
+        config = DoorsClientConfig("doors.exe", startup_timeout_seconds=1)
+        application = ReadyApplication()
+        automation = Mock()
+        automation.GetActiveObject.return_value = application
+        gui = Mock()
+        visible_windows = [100]
+        now = 0
+
+        def enum_windows(callback, arg):
+            for window in visible_windows:
+                callback(window, arg)
+
+        def advance_clock(seconds):
+            nonlocal now
+            now += seconds
+
+        gui.EnumWindows.side_effect = enum_windows
+        gui.IsWindowVisible.return_value = True
+        gui.GetClassName.side_effect = {100: "MainWindow", 101: "#32770"}.__getitem__
+        gui.GetWindowText.return_value = "Detached tool window"
+        gui.GetWindow.return_value = 0
+        gui.IsWindowEnabled.return_value = True
+        windows = Mock(GetWindowThreadProcessId=Mock(return_value=(12, 41)))
+        with (
+            patch.object(DoorsOleTransport, "load_automation", return_value=automation),
+            patch.object(DoorsOleTransport, "client_process_id", return_value=41),
+            patch("integrations.doors.transport.time.monotonic", side_effect=lambda: now),
+            patch("integrations.doors.transport.time.sleep", side_effect=advance_clock),
+            patch("integrations.doors.transport.subprocess.Popen") as launch,
+            patch.dict("sys.modules", {
+                "win32gui": gui,
+                "win32process": windows,
+                "win32con": SimpleNamespace(GW_OWNER=4),
+                "pywintypes": SimpleNamespace(error=OSError),
+            }),
+        ):
+            first = DoorsOleTransport(config).connect()
+            first.application = None  # First disposable executor releases its proxy.
+            visible_windows.append(101)
+            second = DoorsOleTransport(config)
+            second.start_if_missing()
+            self.assertIs(second.connect().application, application)
+
+        self.assertEqual(len(application.scripts), 2)
+        launch.assert_not_called()
+
     def test_memory_dialog_prevents_ole_calls_and_fails_with_actionable_code(self):
         transport = DoorsOleTransport(DoorsClientConfig("doors.exe"))
         automation = Mock()

@@ -1,6 +1,9 @@
 <template>
   <n-modal
     v-model:show="showUpload"
+    :closable="!loading"
+    :close-on-esc="!loading"
+    :mask-closable="!loading"
     preset="dialog"
     title="Import Panels from Excel"
     centered
@@ -8,10 +11,11 @@
   >
     <n-upload
       directory-dnd
-      :show-file-list="false"
+      :default-upload="false"
+      :disabled="loading"
       :max="1"
       accept=".xlsm,.xlsx"
-      :custom-request="handleUpload"
+      @change="selectWorkbook"
     >
       <n-upload-dragger>
         <n-text style="font-size: 16px">Click or drag a workbook here</n-text>
@@ -21,10 +25,21 @@
         </n-p>
       </n-upload-dragger>
     </n-upload>
+    <n-alert v-if="fileError" type="error">{{ fileError }}</n-alert>
+    <n-button
+      type="primary"
+      :disabled="!pendingFile || loading"
+      :loading="loading"
+      @click="pendingFile && loadPreview(pendingFile)"
+      >Upload and review</n-button
+    >
   </n-modal>
 
   <n-modal
     v-model:show="showPreview"
+    :closable="!confirming"
+    :close-on-esc="!confirming"
+    :mask-closable="!confirming"
     preset="card"
     title="Confirm Panel Import"
     class="app-modal app-modal--large"
@@ -65,7 +80,7 @@
 
     <template #footer>
       <n-space justify="end">
-        <n-button @click="cancelPreview">Cancel</n-button>
+        <n-button :disabled="confirming" @click="cancelPreview">Cancel</n-button>
         <n-button type="primary" :loading="confirming" @click="confirmImport">
           Confirm Import
         </n-button>
@@ -76,7 +91,8 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { DataTableColumns, UploadCustomRequestOptions } from 'naive-ui'
+import type { DataTableColumns } from 'naive-ui'
+import { useWorkbookSelection } from '@/shared/composables/useWorkbookSelection'
 import {
   confirmPanelImport,
   previewPanelImport,
@@ -85,7 +101,8 @@ import {
   type PanelImportPreview
 } from '@/features/organization/api/organizationPanelImports'
 import { useOrganizationController } from '@/features/organization/composables/organizationController'
-import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, getApiErrorCode } from '@/shared/api/apiError'
+import { notifyError } from '@/shared/services/notify'
 
 type ValidationRow = InvalidPanelImportRow & { error_text: string }
 
@@ -95,10 +112,9 @@ const showUpload = ref(false)
 const showPreview = ref(false)
 const confirming = ref(false)
 const previewNotice = ref('')
-const pendingFile = ref<File | null>(null)
+const { workbook: pendingFile, fileError, selectWorkbook, resetWorkbook } = useWorkbookSelection()
+const loading = ref(false)
 const preview = ref<PanelImportPreview | null>(null)
-const callbacks = ref<Pick<UploadCustomRequestOptions, 'onFinish' | 'onError'> | null>(null)
-
 const mappingColumns: DataTableColumns<PanelImportMapping> = [
   { title: 'Excel Column', key: 'source', minWidth: 240 },
   { title: 'Mapped Field', key: 'target', minWidth: 240 }
@@ -118,33 +134,41 @@ const invalidRows = computed<ValidationRow[]>(() =>
 )
 
 function openModal(): void {
+  reset()
   showUpload.value = true
 }
 
-async function handleUpload(options: UploadCustomRequestOptions): Promise<void> {
-  if (!options.file.file || !store.project) return
-  pendingFile.value = options.file.file
-  callbacks.value = { onFinish: options.onFinish, onError: options.onError }
-  await loadPreview(options.file.file)
-}
-
 async function loadPreview(file: File, refreshed = false): Promise<void> {
+  if (!store.project || loading.value) return
+  loading.value = true
+  const project = store.project
   window.$loadingBar.start()
   try {
-    preview.value = await previewPanelImport(store.project, file)
+    const result = await previewPanelImport(project, file)
+    if (store.project !== project || file !== pendingFile.value) return
+    preview.value = result
     previewNotice.value = refreshed
       ? 'Panel records changed after review. The preview was refreshed; review it again.'
       : ''
+    showUpload.value = false
     showPreview.value = true
     window.$loadingBar.finish()
   } catch (error: unknown) {
-    callbacks.value?.onError()
     showError(error)
+  } finally {
+    loading.value = false
   }
 }
 
 async function confirmImport(): Promise<void> {
-  if (!pendingFile.value || !preview.value?.confirmation_token || !store.project) return
+  if (
+    confirming.value ||
+    loading.value ||
+    !pendingFile.value ||
+    !preview.value?.confirmation_token ||
+    !store.project
+  )
+    return
   confirming.value = true
   window.$loadingBar.start()
   try {
@@ -154,7 +178,6 @@ async function confirmImport(): Promise<void> {
       preview.value.confirmation_token
     )
     await store.fetchPanels()
-    callbacks.value?.onFinish()
     window.$loadingBar.finish()
     window.$notification.success({
       title: 'Panel import completed',
@@ -166,7 +189,6 @@ async function confirmImport(): Promise<void> {
     if (pendingFile.value && REFRESHABLE_CODES.has(getApiErrorCode(error) ?? '')) {
       await loadPreview(pendingFile.value, true)
     } else {
-      callbacks.value?.onError()
       showError(error)
     }
   } finally {
@@ -175,25 +197,20 @@ async function confirmImport(): Promise<void> {
 }
 
 function cancelPreview(): void {
-  callbacks.value?.onError()
   reset()
 }
 
 function reset(): void {
   showUpload.value = false
   showPreview.value = false
-  pendingFile.value = null
+  resetWorkbook()
   preview.value = null
   previewNotice.value = ''
-  callbacks.value = null
 }
 
 function showError(error: unknown): void {
   window.$loadingBar.error()
-  window.$notification.error({
-    title: 'Panel import failed',
-    description: formatApiError(error)
-  })
+  notifyError(formatApiErrorFeedback(error), 'Panel import failed', 0)
 }
 
 defineExpose({ openModal })

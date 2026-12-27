@@ -96,15 +96,16 @@ for (const theme of ['light', 'dark'] as const) {
 test('Jira navigation renders a theme-inheriting decorative vector icon', async ({ page }) => {
   await routeShellApi(page, 'light')
   await page.goto('/app/home')
-  const jira = page.locator('.n-menu-item-content').filter({ hasText: /^JIRA$/ })
+  const jira = page.locator('.n-menu-item-content').filter({ hasText: /^JIRA Tools$/ })
   const svg = jira.locator('.n-menu-item-content__icon svg')
   await expect(svg).toBeVisible()
   await expect(svg).toHaveAttribute('aria-hidden', 'true')
   await expect(svg).toHaveAttribute('focusable', 'false')
   await expect(svg.locator('path')).toHaveAttribute('fill', 'currentColor')
   await jira.click()
+  await page.getByRole('menuitem', { name: 'Track Issues', exact: true }).click()
   await expect(page.getByRole('menuitem', { name: 'Workspace', exact: true })).toHaveCount(0)
-  await expect(page).toHaveURL(/\/app\/jira$/)
+  await expect(page).toHaveURL(/\/app\/jira\?jira_tab=watcher$/)
 })
 
 for (const theme of ['light', 'dark'] as const) {
@@ -117,7 +118,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.goto('/app/home')
       await page
         .locator('.n-menu-item-content')
-        .filter({ hasText: /^Certification Dashboard$/ })
+        .filter({ hasText: /^Dashboard$/ })
         .click()
       await expect(page.locator('.project-label')).toHaveText([
         'MMU',
@@ -319,7 +320,7 @@ for (const theme of ['light', 'dark'] as const) {
           json: snapshot
         })
       })
-      await page.goto('/app/compdocs/home')
+      await page.goto('/app/compdocs/home?picker=1')
       await expect(page.getByRole('button', { name: 'Download executable' })).toBeVisible()
       const button = page.getByRole('button', { name: 'Download dashboard JSON' })
       await button.click()
@@ -358,7 +359,7 @@ for (const theme of ['light', 'dark'] as const) {
               })
         }
       )
-      await page.goto('/app/compdocs/home')
+      await page.goto('/app/compdocs/home?picker=1')
       const open = page.getByRole('button', { name: 'Download executable' })
       await open.click()
       const dialog = page.getByRole('dialog')
@@ -418,6 +419,68 @@ test('language preference, system theme and reduced motion update the active she
   await expect(page.getByRole('link', { name: 'Proje grafikleri' })).toBeVisible()
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' })
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+})
+
+test('sidebar exposes right-hand hints and keeps admin tools separate', async ({
+  page
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 1080 })
+  await routeShellApi(page, 'light', true)
+  await page.goto('/app/teamcenter')
+  const nav = page.getByRole('navigation', { name: 'Main navigation' })
+  const lookup = nav.getByText('Revision Lookup', { exact: true })
+  await lookup.hover()
+  const tip = page.getByText('Check one or more documents in DocProof and Teamcenter.')
+  await expect(tip).toBeVisible()
+  const bounds = await nav.boundingBox()
+  expect((await tip.boundingBox())!.x).toBeGreaterThanOrEqual(bounds!.x + bounds!.width)
+  await page.screenshot({ path: testInfo.outputPath('navigation.png'), animations: 'disabled' })
+  await nav.getByText('DOORS Tools').click()
+  const unavailable = nav
+    .locator('[aria-disabled="true"]')
+    .filter({ hasText: 'DOORS Agent' })
+    .first()
+  await expect(unavailable).toContainText('Coming soon')
+  await unavailable.hover()
+  await expect(
+    page.getByText('Coming soon · Module quality checks with AI assistance.')
+  ).toBeVisible()
+  await page.mouse.move(400, 200)
+  await unavailable.focus()
+  await expect(
+    page.getByText('Coming soon · Module quality checks with AI assistance.')
+  ).toBeVisible()
+  await unavailable.press('Escape')
+  await expect(
+    page.getByText('Coming soon · Module quality checks with AI assistance.')
+  ).toBeHidden()
+  await unavailable.press('Enter')
+  await expect(page).toHaveURL(/\/teamcenter$/)
+  await nav.getByText('Administration').click()
+  await expect(nav.getByText('Project Reports')).toBeVisible()
+  await expect(nav.getByText('JIRA Documents')).toBeVisible()
+  await expect(nav.getByText('My Connections')).toBeVisible()
+  await expect
+    .poll(() =>
+      nav
+        .locator('.n-menu-item-content-header:visible')
+        .evaluateAll((nodes) =>
+          nodes
+            .filter((node) => node.scrollWidth > node.clientWidth + 1)
+            .map((node) => node.textContent)
+        )
+    )
+    .toEqual([])
+  await nav.getByText('Compliance Docs', { exact: true }).click()
+  await expect(page).toHaveURL(/\/compdocs\/home\?view=documents$/)
+  await page.locator('.project-card').filter({ hasText: 'MMU' }).click()
+  await expect(page).toHaveURL(/\/compdocs\/mmu/)
+  await nav.getByText('My Connections').click()
+  await expect(page).toHaveURL(/\/app\/integrations$/)
+  await expect(page.getByRole('heading', { name: 'My Connections' })).toBeVisible()
+  await expect(page.getByText('Integration Hub', { exact: true })).toBeVisible()
+  await page.goto('/app/doors/agent')
+  await expect(page).toHaveURL(/\/app\/home$/)
 })
 
 async function routeShellApi(
@@ -672,3 +735,18 @@ for (const theme of ['light', 'dark'] as const) {
     })
   }
 }
+
+test('a single project opens immediately and explicit project selection stays open', async ({
+  page
+}) => {
+  await routeShellApi(page, 'light')
+  await page.goto('/app/compdocs/home')
+  await expect(page).toHaveURL('/app/compdocs/aesa/dashboard')
+  await page.getByRole('link', { name: 'Proje seçimi' }).click()
+  const project = page.getByRole('link', { name: 'Özgür · AESA', exact: true })
+  await expect(project).toBeVisible()
+  await expect(page).toHaveURL('/app/compdocs/home?picker=1')
+  await project.click()
+  await expect(page).toHaveURL('/app/compdocs/aesa/dashboard')
+  await expect(page.getByRole('dialog', { name: 'Özgür' })).toHaveCount(0)
+})

@@ -1,6 +1,7 @@
 import re
 import logging
 import warnings
+from contextlib import contextmanager
 from typing import List, Dict, Tuple
 from dataclasses import dataclass, field
 
@@ -20,9 +21,34 @@ except ImportError as e:
 
 try:
     from pypdf import PdfReader
+    from pypdf.errors import DependencyError, FileNotDecryptedError, PyPdfError
     HAS_PYPDF = True
 except ImportError:
     HAS_PYPDF = False
+
+
+class PDFInputError(Exception):
+    """An input-specific reason safe to display without a filename or parser output."""
+
+    def __init__(self, message, code):
+        super().__init__(message)
+        self.code = code
+
+
+@contextmanager
+def pdf_input_errors(subject):
+    """Translate failures from both eager and lazy PDF parsing."""
+    if not HAS_PYPDF:
+        yield
+        return
+    try:
+        yield
+    except FileNotDecryptedError as error:
+        raise PDFInputError(f"{subject} requires a password to open.", "PDF_ENCRYPTED") from error
+    except (DependencyError, NotImplementedError) as error:
+        raise PDFInputError(f"{subject} uses a feature that the PDF reader does not support.", "PDF_INVALID") from error
+    except (PyPdfError, ValueError, TypeError, KeyError, IndexError, EOFError) as error:
+        raise PDFInputError(f"{subject} has an unreadable document or page structure.", "PDF_INVALID") from error
 
 
 @dataclass
@@ -94,20 +120,16 @@ class PDFExtractor:
         pages_data = []
         metadata = {}
 
-        try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
 
-                with pdfplumber.open(file_path) as pdf:
-                    metadata = pdf.metadata or {}
-                    total_pages = len(pdf.pages)
+            with pdfplumber.open(file_path) as pdf:
+                metadata = pdf.metadata or {}
+                total_pages = len(pdf.pages)
 
-                    for i, page in enumerate(pdf.pages):
-                        text = page.extract_text() or ""
-                        pages_data.append((i + 1, text))
-
-        except Exception as e:
-            raise Exception(f"PDF okuma hatası (pdfplumber): {str(e)}")
+                for i, page in enumerate(pdf.pages):
+                    text = page.extract_text() or ""
+                    pages_data.append((i + 1, text))
 
         page_contents, all_lines = self._process_pages(pages_data)
 
@@ -126,20 +148,16 @@ class PDFExtractor:
         pages_data = []
         metadata = {}
 
-        try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
 
-                reader = PdfReader(file_path)
-                metadata = dict(reader.metadata) if reader.metadata else {}
-                total_pages = len(reader.pages)
+            reader = PdfReader(file_path)
+            metadata = dict(reader.metadata) if reader.metadata else {}
+            total_pages = len(reader.pages)
 
-                for i, page in enumerate(reader.pages):
-                    text = page.extract_text() or ""
-                    pages_data.append((i + 1, text))
-
-        except Exception as e:
-            raise Exception(f"PDF okuma hatası (pypdf): {str(e)}")
+            for i, page in enumerate(reader.pages):
+                text = page.extract_text() or ""
+                pages_data.append((i + 1, text))
 
         page_contents, all_lines = self._process_pages(pages_data)
 
@@ -156,8 +174,11 @@ class PDFExtractor:
             if HAS_PDFPLUMBER:
                 try:
                     return self.extract_with_pdfplumber(file_path)
-                except:
-                    pass
+                except (OSError, MemoryError):
+                    raise
+                except Exception:
+                    if not HAS_PYPDF:
+                        raise
             if HAS_PYPDF:
                 return self.extract_with_pypdf(file_path)
             raise ImportError("PDF okuyucu bulunamadı. pip install pdfplumber pypdf")

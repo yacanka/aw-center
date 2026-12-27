@@ -6,6 +6,16 @@
 
 **Developer → Teamcenter** (`/app/developer/teamcenter`) teknik araçlarını yalnız staff kullanıcılar kendi bağlantılarıyla açabilir. Test ekranı gerçek Teamcenter verileri üzerinde çalışır. Özellik güncellemesi dış sistemde değişiklik yapar.
 
+## Compliance Docs üzerinden revizyon kontrolü
+
+Belge veya kapak revizyonuna çift tıklayın. Klavyeyle hücredeki düğmeye odaklanıp Enter tuşuna da basabilirsiniz. Hücrede kayıtlı değer kalır. **DP** DocProof sonucunu, **TC** Teamcenter sonucunu gösterir. Karşılaştırma belgeyi değiştirmez. Ayrıntıları yeniden açmak için hücreye bir kez tıklayın. **Yenile** iki kaynağı tekrar sorgular.
+
+Teamcenter aramasında yalnızca numarası tam eşleşen belgenin `Released` revizyonları karşılaştırılır. En yüksek Issue etiketi esas alınır. Örneğin 10, 9'dan sonra gelir. `In Work` revizyonları ayrıntılarda ayrı gösterilir. Daha fazla sonuç varsa en çok 20 sayfa taranır. Sonuçlar tamamlanamazsa karşılaştırma yapılmaz.
+
+Revision Lookup ve Compliance Docs, seçilen revizyonun `date_released` değerini İstanbul saatine göre `dd.MM.yyyy HH:mm` biçiminde gösterir. Finder alanı döndürmezse aynı sayfadaki yayımlanmış revizyonların eksik alanları tek bir `getProperties` çağrısıyla istenir. API, saat dilimi bilgisi içeren ISO zamanını `released_at` alanında döndürür. Eksik veya geçersiz tarih ekranda “—” olarak görünür. Kontrol, kayıtlı belge tarihini değiştirmez.
+
+**Revizyonları kontrol et** menüsünden DocProof, Teamcenter veya her iki kaynağı seçebilirsiniz. Geçerli sayfadaki her farklı belge ve kapak numarası bir kez kontrol edilir. Yalnızca Dashboard erişimi olan hesaplar DocProof ile sınırlıdır.
+
 ## Sürüm ve kanıt
 
 Çalışan örnekteki ağ çağrısı `/tc/RestServices/Internal-AWS2-2025-06-Finder/performSearchViewModel6` ve sağlayıcı `Awp0FullTextSearchProvider`. Bu sözleşmenin tarihi [Teamcenter 2506](https://blogs.sw.siemens.com/teamcenter/whats-new-in-teamcenter/) dönemiyle uyumlu. Daha yeni kurulumlar da önceki sözleşmeleri sunabilir. Dosyadan tam ürün, yama ve Active Workspace istemci sürümü çıkarılamaz. Sunucunun bildirdiği derlemeyi olduğu gibi kaydedin. [Oturum yanıtı örneği](https://www.postman.com/teamcenter-developers/teamcenter-api/documentation/6485jye/1-soa?entity=request-25814389-8a811e39-38e4-4c5e-a334-0b64a0766292) bu alanı gösterir.

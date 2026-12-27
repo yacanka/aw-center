@@ -46,10 +46,10 @@ apiClient.interceptors.response.use(
   },
   async (error: AxiosError) => {
     cleanupAbortListeners(error.config)
-    // Binary downloads wrap session errors in Blobs; inspect bounded JSON before auth dispatch.
+    // Download failures also carry the API contract. Inspect only bounded JSON before auth dispatch.
     const body = error.response?.data
     if (
-      error.response?.status === 403 &&
+      error.response &&
       body instanceof Blob &&
       body.size <= 65536 &&
       body.type.split(';', 1)[0] === 'application/json'

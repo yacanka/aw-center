@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from '@playwright/test'
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test'
 
 const browserErrors = new WeakMap<Page, string[]>()
 test.beforeEach(async ({ page }) => {
@@ -25,7 +25,7 @@ const reply = {
   sources: [{ id: application.id, title: application.title, path: application.path }]
 }
 
-async function shell(page: Page, theme = 'light') {
+async function shell(page: Page, theme = 'light', language = 'en') {
   let authenticated = true
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname
@@ -44,17 +44,220 @@ async function shell(page: Page, theme = 'light') {
       })
     }
     if (path === '/api/users/preferences/')
-      return route.fulfill({ json: { theme, has_particles: false } })
+      return route.fulfill({ json: { theme, language, has_particles: false } })
     if (path.startsWith('/api/releases/')) return route.fulfill({ status: 204 })
     if (path === '/api/projects/') return route.fulfill({ json: [] })
     if (path === '/api/attention/')
-      return route.fulfill({ json: { items: [], summary: { total: 0, critical: 0, warning: 0 } } })
+      return route.fulfill({
+        json: {
+          generated_at: '2026-12-25T10:00:00Z',
+          items: [],
+          summary: { total: 0, critical: 0, warning: 0 }
+        }
+      })
+    if (path === '/api/integrations/') return route.fulfill({ json: { integrations: [] } })
     if (path === '/api/integrations/assistant/catalog/')
       return route.fulfill({ json: { status: 'configured', applications: [application] } })
     if (path === '/api/integrations/assistant/chat/') return route.fulfill({ json: reply })
     return route.fulfill({ json: { count: 0, results: [], next: null, previous: null } })
   })
 }
+
+async function expectSingleRow(buttons: Locator) {
+  const rows = await buttons.evaluateAll((elements) =>
+    elements.map((button) => Math.round(button.getBoundingClientRect().top))
+  )
+  expect(new Set(rows).size).toBe(1)
+}
+
+for (const theme of ['light', 'dark']) {
+  for (const width of [390, 1440]) {
+    test(`home keeps prompts local until send in ${theme} at ${width}px`, async ({
+      page
+    }, info) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
+      await shell(page, theme, 'tr')
+      const posts: unknown[] = []
+      await page.route('**/api/integrations/assistant/chat/', async (route) => {
+        posts.push(route.request().postDataJSON())
+        await route.fulfill({ json: reply })
+      })
+      await page.goto('/app/home')
+      const home = page.getByRole('region', { name: 'AW Center', exact: true })
+      const examples = home.getByRole('group', { name: 'Örnek sorular' })
+      const suggestions = home.getByRole('group', { name: 'Önerilen uygulamalar' })
+      const input = home.getByRole('textbox')
+      const send = home.getByRole('button', { name: 'Asistana gönder' })
+      const prompts = examples.getByRole('button')
+      await expect(prompts).toHaveCount(3)
+      if (width === 1440) await expectSingleRow(prompts)
+      await expect(home.getByRole('img', { name: 'AW Center' })).toHaveJSProperty(
+        'naturalWidth',
+        512
+      )
+      await expect(home.getByText(/Öneriler cihazınızda/)).toBeVisible()
+      await expect(send).toBeDisabled()
+      await expect(examples).toBeInViewport()
+      await page.screenshot({ path: info.outputPath('home.png') })
+      const calls: string[] = []
+      page.on('request', (request) => {
+        if (request.url().includes('/api/')) calls.push(request.url())
+      })
+      const question = 'PDF’yi nasıl bölerim?'
+      await examples.getByRole('button', { name: question }).click()
+      await expect(input).toHaveValue(question)
+      await expect(input).toBeFocused()
+      await expect(suggestions.getByRole('button').first()).toContainText('PDF böl')
+      await expect(examples).toHaveCount(0)
+      await input.fill('iki excel dosyasını karşılaştırmak istiyorum')
+      await expect(suggestions.getByRole('button').first()).toContainText('Dosya karşılaştır')
+      await page.screenshot({ path: info.outputPath('suggestions.png') })
+      await input.fill('qwxzyzz')
+      await expect(home.getByText('Eşleşen uygulama bulunamadı.')).toBeVisible()
+      await input.clear()
+      await expect(examples).toBeVisible()
+      await input.fill(question)
+      await input.press('Shift+Enter')
+      await expect(input).toHaveValue(question + '\n')
+      expect(calls).toEqual([])
+      await input.fill(question)
+      await input.press('Enter')
+      const log = home.getByRole('log')
+      await expect(log).toContainText(reply.answer)
+      await expect(panel(page)).toHaveCount(0)
+      await expect(page).toHaveURL(/\/app\/home$/)
+      expect(posts).toEqual([{ message: question, history: [], current_path: '/home' }])
+      await expect(input).toHaveValue('')
+      await expect(send).toBeInViewport()
+      await page.screenshot({ path: info.outputPath('chat.png') })
+      await input.fill('Peki ya Excel?')
+      await send.click()
+      await expect(log.getByRole('article', { name: 'Assistant response' })).toHaveCount(2)
+      expect(posts[1]).toEqual({
+        message: 'Peki ya Excel?',
+        history: [
+          { role: 'user', content: question },
+          { role: 'assistant', content: reply.answer }
+        ],
+        current_path: '/home'
+      })
+      await home.getByRole('button', { name: 'Yeni sohbet' }).click()
+      await expect(examples).toBeVisible()
+      await expect(log).toHaveCount(0)
+      await input.fill('PDF parçala')
+      await suggestions.getByRole('button', { name: 'PDF böl' }).click()
+      await expect(page).toHaveURL(/\/app\/pdf\/split$/)
+      expect(posts).toHaveLength(2)
+    })
+  }
+}
+
+test('home fits three prompts and three matching applications in one desktop row', async ({
+  page
+}, info) => {
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await shell(page)
+  await page.route('**/api/session/', (route) =>
+    route.fulfill({
+      json: {
+        state: 'authenticated',
+        user: {
+          id: 7,
+          username: 'u12345',
+          permissions: [
+            { codename: 'use_jira_subtasks', content_type: { app_label: 'integrations' } }
+          ]
+        }
+      }
+    })
+  )
+  await page.goto('/app/home')
+  const home = page.getByRole('region', { name: 'AW Center', exact: true })
+  const examples = home.getByRole('group', { name: 'Example prompts' }).getByRole('button')
+  await expect(examples).toHaveCount(3)
+  await expect(examples.last()).toContainText('Jira subtask')
+  await expectSingleRow(examples)
+  await page.screenshot({ path: info.outputPath('jira.png') })
+  await examples.last().click()
+  const results = home.getByRole('group', { name: 'Suggested applications' }).getByRole('button')
+  await expect(results.first()).toContainText('JIRA')
+  await home.getByRole('textbox').fill('PDF')
+  await expect(results).toHaveCount(3)
+  await expectSingleRow(results)
+  await page.screenshot({ path: info.outputPath('applications.png') })
+})
+
+test('home keeps app links and work overview accessible with chat disconnected', async ({
+  page
+}) => {
+  await shell(page)
+  await page.route('**/api/integrations/assistant/catalog/', (route) =>
+    route.fulfill({ json: { status: 'disconnected', applications: [application] } })
+  )
+  await page.goto('/app/home')
+  const input = page.getByRole('textbox', { name: 'Find a tool or ask the assistant' })
+  await expect(page.getByRole('button', { name: 'Connect AI Chat' })).toBeVisible()
+  await input.fill('PDF split')
+  await expect(page.getByRole('button', { name: 'Send to assistant' })).toBeDisabled()
+  await expect(page.getByRole('group', { name: 'Suggested applications' })).toContainText('Split')
+  await page.getByRole('button', { name: 'Work overview' }).click()
+  await expect(page.getByText('Needs attention')).toBeInViewport()
+  await page.getByRole('button', { name: 'Back to assistant' }).click()
+  await expect(input).toBeInViewport()
+  await expect(input).toHaveValue('PDF split')
+  let state = 'disconnected'
+  await page.route('**/api/integrations/ai-chat/connection/', (route) => {
+    if (route.request().method() === 'POST') state = 'connected'
+    return route.fulfill({
+      json: { state, version: state === 'connected' ? 2 : 1, configured: true, can_connect: true }
+    })
+  })
+  await page.route('**/api/integrations/assistant/catalog/', (route) =>
+    route.fulfill({
+      json: { status: state === 'connected' ? 'configured' : state, applications: [application] }
+    })
+  )
+  await page.getByRole('button', { name: 'Connect AI Chat' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Connect to AI Chat' })
+  await dialog.locator('input').fill('fixture-only')
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page).toHaveURL(/\/app\/home$/)
+  await expect(input).toHaveValue('PDF split')
+  await expect(page.getByRole('button', { name: 'Send to assistant' })).toBeEnabled()
+})
+
+test('home shows only safe assistant tool cards and retains the conversation across navigation', async ({
+  page
+}) => {
+  await shell(page)
+  await page.route('**/api/integrations/assistant/chat/', (route) =>
+    route.fulfill({
+      json: {
+        ...reply,
+        applications: [
+          application,
+          { ...application, id: 'bad', path: 'https://example.invalid', title: 'Unsafe' }
+        ]
+      }
+    })
+  )
+  await page.goto('/app/home')
+  const input = page.getByRole('textbox', { name: 'Find a tool or ask the assistant' })
+  await input.fill('x'.repeat(4001))
+  await expect(page.getByRole('button', { name: 'Send to assistant' })).toBeDisabled()
+  await input.fill('How do I split a PDF?')
+  await input.press('Enter')
+  const log = page.getByRole('log')
+  await expect(log.getByRole('button')).toHaveCount(1)
+  await log.getByRole('button', { name: 'Open PDF Splitter' }).click()
+  await expect(page).toHaveURL(/\/app\/pdf\/split$/)
+  await page.goBack()
+  await expect(log).toContainText(reply.answer)
+  await input.fill('pdf')
+  await input.clear()
+  await expect(page.getByRole('group', { name: 'Example prompts' })).toBeVisible()
+})
 
 function panel(page: Page) {
   return page.getByRole('dialog', { name: 'AW Center Assistant' })
@@ -363,4 +566,53 @@ for (const theme of ['light', 'dark'] as const) {
       fullPage: true
     })
   })
+}
+
+for (const mandatory of [false, true]) {
+  test(
+    'release note ' + (mandatory ? 'requires acknowledgement' : 'opens only on request'),
+    async ({ page }) => {
+      await shell(page)
+      let acknowledged = false
+      await page.route('**/api/releases/release-notes/**', (route) => {
+        const path = new URL(route.request().url()).pathname
+        if (path.endsWith('/ack')) acknowledged = true
+        if (acknowledged || !path.endsWith('/unseen')) return route.fulfill({ status: 204 })
+        return route.fulfill({
+          json: {
+            latest: {
+              id: 7,
+              version: '7.0',
+              title: 'Release highlights',
+              requires_ack: mandatory,
+              items: [
+                {
+                  heading: 'Updated search',
+                  item_type: 'feature',
+                  body_md: 'Search documents as you type.'
+                }
+              ]
+            },
+            mark_seen_ids: [7]
+          }
+        })
+      })
+      await page.goto('/app/home')
+      const dialog = page.getByRole('dialog').filter({ hasText: 'Updated search' })
+      if (!mandatory) {
+        const details = page.getByRole('button', { name: 'View details', exact: true })
+        await expect(details).toBeVisible()
+        await expect(dialog).toHaveCount(0)
+        await details.click()
+      }
+      await expect(dialog).toBeVisible()
+      await page.keyboard.press('Escape')
+      if (mandatory) {
+        await expect(dialog).toBeVisible()
+        await dialog.getByRole('button', { name: "I've read" }).click()
+      }
+      await expect(dialog).toBeHidden()
+      expect(acknowledged).toBe(mandatory)
+    }
+  )
 }

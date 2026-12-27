@@ -22,7 +22,7 @@ class ImportConcurrencyTests(TransactionTestCase):
         super().setUp()
         seed_projects()
 
-    def test_competing_confirmations_do_not_overwrite_a_new_panel(self):
+    def confirm_competing_rows(self, rows):
         project, _ = Project.objects.get_or_create(slug="hys", defaults={"name": "Ozgur"})
         user = get_user_model().objects.create_user("concurrent-import-editor")
         ProjectRoleAssignment.objects.create(
@@ -34,11 +34,9 @@ class ImportConcurrencyTests(TransactionTestCase):
         client = APIClient()
         client.force_authenticate(user)
         reviewed = []
-        for name in ("First proposal", "Second proposal"):
+        for row in rows:
             output = BytesIO()
-            pd.DataFrame([{
-                "Document Name": name, "Cover Page Number": "CP-P", "Panel": name, "ATA Chapter": "29",
-            }]).to_excel(output, index=False)
+            pd.DataFrame([row]).to_excel(output, index=False)
             content = output.getvalue()
             response = client.post(
                 "/api/projects/hys/compliance-documents/imports/preview/",
@@ -46,12 +44,12 @@ class ImportConcurrencyTests(TransactionTestCase):
             )
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.data["created_count"], 1)
-            reviewed.append((name, content, response.data["confirmation_token"]))
+            reviewed.append((row, content, response.data["confirmation_token"]))
         self.assertFalse(Panel.objects.filter(project=project).exists())
         start = Barrier(2)
 
         def confirm(proposal):
-            name, content, token = proposal
+            row, content, token = proposal
             try:
                 worker_client = APIClient()
                 worker_client.force_authenticate(user)
@@ -61,7 +59,7 @@ class ImportConcurrencyTests(TransactionTestCase):
                     {"file": self.upload(content), "confirmation_token": token},
                     format="multipart",
                 )
-                return name, response.status_code
+                return row, response.status_code
             finally:
                 connections.close_all()
 
@@ -69,7 +67,23 @@ class ImportConcurrencyTests(TransactionTestCase):
             outcomes = list(pool.map(confirm, reviewed, timeout=45))
 
         self.assertCountEqual([status for _, status in outcomes], [201, 409])
-        winning_name = next(name for name, status in outcomes if status == 201)
+        return project, next(row for row, status in outcomes if status == 201)
+
+    def test_competing_company_imports_cannot_duplicate_a_number(self):
+        project, winner = self.confirm_competing_rows([
+            {"Document Name": "Manual", "Document No": "M1", "Company": company}
+            for company in ("Example", " EXAMPLE ")
+        ])
+        document = ComplianceDocument.objects.get(project=project)
+        self.assertEqual((document.document_no, document.company_key), ("M1", "example"))
+        self.assertEqual(document.company, winner["Company"].strip())
+
+    def test_competing_confirmations_do_not_overwrite_a_new_panel(self):
+        project, winner = self.confirm_competing_rows([
+            {"Document Name": name, "Cover Page Number": "CP-P", "Panel": name, "ATA Chapter": "29"}
+            for name in ("First proposal", "Second proposal")
+        ])
+        winning_name = winner["Document Name"]
         panel = Panel.objects.get(project=project, ata="29-00")
         self.assertEqual(panel.name, winning_name)
         document = ComplianceDocument.objects.get(project=project)

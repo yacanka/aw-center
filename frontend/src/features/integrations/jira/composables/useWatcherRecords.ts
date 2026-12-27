@@ -1,8 +1,10 @@
+import { useJiraConnectionNavigation } from './useJiraConnectionNavigation'
+import { showErrorMessage } from '@/shared/services/notify'
 import { useDebouncedSearch } from '@/shared/composables/useDebouncedSearch'
 import { computed, ref } from 'vue'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
 import type { PaginationMeta } from '@/shared/services/pagination'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import type { IJiraTrackedIssue } from '../models/records'
 import { fetchJiraTrackedIssues } from '../api/jiraRecords'
 import { deleteWatcherRecord, importWatcherIssue } from '../api/watcher'
@@ -10,6 +12,7 @@ import { useWatcherStatus } from './useWatcherStatus'
 
 /** Server-side filtering, pagination and record mutations for one Watcher screen. */
 export function useWatcherRecords() {
+  const { reconnectJira } = useJiraConnectionNavigation()
   const records = ref<IJiraTrackedIssue[]>([])
   const loading = ref(false)
   const pageMeta = ref<PaginationMeta>({ count: 0, next: null, previous: null })
@@ -31,11 +34,11 @@ export function useWatcherRecords() {
       filters.value.title = value
     }
   })
-  const listError = ref('')
+  const listError = ref<ErrorFeedback>('')
   const importVisible = ref(false)
   const issueReference = ref('')
   const mutationBusy = ref(false)
-  const mutationError = ref('')
+  const mutationError = ref<ErrorFeedback>('')
   const hasFilters = computed(() => Boolean(issueFilter.value || titleFilter.value))
   const showListTools = computed(() => records.value.length > 0 || hasFilters.value)
 
@@ -73,7 +76,7 @@ export function useWatcherRecords() {
       if (!current()) return
       records.value = []
       pageMeta.value = { count: 0, next: null, previous: null }
-      listError.value = formatApiError(error)
+      listError.value = formatApiErrorFeedback(error)
     } finally {
       if (current()) loading.value = false
     }
@@ -111,7 +114,9 @@ export function useWatcherRecords() {
       if (request.isDisposed()) return
       window.$message.success(`${record.issue} added to Watcher.`)
     } catch (error) {
-      mutationError.value = formatApiError(error)
+      if (request.isDisposed()) return
+      mutationError.value = formatApiErrorFeedback(error)
+      if (importVisible.value) void reconnectJira(error)
     } finally {
       mutationBusy.value = false
     }
@@ -130,7 +135,7 @@ export function useWatcherRecords() {
           if (records.value.length === 1 && page.value > 1) page.value--
           await fetchDcc()
         } catch (error) {
-          if (!request.isDisposed()) window.$message.error(formatApiError(error))
+          if (!request.isDisposed()) showErrorMessage(formatApiErrorFeedback(error))
           return false
         }
       }

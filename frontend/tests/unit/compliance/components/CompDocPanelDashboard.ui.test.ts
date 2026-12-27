@@ -30,7 +30,7 @@ function dashboard(
 }
 
 async function panelMode(wrapper: ReturnType<typeof dashboard>) {
-  const tab = wrapper.findAll('[role="tab"]').find((item) => item.text() === 'Panel based')
+  const tab = wrapper.findAll('[role="tab"]').find((item) => item.text() === 'Document Name')
   expect(tab).toBeDefined()
   await tab!.trigger('click')
   await flushPromises()
@@ -41,7 +41,7 @@ it('defaults to panel rows and places the mode tabs immediately above the table'
   expect(wrapper.findComponent(NTabs).exists()).toBe(true)
   expect(wrapper.findComponent(NTabs).props('value')).toBe('panel')
   expect(wrapper.findAll('[role="tab"]').map((tab) => tab.text())).toEqual([
-    'Panel based',
+    'Document Name',
     'ATA based'
   ])
   expect(wrapper.findComponent(NDataTable).props('data')?.[0].ata).toBe('27, 28')
@@ -50,19 +50,23 @@ it('defaults to panel rows and places the mode tabs immediately above the table'
   )
 })
 
-it('only offers data-backed modes and removes the ATA column for cover numbers', async () => {
+it('only offers data-backed modes and keeps panel rows for cover counts', async () => {
   const wrapper = dashboard()
   await wrapper.setProps({ hasAta: false })
-  expect(wrapper.findAll('[role="tab"]').map((tab) => tab.text())).toEqual(['Panel based'])
+  expect(wrapper.findAll('[role="tab"]').map((tab) => tab.text())).toEqual(['Document Name'])
   await wrapper.setProps({ hasCover: true })
   const tabs = wrapper.findAll('[role="tab"]')
-  expect(tabs.map((tab) => tab.text())).toEqual(['Panel based', 'Cover Page Number'])
+  expect(tabs.map((tab) => tab.text())).toEqual(['Document Name', 'Cover Page Number'])
   await tabs[1].trigger('keydown', { key: 'Enter' })
   expect(wrapper.emitted('update:mode')?.at(-1)).toEqual(['cover'])
   await wrapper.setProps({ mode: 'cover', hasAta: true })
   const columns = wrapper.findComponent(NDataTable).props('columns')!
-  expect(columns[0]).toMatchObject({ title: 'Cover Page Number' })
-  expect(columns).not.toContainEqual(expect.objectContaining({ key: 'ata' }))
+  expect(columns[0]).toMatchObject({ title: 'Panel' })
+  expect(columns).toContainEqual(expect.objectContaining({ key: 'ata' }))
+  await wrapper.setProps({ panels: dashboardSummary().panel_groups })
+  expect(wrapper.find('tbody tr td:last-child').text()).toBe('2')
+  await wrapper.setProps({ mode: 'panel' })
+  expect(wrapper.find('tbody tr td:last-child').text()).toBe('3')
 })
 
 it('renders grouped analytics and updates rows on refresh', async () => {

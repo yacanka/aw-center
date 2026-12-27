@@ -31,6 +31,8 @@ export interface TableInspection {
   columns: string[]
   preview: string[][]
   row_count: number
+  excluded_rows: number
+  header_confirmation_required: boolean
 }
 export interface ComparisonInspection {
   first: TableInspection

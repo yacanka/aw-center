@@ -7,6 +7,7 @@ export type ConnectionState = 'connected' | 'disconnected' | 'checking'
 export interface PersonalConnectionStatus {
   state: ConnectionState
   version: number
+  name?: string
 }
 
 export interface PersonalConnectionCapability extends PersonalConnectionStatus {

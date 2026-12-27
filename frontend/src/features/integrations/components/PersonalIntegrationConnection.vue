@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, getApiErrorCode, type ErrorFeedback } from '@/shared/api/apiError'
 import {
   connectPersonalProvider,
   connectTeamcenter,
@@ -17,18 +18,19 @@ import IntegrationConnectionPanel from './IntegrationConnectionPanel.vue'
 import type { HubStatus } from '../models/integrationDiagnostics'
 
 const props = defineProps<{
+  prompt?: boolean
   provider: PersonalProvider
   name: string
   configured: boolean
   connection: PersonalConnectionCapability
   hub?: HubStatus
 }>()
-const emit = defineEmits<{ change: [status: PersonalConnectionStatus] }>()
+const emit = defineEmits<{ cancel: []; change: [status: PersonalConnectionStatus] }>()
 
 const route = useRoute()
 const router = useRouter()
 const status = ref<PersonalConnectionStatus>(props.connection)
-const formVisible = ref(false)
+const formVisible = ref(!!props.prompt)
 const credential = ref('')
 const xsrf = ref('')
 const csrf = ref('')
@@ -41,8 +43,8 @@ function clearInputs() {
   xsrf.value = ''
   csrf.value = ''
 }
-const formError = ref('')
-const operationError = ref('')
+const formError = ref<ErrorFeedback>('')
+const operationError = ref<ErrorFeedback>('')
 const saving = ref(false)
 const disconnecting = ref(false)
 const confirmation = ref<OpenAllocationsWarning | null>(null)
@@ -69,8 +71,9 @@ const disconnectTitle = computed(() => `Disconnect from ${props.name}`)
 const connectionDetail = computed(() => {
   if (operationError.value) return operationError.value
   if (formError.value && !formVisible.value) return formError.value
-  if (status.value.state === 'connected') return ''
-  if (status.value.state === 'checking')
+  if (status.value.state === 'connected' && canConnect.value)
+    return props.provider === 'docproof' ? status.value.name || '' : ''
+  if (status.value.state === 'checking' && canConnect.value)
     return pollPaused.value
       ? 'Check status to see whether validation finished.'
       : 'Validating credentials.'
@@ -92,7 +95,7 @@ watch(
 watch(
   [() => route.query.connect, canConnect, () => status.value.state],
   ([provider, allowed, state]) => {
-    if (provider !== props.provider) return
+    if (props.prompt || provider !== props.provider) return
     if (allowed && state === 'disconnected') openForm()
     if (state === 'connected' && !formVisible.value) clearConnectQuery()
   },
@@ -105,7 +108,7 @@ watch(
     pollTimer = undefined
     pollAttempts = 0
     pollPaused.value = false
-    if (state === 'checking') schedulePoll()
+    if (state === 'checking' && canConnect.value) schedulePoll()
   },
   { immediate: true }
 )
@@ -126,6 +129,7 @@ function updateStatus(value: PersonalConnectionStatus) {
   formError.value = ''
   status.value = value
   emit('change', value)
+  if (value.state === 'connected') void refreshAssistantAvailability()
 }
 
 function schedulePoll() {
@@ -148,7 +152,7 @@ async function readStatus() {
     updateStatus(result)
   } catch (cause) {
     if (!disposed) {
-      operationError.value = formatApiError(cause)
+      operationError.value = formatApiErrorFeedback(cause)
       pollPaused.value = true
     }
   } finally {
@@ -176,7 +180,8 @@ function openForm() {
 function closeForm() {
   clearInputs()
   formVisible.value = false
-  clearConnectQuery()
+  if (props.prompt) emit('cancel')
+  else clearConnectQuery()
 }
 
 function clearConnectQuery() {
@@ -209,14 +214,13 @@ async function connect() {
         ? await connectTeamcenter(cookies)
         : await connectPersonalProvider(props.provider, value)
     )
-    if (!disposed) closeForm()
-    void refreshAssistantAvailability()
+    if (!disposed && !props.prompt) closeForm()
   } catch (cause) {
     if (!disposed) {
-      formError.value = formatApiError(cause)
+      formError.value = formatApiErrorFeedback(cause)
       if (getApiErrorCode(cause) === 'INTEGRATION_CONNECTION_CHANGED') {
         await readStatus()
-        if (!disposed && status.value.state !== 'disconnected') closeForm()
+        if (!disposed && !props.prompt && status.value.state !== 'disconnected') closeForm()
       }
     }
   } finally {
@@ -239,7 +243,7 @@ async function disconnect(version?: number) {
     const warning = getOpenAllocationsWarning(cause)
     if (warning && props.provider === 'numarator') confirmation.value = warning
     else {
-      operationError.value = formatApiError(cause)
+      operationError.value = formatApiErrorFeedback(cause)
       if (getApiErrorCode(cause) === 'INTEGRATION_CONNECTION_CHANGED') {
         confirmation.value = null
         await readStatus()
@@ -253,6 +257,7 @@ async function disconnect(version?: number) {
 
 <template>
   <IntegrationConnectionPanel
+    v-if="!prompt"
     :name="name"
     :state="status.state"
     :detail="connectionDetail"
@@ -301,9 +306,17 @@ async function disconnect(version?: number) {
     :close-on-esc="!saving"
     @update:show="!$event && closeForm()"
   >
-    <form :aria-busy="saving" @submit.prevent="connect">
+    <n-space v-if="prompt && (status.state === 'checking' || !canConnect)" vertical>
+      <n-spin v-if="status.state === 'checking' && !pollPaused" size="small" />
+      <div role="status"><ErrorMessage :message="connectionDetail" /></div>
+      <n-button v-if="pollPaused" @click="checkAgain">Check status</n-button>
+    </n-space>
+    <form v-else :aria-busy="saving" @submit.prevent="connect">
+      <n-alert v-if="prompt && operationError" type="error" role="alert">
+        <ErrorMessage :message="operationError" />
+      </n-alert>
       <n-alert v-if="formError" type="error" class="app-long-content" role="alert">
-        {{ formError }}
+        <ErrorMessage :message="formError" />
       </n-alert>
       <n-p v-if="provider === 'teamcenter'">
         Enter the cookie values from your current Teamcenter session. The connection lasts up to one
@@ -365,7 +378,7 @@ async function disconnect(version?: number) {
         Pending work may need the original token or manual reconciliation after disconnection.
       </n-alert>
       <n-alert v-if="operationError" type="error" class="app-long-content" role="alert">
-        {{ operationError }}
+        <ErrorMessage :message="operationError" />
       </n-alert>
       <n-flex justify="end">
         <n-button :disabled="disconnecting" @click="confirmation = null">Cancel</n-button>

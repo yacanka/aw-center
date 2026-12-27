@@ -5,11 +5,14 @@ import type { CompdocController } from '@/features/compliance/composables/compdo
 import { buildCompdocTableQuery } from '@/features/compliance/composables/table'
 import { useCompdocColumnSettings } from '@/features/compliance/composables/columnSettings'
 
+import { viewPreferences } from '@/shared/utils/viewPreferences'
+import { tableView } from './tablePreferences'
+
 interface RemoteTableDependencies {
+  userId?: number
   project: Ref<string>
   canView: Ref<boolean>
   columnOverrides: Ref<DataTableColumns<ICompDoc>>
-  initialFilters?: Ref<Record<string, unknown>>
   dashboardFilters?: Ref<Record<string, string>>
   store: CompdocController
 }
@@ -23,7 +26,16 @@ const filterIconPopover: PopoverProps = {
 /** Coordinate remote pagination, filters, sorting, and server-owned columns. */
 export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
   const store = dependencies.store
-  const pageSize = ref(readPageSize())
+  const pageSize = ref(8)
+  const preferences = () =>
+    viewPreferences(dependencies.userId, 'compdocs-table', dependencies.project.value)
+  const fromRoute = () => Object.keys(dependencies.dashboardFilters?.value ?? {}).length > 0
+  function validatedView(data: Record<string, unknown>) {
+    return tableView(data, store.fields, {
+      panels: store.getPanels.map((panel) => panel.name),
+      atas: store.getAtaOptions.map((ata) => ata.value)
+    })
+  }
   const ordering = ref<string | null>(null)
   const filters = ref<Record<string, unknown>>({})
   const columns = ref<DataTableColumns<ICompDoc>>([])
@@ -31,11 +43,13 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
     page: store.lastQuery.page ?? 1,
     pageSize: pageSize.value,
     itemCount: store.pagination.count,
-    showSizePicker: true,
-    pageSizes: [8, 25, 50, 100]
+    showSizePicker: false
   }))
   const fetchRows = (page = 1) => {
     if (!dependencies.canView.value) return Promise.resolve()
+    if (!fromRoute() && store.fields.length) {
+      preferences().save(validatedView({ filters: filters.value, ordering: ordering.value }))
+    }
     const query = buildCompdocTableQuery(
       filters.value,
       { page, pageSize: pageSize.value },
@@ -48,7 +62,11 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
   const onFilter = (key: string, value: unknown) => updateCustomFilter(key, value)
   const onClean = (key: string) => updateCustomFilter(key, null)
   const settings = useCompdocColumnSettings({
-    project: dependencies.project,
+    project: computed(() =>
+      dependencies.userId
+        ? `${dependencies.userId}>${dependencies.project.value}`
+        : dependencies.project.value
+    ),
     schemaVersion: computed(() => store.fieldsSchemaVersion),
     fields: computed(() => store.fields),
     columnOverrides: dependencies.columnOverrides,
@@ -74,30 +92,37 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
     void fetchRows()
   }
 
-  function replaceQuickFilters(values: Record<string, unknown>) {
-    delete filters.value.archived
-    Object.assign(filters.value, values)
-    void fetchRows()
-  }
-
   async function initialize(project: string, hasViewPermission: boolean) {
     if (store.projectName !== project) clearColumns()
     store.setProjectName(project)
     resetQueryState()
     if (!hasViewPermission) return clearTable()
+    const savedSize = viewPreferences(dependencies.userId, 'compdocs-size', project).read().size
+    pageSize.value =
+      typeof savedSize === 'number' &&
+      Number.isInteger(savedSize) &&
+      savedSize >= 1 &&
+      savedSize <= 200
+        ? savedSize
+        : 8
     const scope = store.scopeVersion
     await Promise.allSettled([store.fetchCompDocFields(), store.fetchReferencePanels()])
     if (store.scopeVersion !== scope || !dependencies.canView.value) return
     if (store.fields.length) {
+      if (!fromRoute()) {
+        const restored = validatedView(preferences().read())
+        filters.value = restored.filters
+        ordering.value = restored.ordering
+      }
       settings.load()
-      settings.apply()
+      settings.refresh()
     } else columns.value = []
     await fetchRows()
   }
 
   function resetQueryState() {
     ordering.value = null
-    filters.value = { ...(dependencies.initialFilters?.value || {}) }
+    filters.value = {}
   }
 
   function clearTable() {
@@ -136,7 +161,9 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
 
   function handlePageSize(newSize: number) {
     pageSize.value = Math.min(200, Math.max(1, newSize))
-    localStorage.setItem('compdocs>page_size', String(pageSize.value))
+    viewPreferences(dependencies.userId, 'compdocs-size', dependencies.project.value).save({
+      size: pageSize.value
+    })
     void fetchRows()
   }
 
@@ -159,18 +186,25 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
 
   return {
     columns,
+    hasFilters: computed(
+      () =>
+        Boolean(ordering.value) ||
+        Object.values(filters.value).some((value) =>
+          Array.isArray(value) ? value.length : value != null && value !== ''
+        )
+    ),
     snapshotView: () => ({
-      filters: JSON.parse(JSON.stringify(filters.value)),
+      filters: validatedView({ filters: filters.value }).filters,
       ordering: ordering.value
     }),
     applyView: (view: { filters: Record<string, unknown>; ordering: string | null }) => {
-      filters.value = { ...view.filters }
-      ordering.value = view.ordering
+      const current = validatedView(view)
+      filters.value = current.filters
+      ordering.value = current.ordering
       settings.refresh()
       void fetchRows()
     },
     search: computed(() => String(filters.value.search || '')),
-    quickFilter: computed(() => (filters.value.archived === 'true' ? 'archived' : null)),
     pagination,
     pageSize,
     filterIconPopover,
@@ -180,13 +214,7 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
     handleSorter,
     handlePage,
     handlePageSize,
-    replaceQuickFilters,
     updateCustomFilter,
     rowKey: (row: ICompDoc) => row.id || ''
   }
-}
-
-function readPageSize() {
-  const saved = Number(localStorage.getItem('compdocs>page_size')) || 8
-  return Math.min(200, Math.max(1, saved))
 }

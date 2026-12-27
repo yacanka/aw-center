@@ -9,9 +9,11 @@ from unittest.mock import patch
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import DatabaseError
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from jira import JIRAError
+from requests.exceptions import ConnectTimeout, ReadTimeout, SSLError
 from rest_framework.test import APIClient
 from orgs.models import Project, ProjectRoleAssignment
 
@@ -223,6 +225,36 @@ class JiraSessionTests(CatalogTestMixin, TestCase):
                 self.assertEqual(response.status_code, expected_status)
                 self.assertNotIn("private upstream", str(response.data))
                 self.assertEqual(response["Cache-Control"], "no-store")
+                self.assertIsNone(get_jira_session(self.user))
+
+    @patch("integrations.jira.sessions.JiraConnector")
+    def test_storage_failure_is_not_reported_as_a_rejected_jira_connection(self, connector):
+        connector.return_value.current_user.return_value = {"name": self.user.username}
+        with patch("integrations.jira.sessions.store_jira_session", side_effect=DatabaseError("private")):
+            response = self.client.post(SESSION_URL, {"JSESSIONID": "opaque-session-value"}, format="json")
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.data["code"], "DATABASE_OPERATION_FAILED")
+        self.assertEqual(response["Cache-Control"], "no-store")
+        self.assertNotIn("private", str(response.data))
+        self.assertNotIn("opaque-session-value", str(response.data))
+
+    @patch("integrations.jira.sessions.JiraConnector")
+    def test_verification_reports_transport_cause_without_disclosing_credentials(self, connector):
+        for error, code, detail in (
+            (ConnectTimeout("private"), "JIRA_TIMEOUT", "connect"),
+            (ReadTimeout("private"), "JIRA_TIMEOUT", "respond"),
+            (SSLError("private"), "JIRA_TLS_FAILED", "secure connection"),
+            (JIRAError(status_code=429, text="private"), "JIRA_RATE_LIMITED", "too many requests"),
+            (JIRAError(status_code=503, text="private"), "JIRA_SERVICE_UNAVAILABLE", "service"),
+        ):
+            with self.subTest(code=code):
+                connector.return_value.current_user.side_effect = error
+                response = self.client.post(SESSION_URL, {"JSESSIONID": "opaque-session-value"}, format="json")
+                self.assertEqual(response.status_code, 502)
+                self.assertEqual(response.data["code"], code)
+                self.assertIn(detail, response.data["detail"].lower())
+                self.assertNotIn("private", str(response.data))
+                self.assertNotIn("opaque-session-value", str(response.data))
                 self.assertIsNone(get_jira_session(self.user))
 
     @patch("integrations.jira.sessions.JiraConnector")

@@ -56,8 +56,9 @@
 </template>
 
 <script setup lang="ts">
+import { showErrorMessage } from '@/shared/services/notify'
 import { onBeforeUnmount, ref, watch } from 'vue'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
 import { useMediaQuery } from '@/shared/composables/mediaQuery'
 import ImportWarnings from './ImportWarnings.vue'
 import ImportValidationErrors from './ImportValidationErrors.vue'
@@ -108,7 +109,7 @@ async function open(auditId: string): Promise<void> {
     const result = await getImportAudit(props.project, auditId)
     if (sequence === requestSequence) audit.value = result
   } catch (error) {
-    if (sequence === requestSequence) window.$message.error(formatApiError(error))
+    if (sequence === requestSequence) showErrorMessage(formatApiErrorFeedback(error))
   } finally {
     if (sequence === requestSequence) loading.value = false
   }

@@ -72,6 +72,14 @@ def review_property_update(request, job_id):
     try:
         with open_verified_private_file(job.input_file, job.input_sha256) as source:
             payload = json.load(source)
-    except (OSError, ValueError, PrivateFileIntegrityError):
-        return error_response("The retained proposal is unavailable.", "TEAMCENTER_PROPOSAL_UNAVAILABLE", response_status=409)
-    return Response(payload)
+    except PrivateFileIntegrityError:
+        detail = "The saved Teamcenter change proposal failed its integrity check."
+    except FileNotFoundError:
+        detail = "The saved Teamcenter change proposal is missing."
+    except OSError:
+        detail = "AW Center could not read the saved Teamcenter change proposal."
+    except (ValueError, RecursionError):
+        detail = "AW Center could not decode the saved Teamcenter change proposal."
+    else:
+        return Response(payload)
+    return error_response(detail, "TEAMCENTER_PROPOSAL_UNAVAILABLE", response_status=409)

@@ -158,7 +158,7 @@ allocation endpointidir; artifact SHA-256/download/retention kuralları korunur.
 | Yerel commit sonrası status timeout | Aynı uzak ID'ye `used` tekrar gönderilir. Belge/numara ikinci kez oluşturulmaz. |
 | Uzak kayıt cancelled/expired | Başka numara otomatik atanmaz; inceleme gerekir. Yerelde bağlanmışsa operasyonel tutarsızlık görünür kılınır. |
 | Kullanıcı vazgeçti | Uzak çağrı başlamadıysa iptal. Çağrı başlamış/belirsizse önce mutabakat; doğrulanmış active ve bağlanmamış kayıt iptal edilebilir. |
-| Belge arşivlendi / issue değişti | Kullanılmış numara iptal edilmez ve yeniden havuza alınmaz. |
+| Belge silindi / issue değişti | Kullanılmış numara iptal edilmez ve yeniden havuza alınmaz. |
 
 İlk dilimde işlem aşamaları `requested`, `allocated`, `use_pending`, `completed`
 ve `reconciliation_required` olarak tutulur. Retry
@@ -258,7 +258,7 @@ Asgari kabul senaryoları:
   history/domain yazamaz, eski belge/cover sürümü overwrite edilmez.
 - Viewer/anonim/başka proje ve CSRF'siz istek üretim yapamaz; kuyruğa alındıktan
   sonra yetkisi alınan actor için domain bağlama yapılmaz.
-- Paylaşılan cover page, issue değişikliği, import, arşiv ve DOCX tekrar üretimi
+- Paylaşılan cover page, issue değişikliği, import, silme ve DOCX tekrar üretimi
   tahsis başlatmaz. Replacement yalnız seçilen belgeyi değiştirir.
 - Anahtar rotasyonu, format kapanması, 32 karakter taşması, bozuk JSON, 429,
   canceled uzak kayıt ve belirsiz iptal güvenli şekilde görünür kalır.

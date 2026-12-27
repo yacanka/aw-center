@@ -183,6 +183,20 @@ EXECUTOR_CATALOG = (
         upload_policy=JSON_OPERATION_POLICY,
         timeout_seconds=120,
     ),
+    ExecutorMetadata(
+        kind="compliance.preview_doors_export",
+        dotted_path="compliance.doors_export_executor.preview_doors_export",
+        queue=DOORS_QUEUE,
+        upload_policy=JSON_OPERATION_POLICY,
+        timeout_seconds=120,
+    ),
+    ExecutorMetadata(
+        kind="compliance.apply_doors_export",
+        dotted_path="compliance.doors_export_executor.apply_doors_export",
+        queue=DOORS_QUEUE,
+        upload_policy=JSON_OPERATION_POLICY,
+        timeout_seconds=120,
+    ),
 )
 
 _BY_KIND = {metadata.kind: metadata for metadata in EXECUTOR_CATALOG}

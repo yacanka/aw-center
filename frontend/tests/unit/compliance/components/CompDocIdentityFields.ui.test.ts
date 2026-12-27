@@ -40,6 +40,10 @@ it('assigns chapters per panel, resolves an imported chapter and preserves other
     }
   })
   try {
+    const company = wrapper.get('input[aria-label="Company"]')
+    expect(company.attributes('maxlength')).toBe('128')
+    await company.setValue('Acme')
+    expect(compdoc.company).toBe('Acme')
     const field = (label: string) =>
       wrapper
         .findAllComponents(NFormItemGi)
@@ -67,6 +71,7 @@ it('assigns chapters per panel, resolves an imported chapter and preserves other
     await wrapper.vm.$nextTick()
     expect(compdoc.panel_assignments.map((item) => item.name)).toEqual(['Systems', 'New panel'])
     await wrapper.setProps({ readonly: true })
+    expect(company.attributes('readonly')).toBeDefined()
     expect(systems.props('disabled')).toBe(true)
     expect(panels.props('disabled')).toBe(true)
   } finally {

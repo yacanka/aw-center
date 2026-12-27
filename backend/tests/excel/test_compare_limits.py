@@ -57,6 +57,26 @@ class ExcelComparisonLimitsTests(APITestCase):
         response = self.compare(first=SimpleUploadedFile("input.xlsx", output.getvalue(), content_type="application/octet-stream"))
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.data["code"], "EXCEL_COMPARE_INVALID")
+        self.assertIn("first workbook", response.data["detail"])
+        self.assertIn("damaged", response.data["detail"])
+
+    def test_missing_key_identifies_the_affected_workbook(self):
+        response = self.compare(rows=[["sku", "name"], ["1", "Example"]], parameters={"keyColumns": ["sku"]})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("second workbook", response.data["detail"])
+        self.assertIn("key column", response.data["detail"])
+
+    def test_invalid_header_package_is_rejected_before_scheduling_a_job(self):
+        invalid = BytesIO()
+        with ZipFile(invalid, "w") as archive:
+            archive.writestr("xl/workbook.xml", "<invalid>")
+        response = self.client.post("/api/tools/excel/get_excel_columns/", {
+            "file": SimpleUploadedFile("input.xlsx", invalid.getvalue(), content_type="application/octet-stream")
+        }, format="multipart")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["code"], "EXCEL_INVALID")
+        self.assertIn("workbook", response.data["detail"])
+        self.assertIn("Excel", response.data["recovery_hint"])
 
     @patch("excel.views.MAX_COLUMNS", 2)
     @patch("pandas.ExcelFile.parse", side_effect=RuntimeError("Full frame allocation reached"))
@@ -90,4 +110,5 @@ class ExcelComparisonLimitsTests(APITestCase):
         response = self.compare()
         self.assertEqual(response.status_code, 500)
         self.assertEqual(response.data["code"], "INTERNAL_ERROR")
+        self.assertIn("Excel comparison", response.data["detail"])
         self.assertNotIn("private-internal-detail", str(response.data))

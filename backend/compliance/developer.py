@@ -19,8 +19,8 @@ from orgs.models import Panel, Person, Project, ProjectRoleAssignment, Responsib
 
 from .models import (
     ComplianceDocument, CoverPage, CoverPageNumberAllocation, DocumentPurgeAudit,
-    DoorsImportMapping, ImportAudit, NotificationLog, NotificationPolicy, ReviewTask,
-    TrackingProfile, WorkflowEvent, DocumentStatus,
+    DoorsImportMapping, ImportAudit, DocumentFollow, RevisionCheck,
+    WorkflowEvent, DocumentStatus,
 )
 from .reset_guard import lock_reset_state
 
@@ -33,9 +33,8 @@ def _reset_querysets():
     """Keep the deletion order explicit; preserve project catalog, users and DCC roles."""
     return {
         "number_allocations": CoverPageNumberAllocation.objects.all(),
-        "notification_logs": NotificationLog.objects.all(),
-        "tracking_profiles": TrackingProfile.objects.all(),
-        "reviews": ReviewTask.objects.all(),
+        "revision_checks": RevisionCheck.objects.all(),
+        "document_follows": DocumentFollow.objects.all(),
         "workflow_events": WorkflowEvent.objects.all(),
         "documents": ComplianceDocument.objects.all(),
         "statuses": DocumentStatus.objects.exclude(value="unknown"),
@@ -45,7 +44,6 @@ def _reset_querysets():
         "import_audits": ImportAudit.objects.all(),
         "purge_audits": DocumentPurgeAudit.objects.all(),
         "doors_import_mappings": DoorsImportMapping.objects.all(),
-        "notification_policies": NotificationPolicy.objects.all(),
         "responsible_assignments": ResponsibleAssignment.objects.all(),
         "panels": Panel.objects.all(),
         "people": Person.objects.all(),
@@ -109,7 +107,6 @@ def _blockers():
     ).exclude(
         cover_page_number_allocations__status=CoverPageNumberAllocation.Status.COMPLETED,
     )
-    notifications = NotificationLog.objects.filter(status=NotificationLog.Status.CLAIMED)
     # Return bounded, content-free diagnostics. Total counts always determine readiness.
     return {
         "jobs": list(jobs.values("id", "kind", "status")[:100]),
@@ -118,13 +115,12 @@ def _blockers():
         "uncertain_job_count": uncertain.count(),
         "allocations": list(allocations.values("id", "project__slug", "status", "current_job_id")[:100]),
         "allocation_count": allocations.count(),
-        "notification_count": notifications.count(),
     }
 
 
 def _is_blocked(blockers):
     return any(blockers[key] for key in (
-        "job_count", "uncertain_job_count", "allocation_count", "notification_count",
+        "job_count", "uncertain_job_count", "allocation_count",
     ))
 
 
@@ -212,7 +208,7 @@ class DeveloperResetView(APIView):
             raise ValidationError({"detail": "Prepare the reset before deleting test data."})
         list(Project.objects.select_for_update().values_list("pk", flat=True))
         if _is_blocked(_blockers()):
-            raise ValidationError({"detail": "Reset is blocked. Refresh the preview to inspect jobs, allocations and notifications."})
+            raise ValidationError({"detail": "Reset is blocked. Refresh the preview to inspect jobs and allocations."})
         counts = _counts()
         if counts != preview.get("counts"):
             raise ValidationError({"detail": "Data counts changed. Reload the reset preview."})

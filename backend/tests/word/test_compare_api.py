@@ -63,6 +63,8 @@ class WordComparisonApiTests(APITestCase):
         response = self.compare({"equal_ratio": .9, "weak_equal_ratio": .7, "output_type": "word"}, first=corrupted)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.data["code"], "WORD_COMPARE_INVALID")
+        self.assertIn("first Word document", response.data["detail"])
+        self.assertIn("damaged", response.data["detail"])
 
     def test_null_auto_thresholds_keep_excel_report_contract(self):
         response = self.compare({"equal_ratio": None, "weak_equal_ratio": None, "output_type": "excel"})
@@ -103,4 +105,5 @@ class WordComparisonApiTests(APITestCase):
         response = self.compare({"equal_ratio": .9, "weak_equal_ratio": .7, "output_type": "word"})
         self.assertEqual(response.status_code, 500)
         self.assertEqual(response.data["code"], "INTERNAL_ERROR")
+        self.assertIn("Word comparison", response.data["detail"])
         self.assertNotIn("private-internal-detail", str(response.data))

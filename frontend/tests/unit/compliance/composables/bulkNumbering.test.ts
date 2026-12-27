@@ -102,6 +102,10 @@ describe('bulk cover page numbering', () => {
     })
     Object.assign(state.rows.value[1].document, { ata: '28-00', moc: '3' })
     expect(state.canSubmit.value).toBe(false)
+    expect(state.context.displayValues.value.moc).toBe('')
+    state.rows.value[0].document.moc = '3'
+    expect(state.context.displayValues.value.moc).toBe('3')
+    state.rows.value[0].document.moc = '0'
     state.rows.value[0].selectedChapter = '27-00'
     expect(state.canSubmit.value).toBe(true)
     await state.submit()
@@ -235,12 +239,12 @@ describe('bulk cover page numbering', () => {
     await state.load()
     expect(state.rows.value).toHaveLength(2)
   })
-  it('takes only the current page, excludes numbered/archived rows, and refreshes scope after paging', async () => {
+  it('takes only the current page, excludes numbered rows, and refreshes scope after paging', async () => {
     const state = await setup()
     page.value = [
       document('visible'),
       { ...document('numbered'), cover_page_no: 'CP-1' },
-      { ...document('archived'), is_archived: true }
+      document('')
     ]
     await state.open()
     await flushPromises()

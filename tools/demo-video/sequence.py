@@ -1,7 +1,7 @@
 """Chapter order in the manager and end-user editions of the same continuous tour."""
 ORDER = """
 intro compliance-dashboard login notice attention compliance-register compliance-workflow
-compliance-decisions compliance-conflict compliance-archive compliance-import compliance-doors
+compliance-conflict compliance-delete compliance-import compliance-doors
 compliance-numbering compliance-inspection compliance-settings compliance-export compliance-viewer
 document-covers jira-watcher jira-assess jira-lists jira-subtasks jira-dcc jira-ecr jira-recovery provider-retry
 outlook compare jobs failure cancel excel compare-pdf pdf media gallery galeri-bakim

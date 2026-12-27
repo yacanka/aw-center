@@ -42,6 +42,7 @@ export interface EcrSubtask {
 }
 
 export interface EcrApproval {
+  corrections?: Partial<EcrSnapshot>
   project_key: string
   extra_fields: Record<string, JiraFieldValue>
   subtasks: EcrSubtask[]
@@ -95,6 +96,7 @@ export interface EcrWorkflow {
 }
 
 export interface EcrApprovalInput {
+  corrections?: Partial<EcrSnapshot>
   project_key: string
   extra_fields?: Record<string, JiraFieldValue>
   subtasks?: EcrSubtask[]
@@ -117,6 +119,15 @@ export async function fetchEcrWorkflow(workflowId: string): Promise<EcrWorkflow>
   return response.data
 }
 
+/** Parse without binding an untrusted PDF project name to a governed project. */
+export async function previewEcrPdf(
+  file: File
+): Promise<{ snapshot: EcrSnapshot; project_key: string }> {
+  const form = new FormData()
+  form.append('file', file)
+  return (await axios.post('workflows/ecr/preview/', form)).data
+}
+
 /** Parse a private PDF into an immutable, human-reviewable ECR workflow. */
 export async function createEcrWorkflow(
   file: File,
@@ -132,17 +143,25 @@ export async function createEcrWorkflow(
   return response.data
 }
 
+function reviewBody(workflow: EcrWorkflow, approval: EcrApprovalInput) {
+  return {
+    version: workflow.version,
+    project_key: approval.project_key,
+    extra_fields: approval.extra_fields || {},
+    subtasks: approval.subtasks || [],
+    ...(approval.corrections && { corrections: approval.corrections })
+  }
+}
+
 /** Approve a complete, version-checked publication plan. */
 export async function approveEcrWorkflow(
   workflow: EcrWorkflow,
   approval: EcrApprovalInput
 ): Promise<EcrWorkflow> {
-  const response = await axios.post<EcrWorkflow>(`workflows/ecr/${workflow.id}/approve/`, {
-    version: workflow.version,
-    project_key: approval.project_key,
-    extra_fields: approval.extra_fields || {},
-    subtasks: approval.subtasks || []
-  })
+  const response = await axios.post<EcrWorkflow>(
+    `workflows/ecr/${workflow.id}/approve/`,
+    reviewBody(workflow, approval)
+  )
   return response.data
 }
 
@@ -153,12 +172,7 @@ export async function preflightEcrWorkflow(
 ): Promise<JiraIssueDraftPreflight> {
   const response = await axios.post<JiraIssueDraftPreflight>(
     `workflows/ecr/${workflow.id}/preflight/`,
-    {
-      version: workflow.version,
-      project_key: approval.project_key,
-      extra_fields: approval.extra_fields || {},
-      subtasks: approval.subtasks || []
-    }
+    reviewBody(workflow, approval)
   )
   return response.data
 }

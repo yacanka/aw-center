@@ -1,4 +1,4 @@
-"""Shared-cover review, provenance and concurrency evidence across import groups."""
+"""Shared-cover revisions, provenance and concurrency evidence across import groups."""
 
 from tests.fixtures.workflow import CatalogTestMixin
 from io import BytesIO
@@ -12,7 +12,7 @@ from rest_framework.test import APIClient
 
 from orgs.models import Project
 from compliance.cover_changes import CoverPageVersionConflict, decide_cover_change
-from compliance.models import ComplianceDocument, CoverPage, ImportAudit, ReviewTask
+from compliance.models import ComplianceDocument, CoverPage, ImportAudit
 
 
 class ImportCoverTests(CatalogTestMixin, TestCase):
@@ -28,14 +28,6 @@ class ImportCoverTests(CatalogTestMixin, TestCase):
                 project=self.project, cover_page=self.cover, document_name=name, document_no=name,
             ) for name in ("First", "Second", "Rejected", "Absent")
         ]
-
-    def review(self, document):
-        return ReviewTask.objects.create(
-            document=document, kind=ReviewTask.Kind.REVIEW, assignee=self.user,
-            assignee_username=self.user.username, requested_by=self.user,
-            requested_by_username=self.user.username, request_note="Review prior issue.",
-            source_version=document.version,
-        )
 
     def workbook(self, rows, header=None):
         book = Workbook()
@@ -133,7 +125,6 @@ class ImportCoverTests(CatalogTestMixin, TestCase):
                 content = self.workbook([(name, name, *columns.values())],
                                         header=["Document Name", "Technical Document No", *columns])
                 preview = self.post(content)
-                self.assertEqual(preview.status_code, 200, preview.data)
                 self.assertEqual(preview.data["rejected_count"], 0)
                 self.assertEqual(preview.data["updated_count"], int(bool(columns)))
                 doc.refresh_from_db()
@@ -149,20 +140,17 @@ class ImportCoverTests(CatalogTestMixin, TestCase):
                 transaction.set_rollback(True)
 
     def test_revision_updates_once_and_discloses_rejected_and_absent_siblings(self):
-        review = self.review(self.docs[2])
         content = self.workbook([
             ("First", "First", "Cover", None),
             ("Second", "Second", "COVER", "Rev 2"),
             ("Rejected", "Rejected", "Cover", "Rev 3", "invalid"),
         ])
         preview = self.post(content)
-        self.assertEqual(preview.status_code, 200, preview.data)
         self.assertEqual(preview.data["rejected_count"], 1)
         impacts = [item for item in preview.data["warnings"] if item["code"] == "IMPORT_SHARED_COVER_IMPACT"]
         self.assertEqual({item["row"] for item in impacts}, {3})
         by_name = {item["fields"]["document_name"]: item["fields"] for item in impacts}
         self.assertEqual(by_name.keys(), {"Second", "Rejected", "Absent"})
-        self.assertEqual(by_name["Rejected"]["pending_reviews"], [str(review.pk)])
         self.assertEqual(by_name["Rejected"]["document_id"], str(self.docs[2].pk))
         self.assertEqual(by_name["Rejected"]["version_after_cover_change"], 2)
         confirmed = self.post(content, preview.data["confirmation_token"])
@@ -170,27 +158,12 @@ class ImportCoverTests(CatalogTestMixin, TestCase):
         self.assertEqual(confirmed.data["status"], "partial")
         self.assertEqual(ImportAudit.objects.get().warning_summary, confirmed.json()["warnings"])
         self.cover.refresh_from_db()
-        review.refresh_from_db()
         self.assertEqual((self.cover.issue, self.cover.version), ("2", 2))
-        self.assertEqual(review.status, ReviewTask.Status.SUPERSEDED)
         self.assertEqual(set(ComplianceDocument.objects.values_list("version", flat=True)), {2})
-
-    def test_new_sibling_review_invalidates_confirmation_before_writes(self):
-        content = self.workbook([("First", "First", "Cover", "B")])
-        preview = self.post(content)
-        self.assertEqual(preview.status_code, 200, preview.data)
-        review = self.review(self.docs[-1])
-        confirmed = self.post(content, preview.data["confirmation_token"])
-        self.assertEqual(confirmed.status_code, 409, confirmed.data)
-        self.cover.refresh_from_db()
-        review.refresh_from_db()
-        self.assertEqual(self.cover.issue, "A")
-        self.assertEqual(review.status, ReviewTask.Status.PENDING)
 
     def test_changed_absent_sibling_version_invalidates_confirmation(self):
         content = self.workbook([("First", "First", "Cover", "B")])
         preview = self.post(content)
-        self.assertEqual(preview.status_code, 200, preview.data)
         changed = self.client.patch(f"/api/projects/hys/compliance-documents/{self.docs[-1].pk}/", {
             "version": 1, "notes": "Changed after preview",
         }, format="json")
@@ -207,7 +180,6 @@ class ImportCoverTests(CatalogTestMixin, TestCase):
             ("New Three", "3", "other", None),
         ])
         preview = self.post(content)
-        self.assertEqual(preview.status_code, 200, preview.data)
         self.assertEqual(preview.data["rejected_count"], 3)
         first, second, third = preview.data["invalid_documents"]
         self.assertEqual({item["code"] for item in (first, second, third)}, {"IMPORT_CONFLICTING_COVER_PAGE_ISSUE"})
@@ -216,9 +188,8 @@ class ImportCoverTests(CatalogTestMixin, TestCase):
         self.assertEqual(second["fields"]["cover_page_issue"], "2")
         self.assertEqual(third["fields"]["conflict_report_at"], {"row": 2, "line": 1})
 
-    def test_exact_legacy_cover_variant_receives_revision_and_current_cover_keeps_its_reviews(self):
+    def test_exact_legacy_cover_variant_receives_revision_and_current_cover_keeps_its_revision(self):
         other = CoverPage.objects.create(project=self.project, number="COVER", issue="Z")
-        review = self.review(self.docs[1])
         content = self.workbook([("First", "First", "COVER", "B")])
         preview = self.post(content)
         self.assertEqual(preview.data["rejected_count"], 0)
@@ -227,10 +198,8 @@ class ImportCoverTests(CatalogTestMixin, TestCase):
         self.docs[0].refresh_from_db()
         self.cover.refresh_from_db()
         other.refresh_from_db()
-        review.refresh_from_db()
         self.assertEqual(self.docs[0].cover_page_id, other.pk)
         self.assertEqual((self.cover.issue, other.issue), ("A", "B"))
-        self.assertEqual(review.status, ReviewTask.Status.PENDING)
 
     def test_ambiguous_legacy_variants_require_exact_spelling_even_on_current_member(self):
         CoverPage.objects.create(project=self.project, number="COVER", issue="Z")

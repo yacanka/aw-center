@@ -195,10 +195,10 @@ Eski adlar geçişte arama yapabilmeniz için listelenir. Bunları dosyaya yazma
 | `PPTX_CONVERSION_TIMEOUT_SECONDS` | Sunum dönüştürme komutu için zaman aşımı. | Saniye | `180` |
 | `EMAIL_BACKEND` | Django’nun kullanacağı e-posta gönderim sınıfı. | Python sınıfı | `django.core.mail.backends.smtp.EmailBackend` |
 | `EMAIL_TIMEOUT` | SMTP bağlantısı için zaman aşımı. | Saniye | `10` |
-| `COMPDOC_NOTIFICATION_POLL_SECONDS` | Bildirim worker’ının gönderim kuyruğunu kontrol etme aralığı. | Saniye | `300` |
-| `COMPDOC_NOTIFICATION_BATCH_SIZE` | Her bildirim grubunda işlenecek en fazla kayıt. | Kayıt | `25` |
-| `COMPDOC_NOTIFICATION_LOCK_SECONDS` | Gönderimi üstlenen worker’ın bildirim kaydını tuttuğu süre. En az 30 saniye uygulanır. | Saniye | `900` |
-| `COMPDOC_NOTIFICATION_RETRY_SECONDS` | Başarısız bildirim gönderiminin yeniden denenmesine kadar geçen süre. | Saniye | `3600` |
+| `NOTIFICATION_POLL_SECONDS` | Bildirim worker’ının gönderim kuyruğunu kontrol etme aralığı. | Saniye | `300` |
+| `NOTIFICATION_BATCH_SIZE` | Her bildirim grubunda işlenecek en fazla kayıt. | Kayıt | `25` |
+| `NOTIFICATION_LOCK_SECONDS` | Gönderimi üstlenen worker’ın bildirim kaydını tuttuğu süre. | Saniye | `900` |
+| `JIRA_REMINDER_RETRY_SECONDS` | Başarısız JIRA hatırlatma e-postasının yeniden denenmesine kadar geçen süre. | Saniye | `3600` |
 | `AWCENTER_ABSOLUTE_MAX_UPLOAD_BYTES` | Yüklemelerdeki genel üst sınır. Dosya türü için daha düşük sınır geçerli olabilir. Varsayılan 600 MiB. | Bayt | `629145600` |
 | `AWCENTER_MAX_DOCUMENT_UPLOAD_BYTES` | Tek belge için kabul edilen en büyük dosya. Varsayılan 50 MiB. | Bayt | `52428800` |
 | `AWCENTER_MAX_IMAGE_UPLOAD_BYTES` | Tek görsel için kabul edilen en büyük dosya. Varsayılan 10 MiB. | Bayt | `10485760` |

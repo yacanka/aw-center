@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, ref } from 'vue'
 import type { FormInst, FormRules } from 'naive-ui'
 import { useSessionStore } from '@/features/session/stores/session'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 
 const store = useSessionStore()
 const profile = ref({
@@ -12,7 +13,7 @@ const profile = ref({
 })
 const form = ref<FormInst>()
 const saving = ref(false)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 const changed = computed(() =>
   (Object.keys(profile.value) as (keyof typeof profile.value)[]).some(
     (field) => profile.value[field] !== (store.getUser[field] || '')
@@ -39,7 +40,7 @@ async function save() {
   try {
     profile.value = await store.updateProfile({ ...profile.value })
   } catch (cause) {
-    error.value = formatApiError(cause)
+    error.value = formatApiErrorFeedback(cause)
   } finally {
     saving.value = false
   }
@@ -69,7 +70,7 @@ async function save() {
         :maxlength="254"
       />
     </n-form-item>
-    <p v-if="error" role="alert" class="profile-error">{{ error }}</p>
+    <p v-if="error" role="alert" class="profile-error"><ErrorMessage :message="error" /></p>
     <n-button attr-type="submit" type="primary" :loading="saving" :disabled="saving || !changed">
       Save profile
     </n-button>

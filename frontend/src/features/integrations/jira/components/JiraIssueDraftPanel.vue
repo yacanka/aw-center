@@ -172,9 +172,7 @@
         @check="checkPreflight"
       >
         <template #connection-action>
-          <n-button text type="primary" :disabled="dirty" @click="openJiraConnection(job.id)">
-            Connect in Integration Hub
-          </n-button>
+          <n-button text type="primary" @click="openJiraConnection()"> Connect to JIRA </n-button>
         </template>
       </jira-draft-preflight-panel>
       <n-alert
@@ -209,8 +207,8 @@
             <n-alert v-if="!isJiraConnected" type="warning" :bordered="false">
               <n-space vertical size="small">
                 <n-text>Connect to JIRA before reconciling publication.</n-text>
-                <n-button text type="primary" :disabled="dirty" @click="openJiraConnection(job.id)">
-                  Connect in Integration Hub
+                <n-button text type="primary" @click="openJiraConnection()">
+                  Connect to JIRA
                 </n-button>
               </n-space>
             </n-alert>

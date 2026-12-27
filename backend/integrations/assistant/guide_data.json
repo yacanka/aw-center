@@ -3,17 +3,21 @@
     "id": "home",
     "title": "AW Center",
     "path": "/home",
-    "purpose": "Find available application shortcuts.",
+    "purpose": "Find applications locally, ask the assistant for guidance, or view your work overview.",
     "inputs": [
-      "Application choice"
+      "A task description or an example question"
     ],
     "outputs": [
-      "Tool navigation"
+      "Application suggestions and optional conversational guidance"
     ],
     "steps": [
-      "Choose a tool from the home page or menu."
+      "Type a task or select an example to fill the message box. Clear the text to see examples again.",
+      "Select a suggested application to open it directly, or press Enter to send your message to the assistant. Shift+Enter adds a line.",
+      "Continue the conversation on the same page or choose New chat to start over.",
+      "Open Work overview for alerts, recent results and shortcuts."
     ],
     "limitations": [
+      "Typing stays local. Chat requires a configured AI connection. Do not send sensitive information.",
       "Visibility follows current permissions."
     ],
     "keywords": [
@@ -50,9 +54,9 @@
   },
   {
     "id": "integrations",
-    "title": "Integration Hub",
+    "title": "My Connections",
     "path": "/integrations",
-    "purpose": "Review integration configuration and reported status.",
+    "purpose": "Manage personal connections and check service status in Integration Hub.",
     "inputs": [
       "None"
     ],
@@ -60,13 +64,14 @@
       "Integration cards"
     ],
     "steps": [
-      "Open the hub and review each reported state."
+      "Open My Connections, choose the service and connect or check its status."
     ],
     "limitations": [
       "Configured status does not guarantee upstream health."
     ],
     "keywords": [
-      "integration",
+      "integration hub",
+      "connections",
       "status",
       "entegrasyon"
     ]
@@ -98,7 +103,7 @@
   },
   {
     "id": "management-reports",
-    "title": "Management Reports",
+    "title": "Project Reports",
     "path": "/management-reports",
     "purpose": "Review a private compliance portfolio, save weekly snapshots and download saved PDFs.",
     "inputs": [
@@ -109,7 +114,7 @@
       "Portfolio metrics, compatible weekly comparisons and private saved PDFs"
     ],
     "steps": [
-      "Select projects you can currently view.",
+      "Open Administration → Project Reports and select projects you can currently view.",
       "Review the live overview and save a report.",
       "Open a saved report to choose an older compatible baseline or download its PDF."
     ],
@@ -152,6 +157,17 @@
       "attachment",
       "posta"
     ]
+  },
+  {
+    "id": "ecr-pdf",
+    "title": "ECR from PDF",
+    "path": "/task/ecr",
+    "purpose": "Review an ECR PDF and its JIRA publication plan.",
+    "inputs": ["ECR PDF and authorized projects"],
+    "outputs": ["Review and publication status"],
+    "steps": ["Upload the PDF, select the projects and review the proposed changes before publishing."],
+    "limitations": ["Publishing requires authorization and explicit confirmation."],
+    "keywords": ["ecr", "change", "pdf"]
   },
   {
     "id": "doors-poc-linker",
@@ -230,23 +246,25 @@
   },
   {
     "id": "teamcenter",
-    "title": "Teamcenter",
+    "title": "Revision Lookup",
     "path": "/teamcenter",
-    "purpose": "Look up document issues in Teamcenter.",
+    "purpose": "Check document revisions in DocProof and Teamcenter.",
     "inputs": [
-      "Document number"
+      "Document names or numbers, one per line or pasted from Excel"
     ],
     "outputs": [
-      "Document revisions and release status"
+      "Published and released revisions, work in progress and comparison status"
     ],
     "steps": [
-      "Connect your Teamcenter session in Integration Hub. Enter the document number and select Find issues."
+      "Use My Connections for DocProof and Teamcenter. Paste one document name or number per line and select Check revisions."
     ],
     "limitations": [
-      "Only revisions visible to your connected account are listed."
+      "Teamcenter must resolve a name to one document number. DocProof requires Compliance editor access.",
+      "Follow documents in Compliance Docs for automatic notifications."
     ],
     "keywords": [
       "teamcenter",
+      "docproof",
       "document",
       "revision"
     ]
@@ -421,12 +439,12 @@
       "Private DOCX in Job Center"
     ],
     "steps": [
-      "Connect your JIRA account in Integration Hub, then open JIRA.",
-      "Open Documents to browse templates or generate a document from an issue.",
+      "Connect your JIRA account in My Connections, then open JIRA Tools.",
+      "Authorized administrators can open Administration → JIRA Documents to browse templates or generate a document from an issue.",
       "Select a tool and choose an enabled project if the workflow requires one."
     ],
     "limitations": [
-      "All tools are visible after connecting. A superuser grants individual tool access in Administration → Users → Manage → JIRA applications. Publishing a meeting task requires an additional permission.",
+      "A superuser grants individual tool access in Administration → Users & Roles → Manage → JIRA applications. JIRA Documents also requires administrator status. Publishing a meeting task requires an additional permission.",
       "Document generation requires issue access and a published template matching the project and issue type.",
       "Managing templates requires the template publisher permission.",
       "Never put credentials in assistant chat."
@@ -528,7 +546,7 @@
       "Integration test results"
     ],
     "steps": [
-      "Connect your Teamcenter session in Integration Hub. Open Developer and select Teamcenter."
+      "Connect your Teamcenter session in My Connections. Open Developer Tools and select Teamcenter."
     ],
     "limitations": [
       "Staff required. Results follow your connected account permissions."

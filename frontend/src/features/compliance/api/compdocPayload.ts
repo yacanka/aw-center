@@ -9,6 +9,7 @@ export interface CompDocWritePayload {
   unassigned_ata_chapters?: string[]
   cover_page: { number: string; issue?: string; version?: number }
   document_name: string
+  company: string
   signature_panel: string[]
   document_no: string
   document_issue: string
@@ -37,7 +38,7 @@ export function buildCompdocCreatePayload(document: ICompDoc): CompDocCreatePayl
   return payload
 }
 
-/** Build a versioned update without leaking list, audit, ownership, or workflow projections. */
+/** Build a versioned update without leaking list, audit, or workflow projections. */
 export function buildCompdocUpdatePayload(
   document: ICompDoc,
   original?: ICompDoc
@@ -70,6 +71,7 @@ function buildWritePayload(document: ICompDoc): CompDocWritePayload {
       version: document.cover_page_version
     }) as CompDocWritePayload['cover_page'],
     document_name: document.document_name,
+    company: document.company,
     signature_panel: document.signature_panel,
     document_no: document.document_no,
     document_issue: document.document_issue,

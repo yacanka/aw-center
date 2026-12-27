@@ -1,5 +1,6 @@
+import { showErrorMessage } from '@/shared/services/notify'
 import { ref } from 'vue'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
 import {
   fetchWatcherPreferences,
@@ -27,7 +28,7 @@ export function useWatcherPreferences() {
       const result = await fetchWatcherPreferences()
       if (current()) preferences.value = result
     } catch (error) {
-      if (current()) window.$message.error(formatApiError(error))
+      if (current()) showErrorMessage(formatApiErrorFeedback(error))
     } finally {
       if (current()) preferencesLoading.value = false
     }
@@ -44,7 +45,7 @@ export function useWatcherPreferences() {
     } catch (error) {
       if (current()) {
         preferences.value.outstanding_only = previous
-        window.$message.error(formatApiError(error))
+        showErrorMessage(formatApiErrorFeedback(error))
       }
     } finally {
       if (current()) preferencesLoading.value = false

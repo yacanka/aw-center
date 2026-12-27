@@ -27,7 +27,7 @@ from jobs.persistence import IdempotencyConflict, find_idempotent_job, verify_id
 from jobs.services import create_job
 
 from .cleanup import delete_after_commit
-from .converters import normalized_slide_payloads
+from .converters import PresentationConversionError, normalized_slide_payloads
 from .models import Presentation, Slide
 from .serializers import PresentationSerializer, PresentationSummarySerializer, PresentationUploadSerializer, SlideSerializer
 
@@ -144,7 +144,12 @@ class PresentationViewSet(ModelViewSet):
                 presentation.file,
                 presentation.source_sha256,
             )
-        except (OSError, PrivateFileIntegrityError):
+        except FileNotFoundError:
+            return error_response(
+                "The original PPTX file is missing from storage.",
+                "PRESENTATION_SOURCE_MISSING", response_status=409,
+            )
+        except PrivateFileIntegrityError:
             return error_response(
                 "Presentation source failed integrity verification.",
                 "PRESENTATION_SOURCE_INTEGRITY_FAILED",
@@ -192,7 +197,10 @@ class SlideViewSet(ModelViewSet):
     def partial_update(self, request, *args, **kwargs):
         slide = self.get_object()
         upload = validate_request_upload(request, "image", IMAGE_POLICY)
-        image_bytes, thumb_bytes = normalized_slide_payloads(upload)
+        try:
+            image_bytes, thumb_bytes = normalized_slide_payloads(upload)
+        except PresentationConversionError as error:
+            return error_response(str(error), error.code)
         created_names = []
         try:
             with transaction.atomic():
@@ -263,7 +271,11 @@ def _required_idempotency_key(request):
 def _private_image_response(field_file, expected_sha256, filename):
     try:
         source = open_verified_private_file(field_file, expected_sha256)
-    except (OSError, PrivateFileIntegrityError):
+    except FileNotFoundError:
+        return error_response(
+            "The requested slide image is missing from storage.", "SLIDE_IMAGE_MISSING", response_status=409,
+        )
+    except PrivateFileIntegrityError:
         return error_response(
             "Slide image failed integrity verification.",
             "SLIDE_INTEGRITY_FAILED",

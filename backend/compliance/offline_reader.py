@@ -35,8 +35,8 @@ _REQUIRED_COLUMNS = {
     "compliance_coverpage": {"id", "project_id", "number", "issue"},
     "compliance_compliancedocument": {
         "id", "project_id", "panel_id", "cover_page_id", "status",
-        "cat", "moc", "target_date", "revised_target_date", "release_date", "next_action_due_date",
-        "is_archived", "created_at",
+        "cat", "moc", "target_date", "revised_target_date", "release_date",
+        "created_at",
     },
     "compliance_workflowevent": {"document_id", "sequence", "status", "effective_date"},
     "compliance_documentstatus": {"project_id", "value", "label"},
@@ -52,18 +52,19 @@ _DOCUMENT_COLUMN_LAYOUTS = (
     ("name", "number", "issue"),
 )
 _DOCUMENT_FIELDS = """
-    d.id, d.{0} AS document_name, d.{1} AS document_no, d.{2} AS document_issue, d.status, d.cat, d.moc,
+    d.id, d.{0} AS document_name, d.{1} AS document_no, d.{2} AS document_issue, {3} AS company,
+    d.status, d.cat, d.moc,
     panel.id AS panel_id, panel.name AS panel, panel.ata,
     cover.number AS cover_page_no, cover.issue AS cover_page_issue,
-    d.target_date, d.revised_target_date, d.release_date, d.next_action_due_date
+    d.target_date, d.revised_target_date, d.release_date
 """
 _DOCUMENT_TABLES = """
     FROM compliance_compliancedocument AS d
     JOIN compliance_coverpage AS cover ON cover.id = d.cover_page_id AND cover.project_id = d.project_id
     LEFT JOIN orgs_panel AS panel ON panel.id = d.panel_id AND panel.project_id = d.project_id
 """
-_ACTIVE_DOCUMENTS = "WHERE d.project_id = ? AND d.is_archived = 0 ORDER BY d.created_at DESC, d.{0}, d.id"
-_DATE_FIELDS = ("target_date", "revised_target_date", "release_date", "next_action_due_date")
+_PROJECT_DOCUMENTS = "WHERE d.project_id = ? ORDER BY d.created_at DESC, d.{0}, d.id"
+_DATE_FIELDS = ("target_date", "revised_target_date", "release_date")
 try:
     _ISTANBUL = ZoneInfo("Europe/Istanbul")
 except ZoneInfoNotFoundError:
@@ -92,7 +93,9 @@ def _validate_schema(db):
             document_columns = stored
     for layout in _DOCUMENT_COLUMN_LAYOUTS:
         if document_columns.issuperset(layout):
-            return layout, tables
+            # Older snapshots have no publisher. Never use an identifier supplied by the file.
+            company = "d.company" if "company" in document_columns else "''"
+            return (*layout, company), tables
     raise DashboardReadError("The selected file does not have a supported AW Center schema.")
 
 
@@ -164,6 +167,8 @@ def _certification_targets(db, project_id, tables):
 def _read_document(row):
     result = dict(row)
     result["id"] = str(UUID(result["id"]))
+    if not isinstance(result["company"], str) or len(result["company"]) > 128:
+        raise DashboardReadError("The selected file contains an invalid document company.")
     for field in _DATE_FIELDS:
         if result[field] is not None:
             result[field] = date.fromisoformat(result[field])
@@ -177,7 +182,7 @@ def _membership_rows(db, project_id):
         FROM compliance_documentpanel AS link
         JOIN compliance_compliancedocument AS d ON d.id = link.document_id
         JOIN orgs_panel AS p ON p.id = link.panel_id AND p.project_id = d.project_id
-        WHERE d.project_id = ? AND d.is_archived = 0
+        WHERE d.project_id = ?
     """, (project_id,)):
         panels.setdefault(row["document_id"], []).append((row["id"], row["name"]))
     for row in db.execute("""
@@ -185,7 +190,7 @@ def _membership_rows(db, project_id):
         FROM compliance_documentatachapter AS link
         JOIN compliance_compliancedocument AS d ON d.id = link.document_id
         LEFT JOIN orgs_panelatachapter AS c ON c.id = link.panel_chapter_id AND c.project_id = d.project_id
-        WHERE d.project_id = ? AND d.is_archived = 0
+        WHERE d.project_id = ?
     """, (project_id,)):
         chapters.setdefault(row["document_id"], []).append((row["ata"], row["panel_id"]))
     return panels, chapters
@@ -199,7 +204,7 @@ def _analytics_records(db, project_id, schema):
         f"""SELECT {_DOCUMENT_FIELDS.format(*layout)}, event.status AS event_status, event.effective_date AS event_date
             {_DOCUMENT_TABLES}
             LEFT JOIN compliance_workflowevent AS event ON event.document_id = d.id
-            {_ACTIVE_DOCUMENTS.format(*layout)}, event.sequence""",
+            {_PROJECT_DOCUMENTS.format(*layout)}, event.sequence""",
         (project_id,),
     )
     for pk, group in groupby(rows, key=itemgetter("id")):
@@ -290,13 +295,9 @@ class DashboardReader:
                 "SELECT value, label FROM compliance_documentstatus WHERE project_id = ? ORDER BY label, value",
                 (project_id,),
             )
-            archived = db.execute(
-                "SELECT count(*) FROM compliance_compliancedocument WHERE project_id = ? AND is_archived = 1",
-                (project_id,),
-            ).fetchone()[0]
             summary = aggregate_dashboard(
                 slug, _analytics_records(db, project_id, layout), [dict(row) for row in statuses],
-                archived, now.astimezone(_ISTANBUL).date(), now,
+                now.astimezone(_ISTANBUL).date(), now,
             )
             summary["certification_targets"] = _certification_targets(db, project_id, layout[1])
             return summary
@@ -308,7 +309,7 @@ class DashboardReader:
             return paginate_dashboard_risks(records, datetime.now(_ISTANBUL).date(), query)
 
     def documents(self, slug):
-        """Return safe, active document fields and canonical delivery/CAT slices for drill-down."""
+        """Return safe document fields and canonical delivery/CAT slices for drill-down."""
         with self._snapshot() as (db, layout):
             project_id = _project_id(db, slug)
             today = datetime.now(_ISTANBUL).date()

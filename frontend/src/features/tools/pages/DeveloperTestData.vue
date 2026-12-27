@@ -3,13 +3,13 @@
     <n-space vertical :size="20">
       <n-alert type="warning" title="Reset compliance documents and organization">
         Permanently delete data across all projects: documents, cover pages, local numbering
-        allocations, reviews, history, import settings, notification settings, panels, people and
+        allocations, follows, revision checks, history, import settings, panels, people and
         compliance/organization roles. Project catalog, login accounts and DCC data are preserved.
         Numbers already issued by Numarator are not reset. Available only in development mode to
         superusers. Preparation pauses compliance and organization writes and requests cancellation
         of related jobs. It remains active until you release it or complete the reset.
       </n-alert>
-      <n-alert v-if="error" type="error">{{ error }}</n-alert>
+      <n-alert v-if="error" type="error"><ErrorMessage :message="error" /></n-alert>
       <n-alert v-if="completed" type="success">Test data was reset.</n-alert>
       <n-button :loading="busy" :disabled="busy" @click="loadPreview">Preview reset</n-button>
       <template v-if="preview">
@@ -60,11 +60,6 @@
             </li>
           </ul>
         </n-alert>
-        <n-alert v-if="preview.blockers.notification_count" type="warning">
-          {{ preview.blockers.notification_count }} compliance notifications are already claimed.
-          Wait for delivery to finish. If the notification worker stopped, release preparation and
-          restart it to recover its claims, then prepare again.
-        </n-alert>
         <n-table :single-line="false">
           <thead>
             <tr>
@@ -96,8 +91,9 @@
 </template>
 
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { ref } from 'vue'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import {
   previewTestDataReset,
   prepareTestDataReset,
@@ -109,7 +105,7 @@ import {
 const preview = ref<ResetPreview | null>(null)
 const phrase = ref('')
 const busy = ref(false)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 const completed = ref(false)
 
 async function loadPreview() {
@@ -121,7 +117,7 @@ async function loadPreview() {
   try {
     preview.value = await previewTestDataReset()
   } catch (cause) {
-    error.value = formatApiError(cause)
+    error.value = formatApiErrorFeedback(cause)
   } finally {
     busy.value = false
   }
@@ -135,7 +131,7 @@ async function updatePreparation(action: typeof prepareTestDataReset) {
   try {
     preview.value = await action(preview.value)
   } catch (cause) {
-    error.value = formatApiError(cause)
+    error.value = formatApiErrorFeedback(cause)
     preview.value = null
   } finally {
     busy.value = false
@@ -159,7 +155,7 @@ async function confirmReset() {
     await resetTestData(preview.value, phrase.value)
     completed.value = true
   } catch (cause) {
-    error.value = formatApiError(cause)
+    error.value = formatApiErrorFeedback(cause)
   } finally {
     preview.value = null
     phrase.value = ''

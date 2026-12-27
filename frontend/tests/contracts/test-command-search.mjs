@@ -6,7 +6,8 @@ import {
   normalizeSearchText,
   prioritizeRecentCommands,
   selectQuickAccessCommands,
-  searchNavigationCommands
+  searchNavigationCommands,
+  suggestApplications
 } from '../../src/app/services/commandSearch.ts'
 
 const sources = [
@@ -93,4 +94,59 @@ test('finds the independent executive reporting area by Turkish reporting terms'
     { label: 'Management Reports', key: '/management-reports' }
   ])
   assert.equal(searchNavigationCommands(commands, 'haftalik')[0]?.path, '/management-reports')
+})
+
+const homeCommands = buildNavigationCommands([
+  ...sources,
+  { label: 'Compare', key: '/compare' },
+  { label: 'PDF Split', key: '/pdf/split' },
+  { label: 'JIRA', key: '/jira' },
+  { label: 'Job Center', key: '/jobs' },
+  { label: 'Integration Hub', key: '/integrations' },
+  { label: 'Media Converter', key: '/media-converter' },
+  { label: 'Settings', key: '/settings' },
+  { label: 'Outlook', key: '/accelerator/outlook' }
+])
+
+test('a unique full application name gives one local shortcut', () => {
+  const tools = buildNavigationCommands([
+    { label: 'Project Reports', key: '/management-reports' },
+    { label: 'Projects', key: '/projects' }
+  ])
+  assert.deepEqual(
+    suggestApplications(tools, '  PROJECT REPORTS  ').map((tool) => tool.path),
+    ['/management-reports']
+  )
+})
+
+test('local suggestions rank the requested action while typing Turkish or English prompts', () => {
+  for (const [prompt, expected] of [
+    ['karşıla', '/compare'],
+    ['İki Excel dosyasını karşılaştırmak istiyorum', '/compare'],
+    ['PDF dosyasını üçe bölmek istiyorum', '/pdf/split'],
+    ['PDF parçala', '/pdf/split'],
+    ['How can I compare two PDFs?', '/compare'],
+    ['Toplantı tutanağı hazırlayacağım', '/jira'],
+    ['JIRA alt görev oluştur', '/jira'],
+    ['JIRA bağlantımı nereden kontrol edebilirim?', '/integrations'],
+    ['Son işlemlerim', '/jobs'],
+    ['Bir resmi başka bir formata dönüştürmek istiyorum', '/media-converter'],
+    ['Sunumlarım', '/pptxGallery'],
+    ['Şifremi değiştirmek istiyorum', '/settings'],
+    ['How do I open an Outlook attachment?', '/accelerator/outlook'],
+    ['karşılşatır', '/compare']
+  ]) {
+    assert.equal(suggestApplications(homeCommands, prompt)[0]?.path, expected, prompt)
+  }
+})
+
+test('local suggestions stay within enabled commands, ignore filler and bound the result list', () => {
+  for (const prompt of [' ', '!!!', 'nasıl yapabilirim', 'home', 'disabled', 'qwxzyzz']) {
+    assert.deepEqual(suggestApplications(homeCommands, prompt), [], prompt)
+  }
+  assert.deepEqual(suggestApplications(buildNavigationCommands(sources), 'PDF böl'), [])
+  const many = buildNavigationCommands(
+    Array.from({ length: 10 }, (_, index) => ({ label: 'Tool ' + index, key: '/tool-' + index }))
+  )
+  assert.equal(suggestApplications(many, 'Tool').length, 3)
 })

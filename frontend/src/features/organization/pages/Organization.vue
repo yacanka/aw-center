@@ -8,34 +8,39 @@ import People from './People.vue'
 import Responsibles from './Responsibles.vue'
 import Panels from './Panels.vue'
 
+import { viewPreferences } from '@/shared/utils/viewPreferences'
+import { useSessionStore } from '@/features/session/stores/session'
+const prefs = viewPreferences(useSessionStore().getUser.id, 'organization')
+const previous = prefs.read()
 const catalog = useProjectCatalogStore()
 const theme = useThemeVars()
 const sections = ['People', 'Responsibles', 'Panels'] as const
 type Section = (typeof sections)[number]
-const section = ref<Section>(
-  sections.find((s) => s.toLowerCase() === localStorage.getItem('orgActiveTab')) || 'People'
-)
-const preferred = ref(
-  localStorage.getItem('organizationProject') || localStorage.getItem('peopleActiveProject')
-)
+const section = ref<Section>(sections.find((s) => s === previous.section) || 'People')
+const chosen = ref('')
+const recent = ref(previous.recent)
 const initialPanel = ref<number | null>(null)
 const projects = computed(() =>
   catalog.projects.filter((p) => p.capabilities.includes('organization') && p.roles.organization)
 )
-const project = computed(
-  () => projects.value.find((p) => p.slug === preferred.value) || projects.value[0]
+const project = computed(() =>
+  projects.value.length === 1
+    ? projects.value[0]
+    : projects.value.find((p) => p.slug === chosen.value)
 )
+const suggestion = computed(() => projects.value.find((p) => p.slug === recent.value))
 const options = computed(() => projects.value.map((p) => ({ label: p.name, value: p.slug })))
 
 function selectProject(slug: string) {
   initialPanel.value = null
-  preferred.value = slug
-  localStorage.setItem('organizationProject', slug)
+  chosen.value = slug
+  recent.value = slug
+  prefs.save({ recent: slug, section: section.value })
 }
 function selectSection(value: Section) {
   initialPanel.value = null
   section.value = value
-  localStorage.setItem('orgActiveTab', value.toLowerCase())
+  prefs.save({ recent: suggestion.value?.slug, section: value })
 }
 function openAssignment(item: PersonAssignment) {
   selectProject(item.project)
@@ -61,13 +66,14 @@ onMounted(load)
   >
     <template #footer><n-button @click="load">Retry</n-button></template>
   </n-result>
-  <section v-else-if="project" class="organization">
+  <section v-else-if="projects.length" class="organization">
     <header class="workspace-heading">
       <h1>Organization</h1>
       <label class="project-picker"
         >Project
         <n-select
-          :value="project.slug"
+          :value="project?.slug ?? null"
+          placeholder="Select a project"
           :options="options"
           filterable
           :input-props="{ 'aria-label': 'Organization project' }"
@@ -75,27 +81,36 @@ onMounted(load)
         />
       </label>
     </header>
-    <n-radio-group
-      :value="section"
-      name="organization-section"
-      aria-label="Organization section"
-      @update:value="selectSection"
-    >
-      <n-radio-button v-for="item in sections" :key="item" :value="item">{{ item }}</n-radio-button>
-    </n-radio-group>
-    <div :key="project.slug">
-      <People
-        v-if="section === 'People'"
-        :project="project.slug"
-        @open-assignment="openAssignment"
-      />
-      <Responsibles
-        v-else-if="section === 'Responsibles'"
-        :project="project.slug"
-        :initial-panel="initialPanel"
-      />
-      <Panels v-else :project="project.slug" />
-    </div>
+    <n-flex v-if="!project">
+      <n-button v-for="item in projects" :key="item.slug" @click="selectProject(item.slug)">
+        {{ item.name }}{{ suggestion === item ? ' · Last used' : '' }}
+      </n-button>
+    </n-flex>
+    <template v-else>
+      <n-radio-group
+        :value="section"
+        name="organization-section"
+        aria-label="Organization section"
+        @update:value="selectSection"
+      >
+        <n-radio-button v-for="item in sections" :key="item" :value="item">{{
+          item
+        }}</n-radio-button>
+      </n-radio-group>
+      <div :key="project!.slug">
+        <People
+          v-if="section === 'People'"
+          :project="project.slug"
+          @open-assignment="openAssignment"
+        />
+        <Responsibles
+          v-else-if="section === 'Responsibles'"
+          :project="project.slug"
+          :initial-panel="initialPanel"
+        />
+        <Panels v-else :project="project.slug" />
+      </div>
+    </template>
   </section>
   <Unauthorized v-else />
 </template>

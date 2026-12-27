@@ -4,10 +4,10 @@ from tests.fixtures.workflow import CatalogTestMixin
 from datetime import date
 from io import BytesIO
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
-from django.db import connection
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from openpyxl import load_workbook
@@ -15,19 +15,17 @@ from rest_framework.test import APIClient
 
 from orgs.models import (
     Panel,
-    Person,
     Project,
     ProjectRoleAssignment,
-    ResponsibleAssignment,
 )
 
 from compliance.models import (
     ComplianceDocument,
-    DocumentStatus,
     CoverPage,
-    NotificationPolicy,
-    ReviewTask,
-    TrackingProfile,
+    CoverPageNumberAllocation,
+    DocumentFollow,
+    DocumentPurgeAudit,
+    DocumentStatus,
     WorkflowEvent,
 )
 
@@ -47,12 +45,10 @@ class ComplianceApiTests(CatalogTestMixin, TestCase):
         self.viewer = get_user_model().objects.create_user("viewer", password="safe-pass")
         self.editor = get_user_model().objects.create_user("editor", password="safe-pass")
         self.manager = get_user_model().objects.create_user("manager", password="safe-pass")
-        self.assignee = get_user_model().objects.create_user("assignee", password="safe-pass")
         for user, role in (
             (self.viewer, ProjectRoleAssignment.Role.VIEWER),
             (self.editor, ProjectRoleAssignment.Role.EDITOR),
             (self.manager, ProjectRoleAssignment.Role.MANAGER),
-            (self.assignee, ProjectRoleAssignment.Role.VIEWER),
         ):
             ProjectRoleAssignment.objects.create(
                 project=self.project,
@@ -66,7 +62,7 @@ class ComplianceApiTests(CatalogTestMixin, TestCase):
     def collection_url(self):
         return "/api/projects/hys/compliance-documents/"
 
-    def create_document(self, *, owner=None):
+    def create_document(self):
         cover = CoverPage.objects.create(
             project=self.project,
             number="CP-001",
@@ -78,7 +74,6 @@ class ComplianceApiTests(CatalogTestMixin, TestCase):
             cover_page=cover,
             document_name="Flight Controls Compliance",
             document_no="TD-001",
-            owner=owner or self.editor,
         )
 
     def test_viewer_cannot_create_but_editor_can(self):
@@ -231,7 +226,7 @@ class ComplianceApiTests(CatalogTestMixin, TestCase):
         ordered = self.client.get(self.collection_url, {"ordering": "document_name"})
         invalid = self.client.get(self.collection_url, {"ordering": "owner"})
         invalid_panel = self.client.get(self.collection_url, {"panel": "not-an-id"})
-        invalid_archive = self.client.get(self.collection_url, {"archived": "sometimes"})
+        retired_ordering = self.client.get(self.collection_url, {"ordering": "is_archived"})
         created_today = self.client.get(
             self.collection_url,
             {"created_at": timezone.localdate(document.created_at).isoformat()},
@@ -247,7 +242,7 @@ class ComplianceApiTests(CatalogTestMixin, TestCase):
         )
         self.assertEqual(invalid.status_code, 400)
         self.assertEqual(invalid_panel.status_code, 400)
-        self.assertEqual(invalid_archive.status_code, 400)
+        self.assertEqual(retired_ordering.status_code, 400)
         self.assertEqual(created_today.data["count"], 2)
 
     def test_field_contract_reports_real_filter_and_sort_capabilities(self):
@@ -257,6 +252,7 @@ class ComplianceApiTests(CatalogTestMixin, TestCase):
 
         fields = {field["key"]: field for field in response.data["fields"]}
         self.assertEqual(response.data["schema_version"], 5)
+        self.assertFalse({"is_archived", "archived_at", "archived_by", "archive_reason"} & fields.keys())
         self.assertEqual(fields["document_name"]["filter_kind"], "text")
         self.assertTrue(fields["document_name"]["sortable"])
         self.assertEqual(fields["panel"]["option_source"], "panels")
@@ -314,86 +310,29 @@ class ComplianceApiTests(CatalogTestMixin, TestCase):
         groups = self.client.get(f"{self.collection_url}options/", {"kind": "group"})
 
         self.assertEqual(panels.status_code, 200)
-        self.assertEqual(forbidden_users.status_code, 403)
+        self.assertEqual(forbidden_users.status_code, 400)
         self.assertEqual(panels.data["results"][0]["ata"], self.panel.ata)
         self.assertEqual(panels.data["results"][0]["ata_chapters"], [{
             "id": self.panel.ata_chapters.get().pk, "ata": "27-00", "discipline": "Systems",
         }])
         self.assertEqual(chapters.status_code, 200, chapters.data)
         self.assertEqual(chapters.data["results"], [{"label": "27-00", "value": "27-00"}])
-        self.assertIn(self.assignee.pk, {item["id"] for item in users.data["results"]})
-        self.assertEqual(
-            groups.data["results"],
-            [{"id": team.pk, "label": team.name, "name": team.name}],
-        )
+        self.assertEqual(users.status_code, 400)
+        self.assertEqual(groups.status_code, 400)
 
-    def test_tracking_read_does_not_create_domain_state(self):
-        document = self.create_document()
-        self.client.force_authenticate(self.viewer)
-
-        response = self.client.get(f"{self.collection_url}{document.pk}/tracking/")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["responsible_mode"], "automatic")
-        self.assertFalse(response.data["notification_enabled"])
-        self.assertFalse(TrackingProfile.objects.filter(document=document).exists())
-
-    def test_tracking_preferences_save_on_tracking_resource(self):
-        person = Person.objects.create(
-            person_id="responsible-1",
-            name="Responsible Engineer",
-            email="responsible@example.com",
-        )
-        ResponsibleAssignment.objects.create(
-            panel=self.panel,
-            person=person,
-            responsibility_role="AS",
-        )
-        document = self.create_document()
-        self.client.force_authenticate(self.editor)
-        url = f"{self.collection_url}{document.pk}/tracking/"
-
-        read = self.client.get(url)
-        saved = self.client.put(
-            url,
-            {
-                "version": 0,
-                "responsible_mode": "custom",
-                "responsible_person_ids": [person.pk],
-                "notification_enabled": True,
-                "notification_events": ["overdue"],
-            },
-            format="json",
-        )
-        wrong_resource = self.client.put(
-            f"{url}docproof/",
-            {"version": 1},
-            format="json",
-        )
-
-        self.assertEqual(read.data["responsible_options"][0]["id"], person.pk)
-        self.assertEqual(saved.status_code, 200)
-        self.assertEqual(saved.data["version"], 1)
-        self.assertEqual(saved.data["responsible_person_ids"], [person.pk])
-        self.assertEqual(wrong_resource.status_code, 405)
-
-    @patch("compliance.services.search_document_issue", return_value=(2, None))
-    def test_docproof_refresh_persists_versioned_revision_evidence(self, search_issue):
-        document = self.create_document()
-        document.document_issue = "1"
-        document.save(update_fields=["document_issue"])
-        self.client.force_authenticate(self.editor)
-        url = f"{self.collection_url}{document.pk}/tracking/docproof/"
-
-        refreshed = self.client.post(url, {"version": 0}, format="json")
-        stale = self.client.post(url, {"version": 0}, format="json")
-
-        self.assertEqual(refreshed.status_code, 200)
-        self.assertEqual(refreshed.data["docproof_status"], "revision_available")
-        self.assertEqual(refreshed.data["docproof_issue"], "2")
-        self.assertEqual(refreshed.data["version"], 1)
-        self.assertEqual(stale.status_code, 409)
-        self.assertEqual(search_issue.call_count, 1)
+    def test_removed_assignment_and_communication_routes_are_absent(self):
+        self.client.force_authenticate(self.manager)
+        doc = self.create_document()
+        url = f"{self.collection_url}{doc.pk}/"
+        retired = {"owner", "owner_group", "next_action_due_date"}
+        self.assertFalse(retired.intersection(self.client.get(url).data))
+        fields = self.client.get(self.collection_url + "fields/").data["fields"]
+        self.assertFalse(retired.intersection(field["key"] for field in fields))
+        self.assertIn("responsible", {field["key"] for field in fields})
+        for path in ("work/", "reviews/", f"reviews/{doc.pk}/decision/", "tracking/", "tracking/docproof/"):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(url + path).status_code, 404)
+        self.assertEqual(self.client.get(self.collection_url + "notification-policy/").status_code, 404)
 
     def test_partial_cover_page_updates_issue_and_preserves_existing_identity(self):
         document = self.create_document()
@@ -464,7 +403,7 @@ class ComplianceApiTests(CatalogTestMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         worksheet = load_workbook(BytesIO(response.content), data_only=False).active
         headers = {cell.value: cell.column for cell in worksheet[1]}
-        name_cell = worksheet.cell(row=2, column=headers["document_name"])
+        name_cell = worksheet.cell(row=2, column=headers["Belge Adı"])
         self.assertEqual(name_cell.data_type, "s")
         self.assertEqual(name_cell.value, "=1+1")
         self.assertTrue(name_cell.quotePrefix)
@@ -483,14 +422,14 @@ class ComplianceApiTests(CatalogTestMixin, TestCase):
         worksheet = load_workbook(BytesIO(response.content), data_only=True).active
         headers = {cell.value: cell.column for cell in worksheet[1]}
         for field, expected in (
-            ("target_date", date(2026, 9, 20)),
-            ("revised_target_date", date(2026, 9, 25)),
-            ("release_date", date(2026, 9, 10)),
+            ("Hedef Tarih", date(2026, 9, 20)),
+            ("Revize Hedef Tarih", date(2026, 9, 25)),
+            ("Yayın Tarihi", date(2026, 9, 10)),
         ):
             self.assertEqual(worksheet.cell(row=2, column=headers[field]).value.date(), expected)
             self.assertEqual(worksheet.cell(row=2, column=headers[field]).number_format, "DD.MM.YYYY")
 
-    def test_export_formats_the_register_and_summarizes_only_active_documents(self):
+    def test_export_formats_the_register_and_excludes_deleted_documents(self):
         document = self.create_document()
         DocumentStatus.objects.create(project=self.project, value="custom_review", label="=QA review")
         document.status = "custom_review"
@@ -501,9 +440,8 @@ class ComplianceApiTests(CatalogTestMixin, TestCase):
             document_name="Second active document", status="authority_review",
         )
         ComplianceDocument.objects.create(
-            project=self.project, cover_page=document.cover_page,
-            document_name="Archived document", is_archived=True,
-        )
+            project=self.project, cover_page=document.cover_page, document_name="Removed document",
+        ).delete()
         self.client.force_authenticate(self.viewer)
 
         response = self.client.get(f"{self.collection_url}export/")
@@ -514,17 +452,18 @@ class ComplianceApiTests(CatalogTestMixin, TestCase):
         register = workbook.active
         self.assertEqual(register.title, "Compliance Documents")
         self.assertEqual(register.freeze_panes, "D2")
-        self.assertEqual(register.auto_filter.ref, "A1:V3")
+        self.assertEqual(register.auto_filter.ref, "A1:U3")
+        self.assertEqual(register["U1"].value, "Company")
         self.assertEqual(register.print_title_rows, "$1:$1")
         self.assertFalse(register.sheet_view.showGridLines)
-        for column in ("A", "B", "F"):
+        for column in ("A", "B"):
             self.assertTrue(register.column_dimensions[column].hidden)
         self.assertNotEqual(register["C2"].fill.fgColor.rgb, register["C3"].fill.fgColor.rgb)
         self.assertTrue(all(
             rule.dxf.fill.bgColor.rgb != "00000000"
-            for rule in register.conditional_formatting["Q2:Q3"]
+            for rule in register.conditional_formatting["O2:O3"]
         ))
-        notes_cell = next(cell for cell in register["V"] if cell.value == document.notes)
+        notes_cell = next(cell for cell in register["T"] if cell.value == document.notes)
         self.assertTrue(notes_cell.alignment.wrap_text)
         self.assertGreater(register.row_dimensions[notes_cell.row].height, 18)
 
@@ -547,7 +486,7 @@ class ComplianceApiTests(CatalogTestMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         workbook = load_workbook(BytesIO(response.content))
         self.addCleanup(workbook.close)
-        self.assertEqual(workbook.active["C1"].value, "document_name")
+        self.assertEqual(workbook.active["C1"].value, "Belge Adı")
         self.assertEqual(workbook.active.max_row, 1)
         self.assertEqual(workbook["Overview"]["C6"].value, 0)
 
@@ -585,7 +524,6 @@ class ComplianceApiTests(CatalogTestMixin, TestCase):
                 "version": 1,
                 "status": "to_be_issued",
                 "effective_date": "2026-08-11",
-                "next_action_due_date": "2026-08-20",
                 "reason": "Ready for issue",
             },
             format="json",
@@ -627,23 +565,102 @@ class ComplianceApiTests(CatalogTestMixin, TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(WorkflowEvent.objects.filter(document=document).count(), 1)
 
-    def test_only_manager_can_archive_and_restore(self):
+    def test_manager_deletes_one_document_with_history_and_shared_cover_intact(self):
         document = self.create_document()
-        url = f"{self.collection_url}{document.pk}/archive/"
-        self.client.force_authenticate(self.editor)
-        rejected = self.client.post(url, {"version": 1, "reason": "Obsolete"}, format="json")
+        sibling = ComplianceDocument.objects.create(
+            project=self.project, document_name="Other", cover_page=document.cover_page,
+        )
+        DocumentFollow.objects.create(document=document, user=self.viewer)
+        self.client.force_authenticate(self.manager)
+        url = f"{self.collection_url}{document.pk}/"
+        data = {"version": 1, "confirm_document_id": str(document.pk)}
+        self.assertEqual(self.client.delete(url, data, format="json").status_code, 204)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.delete(url, data, format="json").status_code, 404)
+        self.assertFalse(ComplianceDocument.objects.filter(pk=document.pk).exists())
+        self.assertFalse(DocumentFollow.objects.filter(document=document).exists())
+        self.assertTrue(ComplianceDocument.objects.filter(pk=sibling.pk, cover_page=document.cover_page).exists())
+        self.assertEqual(self.client.get(self.collection_url + "dashboard/").data["total"], 1)
+        audit = DocumentPurgeAudit.objects.get(document_id=document.pk)
+        self.assertEqual((audit.project, audit.purged_by, audit.document_version), (self.project, self.manager, 1))
+        self.assertTrue(document.history.filter(history_type="-", history_user=self.manager).exists())
+
+    def test_delete_requires_manager_role_confirmation_and_current_version(self):
+        document = self.create_document()
+        url = f"{self.collection_url}{document.pk}/"
+        data = {"version": 1, "confirm_document_id": str(document.pk)}
+        for user in (None, self.viewer, self.editor):
+            self.client.force_authenticate(user)
+            self.assertEqual(self.client.delete(url, data, format="json").status_code, 403)
+        csrf = APIClient(enforce_csrf_checks=True)
+        csrf.force_login(self.manager)
+        self.assertEqual(csrf.delete(url, data, format="json").status_code, 403)
 
         self.client.force_authenticate(self.manager)
-        archived = self.client.post(url, {"version": 1, "reason": "Obsolete"}, format="json")
-        restored = self.client.post(
-            f"{self.collection_url}{document.pk}/restore/",
-            {"version": 2, "reason": "Required again"},
-            format="json",
-        )
+        for invalid in ({"version": 1}, {"confirm_document_id": str(document.pk)},
+                        {**data, "confirm_document_id": str(uuid4())}, {**data, "version": True}):
+            self.assertEqual(self.client.delete(url, invalid, format="json").status_code, 400)
+        stale = self.client.delete(url, {**data, "version": 2}, format="json")
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(stale.data["code"], "VERSION_CONFLICT")
+        self.assertTrue(ComplianceDocument.objects.filter(pk=document.pk).exists())
+        self.assertFalse(DocumentPurgeAudit.objects.exists())
+        for action in ("archive", "restore"):
+            self.assertEqual(self.client.post(f"{url}{action}/", data, format="json").status_code, 404)
 
-        self.assertEqual(rejected.status_code, 403)
-        self.assertFalse(archived.data["is_archived"] is False)
-        self.assertFalse(restored.data["is_archived"])
+    def test_audit_failure_rolls_back_delete_and_related_changes(self):
+        from compliance.purging import purge_document
+
+        document = self.create_document()
+        DocumentFollow.objects.create(document=document, user=self.viewer)
+        allocation = CoverPageNumberAllocation.objects.create(
+            project=self.project, document=document, cover_page=document.cover_page, actor=self.manager,
+            client_operation_id=uuid4(), document_snapshot={}, request_hash="a" * 64, format_code="CP",
+            credential_fingerprint="fingerprint", status=CoverPageNumberAllocation.Status.COMPLETED,
+        )
+        with patch.object(DocumentPurgeAudit.objects, "create", side_effect=RuntimeError("audit failed")):
+            with self.assertRaisesRegex(RuntimeError, "audit failed"):
+                purge_document(
+                    project=self.project, document_id=document.pk, expected_version=document.version,
+                    operator=self.manager, reason="Rollback test",
+                )
+        document.refresh_from_db()
+        allocation.refresh_from_db()
+        self.assertEqual(allocation.document_id, document.pk)
+        self.assertTrue(document.follows.filter(user=self.viewer).exists())
+        self.assertFalse(document.history.filter(history_type="-").exists())
+
+    def test_superuser_delete_is_project_scoped_and_retains_number_evidence(self):
+        document = self.create_document()
+        user = get_user_model().objects.create_superuser("supervisor")
+        self.client.force_authenticate(user)
+        url = f"{self.collection_url}{document.pk}/"
+        data = {"version": 1, "confirm_document_id": str(document.pk)}
+        other = url.replace("/hys/", "/aesa/")
+        self.assertEqual(self.client.delete(other, data, format="json").status_code, 404)
+        allocation = CoverPageNumberAllocation.objects.create(
+            project=self.project, document=document, cover_page=document.cover_page, actor=user,
+            client_operation_id=uuid4(), document_snapshot={}, request_hash="a" * 64, format_code="CP",
+            credential_fingerprint="fingerprint", remote_number="CP-001",
+        )
+        for state in CoverPageNumberAllocation.Status:
+            if state == CoverPageNumberAllocation.Status.COMPLETED:
+                continue
+            allocation.status = state
+            allocation.save()
+            conflict = self.client.delete(url, data, format="json")
+            self.assertEqual(conflict.status_code, 409)
+            self.assertEqual(conflict.data["code"], "COMPDOC_ALLOCATION_OPEN")
+            allocation.refresh_from_db()
+            self.assertEqual(allocation.document_id, document.pk)
+            self.assertFalse(DocumentPurgeAudit.objects.exists())
+        allocation.status = CoverPageNumberAllocation.Status.COMPLETED
+        allocation.save()
+        self.assertEqual(self.client.delete(url, data, format="json").status_code, 204)
+        allocation.refresh_from_db()
+        self.assertIsNone(allocation.document_id)
+        self.assertEqual(allocation.cover_page_id, document.cover_page_id)
+        self.assertEqual(allocation.remote_number, "CP-001")
 
     def test_group_editor_role_is_effective(self):
         group_user = get_user_model().objects.create_user("group-editor")
@@ -668,138 +685,6 @@ class ComplianceApiTests(CatalogTestMixin, TestCase):
 
         self.assertEqual(response.status_code, 201)
 
-    def test_review_is_version_bound_and_assignee_scoped(self):
-        document = self.create_document()
-        self.client.force_authenticate(self.editor)
-        created = self.client.post(
-            f"{self.collection_url}{document.pk}/reviews/",
-            {
-                "version": 1,
-                "kind": "review",
-                "assignee": self.assignee.pk,
-                "request_note": "Please review this evidence.",
-            },
-            format="json",
-        )
-        task = ReviewTask.objects.get(pk=created.data["id"])
-
-        self.client.force_authenticate(self.viewer)
-        rejected = self.client.post(
-            f"{self.collection_url}{document.pk}/reviews/{task.pk}/decision/",
-            {"status": "approved", "decision_note": "Looks correct."},
-            format="json",
-        )
-        self.client.force_authenticate(self.assignee)
-        accepted = self.client.post(
-            f"{self.collection_url}{document.pk}/reviews/{task.pk}/decision/",
-            {"status": "approved", "decision_note": "Looks correct."},
-            format="json",
-        )
-
-        self.assertEqual(created.status_code, 201)
-        self.assertEqual(task.source_version, 1)
-        self.assertEqual(rejected.status_code, 403)
-        self.assertEqual(accepted.status_code, 200)
-
-    def test_document_change_supersedes_pending_review(self):
-        document = self.create_document()
-        task = ReviewTask.objects.create(
-            document=document,
-            kind=ReviewTask.Kind.REVIEW,
-            assignee=self.assignee,
-            assignee_username=self.assignee.username,
-            requested_by=self.editor,
-            requested_by_username=self.editor.username,
-            request_note="Review the current version.",
-            source_version=document.version,
-        )
-        self.client.force_authenticate(self.editor)
-
-        response = self.client.patch(
-            f"{self.collection_url}{document.pk}/",
-            {"version": document.version, "notes": "Changed after review"},
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, 200)
-        task.refresh_from_db()
-        self.assertEqual(task.status, ReviewTask.Status.SUPERSEDED)
-
-    def test_noop_work_update_does_not_advance_version(self):
-        document = self.create_document(owner=self.editor)
-        self.client.force_authenticate(self.editor)
-
-        response = self.client.put(
-            f"{self.collection_url}{document.pk}/work/",
-            {
-                "version": document.version,
-                "owner": self.editor.pk,
-                "owner_group": None,
-                "next_action_due_date": None,
-                "reason": "No changes",
-            },
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["version"], document.version)
-
-    def test_work_rejects_group_without_project_compliance_access(self):
-        document = self.create_document(owner=self.editor)
-        unrelated_group = Group.objects.create(name="Unrelated team")
-        self.client.force_authenticate(self.editor)
-
-        response = self.client.put(
-            f"{self.collection_url}{document.pk}/work/",
-            {
-                "version": document.version,
-                "owner_group": unrelated_group.pk,
-                "reason": "Assign team",
-            },
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, 400)
-        document.refresh_from_db()
-        self.assertIsNone(document.owner_group_id)
-
-    def test_panel_change_rejects_incompatible_custom_tracking_recipients(self):
-        person = Person.objects.create(
-            person_id="tracked-person",
-            name="Tracked Person",
-            email="tracked@example.com",
-        )
-        ResponsibleAssignment.objects.create(
-            panel=self.panel,
-            person=person,
-            responsibility_role="AS",
-        )
-        document = self.create_document()
-        profile = TrackingProfile.objects.create(
-            document=document,
-            responsible_mode=TrackingProfile.ResponsibleMode.CUSTOM,
-            notification_enabled=True,
-            notification_events=["overdue"],
-        )
-        profile.responsible_people.add(person)
-        other_panel = Panel.objects.create(
-            project=self.project,
-            name="Structures",
-            discipline="Structures",
-            ata="53-00",
-        )
-        self.client.force_authenticate(self.editor)
-
-        response = self.client.patch(
-            f"{self.collection_url}{document.pk}/",
-            {"version": document.version, "panel": other_panel.pk},
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, 400)
-        document.refresh_from_db()
-        self.assertEqual(document.panel_id, self.panel.pk)
-
     def test_activity_includes_versioned_document_history(self):
         document = self.create_document()
         self.client.force_authenticate(self.editor)
@@ -816,44 +701,3 @@ class ComplianceApiTests(CatalogTestMixin, TestCase):
         ]
         self.assertTrue(history_items)
         self.assertEqual(history_items[0]["data"]["version"], 2)
-
-    def test_notification_policy_revisions_serialize_on_project_row(self):
-        self.client.force_authenticate(self.manager)
-        url = f"{self.collection_url}notification-policy/"
-        payload = {
-            "version": 0,
-            "event_rules": {"overdue": {"enabled": False}},
-            "change_note": "Disable overdue notifications",
-        }
-        executed_queries = []
-
-        def record_query(execute, sql, params, many, context):
-            executed_queries.append(" ".join(sql.upper().split()))
-            return execute(sql, params, many, context)
-
-        with connection.execute_wrapper(record_query):
-            first = self.client.put(url, payload, format="json")
-        second = self.client.put(
-            url,
-            {
-                **payload,
-                "version": 1,
-                "change_note": "Keep overdue notifications disabled",
-            },
-            format="json",
-        )
-
-        self.assertEqual(first.status_code, 200)
-        self.assertEqual(first.data["version"], 1)
-        self.assertEqual(second.status_code, 200)
-        self.assertEqual(second.data["version"], 2)
-        project_policies = NotificationPolicy.objects.filter(project=self.project)
-        self.assertEqual(project_policies.count(), 2)
-        self.assertEqual(project_policies.filter(is_active=True).count(), 1)
-        if connection.features.has_select_for_update:
-            project_lock_queries = [
-                sql
-                for sql in executed_queries
-                if "ORGS_PROJECT" in sql and "FOR UPDATE" in sql
-            ]
-            self.assertTrue(project_lock_queries)

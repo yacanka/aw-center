@@ -16,6 +16,7 @@ export interface DashboardPanel {
   panel_id?: string | null
   panel: string
   ata: string
+  breakdown_counts?: Record<'document_name' | 'cover_page_no', Record<string, number>>
   analytics: DashboardAnalytics
 }
 
@@ -53,6 +54,7 @@ export interface DashboardRiskSignal {
 export interface DashboardRiskPriority {
   document_id: string
   document_name: string
+  company?: string
   panel: string
   ata: string
   status: string
@@ -105,23 +107,6 @@ export type DashboardRiskLoader = (
   signal: AbortSignal
 ) => Promise<DashboardRiskPage>
 
-export interface DashboardTrackingSummary {
-  configured_count: number
-  notification_enabled_count: number
-  revision_available_count: number
-  delivery_failure_count: number
-}
-
-export interface DashboardOperationalSummary {
-  unassigned: number
-  action_overdue: number
-  action_due_soon: number
-  pending_review: number
-  pending_approval: number
-  archived: number
-  filters: Record<string, Record<string, string>>
-}
-
 export interface DashboardPublicationGroup {
   total: number
   status_counts: Record<string, number>
@@ -129,7 +114,6 @@ export interface DashboardPublicationGroup {
 
 export interface DashboardAnalytics {
   total: number
-  overdue: number
   status_counts: Record<string, number>
   chart_status_counts: Record<string, number>
   cat_counts: Record<string, number>
@@ -152,7 +136,6 @@ export interface CompDocDashboardSummary extends DashboardAnalytics {
   certification_targets?: CertificationTargets
   statuses?: Array<{ value: string; label: string }>
   project: string
-  archived: number
   generated_at: string
   panels: DashboardPanel[]
   panel_groups: DashboardPanel[]

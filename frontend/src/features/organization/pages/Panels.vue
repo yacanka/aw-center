@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { provideOrganizationDirectory } from '../composables/organizationController'
 import type { IPanel } from '../models/orgs'
 import OrganizationDirectory from '../components/OrganizationDirectory.vue'
@@ -15,7 +15,7 @@ const upload = ref<InstanceType<typeof PanelUpload>>()
 const search = ref('')
 const page = ref(1)
 const pageSize = 12
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 function chapters(panel: IPanel) {
   return panel.ata_chapters?.map((item) => item.ata).join(', ') || panel.ata
 }
@@ -39,7 +39,7 @@ async function load() {
   try {
     await store.fetchPanels()
   } catch (e) {
-    error.value = formatApiError(e)
+    error.value = formatApiErrorFeedback(e)
   }
 }
 function remove(panel: IPanel) {

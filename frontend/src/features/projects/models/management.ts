@@ -1,6 +1,10 @@
 import { PROJECT_CAPABILITIES } from './projectRegistry'
 import type { ManagedProject, ProjectForm } from '../api/projectManagement'
-import { formatApiError, isApiErrorPayload } from '@/shared/api/apiError'
+import {
+  formatApiErrorFeedback,
+  isApiErrorPayload,
+  type ErrorFeedback
+} from '@/shared/api/apiError'
 
 export const moduleLabels = {
   jira: 'JIRA',
@@ -33,9 +37,9 @@ export const fieldNames: Record<string, string> = {
   has_tc_certificate: 'TC sertifikası'
 }
 
-export function projectError(error: unknown): string {
+export function projectError(error: unknown): ErrorFeedback {
   const payload = (error as { response?: { data?: unknown } } | null)?.response?.data
-  if (!isApiErrorPayload(payload) || !payload.errors) return formatApiError(error)
+  if (!isApiErrorPayload(payload) || !payload.errors) return formatApiErrorFeedback(error)
   const fields = Object.entries(payload.errors).flatMap(([key, detail]) => {
     if (!Object.hasOwn(fieldNames, key)) return []
     const messages = Array.isArray(detail)
@@ -43,7 +47,7 @@ export function projectError(error: unknown): string {
       : []
     return [fieldNames[key] + ' · ' + (messages.join(' ') || 'Girilen değeri kontrol edin.')]
   })
-  return fields.length ? fields.join(' / ') : formatApiError(error)
+  return formatApiErrorFeedback(error, fields.length ? fields.join(' / ') : undefined)
 }
 
 export function projectForm(project?: ManagedProject): ProjectForm {

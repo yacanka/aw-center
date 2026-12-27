@@ -11,7 +11,9 @@ const table = {
   selected: { sheet: 'Data', header_row: 1 },
   columns: ['ID', 'Description'],
   preview: [['1', 'A document requirement']],
-  row_count: 1
+  row_count: 1,
+  excluded_rows: 0,
+  header_confirmation_required: false
 }
 const inspection = {
   first: table,
@@ -128,7 +130,7 @@ for (const theme of ['light', 'dark']) {
         mimeType: 'application/octet-stream',
         buffer: Buffer.from('new')
       })
-      await expect(page.getByRole('button', { name: 'Compare and download' })).toBeDisabled()
+      await expect(page.getByRole('button', { name: 'Compare and download' })).toBeEnabled()
       await page.getByRole('button', { name: 'Inspect tables', exact: true }).click()
       await expect(page.getByText('Suggested identity: ID.', { exact: false })).toBeVisible()
       await expect(page.getByRole('button', { name: 'Compare and download' })).toBeEnabled()
@@ -146,6 +148,58 @@ for (const theme of ['light', 'dark']) {
       expect(errors).toEqual([])
     })
   }
+}
+
+for (const uncertain of [false, true]) {
+  test(
+    'one click Excel comparison ' + (uncertain ? 'pauses for multiple sheets' : 'downloads once'),
+    async ({ page }) => {
+      await mockApi(page, 'light')
+      let inspections = 0
+      let reports = 0
+      let downloads = 0
+      page.on('request', (request) => {
+        if (request.url().endsWith('/compare/inspections/')) inspections++
+        if (request.url().endsWith('/compare/jobs/')) {
+          reports++
+          expect(request.postDataBuffer()?.toString()).toContain('inspection_id')
+        }
+        if (request.url().endsWith('/report/download/')) downloads++
+      })
+      if (uncertain)
+        await page.route('**/compare/inspections/inspection/', (route) =>
+          route.fulfill({
+            json: {
+              ...inspection,
+              first: { ...table, sheets: [...table.sheets, { name: 'Other', headers: [] }] }
+            }
+          })
+        )
+      await page.goto('/app/compare')
+      for (const side of [0, 1]) {
+        await page
+          .locator('input[type=file]')
+          .nth(side)
+          .setInputFiles({
+            name: side ? 'new.xlsx' : 'old.xlsx',
+            mimeType: 'application/octet-stream',
+            buffer: Buffer.from('fixture')
+          })
+      }
+      const action = page.getByRole('button', { name: 'Compare and download' })
+      await expect(action).toBeEnabled()
+      expect(inspections).toBe(0)
+      if (uncertain) {
+        await action.click()
+        await expect(page.getByText(/More than one worksheet found/)).toBeVisible()
+        expect(reports).toBe(0)
+      }
+      const download = page.waitForEvent('download')
+      await action.click()
+      await download
+      expect([inspections, reports, downloads]).toEqual([1, 1, 1])
+    }
+  )
 }
 
 test('mixed files block compare and old Word/PDF links redirect', async ({ page }) => {

@@ -8,6 +8,7 @@ for (const theme of ['light', 'dark'] as const) {
       const errors: string[] = []
       page.on('pageerror', (error) => errors.push(error.message))
       let submitted = ''
+      let inspections = 0
       await page.route('**/api/**', async (route) => {
         const path = new URL(route.request().url()).pathname
         if (!path.startsWith('/api/')) return route.fallback()
@@ -29,8 +30,10 @@ for (const theme of ['light', 'dark'] as const) {
           return route.fulfill({ json: { theme, has_particles: false } })
         if (path === '/api/projects/') return route.fulfill({ json: [] })
         if (path.startsWith('/api/releases/')) return route.fulfill({ status: 204 })
-        if (path === '/api/tools/excel/get_excel_columns/')
+        if (path === '/api/tools/excel/get_excel_columns/') {
+          inspections++
           return route.fulfill({ json: ['Key', 'Date'] })
+        }
         if (path === '/api/integrations/doors/script/') {
           submitted = route.request().postData() || ''
           return route.fulfill({
@@ -42,8 +45,11 @@ for (const theme of ['light', 'dark'] as const) {
 
       if (width === 1440) {
         await page.goto('/app/home')
-        await page.getByRole('menuitem', { name: 'DOORS', exact: true }).click()
-        await page.getByRole('menuitem', { name: 'DXL Generator', exact: true }).click()
+        const nav = page.getByRole('navigation', { name: 'Main navigation' })
+        await nav.getByText('DOORS Tools', { exact: true }).click()
+        const generateDxl = nav.getByRole('menuitem', { name: 'Generate DXL', exact: true })
+        await expect(generateDxl).toBeInViewport({ ratio: 1 })
+        await generateDxl.click()
         await expect(page).toHaveURL(/\/app\/doors\/scripter$/)
       } else {
         await page.goto('/app/doors/scripter')
@@ -58,9 +64,14 @@ for (const theme of ['light', 'dark'] as const) {
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         buffer: Buffer.from('workbook upload boundary is mocked')
       })
+      const readColumns = page.getByRole('button', { name: 'Upload and read columns' })
+      await expect(readColumns).toBeEnabled()
+      expect(inspections).toBe(0)
+      await readColumns.click()
       await page
         .getByRole('textbox', { name: 'DOORS attribute for Key', exact: true })
         .fill('Object Number')
+      expect(inspections).toBe(1)
       await page
         .getByRole('textbox', { name: 'DOORS attribute for Date', exact: true })
         .fill('Due Date')

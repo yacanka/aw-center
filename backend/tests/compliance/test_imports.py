@@ -27,7 +27,7 @@ from rest_framework.exceptions import ValidationError
 
 from orgs.models import Panel, PanelAtaChapter, Person, Project, ProjectRoleAssignment, ResponsibleAssignment
 
-from compliance.models import ComplianceDocument, CoverPage, DocumentStatus, ImportAudit, ReviewTask, TrackingProfile, WorkflowEvent
+from compliance.models import ComplianceDocument, CoverPage, DocumentStatus, ImportAudit, DocumentFollow, WorkflowEvent
 from compliance.serializers import ComplianceDocumentSerializer
 from compliance.imports import CONFIRMATION_SALT, execute_plan, plan_fingerprint, prepare_plan, prepare_tabular_plan, read_workbook
 
@@ -295,6 +295,19 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
             format="multipart",
         )
 
+    def test_broken_worksheet_is_identified_during_preview_before_creating_an_audit(self):
+        damaged = BytesIO()
+        with ZipFile(BytesIO(self.workbook())) as source, ZipFile(damaged, "w") as target:
+            for name in source.namelist():
+                target.writestr(name, b"<private-marker" if name.endswith("/sheet1.xml") else source.read(name))
+        response = self.preview(damaged.getvalue())
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["code"], "COMPDOC_IMPORT_WORKBOOK_INVALID")
+        self.assertIn("worksheet", response.data["detail"])
+        self.assertIn("Excel", response.data["recovery_hint"])
+        self.assertNotIn("private-marker", str(response.data))
+        self.assertFalse(ImportAudit.objects.exists())
+
     def test_preview_and_confirmation_read_later_sheet_with_manual_mapping(self):
         content = workbook_bytes([
             ("Summary", [["Overview"]]),
@@ -308,7 +321,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         self.assertEqual(automatic.data["header_row"], 5)
         mapping = {"Document Name": "document_name", "Cover Page Number": "cover_page_no", "Custom Note": "notes"}
         preview = self.manual_request(content, mapping)
-        self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.data["created_count"], 1)
         self.assertFalse(ComplianceDocument.objects.exists())
         confirmed = self.manual_request(content, mapping, preview.data["confirmation_token"])
@@ -331,7 +343,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
             preview = self.client.post(
                 base + "preview/", {"file": self.upload(content), "progress_id": str(preview_id)},
             )
-            self.assertEqual(preview.status_code, 200, preview.data)
             confirmed = self.client.post(base + "confirm/", {
                 "file": self.upload(content),
                 "confirmation_token": preview.data["confirmation_token"],
@@ -372,7 +383,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         ])
 
         preview = self.preview(content)
-        self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.data["header_row"], 2)
         self.assertEqual(preview.data["created_count"], 3)
         self.assertEqual(preview.data["rejected_count"], 0)
@@ -417,7 +427,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         ])])
 
         preview = self.preview(content)
-        self.assertEqual(preview.status_code, 200, preview.data)
         self.assertEqual((preview.data["created_count"], preview.data["rejected_count"]), (1, 0), preview.data)
         confirmed = self.confirm(content, preview.data["confirmation_token"])
         self.assertEqual(confirmed.status_code, 201, confirmed.data)
@@ -464,6 +473,21 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         self.assertEqual(ComplianceDocument.objects.get().document_no, "D3")
         self.assertFalse(Panel.objects.filter(name__icontains="invalid").exists())
         self.assertFalse(DocumentStatus.objects.filter(value="invalid_status").exists())
+
+    def test_placeholder_lines_follow_document_names_and_preserve_issue_positions(self):
+        content = workbook_bytes([("Docs", [
+            ["Document Name", "Document No", "Issue"],
+            ["A\nB\nC", "D1\n TBD \nD3", "1\n2\n3"],
+            ["D\nE", "TBD\ntbd", "4\n5"],
+        ])])
+        preview = self.preview(content)
+        self.assertEqual(preview.data["created_count"], 5, preview.data["invalid_documents"])
+        self.confirm(content, preview.data["confirmation_token"])
+        self.assertCountEqual(
+            ComplianceDocument.objects.values_list("document_name", "document_no", "document_issue"),
+            [("A", "D1", "1"), ("B", None, "2"), ("C", "D3", "3"), ("D", None, "4"), ("E", None, "5")],
+        )
+        self.assertEqual(self.preview(content).data["unchanged_count"], 5)
 
     def test_mixed_blank_number_and_multiline_cover_or_date_are_rejected(self):
         content = workbook_bytes([("Docs", [
@@ -543,7 +567,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
     def test_confirmed_import_returns_integer_quality_counts_in_single_document_scopes(self):
         content = self.workbook(cover="", panel=self.panel.name, ata="27")
         preview = self.preview(content)
-        self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.data["created_count"], 1)
         confirmed = self.confirm(content, preview.data["confirmation_token"])
         self.assertEqual(confirmed.status_code, 201)
@@ -919,7 +942,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         content = output.getvalue()
 
         preview = self.preview(content)
-        self.assertEqual(preview.status_code, 200, preview.data)
         self.assertEqual(preview.data["created_count"], 5, preview.data)
         self.assertEqual(preview.data["rejected_count"], 0, preview.data)
         confirmed = self.confirm(content, preview.data["confirmation_token"])
@@ -1044,7 +1066,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         self.assertEqual(automatic.data["source_columns"], ["Custom heading", "Custom notes", "Custom cover"])
         mapping = {"Custom heading": "document_name", "Custom notes": "notes", "Custom cover": "cover_page_no"}
         preview = self.manual_request(content, mapping)
-        self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.data["created_count"], 1)
         self.assertFalse(ComplianceDocument.objects.exists())
         confirmed = self.manual_request(content, mapping, preview.data["confirmation_token"])
@@ -1065,7 +1086,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
     def test_confirmation_requires_a_new_preview_after_document_fields_change(self):
         content = self.workbook()
         preview = self.preview(content)
-        self.assertEqual(preview.status_code, 200, preview.data)
         payload = signing.loads(preview.data["confirmation_token"], salt=CONFIRMATION_SALT)
         legacy_token = signing.dumps(payload, salt="awcenter.compliance-import.v2")
 
@@ -1115,7 +1135,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         pd.DataFrame([{"Document Name": "Unnumbered", "Technical Document No": "TD-NEW"}]).to_excel(output, index=False)
         content = output.getvalue()
         preview = self.preview(content)
-        self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.data["missing_columns"], [])
         self.assertEqual(self.confirm(content, preview.data["confirmation_token"]).status_code, 201)
         self.assertEqual(ComplianceDocument.objects.get().cover_page.number, "")
@@ -1153,7 +1172,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         preview = self.preview(content)
         confirmed = self.confirm(content, preview.data["confirmation_token"])
 
-        self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.data["created_count"], 1)
         self.assertEqual(confirmed.status_code, 201)
         self.assertEqual(ComplianceDocument.objects.count(), 1)
@@ -1173,7 +1191,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         preview = self.preview(content)
         confirmed = self.confirm(content, preview.data["confirmation_token"])
 
-        self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.data["updated_count"], 1)
         self.assertEqual(confirmed.status_code, 201)
         document.refresh_from_db()
@@ -1188,16 +1205,9 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         sibling = ComplianceDocument.objects.create(
             project=self.project, cover_page=cover, document_name="Not imported", panel=self.panel,
         )
-        review = ReviewTask.objects.create(
-            document=sibling, kind=ReviewTask.Kind.REVIEW, assignee=self.user,
-            assignee_username=self.user.username, requested_by=self.user,
-            requested_by_username=self.user.username, request_note="Review revision A.",
-            source_version=1,
-        )
         content = self.workbook()
 
         preview = self.preview(content)
-        self.assertEqual(preview.status_code, 200, preview.data)
         confirmed = self.confirm(content, preview.data["confirmation_token"])
 
         self.assertEqual(confirmed.status_code, 201, confirmed.data)
@@ -1205,13 +1215,11 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         document.refresh_from_db()
         cover.refresh_from_db()
         sibling.refresh_from_db()
-        review.refresh_from_db()
         self.assertEqual(document.document_no, "TD-I")
         self.assertEqual(document.panel_id, self.panel.pk)
         self.assertEqual(cover.issue, "A")
         self.assertEqual(cover.version, 1)
         self.assertEqual(sibling.version, 1)
-        self.assertEqual(review.status, ReviewTask.Status.PENDING)
 
     def test_omitted_columns_do_not_make_an_unchanged_row_an_update(self):
         cover = CoverPage.objects.create(project=self.project, number="CP-I", issue="A")
@@ -1223,7 +1231,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
 
         preview = self.preview(content)
 
-        self.assertEqual(preview.status_code, 200, preview.data)
         self.assertEqual(preview.data["unchanged_count"], 1)
         self.assertEqual(preview.data["updated_count"], 0)
         confirmed = self.confirm(content, preview.data["confirmation_token"])
@@ -1247,7 +1254,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         content = output.getvalue()
 
         preview = self.preview(content)
-        self.assertEqual(preview.status_code, 200, preview.data)
         confirmed = self.confirm(content, preview.data["confirmation_token"])
 
         self.assertEqual(confirmed.status_code, 201, confirmed.data)
@@ -1258,6 +1264,22 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         self.assertIsNone(cover.issue)
         self.assertEqual(cover.version, 2)
         self.assertEqual(sibling.version, 2)
+
+    def test_confirmation_cannot_recreate_a_document_deleted_after_preview(self):
+        cover = CoverPage.objects.create(project=self.project, number="CP-I")
+        document = ComplianceDocument.objects.create(
+            project=self.project, cover_page=cover, document_name="Imported Document", document_no="TD-I",
+        )
+        content = self.workbook(name="Revised name")
+        preview = self.preview(content)
+        self.assertEqual(preview.status_code, 200)
+        document.delete()
+
+        response = self.confirm(content, preview.data["confirmation_token"])
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["code"], "VERSION_CONFLICT")
+        self.assertFalse(ComplianceDocument.objects.filter(project=self.project).exists())
 
     def test_new_matching_target_after_preview_returns_version_conflict(self):
         content = self.workbook()
@@ -1291,7 +1313,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         preview = self.preview(content)
         confirmed = self.confirm(content, preview.data["confirmation_token"])
 
-        self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.data["updated_count"], 1)
         self.assertEqual(confirmed.status_code, 201)
         self.assertEqual(ComplianceDocument.objects.count(), 1)
@@ -1334,7 +1355,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
 
         preview = self.preview(output.getvalue())
 
-        self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.data["updated_count"], 0)
         self.assertEqual(preview.data["rejected_count"], 1)
         error, = preview.data["invalid_documents"]
@@ -1361,7 +1381,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
 
         preview = self.preview(output.getvalue())
 
-        self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.data["created_count"], 0)
         self.assertEqual(preview.data["rejected_count"], 2)
         self.assertEqual(
@@ -1409,7 +1428,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
                 preview = self.preview(content)
                 confirmed = self.confirm(content, preview.data["confirmation_token"])
 
-                self.assertEqual(preview.status_code, 200)
                 self.assertIn(
                     {"source": "ATA Chapter", "target": "ata"},
                     preview.data["mapped_columns"],
@@ -1426,7 +1444,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         preview = self.preview(content)
         confirmed = self.confirm(content, preview.data["confirmation_token"])
 
-        self.assertEqual(preview.status_code, 200)
         self.assertEqual(confirmed.status_code, 201)
         document = ComplianceDocument.objects.get()
         self.assertEqual(document.panel.name, "27")
@@ -1443,7 +1460,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         preview = self.preview(content)
         confirmed = self.confirm(content, preview.data["confirmation_token"])
 
-        self.assertEqual(preview.status_code, 200)
         self.assertEqual(confirmed.status_code, 201)
         self.assertEqual(ComplianceDocument.objects.get().panel, self.panel)
         self.assertEqual(ComplianceDocument.objects.get().ata_links.get().ata, "28-00")
@@ -1458,7 +1474,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
 
         preview = self.preview(content)
 
-        self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.data["rejected_count"], 0)
         self.assertEqual(preview.data["warning_count"], 1)
         self.panel.refresh_from_db()
@@ -1539,6 +1554,19 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
                 self.assertEqual(self.confirm(content, preview.data["confirmation_token"]).status_code, 201)
                 self.assertEqual(ComplianceDocument.objects.get().ata_links.get().ata, expected)
 
+    def test_ata_separators_are_normalized_per_line(self):
+        separators = ["–", "—", "‑", "−", "/", ".", "_", ":", " ", " - ", "→", "***", " #+_ "]
+        lines = [f"ATA 03{sep}{i:02d} Flight" for i, sep in enumerate(separators, 30)]
+        content = self.workbook(panel="Systems", ata="\n".join([*lines, "21", "22"]))
+        preview = self.preview(content)
+        self.assertEqual(preview.data["rejected_count"], 0, preview.data)
+        self.assertEqual(self.confirm(content, preview.data["confirmation_token"]).status_code, 201)
+        expected = [f"03-{i:02d}" for i in range(30, 30 + len(separators))]
+        self.assertCountEqual(
+            ComplianceDocument.objects.get().ata_links.values_list("ata", flat=True),
+            [*expected, "21-00", "22-00"],
+        )
+
     def test_digit_free_ata_labels_keep_their_spelling_and_panel(self):
         content = self.workbook(panel="Systems", ata=" Hardware \nSoftware\nNot applicable")
         preview = self.preview(content)
@@ -1552,7 +1580,7 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
 
     def test_rejects_invalid_or_ambiguous_ata_values(self):
         for value in ("part A1234B", "invalid 27-100", "12-34-56", "12-34 and 56-78",
-                      "Hardware2", "a" * 129):
+                      "03,30", "03; 30", "03→30→40", "03***100", "Hardware2", "a" * 129):
             with self.subTest(value=value):
                 content = self.workbook(panel="Invalid panel", ata=value)
                 preview = self.preview(content)
@@ -1659,32 +1687,26 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         self.assertEqual(self.preview(content).status_code, 403)
         self.assertEqual(self.confirm(content, preview.data["confirmation_token"]).status_code, 403)
 
-    def test_tracking_recipients_survive_rename_but_prevent_new_panel_attachment(self):
+    def test_personal_follows_survive_panel_changes_without_restricting_import(self):
         person = Person.objects.create(person_id="import-responsible", name="Responsible", email="responsible@example.test")
         assignment = ResponsibleAssignment.objects.create(panel=self.panel, person=person, responsibility_role="AS")
         content = self.workbook(panel="Flight Controls", ata=27)
         preview = self.preview(content)
         self.confirm(content, preview.data["confirmation_token"])
         document = ComplianceDocument.objects.get()
-        profile = TrackingProfile.objects.create(
-            document=document, responsible_mode=TrackingProfile.ResponsibleMode.CUSTOM,
-            notification_enabled=True, notification_events=["overdue"],
-        )
-        profile.responsible_people.add(person)
+        follow = DocumentFollow.objects.create(user=self.user, document=document)
         content = self.workbook(panel="Renamed", ata=27)
         preview = self.preview(content)
         self.assertEqual(self.confirm(content, preview.data["confirmation_token"]).status_code, 201)
         assignment.refresh_from_db()
         self.assertEqual(assignment.panel_id, self.panel.pk)
-        self.assertEqual(list(profile.responsible_people.all()), [person])
         content = self.workbook(panel="New", ata=29)
         preview = self.preview(content)
-        self.assertEqual(preview.data["rejected_count"], 1)
-        self.assertEqual(preview.data["panel_changes"], [])
+        self.assertEqual(preview.data["rejected_count"], 0)
         self.assertEqual(self.confirm(content, preview.data["confirmation_token"]).status_code, 201)
         document.refresh_from_db()
-        self.assertEqual(document.panel_id, self.panel.pk)
-        self.assertFalse(Panel.objects.filter(project=self.project, ata="29-00").exists())
+        self.assertNotEqual(document.panel_id, self.panel.pk)
+        self.assertTrue(DocumentFollow.objects.filter(pk=follow.pk, document=document).exists())
 
     def test_import_builds_to_be_issued_event_without_status_flow_column(self):
         content = self.workbook(
@@ -1695,7 +1717,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         preview = self.preview(content)
         confirmed = self.confirm(content, preview.data["confirmation_token"])
 
-        self.assertEqual(preview.status_code, 200)
         self.assertEqual(confirmed.status_code, 201)
         document = ComplianceDocument.objects.get()
         event = document.workflow_events.get()
@@ -1723,7 +1744,6 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         preview = self.preview(delivered)
         confirmed = self.confirm(delivered, preview.data["confirmation_token"])
 
-        self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.data["updated_count"], 1)
         self.assertEqual(confirmed.status_code, 201)
         document = ComplianceDocument.objects.get()

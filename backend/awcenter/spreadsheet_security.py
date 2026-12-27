@@ -1,12 +1,35 @@
 """Bound spreadsheet reads and neutralize untrusted output values."""
 
 from dataclasses import dataclass
-from xml.etree.ElementTree import iterparse
+from xml.etree.ElementTree import ParseError, iterparse
+from zipfile import BadZipFile
 
+from lxml.etree import XMLSyntaxError
 from openpyxl.utils.cell import coordinate_from_string, column_index_from_string
+from openpyxl.utils.exceptions import InvalidFileException
 
 _NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 FORMULA_PREFIXES = frozenset("=+-@")
+
+# Restrict these catches to workbook parsing. File permissions, disk failures
+# and resource exhaustion must reach the infrastructure error handlers.
+WORKBOOK_READ_ERRORS = (
+    BadZipFile, EOFError, IndexError, InvalidFileException, KeyError, ParseError, XMLSyntaxError, ValueError,
+)
+
+
+def workbook_read_detail(error, subject="the workbook"):
+    """Explain the failed reading stage without exposing paths, XML or cell contents."""
+
+    if isinstance(error, (ParseError, XMLSyntaxError)):
+        return f"AW Center found damaged workbook or worksheet data in {subject}."
+    if isinstance(error, (BadZipFile, EOFError)):
+        return f"AW Center could not unpack {subject}. The Excel file is incomplete or damaged."
+    if isinstance(error, (KeyError, IndexError)):
+        return f"AW Center could not find a required worksheet or Excel component in {subject}."
+    if isinstance(error, InvalidFileException):
+        return f"Excel file format is unsupported for {subject}."
+    return f"AW Center could not read the worksheet structure in {subject}."
 
 
 class SpreadsheetLimitError(ValueError):

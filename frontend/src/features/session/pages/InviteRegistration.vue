@@ -3,7 +3,7 @@
     <n-card title="Create your AW Center account" class="invite-card">
       <n-spin :show="loading">
         <n-alert v-if="errorMessage" type="error" title="Invitation unavailable">
-          {{ errorMessage }}
+          <ErrorMessage :message="errorMessage" />
         </n-alert>
         <n-space v-else-if="context" vertical size="large">
           <n-alert type="info" :bordered="false">
@@ -20,24 +20,30 @@
               <n-form-item-gi label="Username" path="username">
                 <n-input
                   v-model:value="account.username"
-                  autocomplete="username"
+                  :input-props="{ autocomplete: 'username' }"
                   maxlength="6"
                   placeholder="U12345"
                 />
                 <n-text depth="3">One letter followed by five digits.</n-text>
               </n-form-item-gi>
               <n-form-item-gi label="First name" path="first_name">
-                <n-input v-model:value="account.first_name" autocomplete="given-name" />
+                <n-input
+                  v-model:value="account.first_name"
+                  :input-props="{ autocomplete: 'given-name' }"
+                />
               </n-form-item-gi>
               <n-form-item-gi label="Last name" path="last_name">
-                <n-input v-model:value="account.last_name" autocomplete="family-name" />
+                <n-input
+                  v-model:value="account.last_name"
+                  :input-props="{ autocomplete: 'family-name' }"
+                />
               </n-form-item-gi>
               <n-form-item-gi label="Password" path="password">
                 <n-input
                   v-model:value="account.password"
                   type="password"
                   show-password-on="mousedown"
-                  autocomplete="new-password"
+                  :input-props="{ autocomplete: 'new-password' }"
                 />
               </n-form-item-gi>
               <n-form-item-gi label="Confirm password" path="password_confirm">
@@ -45,7 +51,7 @@
                   v-model:value="account.password_confirm"
                   type="password"
                   show-password-on="mousedown"
-                  autocomplete="new-password"
+                  :input-props="{ autocomplete: 'new-password' }"
                 />
               </n-form-item-gi>
             </n-grid>
@@ -69,12 +75,14 @@
 </template>
 
 <script setup lang="ts">
+import { showErrorMessage } from '@/shared/services/notify'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { FormInst, FormRules } from 'naive-ui'
 import { validateForm } from '@/shared/composables/forms'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import {
   acceptUserInvitation,
   inspectUserInvitation,
@@ -90,7 +98,7 @@ const router = useRouter()
 const form = ref<FormInst | null>(null)
 const loading = ref(true)
 const submitting = ref(false)
-const errorMessage = ref('')
+const errorMessage = ref<ErrorFeedback>('')
 const context = ref<InvitationContext | null>(null)
 const token = ref('')
 const session = useSessionStore()
@@ -143,7 +151,7 @@ async function loadInvitation(): Promise<void> {
   try {
     context.value = await inspectUserInvitation(token.value)
   } catch (error) {
-    errorMessage.value = formatApiError(error)
+    errorMessage.value = formatApiErrorFeedback(error)
   } finally {
     loading.value = false
   }
@@ -158,7 +166,7 @@ async function register(): Promise<void> {
     window.$message.success('Account created. Sign in with your new credentials.')
     await router.replace({ name: 'login' })
   } catch (error) {
-    window.$message.error(formatApiError(error))
+    showErrorMessage(formatApiErrorFeedback(error))
   } finally {
     submitting.value = false
   }

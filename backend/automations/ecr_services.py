@@ -31,11 +31,18 @@ def create_ecr_workflow(owner, projects, upload, idempotency_key):
     if existing:
         verify_create_replay(existing, digest, project_list)
         return existing, False
-    try:
-        snapshot = parse_ecr_pdf(upload)
-    except EcrPdfParseError as error:
-        raise EcrPdfInvalid() from error
+    snapshot = read_ecr_snapshot(upload)
     return persist_ecr_workflow(owner, project_list, upload, digest, snapshot, key)
+
+
+def read_ecr_snapshot(upload):
+    """Read a validated upload without trusting a previous client-side preview."""
+
+    try:
+        return parse_ecr_pdf(upload)
+    except EcrPdfParseError as error:
+        # EcrPdfParseError carries only the parser's public, bounded explanations.
+        raise EcrPdfInvalid(str(error)) from error
 
 
 def persist_ecr_workflow(owner, projects, upload, digest, snapshot, key):
@@ -103,6 +110,9 @@ def approve_ecr_workflow(workflow_id, actor, values):
             raise EcrStateConflict()
         workflow.project_key = values["project_key"]
         workflow.extra_fields = values.get("extra_fields", {})
+        if values.get("corrections"):
+            # Freeze the reviewed overlay, retaining the source snapshot for audit.
+            workflow.publication_state = {"corrections": values["corrections"]}
         workflow.selected_subtasks = serialize_subtasks(values.get("subtasks", ()))
         workflow.status = EcrWorkflowStatus.APPROVED
         workflow.approved_by = actor

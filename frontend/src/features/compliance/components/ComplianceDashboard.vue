@@ -1,6 +1,6 @@
 <template>
   <n-alert v-if="error" type="error" title="Dashboard could not be loaded" class="dashboard-alert">
-    {{ error }}
+    <ErrorMessage :message="error" />
     <n-button v-if="activeProject" size="small" @click="loadProject(activeProject, true)"
       >Retry</n-button
     >
@@ -12,32 +12,25 @@
       <n-flex justify="space-between" align="center" class="summary-meta">
         <n-flex align="center">
           <n-tag v-if="selectedPanel" closable type="info" @close="clearPanel">
-            <template v-if="breakdownMode === 'cover'">Cover Page · </template>
             {{ selectedPanel.panel
             }}<template v-if="selectedPanel.ata"> · {{ selectedPanel.ata }}</template>
           </n-tag>
-          <n-text v-else>{{ breakdownMode === 'panel' ? 'All panels' : 'All documents' }}</n-text>
+          <n-text v-else>{{ breakdownMode !== 'ata' ? 'All panels' : 'All documents' }}</n-text>
           <n-text depth="3" class="scope-caption"
             >Charts and risk priorities share this scope.</n-text
           >
         </n-flex>
         <n-text depth="3" class="scope-caption">Updated {{ formattedGeneratedAt }}</n-text>
       </n-flex>
-      <n-grid cols="2 m:4" responsive="screen" :x-gap="12" :y-gap="12" class="metrics">
+      <n-grid cols="1 s:2" responsive="screen" :x-gap="12" :y-gap="12" class="metrics">
         <n-gi>
           <n-statistic label="Active documents" :value="focusedAnalytics.total" />
-        </n-gi>
-        <n-gi>
-          <n-statistic label="Overdue actions" :value="focusedAnalytics.overdue" />
         </n-gi>
         <n-gi>
           <n-statistic
             label="Documents with risk signals"
             :value="focusedAnalytics.risk.at_risk_count"
           />
-        </n-gi>
-        <n-gi>
-          <n-statistic label="Archived in project" :value="summary.archived" />
         </n-gi>
       </n-grid>
       <n-alert
@@ -125,6 +118,7 @@
 </template>
 
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed } from 'vue'
 import { ChevronRight20Regular } from '@vicons/fluent'
 import { useThemeVars } from 'naive-ui'
@@ -138,6 +132,7 @@ import type { ThemeName } from '@/app/services/theme'
 import type { DashboardRiskLoader, DashboardRiskScope } from '../models/compdocDashboard'
 import {
   useCompdocDashboard,
+  type DashboardPreferences,
   type DashboardLoader
 } from '@/features/compliance/composables/dashboard'
 import { isoToTurkishDateTime } from '@/shared/utils/time'
@@ -158,6 +153,7 @@ const excelStatusFills = new Map([
 const props = defineProps<{
   project: string
   loadDashboard: DashboardLoader
+  preferences?: DashboardPreferences
   loadRisks: DashboardRiskLoader
   themeName: ThemeName
   showSliceLabels?: boolean
@@ -176,18 +172,21 @@ const {
   selectedPanel,
   togglePanel,
   clearPanel
-} = useCompdocDashboard(() => props.project, props.loadDashboard)
+} = useCompdocDashboard(
+  () => props.project,
+  props.loadDashboard,
+  () => props.preferences
+)
 const riskScope = computed<DashboardRiskScope>(() => {
   const panel = selectedPanel.value
   if (!panel) return {}
-  if (breakdownMode.value === 'cover') return { cover_page_no: panel.panel }
   if (panel.panel_id) {
     return {
       panel_id: panel.panel_id,
       ata: breakdownMode.value === 'ata' ? panel.ata || undefined : undefined
     }
   }
-  return breakdownMode.value === 'panel' ? { panel: panel.panel } : { panel_id: panel.id }
+  return breakdownMode.value !== 'ata' ? { panel: panel.panel } : { panel_id: panel.id }
 })
 const themeVars = useThemeVars()
 const catRows = computed(() => {

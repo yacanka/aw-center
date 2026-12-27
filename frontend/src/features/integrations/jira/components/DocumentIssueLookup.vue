@@ -1,5 +1,9 @@
 <script setup lang="ts">
+import { useJiraConnectionNavigation } from '../composables/useJiraConnectionNavigation'
+import type { ErrorFeedback } from '@/shared/api/apiError'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { ref, onBeforeUnmount } from 'vue'
+import { issueReference } from '../models/issueReference'
 import {
   resolveDocumentIssue,
   documentError,
@@ -13,9 +17,10 @@ const props = defineProps<{
   autofocus?: boolean
 }>()
 const emit = defineEmits<{ resolved: [value: ResolvedDocumentIssue | null] }>()
+const { readJira } = useJiraConnectionNavigation()
 const input = ref(props.initialValue || '')
 const loading = ref(false)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 let request: AbortController | undefined
 
 function change(value: string) {
@@ -24,6 +29,15 @@ function change(value: string) {
   input.value = value
   error.value = ''
   emit('resolved', null)
+}
+
+function pasted(event: Event) {
+  if ((event as InputEvent).inputType !== 'insertFromPaste') return
+  const reference = issueReference(input.value)
+  if (reference) {
+    input.value = reference
+    void resolve()
+  }
 }
 
 async function resolve() {
@@ -35,7 +49,8 @@ async function resolve() {
   loading.value = true
   emit('resolved', null)
   try {
-    const issue = await resolveDocumentIssue(input.value.trim(), current.signal)
+    const read = () => resolveDocumentIssue(input.value.trim(), current.signal)
+    const issue = await readJira(read, () => !current.signal.aborted)
     if (!current.signal.aborted) emit('resolved', issue)
   } catch (failure) {
     if (!current.signal.aborted) error.value = documentError(failure)
@@ -51,7 +66,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <form class="issue-lookup" @submit.prevent="resolve">
+  <form class="issue-lookup" @submit.prevent="resolve" @input="pasted">
     <n-form-item
       :label="label"
       :show-feedback="false"
@@ -76,7 +91,7 @@ onBeforeUnmount(() => {
       >
       <slot />
     </n-flex>
-    <n-alert v-if="error" role="alert" type="error">{{ error }}</n-alert>
+    <n-alert v-if="error" role="alert" type="error"><ErrorMessage :message="error" /></n-alert>
   </form>
 </template>
 

@@ -36,9 +36,9 @@
               </n-button>
             </n-flex>
           </n-form-item>
-          <n-alert v-if="attributeError" type="error" :bordered="false">{{
-            attributeError
-          }}</n-alert>
+          <n-alert v-if="attributeError" type="error" :bordered="false"
+            ><ErrorMessage :message="attributeError"
+          /></n-alert>
           <PageJobStatus
             :job="attributeJob"
             :cancelling="attributeCancelling"
@@ -52,26 +52,39 @@
           <n-upload
             :max="1"
             accept=".xlsm,.xlsx"
-            :custom-request="handleUploadReq"
+            :default-upload="false"
+            :disabled="reading || generating"
             @change="handleFileChange"
-            @remove="handleFileRemove"
           >
             <n-upload-dragger>
               <n-text>Click or drag an Excel file (.xlsx, .xlsm)</n-text>
             </n-upload-dragger>
           </n-upload>
+          <n-alert v-if="fileError" type="error" role="alert">{{ fileError }}</n-alert>
+          <n-button
+            v-else-if="workbook && !columns.length"
+            type="primary"
+            :loading="reading"
+            @click="inspectWorkbook"
+          >
+            Upload and read columns
+          </n-button>
+          <n-text v-if="columns.length && attributesLoaded" role="status">
+            {{ matchedCount }} of {{ columns.length }} columns mapped. Check the matches and select
+            your unique attributes.
+          </n-text>
         </n-grid-item>
 
-        <n-grid-item span="0:12 700:3" v-if="fileList.length != 0">
+        <n-grid-item span="0:12 700:3" v-if="columns.length">
           <n-h4 style="margin-bottom: -10px"> Excel Column Names </n-h4>
         </n-grid-item>
-        <n-grid-item span="0:12 700:4" v-if="fileList.length != 0">
+        <n-grid-item span="0:12 700:4" v-if="columns.length">
           <n-h4 style="margin-bottom: -10px"> DOORS Column Names </n-h4>
         </n-grid-item>
-        <n-grid-item span="0:12 700:2" v-if="fileList.length != 0">
+        <n-grid-item span="0:12 700:2" v-if="columns.length">
           <n-h4 style="margin-bottom: -10px"> Unique Attribute </n-h4>
         </n-grid-item>
-        <n-grid-item span="0:12 700:3" v-if="fileList.length != 0">
+        <n-grid-item span="0:12 700:3" v-if="columns.length">
           <n-h4 style="margin-bottom: -10px"> Match Mode </n-h4>
         </n-grid-item>
 
@@ -87,18 +100,28 @@
             <n-grid-item span="0:12 700:4">
               <n-input
                 v-if="!attributesLoaded"
-                v-model:value="column.doors"
+                :value="column.doors"
+                @update:value="setAttribute(column, $event)"
                 :input-props="{ 'aria-label': `DOORS attribute for ${column.excel}` }"
               />
               <n-select
                 v-else
-                v-model:value="column.doors"
+                :value="column.doors"
+                @update:value="setAttribute(column, $event)"
                 :options="attributeOptions"
                 filterable
                 clearable
                 :input-props="{ 'aria-label': `DOORS attribute for ${column.excel}` }"
                 :aria-label="`DOORS attribute for ${column.excel}`"
               />
+              <n-button
+                v-if="column.suggestion && !column.doors && attributesLoaded"
+                text
+                type="primary"
+                @click="setAttribute(column, column.suggestion)"
+              >
+                Use {{ column.suggestion }}
+              </n-button>
             </n-grid-item>
             <n-grid-item span="0:12 700:2">
               <n-switch
@@ -117,7 +140,7 @@
             </n-grid-item>
           </n-grid>
         </n-grid-item>
-        <n-grid-item span="12" v-if="fileList.length != 0">
+        <n-grid-item span="12" v-if="columns.length">
           <n-flex justify="center">
             <n-button
               type="success"
@@ -155,6 +178,8 @@
 </template>
 
 <script setup lang="ts">
+import { showErrorMessage } from '@/shared/services/notify'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, ref, watch } from 'vue'
 import {
   createDoorsScript,
@@ -162,9 +187,11 @@ import {
   type DoorsScriptMode,
   type DoorsScriptMatchMode
 } from '@/features/tools/api/doorsScript'
-import type { UploadCustomRequestOptions, UploadFileInfo } from 'naive-ui'
-import { selectedUploadFile } from '@/shared/utils/uploads'
-import { formatApiError } from '@/shared/api/apiError'
+import type { UploadFileInfo } from 'naive-ui'
+import { matchFields } from '@/shared/utils/matchFields'
+import { useLatestRequest } from '@/shared/composables/useLatestRequest'
+import { useWorkbookSelection } from '@/shared/composables/useWorkbookSelection'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
 import PageJobStatus from '@/features/jobs/components/PageJobStatus.vue'
 import { useDoorsScriptAttributes } from '@/features/tools/composables/useDoorsScriptAttributes'
 
@@ -173,10 +200,15 @@ type OptionItem = {
   doors: string | null
   search: boolean
   match_mode: DoorsScriptMatchMode
+  edited?: boolean
+  suggestion?: string
 }
 
 const columns = ref<OptionItem[]>([])
-const fileList = ref<UploadFileInfo[]>([])
+const matchedCount = computed(() => columns.value.filter((column) => column.doors?.trim()).length)
+const { workbook, fileError, selectWorkbook } = useWorkbookSelection()
+const reading = ref(false)
+const inspection = useLatestRequest()
 const mode = ref<DoorsScriptMode>('update')
 const uniqueColumns = computed(() => columns.value.filter((column) => column.search))
 const modeHelp = computed(() => {
@@ -208,6 +240,33 @@ const {
   }
 } = useDoorsScriptAttributes()
 
+function setAttribute(column: OptionItem, value: string | null) {
+  column.doors = value
+  column.edited = true
+  column.suggestion = undefined
+}
+
+function matchAttributes() {
+  if (!attributesLoaded.value || !columns.value.length) return
+  const matches = matchFields(
+    columns.value.map((column) => column.excel),
+    attributeOptions.value
+  )
+  const assigned = new Set(columns.value.map((column) => column.doors?.trim()).filter(Boolean))
+  columns.value.forEach((column, index) => {
+    if (column.edited || column.doors) return
+    const { value, suggestion } = matches[index]
+    column.suggestion = suggestion
+    if (!value || assigned.has(value)) return
+    if (['object number', 'absolute number'].includes(value.toLowerCase())) {
+      if (mode.value === 'update') column.suggestion = value
+      return
+    }
+    column.doors = value
+    assigned.add(value)
+  })
+}
+
 watch(attributeNames, (names) => {
   if (!names.length) return
   const validNames = new Set(names)
@@ -219,6 +278,7 @@ watch(attributeNames, (names) => {
       cleared.push(column.excel)
     } else column.doors = name
   }
+  matchAttributes()
   if (cleared.length)
     window.$message.warning(
       `Select a module attribute again for Excel columns: ${cleared.join(', ')}.`
@@ -246,16 +306,15 @@ const modal = ref({
 })
 
 function handleFileChange(options: { fileList: UploadFileInfo[] }) {
-  fileList.value = options.fileList
-}
-
-function handleFileRemove() {
+  inspection.invalidate()
+  reading.value = false
+  selectWorkbook(options)
   columns.value = []
 }
 
 function createScript() {
   if (generating.value || attributesLoading.value) return
-  const selectedFile = selectedUploadFile(fileList.value)
+  const selectedFile = workbook.value
   if (!selectedFile) return
   if (mode.value === 'update' && !uniqueColumns.value.length) {
     window.$message.error('Select at least one Unique Attribute.')
@@ -267,7 +326,12 @@ function createScript() {
   }
   const filtered = columns.value
     .filter((item) => item.doors?.trim())
-    .map((item) => ({ ...item, doors: item.doors!.trim() }))
+    .map(({ excel, doors, search, match_mode }) => ({
+      excel,
+      doors: doors!.trim(),
+      search,
+      match_mode
+    }))
   if (!filtered.length) {
     window.$message.error('Map at least one Excel column to a DOORS attribute.')
     return
@@ -297,35 +361,39 @@ function createScript() {
       modal.value.show = true
       window.$message.success('Script created successfully.')
     })
-    .catch((error: unknown) => window.$message.error(formatApiError(error)))
+    .catch((error: unknown) => showErrorMessage(formatApiErrorFeedback(error)))
     .finally(() => {
       generating.value = false
     })
 }
 
-function handleUploadReq({ file, onError }: UploadCustomRequestOptions) {
-  const selectedFile = selectedUploadFile([file])
-  if (!selectedFile) return onError()
-  window.$loadingBar.start()
+async function inspectWorkbook() {
+  if (reading.value || fileError.value || columns.value.length) return
+  const selectedFile = workbook.value
+  if (!selectedFile) return
+  const current = inspection.begin()
+  reading.value = true
   const formData = new FormData()
   formData.append('file', selectedFile)
-  getExcelColumns(formData)
-    .then((res: string[]) => {
-      const excelColumns = res
-      if (excelColumns) {
-        columns.value = excelColumns.map((excel) => ({
-          excel,
-          doors: '',
-          search: false,
-          match_mode: 'exact'
-        }))
-      }
-      window.$message.success('Excel content successfully read.')
-    })
-    .catch(() => window.$message.error('The workbook columns could not be read.'))
-    .finally(() => {
-      window.$loadingBar.finish()
-    })
+  try {
+    const excelColumns = await getExcelColumns(formData)
+    if (!current()) return
+    if (!excelColumns.length) {
+      window.$message.error('The workbook has no columns to map.')
+      return
+    }
+    columns.value = excelColumns.map((excel) => ({
+      excel,
+      doors: '',
+      search: false,
+      match_mode: 'exact'
+    }))
+    matchAttributes()
+  } catch (error) {
+    if (current()) showErrorMessage(formatApiErrorFeedback(error))
+  } finally {
+    if (current()) reading.value = false
+  }
 }
 
 async function copyToClipboard() {

@@ -253,6 +253,8 @@ class JiraDraftPublicationExecutorTests(CatalogTestMixin, JobTestCase):
             "JIRA_PUBLICATION_RECONCILIATION_REQUIRED",
         )
         self.assertNotIn("private upstream detail", job.message)
+        self.assertIn("did not respond in time", job.message)
+        self.assertIn("publication", job.message)
         self.assertEqual(job.status, JobStatus.RECONCILIATION_REQUIRED)
         self.assertEqual(draft.status, JiraIssueDraftStatus.RECONCILIATION_REQUIRED)
         self.assertFalse(job.retryable)

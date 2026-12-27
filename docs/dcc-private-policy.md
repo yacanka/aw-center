@@ -86,14 +86,22 @@ Set `DOCPROOF_URL` to the approved service base URL and configure the same
 `INTEGRATION_CREDENTIAL_ENCRYPTION_KEY` used by the other personal integrations.
 Apply the `integrations` migrations before starting the updated app. Each
 authorized Compliance editor connects with their own DocProof `JSESSIONID` in
-Integration Hub or from the dashboard's DocProof panel. AW Center encrypts the
-session, expires it after one hour at most, and clears it on logout, disconnect,
-or provider rejection. Remove the former DocProof service username and password
-from the private environment.
+Integration Hub or from the dashboard's DocProof panel. AW Center calls
+`GET {DOCPROOF_URL}/currentuser` with the session cookie and requests JSON.
+The member must supply nonempty `login_name` and `name` values. An absent or
+null `member_email` is stored as an empty string. XML member values are also
+accepted. An independent anonymous GET must be refused.
 
-During rollout, verify the protected search route against the configured service
-with a test user's DocProof session. Check that an expired session is rejected
-and that the same route requires authentication for the synthetic search.
+AW Center encrypts these three fields together with the session. The connection
+status and catalog expose only `name` to the owner. Server-side operations can
+read the verified identity with `require_docproof_user(owner)`. The connection
+expires after at most one hour and is cleared on logout, disconnect or session
+rejection. Existing sessions without a profile acquire it on the next connect.
+Remove the former DocProof service username and password from the private environment.
+
+During rollout, verify that a test user's name appears after connecting and
+reloading, that an expired cookie is rejected and that document searches work
+with the same session. Connecting does not query a document.
 
 There is no institution-specific CA filename default. Leave
 `DOCPROOF_CERTIFICATE_FILE` unset/empty for the existing TLS verification flag and
@@ -117,10 +125,10 @@ Do not disable TLS verification to work around a migration error.
 
 No fixed institutional recipient list was found in the current tracked source.
 Watcher reminders keep using valid assignee addresses from unfinished JIRA
-subtasks, with deduplication. Compliance notifications keep using the selected
-panel's organization assignments/custom responsible selection. Outbox fencing,
-retry behavior, idempotency and notification-worker-only SMTP credentials remain
-unchanged. Historical branches, backups and Git history are separate findings.
+subtasks, with deduplication. The notification worker delivers Watcher reminders
+and password resets using fenced outboxes, retry limits and stable message IDs.
+Only this worker receives SMTP credentials. Compliance followers receive revision
+differences and overdue reminders in the Action Center. Compliance sends no email.
 
 Explicit DocProof CA selection is passed to session validation and search requests.
 `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` cannot replace an explicitly selected

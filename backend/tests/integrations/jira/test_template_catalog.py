@@ -42,6 +42,9 @@ def upload(*names):
 class DocumentTemplateCatalogTests(CatalogTestMixin, JobTestCase):
     def setUp(self):
         super().setUp()
+        for user in (self.user, self.other_user):
+            user.is_staff = True
+            user.save(update_fields=["is_staff"])
         grant_jira(self.user, "documents")
         grant_jira(self.other_user, "documents")
         self.user.user_permissions.add(Permission.objects.get(

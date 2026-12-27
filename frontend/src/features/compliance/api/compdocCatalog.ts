@@ -32,6 +32,7 @@ export const mocOptions: CompdocOption[] = [
 
 const EMPTY_COMPDOC: ICompDoc = {
   document_name: '',
+  company: '',
   panel: null,
   panel_name: '',
   signature_panel: [],

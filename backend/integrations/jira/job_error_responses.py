@@ -3,19 +3,10 @@
 from awcenter.api_errors import error_response
 
 
-def jira_unavailable_response():
-    """Return the sanitized transient JIRA transport failure."""
-
-    return error_response(
-        "JIRA could not authenticate or read the task.",
-        code="DCC_JIRA_UNAVAILABLE", response_status=502,
-    )
-
-
-def unexpected_capture_response(logger):
+def unexpected_capture_response(logger, error):
     """Log an unexpected capture failure and return a safe response."""
 
-    logger.exception("DCC preview capture failed")
+    logger.error("DCC preview capture failed failure_type=%s", type(error).__name__)
     return error_response(
         "The DCC source could not be previewed.", code="DCC_CAPTURE_FAILED",
         response_status=502,

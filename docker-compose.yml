@@ -135,7 +135,7 @@ services:
     command:
       - python
       - manage.py
-      - run_compdoc_notification_worker
+      - run_notification_worker
       - --heartbeat-file
       - /tmp/awcenter-notification-worker.heartbeat
     stop_grace_period: 30s

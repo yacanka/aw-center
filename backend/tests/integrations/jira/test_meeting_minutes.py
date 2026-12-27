@@ -15,7 +15,8 @@ from jobs.worker import claim_next_job, execute_claimed_job
 from orgs.models import Person, Project, ProjectRoleAssignment
 
 from integrations.jira.meeting_views import match_directory_assignees
-from integrations.jira.meeting_jobs import MEETING_JOB_KIND
+from integrations.jira.meeting_jobs import MEETING_JOB_KIND, minutes_report
+from integrations.jira.meeting_minutes import MinutesParseError
 from integrations.jira.subtask_jobs import JOB_KIND as SUBTASK_KIND
 from tests.integrations.jira.test_issue_draft_recovery import ready_connector
 from tests.fixtures.workflow import CatalogTestMixin
@@ -83,6 +84,22 @@ class MeetingMinutesTests(CatalogTestMixin, JobTestCase):
         result = self.execute(MEETING_JOB_KIND)
         self.assertEqual(result.status, JobStatus.FAILED)
         self.assertEqual(result.error_code, "MEETING_MINUTES_INVALID")
+        self.assertIn("table 2, row 3", result.message)
+        self.assertIn("four", result.message)
+
+    def test_minutes_limit_identifies_the_field_and_bound(self):
+        base = dict.fromkeys((
+            "project", "subject", "mom_no", "revision", "date_time", "location",
+            "agenda", "discussions_decisions",
+        ), "")
+        base.update(subject="Review", action_items=[])
+        for field, value, fragment in (
+            ("subject", "x" * 256, "255 characters"),
+            ("agenda", "x" * 30001, "30,000 characters"),
+            ("action_items", [{}] * 101, "100 action"),
+        ):
+            with self.subTest(field=field), self.assertRaisesRegex(MinutesParseError, fragment):
+                minutes_report({**base, field: value})
 
     def test_suggests_only_unambiguous_directory_ids(self):
         Person.objects.create(name="Review team", person_id="team-a", email="a@example.invalid")

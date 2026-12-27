@@ -7,6 +7,7 @@ from jobs.contracts import JobExecutionFailure
 from jobs.execution import current_execution_lease, lock_active_execution
 
 from .ecr_access import PUBLISHER, require_ecr_role
+from .ecr_contracts import approved_snapshot
 from .ecr_services import record_ecr_event
 from .models import EcrWorkflow, EcrWorkflowStatus
 from .signals import ecr_publication_completed
@@ -103,7 +104,7 @@ def complete_ecr_publication(job):
             sender=EcrWorkflow,
             owner=workflow.owner,
             issue=workflow.jira_issue_key,
-            title=workflow.snapshot["title"],
+            title=approved_snapshot(workflow)["title"],
             projects=list(workflow.projects.all()),
         )
         record_ecr_event(

@@ -65,9 +65,9 @@ def _doors_integration():
         status["available"],
         "Requirements and DXL automation.",
         ["requirements", "dxl", "objects", "traceability"],
-        "/doors/agent",
+        "/doors/poclinker",
         details=(
-            "Browse a requirements module to inspect its objects and attributes. "
+            "Preview requirement matches or create authorized PoC links. "
             "A running Windows DOORS worker is required to execute queued operations."
         ),
         configured=status["configured"],

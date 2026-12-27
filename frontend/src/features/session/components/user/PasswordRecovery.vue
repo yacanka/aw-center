@@ -12,6 +12,7 @@
           <n-input
             v-model:value="passwordRequest.password"
             type="password"
+            :input-props="{ autocomplete: 'new-password' }"
             placeholder="Enter your new password"
             show-password-on="mousedown"
           />
@@ -20,6 +21,7 @@
           <n-input
             v-model:value="passwordRequest.passwordConfirm"
             type="password"
+            :input-props="{ autocomplete: 'new-password' }"
             placeholder="Enter your new password again"
             show-password-on="mousedown"
           />
@@ -48,7 +50,7 @@
         <n-form-item-gi span="0:12 480:10" label="Email" path="email">
           <n-input
             v-model:value="requestState.email"
-            type="email"
+            :input-props="{ autocomplete: 'email', type: 'email' }"
             placeholder="Enter your email"
             :disabled="requestPending"
           />
@@ -66,17 +68,19 @@
         </n-form-item-gi>
       </n-grid>
       <n-tag class="reset-status" :type="requestState.status">
-        {{ requestState.footerText }}
+        <ErrorMessage :message="requestState.footerText" />
       </n-tag>
     </n-form>
   </n-modal>
 </template>
 
 <script setup lang="ts">
+import { showErrorMessage } from '@/shared/services/notify'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, ref } from 'vue'
 import type { FormInst, FormRules } from 'naive-ui'
 import { validateForm } from '@/shared/composables/forms'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { useSessionStore } from '@/features/session/stores/session'
 import { newPasswordRules } from '@/features/session/services/passwordPolicy'
 
@@ -86,7 +90,12 @@ const emit = defineEmits<{ completed: [] }>()
 const userStore = useSessionStore()
 const requestForm = ref<FormInst | null>(null)
 const confirmationForm = ref<FormInst | null>(null)
-const requestState = ref({ visible: false, status: 'default' as Status, footerText: '', email: '' })
+const requestState = ref({
+  visible: false,
+  status: 'default' as Status,
+  footerText: '' as ErrorFeedback,
+  email: ''
+})
 const passwordRequest = ref({ password: '', passwordConfirm: '' })
 const requestPending = computed(() => requestState.value.status === 'warning')
 const requestRules: FormRules = {
@@ -121,7 +130,7 @@ async function sendResetRequest(): Promise<void> {
     setRequestStatus('success', 'A password reset link has been sent to your email.')
     window.$message.success('Check your inbox for the password reset link.')
   } catch (error) {
-    setRequestStatus('error', formatApiError(error))
+    setRequestStatus('error', formatApiErrorFeedback(error))
   }
 }
 
@@ -133,7 +142,7 @@ async function updatePassword(): Promise<void> {
     passwordRequest.value = { password: '', passwordConfirm: '' }
     emit('completed')
   } catch (error) {
-    window.$message.error(formatApiError(error))
+    showErrorMessage(formatApiErrorFeedback(error))
   }
 }
 
@@ -152,7 +161,7 @@ function validateConfirmation(): true | Error {
   return true
 }
 
-function setRequestStatus(status: Status, footerText: string): void {
+function setRequestStatus(status: Status, footerText: ErrorFeedback): void {
   requestState.value.status = status
   requestState.value.footerText = footerText
 }

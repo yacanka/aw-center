@@ -5,16 +5,18 @@ import { NDataTable } from 'naive-ui'
 import { naiveUi } from '@/app/plugins/naiveUi'
 import DDFAssistant from '@/features/tools/pages/DDFAssistant.vue'
 
-const { get, post, open, push } = vi.hoisted(() => ({
+const { get, post, open, promptConnection } = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
   open: vi.fn(),
-  push: vi.fn()
+  promptConnection: vi.fn()
 }))
 vi.mock('@/shared/api/http', () => ({ apiClient: { get, post } }))
 vi.mock('@/shared/services/notify', () => ({ notifyError: vi.fn(), notifySuccess: vi.fn() }))
 vi.mock('@/app/stores/popupStore', () => ({ popupStore: () => ({ open }) }))
-vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
+vi.mock('@/features/integrations/composables/useConnectionPrompt', () => ({
+  useConnectionPrompt: () => promptConnection
+}))
 vi.mock('@/features/tools/components/ddf/Graph.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/features/tools/components/ddf/UploadPopup.vue', () => ({
   default: { template: '<div />' }
@@ -110,8 +112,13 @@ it('retries an unsuccessful list read, navigates pages and displays refreshed an
   })
   await button('Analyze').trigger('click')
   await flushPromises()
+  expect(promptConnection).toHaveBeenCalledExactlyOnceWith('ai-chat')
+  promptConnection.mockResolvedValueOnce(true)
   await button('Connect AI Chat').trigger('click')
-  expect(push).toHaveBeenCalledWith({ name: 'integrations', query: { connect: 'ai-chat' } })
+  await flushPromises()
+  expect(promptConnection).toHaveBeenCalledTimes(2)
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(button('Connect AI Chat')).toBeUndefined()
   post.mockResolvedValueOnce({ data: ['[Teknik Görüş] Review'] })
   await button('Analyze').trigger('click')
   await flushPromises()

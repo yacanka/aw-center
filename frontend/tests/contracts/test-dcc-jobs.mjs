@@ -61,7 +61,7 @@ test('DCC creator previews and confirms one durable snapshot without job secrets
   assert.match(component, /DccCreationPreview/)
   assert.match(component, /usePageJob\('dcc_job'\)/)
   assert.match(monitor, /fetchJob\(jobId\)/)
-  assert.match(monitor, /downloadJob\(currentJob\)/)
+  assert.match(monitor, /downloadJob\(currentJob, current\)/)
   assert.match(monitor, /cancelJob\(currentJob\.id\)/)
   assert.doesNotMatch(component, /EventSource|createAuthenticatedEventSource/)
   assert.doesNotMatch(component, /\batob\s*\(/)
@@ -90,7 +90,7 @@ test('DCC confirmation UI exposes readiness, warnings, and expiry', async () => 
   assert.match(preview, /warningsAcknowledged/)
   assert.match(preview, /confirmation_expires_at/)
   assert.match(preview, /recovery_hint/)
-  assert.match(preview, /Confirm and queue/)
+  assert.match(preview, /Confirm, generate and download/)
 
   const service = await readFile(dccServiceUrl, 'utf8')
   assert.match(service, /acknowledged_warning_codes: warningCodes/)
@@ -140,8 +140,9 @@ test('JIRA credential is exchanged once and all other consumers use opaque conne
 test('JIRA is the canonical navigation and route name', async () => {
   const [routes, menu] = await Promise.all([readFile(routesUrl, 'utf8'), readFile(menuUrl, 'utf8')])
 
-  assert.match(menu, /menuItem\('JIRA', '\/jira', 'jira'/)
-  assert.doesNotMatch(menu, /jiraGroup|menuItem\('Workspace', '\/jira'/)
+  assert.match(menu, /item\(\s*'JIRA Tools',\s*'\/jira',/)
+  assert.match(menu, /'\/jira\?jira_tab=jira'/)
+  assert.doesNotMatch(menu, /'Workspace',\s*'\/jira'/)
   assert.match(routes, /path: '\/jira',[\s\S]*name: 'jira'/)
   assert.doesNotMatch(routes, /path: '\/dcc'/)
   assert.match(routes, /features\/integrations\/jira\/pages\/Jira\.vue/)

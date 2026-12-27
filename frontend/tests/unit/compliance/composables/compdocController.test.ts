@@ -1,10 +1,10 @@
 import { flushPromises } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 
-const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
+const { get, remove } = vi.hoisted(() => ({ get: vi.fn(), remove: vi.fn() }))
 vi.mock('@/shared/services/notify', () => ({ notifySuccess: vi.fn(), notifyError: vi.fn() }))
 vi.mock('@/shared/api/http', () => ({
-  apiClient: { get, post },
+  apiClient: { get, delete: remove },
   isAuthenticationFailure: () => false
 }))
 
@@ -186,7 +186,7 @@ it('keeps newer list data when opening a stale row and isolates project changes'
   expect(store.getCompdocs[0].version).toBe(1)
 })
 
-it('keeps loading owned by the newest query after an archive and discards older completions', async () => {
+it('keeps loading owned by the newest query after deletion and discards older completions', async () => {
   get.mockReset()
   const first = delayGet()
   const refresh = delayGet()
@@ -195,8 +195,8 @@ it('keeps loading owned by the newest query after an archive and discards older 
   store.setProjectName('hys')
   store.acceptCreatedCompdoc(doc(1))
   const pending = store.fetchCompdocs()
-  post.mockResolvedValueOnce({ status: 200, data: { id: 'audit', version: 2, is_archived: true } })
-  await store.archiveCompdoc('audit', 1, '')
+  remove.mockResolvedValueOnce({ status: 204 })
+  await store.deleteCompdoc('audit', 1)
   expect(store.isLoading).toBe(true)
   const current = store.fetchCompdocs({ search: 'another' })
   first(list(doc(1)))
@@ -229,21 +229,23 @@ it('coalesces filtered writes without losing a newer query or leaking rows into 
 it.each([
   'same',
   'different',
+  'another document',
   'unchanged',
   'refresh before confirmation',
-  'refresh during archive'
-])('archive completion respects the %s workspace selection', async (scenario) => {
+  'refresh during deletion'
+])('delete completion respects the %s workspace selection', async (scenario) => {
   let confirm!: () => Promise<void>
   let finish!: (value: unknown) => void
   vi.stubGlobal('window', {
     $dialog: {
       error: (options: { onPositiveClick: typeof confirm }) => {
         confirm = options.onPositiveClick
+        return {}
       }
     }
   })
   try {
-    post.mockReset().mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+    remove.mockReset().mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
     const store = createCompdocController()
     const workspace = useCompdocWorkspace(store)
     store.setProjectName('hys')
@@ -264,50 +266,73 @@ it.each([
     }
     if (scenario === 'refresh before confirmation') await resolveDetail()
     const pending = confirm()
-    if (scenario === 'refresh during archive') await resolveDetail()
-    expect(post).toHaveBeenCalledWith(expect.stringContaining('audit/archive/'), {
-      version: displayed.version,
-      reason: ''
+    if (scenario === 'refresh during deletion') await resolveDetail()
+    expect(remove).toHaveBeenCalledWith('projects/hys/compliance-documents/audit/', {
+      data: { version: displayed.version, confirm_document_id: 'audit' }
     })
-    const reopened = scenario === 'same' || scenario === 'different'
-    if (reopened) {
+    await confirm()
+    expect(remove).toHaveBeenCalledTimes(1)
+    const another = scenario === 'another document'
+    if (scenario === 'same' || scenario === 'different' || another) {
       workspace.closeWorkspace()
       if (scenario === 'different') store.setProjectName('ozgur')
-      workspace.openWorkspace(normalizeCompdoc({ ...doc(1), project_slug: store.projectName }))
+      workspace.openWorkspace(
+        normalizeCompdoc({
+          ...doc(1),
+          id: another ? 'second' : 'audit',
+          project_slug: store.projectName
+        })
+      )
     }
-    finish({
-      status: 200,
-      data: { id: 'audit', version: displayed.version + 1, is_archived: true }
-    })
+    get.mockReset().mockResolvedValue(list())
+    finish({ status: 204 })
     await pending
-    expect(workspace.workspaceVisible.value).toBe(reopened)
-    if (reopened) expect(workspace.activeDocument.value?.project).toBe(store.projectName)
+    await flushPromises()
+    expect(workspace.workspaceVisible.value).toBe(scenario === 'different' || another)
+    if (scenario === 'different') expect(workspace.activeDocument.value?.project).toBe('ozgur')
+    if (another) expect(workspace.activeDocument.value?.id).toBe('second')
   } finally {
     vi.unstubAllGlobals()
   }
 })
 
-it('applies the archive revision to the newest detail when the filtered row is stale', async () => {
+it('prevents stale detail and edit responses from reviving a deleted document', async () => {
   get
     .mockReset()
     .mockResolvedValueOnce(list(doc(1)))
     .mockResolvedValueOnce({ status: 200, data: doc(2) })
     .mockResolvedValue(list())
-  post.mockResolvedValueOnce({ status: 200, data: { id: 'audit', version: 3, is_archived: true } })
+  remove.mockResolvedValueOnce({ status: 204 })
   const store = createCompdocController()
   const workspace = useCompdocWorkspace(store)
   store.setProjectName('hys')
   await store.fetchCompdocs({ search: 'revision' })
   const detail = await store.fetchCompdoc('audit')
   expect(store.getCompdocs[0].version).toBe(1)
-  await store.archiveCompdoc('audit', 2, '')
+  const finishDetail = delayGet()
+  const staleDetail = store.fetchCompdoc('audit')
+  await store.deleteCompdoc('audit', 2)
+  finishDetail({ status: 200, data: doc(2) })
+  await expect(staleDetail).rejects.toThrow()
+  store.acceptUpdatedCompdoc(doc(2))
   await flushPromises()
   workspace.openWorkspace(detail)
-  expect(workspace.activeDocument.value).toMatchObject({
-    version: 3,
-    is_archived: true,
-    document_name: 'revision2'
+  expect(workspace.activeDocument.value).toBeNull()
+  expect(store.getCompdocs).toEqual([])
+})
+
+it('keeps the row and selected document when deletion is rejected', async () => {
+  const store = createCompdocController()
+  store.setProjectName('hys')
+  const workspace = useCompdocWorkspace(store)
+  workspace.openWorkspace(store.acceptCreatedCompdoc(doc(2)))
+  remove.mockRejectedValueOnce({
+    response: { status: 409, data: { code: 'VERSION_CONFLICT', detail: 'Document changed.' } }
   })
+  await expect(store.deleteCompdoc('audit', 2)).rejects.toMatchObject({ status: 409 })
+  expect(store.getCompdocs.map((row) => row.id)).toEqual(['audit'])
+  expect(workspace.activeDocument.value?.version).toBe(2)
+  expect(store.isLoading).toBe(false)
 })
 
 const invalidPage = {
@@ -315,7 +340,7 @@ const invalidPage = {
 }
 const secondPage = { page: 2, page_size: 8, search: 'revision', ordering: '-id', dashboard_cat: '' }
 
-it('retries an archived last page only once and reports a failed retry', async () => {
+it('retries a deleted last page only once and reports a failed retry', async () => {
   const store = createCompdocController()
   store.setProjectName('hys')
   get
@@ -324,8 +349,8 @@ it('retries an archived last page only once and reports a failed retry', async (
     .mockRejectedValue(invalidPage)
   vi.mocked(notifyError).mockClear()
   await store.fetchCompdocs(secondPage)
-  post.mockResolvedValueOnce({ status: 200, data: { id: 'audit', version: 2 } })
-  await store.archiveCompdoc('audit', 1, '')
+  remove.mockResolvedValueOnce({ status: 204 })
+  await store.deleteCompdoc('audit', 1)
   await flushPromises()
   expect(get.mock.calls.map(([, config]) => config.params)).toEqual([
     secondPage,

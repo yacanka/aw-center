@@ -11,7 +11,6 @@ from datetime import timedelta
 from django.utils import timezone
 
 from compliance.dashboard import build_dashboard
-from compliance.compdoc_operations_summary import build_operational_summary
 from compliance.models import ComplianceDocument, WorkflowEvent
 from management_reports.models import ReportSnapshot
 
@@ -24,11 +23,6 @@ METRIC_KEYS = (
     "scheduled_count",
     "schedule_variance",
     "high_risk_count",
-    "action_overdue_count",
-    "action_due_soon_count",
-    "unassigned_count",
-    "pending_review_count",
-    "pending_approval_count",
     "data_quality_issue_count",
 )
 
@@ -136,14 +130,12 @@ def report_list_item(snapshot):
 
 def _project_report(definition, today):
     dashboard = build_dashboard(definition, today=today)
-    operations = build_operational_summary(definition, today=today)
-    metrics = _metrics(dashboard, operations)
+    metrics = _metrics(dashboard)
     priorities = dashboard["risk"]["priorities"][:5]
     documents = ComplianceDocument.objects.filter(
         project=definition,
         pk__in=[item["document_id"] for item in priorities],
-        is_archived=False,
-    ).select_related("owner", "owner_group").annotate(
+    ).annotate(
         decision_reference=Subquery(WorkflowEvent.objects.filter(document_id=OuterRef("pk"))
                                     .order_by("-sequence").values("pk")[:1])
     )
@@ -154,18 +146,13 @@ def _project_report(definition, today):
     ]
 
 
-def _metrics(dashboard, operations):
+def _metrics(dashboard):
     metrics = {
         "document_count": dashboard["total"],
         "issued_count": dashboard["performance"]["actual"]["filled"],
         "approved_count": dashboard["performance"]["approved"]["filled"],
         "scheduled_count": dashboard["performance"]["scheduled"]["filled"],
         "high_risk_count": sum(dashboard["risk"]["counts"][level] for level in ("high", "very_high")),
-        "action_overdue_count": operations["action_overdue"],
-        "action_due_soon_count": operations["action_due_soon"],
-        "unassigned_count": operations["unassigned"],
-        "pending_review_count": operations["pending_review"],
-        "pending_approval_count": operations["pending_approval"],
         "data_quality_issue_count": dashboard["data_quality"]["issue_count"],
     }
     metrics["approval_percentage"] = _percentage(
@@ -176,23 +163,13 @@ def _metrics(dashboard, operations):
 
 
 def _priority(item, definition, document):
-    owner = None
-    if document.owner:
-        owner = document.owner.get_username()
-    elif document.owner_group:
-        owner = document.owner_group.name
     fields = ("document_id", "document_name", "status", "score", "level", "stage_age_days")
     return {
         **{key: item[key] for key in fields},
         "project_slug": definition.slug,
         "project_name": definition.name,
         "reason": "; ".join(signal["detail"] for signal in item["signals"]),
-        "owner": owner,
         "decision_reference": str(document.decision_reference) if document.decision_reference else None,
-        "next_action_due_date": (
-            document.next_action_due_date.isoformat()
-            if document.next_action_due_date else None
-        ),
     }
 
 

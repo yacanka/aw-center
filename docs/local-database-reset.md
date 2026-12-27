@@ -5,7 +5,7 @@ SQLite dosyası da dahil olmak üzere shared, staging veya production state üze
 kullanmayın. Production'da [deployment.md](deployment.md) backup ve forward-fix
 prosedürü uygulanır.
 
-18.12.2026 migration baseline’ı fresh database contract’ıdır; önceki local schema'yı dönüştüren bir geçiş hattı yoktur. Korunması gereken yerel veri varsa reset yerine export/backup ihtiyacını ayrıca değerlendirin.
+25.12.2026 migration baseline’ı fresh database contract’ıdır; önceki local schema'yı dönüştüren bir geçiş hattı yoktur. Korunması gereken yerel veri varsa reset yerine export/backup ihtiyacını ayrıca değerlendirin.
 
 ## Reset öncesi kontrol
 
@@ -154,14 +154,12 @@ hem `AWCENTER_DEPLOYMENT_MODE=development` ister; production profillerinde kapal
    HTTP yazmaları ve yeni numara tahsisleri durur; ilgili kuyruk işleri iptal edilir,
    çalışanlara iptal talebi gönderilir. İlgisiz işler çalışmaya devam eder.
 3. **Preview reset** ile durumu yenileyin. **Check cancellations again** süresi dolmuş
-   job lease'lerini mevcut recovery akışıyla işler. Aktif işler ve başlamış compliance
-   bildirimleri bitmeden silme açılmaz. Yeni compliance bildirimleri hazırlıkta alınmaz;
-   password-reset ve DCC bildirimleri etkilenmez.
+   job lease'lerini mevcut recovery akışıyla işler. İlgili aktif işler bitmeden
+   silme açılmaz. Parola sıfırlama ve JIRA e-postaları etkilenmez.
 4. Dış sistem sonucu belirsiz tahsis varsa **Release preparation** ile yazmaları açın
    ve mevcut numaralandırma akışından durumu uzlaştırıp tamamlayın. Ardından yeniden
    hazırlayın. Hiç başlamadan iptal edilmiş, yeniden denenmemiş ve dış sistem kanıtı
-   olmayan ilk tahsisler silmeyi engellemez. Durdurulmuş notification worker'ın claim'i
-   varsa hazırlığı kaldırıp worker'ı yeniden başlatın; claim recovery sonrası tekrar hazırlayın.
+   olmayan ilk tahsisler silmeyi engellemez.
 5. Ekran hazır olduğunu gösterdiğinde güncel sayıları inceleyip
    `RESET COMPLIANCE AND ORGANIZATION` ifadesini yazın. Önizleme beş dakika geçerlidir;
    sayılar veya hazırlık oturumu değişirse yeni önizleme gerekir.
@@ -173,7 +171,7 @@ Bu akışın modelleri güncel compliance başlangıç migration’larında bulu
 sekmesi migration dosyalarını veya bütün veritabanını sıfırlamaz.
 
 İşlem tek transaction içinde belgeleri, coverpage kayıtlarını, yerel numara tahsislerini,
-review/workflow/tracking/notification verilerini, geçmişleri, import kayıt ve ayarlarını,
+durum geçişlerini, kişisel takipleri, revizyon kontrollerini, geçmişleri, import kayıt ve ayarlarını,
 panelleri, sorumlu atamalarını, kişi rehberini ve compliance/organization rollerini siler.
 Proje kataloğu, giriş hesapları, DCC verileri ve DCC rolleri korunur. Kullanıcıların
 compliance/organization erişim rollerini test öncesi yeniden atayın.

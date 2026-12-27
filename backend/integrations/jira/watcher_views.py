@@ -1,8 +1,6 @@
 """Canonical Watcher routes; no browser-supplied integration credentials."""
 
 from django.shortcuts import get_object_or_404
-from jira import JIRAError
-from requests.exceptions import RequestException
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -10,7 +8,8 @@ from rest_framework.response import Response
 from awcenter.api_errors import error_response
 from integrations.jira.sessions import JiraSessionError
 from .permissions import WATCHER, application_access
-from .session_http import jira_session_error_response, reject_jira_credentials
+from .failures import JIRA_READ_ERRORS
+from .session_http import jira_read_error_response, jira_session_error_response, reject_jira_credentials
 from .access_policy import project_records_for_user
 from .document_snapshot import DccSnapshotError
 from .record_serializers import JiraTrackedIssueSerializer
@@ -25,9 +24,8 @@ def watcher_response(operation):
         return jira_session_error_response(error)
     except DccSnapshotError as error:
         return error_response(str(error), error.code, response_status=error.response_status)
-    except (JIRAError, RequestException):
-        return error_response("JIRA could not load the task. Check the connection and retry.",
-                              "DCC_WATCHER_JIRA_UNAVAILABLE", response_status=502)
+    except JIRA_READ_ERRORS as error:
+        return jira_read_error_response(error, "load the issue for Watcher", "DCC_WATCHER_JIRA_UNAVAILABLE")
 
 
 @api_view(["POST"])

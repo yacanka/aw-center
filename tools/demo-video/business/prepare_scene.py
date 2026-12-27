@@ -12,7 +12,7 @@ def main(scene):
     from django.conf import settings
     from django.contrib.auth import get_user_model
     from django.db import transaction
-    from compliance.models import ComplianceDocument, CoverPage, CoverPageNumberAllocation, DocumentStatus, ReviewTask
+    from compliance.models import ComplianceDocument, CoverPage, CoverPageNumberAllocation, DocumentStatus, DocumentFollow
     from integrations.jira.user_content_models import JiraUserContent
     from integrations.jira.workflow_models import JiraTrackedIssue
     from orgs.models import Project
@@ -40,24 +40,16 @@ def main(scene):
             for index,name in enumerate(names[:2]):
                 blank=CoverPage.objects.create(project=project,number="",issue="A")
                 ComplianceDocument.objects.create(project=project,cover_page=blank,document_name=name,
-                    document_no=f"ATL-SIRA-{index+1:02}",owner=owner)
-        elif scene == "compliance-archive":
-            from compliance.services import set_archive_state
-            doc=ComplianceDocument.objects.get(project=project,document_no="ATL-DOK-017")
-            if doc.is_archived:
-                set_archive_state(project=project,document_id=doc.id,expected_version=doc.version,
-                                  archived=False,reason="Demo başlangıç durumu.",user=owner)
-        elif scene == "compliance-decisions":
-            from compliance.services import request_review
-            doc=ComplianceDocument.objects.get(project=project,document_no="ATL-DOK-019")
-            for kind,note in [("review","Teslim listesinin sürümünü incele."),
-                              ("approval","Dizin taslağını onayla.")]:
-                ReviewTask.objects.filter(document=doc,request_note=note).delete()
-                request_review(project=project,document_id=doc.id,expected_version=doc.version,
-                    kind=kind,assignee=owner,due_date=None,request_note=note,user=owner)
+                    document_no=f"ATL-SIRA-{index+1:02}")
+        elif scene == "compliance-delete":
+            cover, _ = CoverPage.objects.get_or_create(project=project, number="ATL-KP-901")
+            ComplianceDocument.objects.get_or_create(
+                project=project, document_no="ATL-HATA-001",
+                defaults={"cover_page": cover, "document_name": "Yanlış açılan örnek kayıt"},
+            )
         elif scene == "compliance-workflow":
-            ReviewTask.objects.filter(document__project=project,
-                document__document_no="ATL-DOK-011",request_note="Dizin ve sürüm eşleşmesini doğrula.").delete()
+            DocumentFollow.objects.filter(user=owner, document__project=project,
+                document__document_no="ATL-DOK-011").delete()
         elif scene == "compliance-settings":
             DocumentStatus.objects.filter(project=project,label="Yayın sırası").delete()
         elif scene == "jira-watcher":

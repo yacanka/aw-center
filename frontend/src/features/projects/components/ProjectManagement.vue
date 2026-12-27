@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { showErrorMessage } from '@/shared/services/notify'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, h, onMounted, ref } from 'vue'
 import { ArrowDown20Regular, ArrowUp20Regular } from '@vicons/fluent'
 import { NFlex, NIcon, NButton, NTag, NText, useMessage, type DataTableColumns } from 'naive-ui'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { saveBlobAsFile } from '@/shared/services/download'
 import {
   reorderProjects,
@@ -23,7 +25,7 @@ const catalog = useProjectCatalogStore()
 const projects = ref<ManagedProject[]>([])
 const loading = ref(false)
 const exporting = ref(false)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 const query = ref('')
 const status = ref<'active' | 'inactive' | null>(null)
 const moduleFilter = ref<ProjectCapability | null>(null)
@@ -57,7 +59,7 @@ async function move(project: ManagedProject, offset: number) {
   try {
     await reorderProjects(next)
   } catch (e) {
-    message.error(formatApiError(e))
+    showErrorMessage(formatApiErrorFeedback(e), message)
   } finally {
     loading.value = false
     await load(true)
@@ -143,7 +145,7 @@ async function load(refresh = false) {
     ])
     projects.value = items
   } catch (e) {
-    error.value = formatApiError(e)
+    error.value = formatApiErrorFeedback(e)
   } finally {
     loading.value = false
   }
@@ -160,7 +162,7 @@ async function download() {
   try {
     saveBlobAsFile(await exportProjects(), 'aw-center-projects.v1.json')
   } catch (e) {
-    message.error(formatApiError(e))
+    showErrorMessage(formatApiErrorFeedback(e), message)
   } finally {
     exporting.value = false
   }
@@ -193,7 +195,7 @@ onMounted(() => load())
         </n-flex>
         <n-button @click="dialog = 'settings'">Ortak ayarlar</n-button>
       </n-flex>
-      <n-alert v-if="error" type="error" role="alert">{{ error }}</n-alert>
+      <n-alert v-if="error" type="error" role="alert"><ErrorMessage :message="error" /></n-alert>
       <n-spin v-else-if="loading && !projects.length" aria-label="Projeler yükleniyor" />
       <n-empty
         v-else-if="!projects.length"

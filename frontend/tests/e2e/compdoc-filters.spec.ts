@@ -57,7 +57,7 @@ for (const theme of ['light', 'dark'] as const) {
           body = {
             schema_version: 5,
             project: 'ozgur',
-            fields: ['document_name', 'panel', 'ata'].map((key) => ({
+            fields: ['document_name', 'panel', 'ata', 'company'].map((key) => ({
               key,
               label: key,
               required: false,
@@ -66,7 +66,7 @@ for (const theme of ['light', 'dark'] as const) {
               default_visible: true,
               sortable: true,
               ellipsis: false,
-              filter_kind: key === 'document_name' ? 'text' : 'select',
+              filter_kind: ['document_name', 'company'].includes(key) ? 'text' : 'select',
               choices: [],
               option_source: key === 'panel' ? 'panels' : key === 'ata' ? 'atas' : null
             }))
@@ -149,6 +149,11 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(ataIcon).toHaveClass(/compdoc-filter-icon--active/)
       await expect.poll(() => queries.at(-1)?.getAll('panel_name')).toEqual([])
       expect(queries.at(-1)?.getAll('ata')).toEqual(['27-00'])
+      await page.reload()
+      await expect(ataIcon).toHaveClass(/compdoc-filter-icon--active/)
+      await expect(panelIcon).not.toHaveClass(/compdoc-filter-icon--active/)
+      await expect(page.getByRole('button', { name: 'Clear filters and sort' })).toBeVisible()
+      expect(queries.at(-1)?.getAll('ata')).toEqual(['27-00'])
       const dimensions = await page.evaluate(() => ({
         width: document.documentElement.clientWidth,
         scroll: document.documentElement.scrollWidth
@@ -159,6 +164,17 @@ for (const theme of ['light', 'dark'] as const) {
         path: `test-results/compdoc-filters-${theme}-${width}.png`,
         animations: 'disabled'
       })
+      const companyIcon = page.getByLabel('Filter company', { exact: true })
+      await companyIcon.click()
+      await page.getByPlaceholder('Filter Company', { exact: true }).fill('Acme')
+      await expect.poll(() => queries.at(-1)?.get('company')).toBe('Acme')
+      await expect(companyIcon).toHaveClass(/compdoc-filter-icon--active/)
+      const search = page.getByRole('textbox', { name: 'Search documents' })
+      await search.fill('Acme')
+      await expect.poll(() => queries.at(-1)?.get('search')).toBe('Acme')
+      expect(queries.at(-1)?.get('company')).toBe('Acme')
+      await page.getByRole('button', { name: 'Clear filters and sort' }).click()
+      await expect.poll(() => queries.at(-1)?.has('company')).toBe(false)
       await page.getByRole('button', { name: 'New', exact: true }).click()
       const dialog = page.getByRole('dialog')
       await expect(dialog).toBeVisible()
@@ -171,6 +187,7 @@ for (const theme of ['light', 'dark'] as const) {
         'Cat',
         'MoC',
         'MoM No',
+        'External responsible',
         'Requirements'
       ])
       const number = references.locator('input').nth(0)
@@ -178,6 +195,11 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(number).toBeEditable()
       await number.fill('TD-123')
       await issue.fill('B')
+      await references
+        .locator('.n-form-item')
+        .filter({ has: page.getByText('External responsible', { exact: true }) })
+        .locator('input')
+        .fill('External contact')
       for (const label of ['Target Date', 'Revised Target Date', 'Release Date']) {
         await dialog.getByText(label, { exact: true }).scrollIntoViewIfNeeded()
         await expect(dialog.getByText(label, { exact: true })).toBeVisible()
@@ -202,6 +224,7 @@ for (const theme of ['light', 'dark'] as const) {
           has: page.getByText(label, { exact: true })
         })
       await field('Document Name').locator('input').fill('Document with two panels')
+      await field('Company').locator('input').fill('Acme')
       await field('Panels').locator('.n-base-selection').click()
       await page
         .locator('.n-base-select-menu:visible')
@@ -220,9 +243,8 @@ for (const theme of ['light', 'dark'] as const) {
       await ata.locator('.n-base-clear').click()
       await expect(field('Panels')).toContainText('Systems')
       await expect(field('ATA chapters · Systems')).toContainText('Select ATA chapters')
-      await field('ATA chapters · Structures').locator('.n-base-selection').click()
-      await page.locator('.n-base-select-menu:visible').getByText('53-00', { exact: true }).click()
-      await page.keyboard.press('Tab')
+      // Structures has exactly one chapter. It must be selected without another user action.
+      await expect(field('ATA chapters · Structures')).toContainText('53-00')
       await field('Panels').scrollIntoViewIfNeeded()
       await page.screenshot({
         path: `test-results/compdoc-ata-empty-${theme}-${width}.png`,
@@ -238,11 +260,15 @@ for (const theme of ['light', 'dark'] as const) {
         ],
         unassigned_ata_chapters: [],
         document_name: 'Document with two panels',
+        company: 'Acme',
         document_no: 'TD-123',
         document_issue: 'B',
+        responsible: 'External contact',
         cover_page: { number: '' }
       })
-      expect(writes[0]).not.toHaveProperty('path')
+      for (const key of ['path', 'owner', 'owner_group', 'next_action_due_date']) {
+        expect(writes[0]).not.toHaveProperty(key)
+      }
       expect(browserErrors).toEqual([])
     })
   }

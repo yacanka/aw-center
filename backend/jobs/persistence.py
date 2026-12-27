@@ -149,7 +149,12 @@ def validate_idempotency_key(value):
 
     normalized = str(value or "").strip()
     if normalized and not IDEMPOTENCY_PATTERN.fullmatch(normalized):
-        raise ValidationError({"idempotency_key": "Use 8-128 safe ASCII characters."})
+        raise ValidationError({
+            "idempotency_key": (
+                "Use 8 to 128 characters. Only letters A-Z and a-z, digits, periods, "
+                "underscores, colons and hyphens are allowed."
+            )
+        })
     return normalized
 
 

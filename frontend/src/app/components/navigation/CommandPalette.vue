@@ -75,13 +75,15 @@
 </template>
 
 <script setup lang="ts">
+import { menuKey } from '@/app/services/mainMenu'
+import { showErrorMessage } from '@/shared/services/notify'
 import { Search24Regular } from '@vicons/fluent'
 import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useThemeVars, type InputInst } from 'naive-ui'
 import { useRoute, useRouter } from 'vue-router'
 import { quickCommandStorageKey, readJson, writeJson } from '@/shared/services/storage'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
 import { searchProjectDocuments } from '@/features/compliance/api/documentSearch'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import { useSessionStore } from '@/features/session/stores/session'
@@ -151,7 +153,7 @@ watch(
               searchText: ''
             }))
       } catch (error) {
-        if (!controller.signal.aborted) window.$message.error(formatApiError(error))
+        if (!controller.signal.aborted) showErrorMessage(formatApiErrorFeedback(error))
       }
     }, 250)
     cleanup(() => {
@@ -163,7 +165,7 @@ watch(
 
 watch(query, () => (activeIndex.value = 0))
 watch(visible, (isVisible) => isVisible && void focusSearch())
-watch(() => route.path, rememberVisitedCommand, { immediate: true })
+watch(() => menuKey(route), rememberVisitedCommand, { immediate: true })
 
 onMounted(() => window.addEventListener('keydown', handleGlobalShortcut))
 onBeforeUnmount(() => window.removeEventListener('keydown', handleGlobalShortcut))

@@ -43,6 +43,7 @@ export interface ImportDiagnostic {
   doors_object?: DoorsObjectReference
   doors_objects?: DoorsObjectReference[]
   document_name?: string
+  company?: string
   document_no?: string
   name?: string
   code: string

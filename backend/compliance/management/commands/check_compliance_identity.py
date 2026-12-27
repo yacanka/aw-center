@@ -15,10 +15,10 @@ class Command(BaseCommand):
         seen = {}
         count = 0
         documents = ComplianceDocument.objects.using(options["database"]).order_by("project_id", "pk")
-        for pk, project_id, name, number in documents.values_list(
-            "pk", "project_id", "document_name", "document_no",
+        for pk, project_id, name, number, company in documents.values_list(
+            "pk", "project_id", "document_name", "document_no", "company",
         ).iterator(chunk_size=1000):
-            key = (project_id, *identity_key(name, number))
+            key = (project_id, *identity_key(name, number, company))
             previous = seen.setdefault(key, pk)
             if previous != pk:
                 count += 1

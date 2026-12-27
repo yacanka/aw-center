@@ -34,7 +34,7 @@
     </n-card>
 
     <n-alert v-if="errorMessage || lastError" type="error">
-      {{ errorMessage || lastError }}
+      <ErrorMessage :message="errorMessage || lastError" />
       <n-button v-if="errorMessage" @click="refresh()">İş durumunu yeniden yükle</n-button>
     </n-alert>
     <PageJobStatus
@@ -48,7 +48,7 @@
 
     <n-card v-if="job" title="Kontrol adımları">
       <n-space vertical>
-        <n-text aria-live="polite">{{ job.message }}</n-text>
+        <n-text v-if="!job.error_code" aria-live="polite">{{ job.message }}</n-text>
         <n-flex v-for="(step, index) in steps" :key="step.progress" align="center">
           <n-tag size="small">{{ index + 1 }}</n-tag>
           <n-text>{{ step.label }}</n-text>
@@ -57,9 +57,6 @@
           </n-tag>
         </n-flex>
         <n-text depth="3">Durum worker bildirimlerinden yaklaşık 2 saniyede bir yenilenir.</n-text>
-        <n-alert v-if="job.error_code" type="error" :title="job.error_code">{{
-          job.message
-        }}</n-alert>
       </n-space>
     </n-card>
 
@@ -67,7 +64,7 @@
       <n-space vertical>
         <n-text v-if="resultLoading">Rapor yükleniyor…</n-text>
         <n-alert v-if="resultError" type="error">
-          {{ resultError }}
+          <ErrorMessage :message="resultError" />
           <n-button :loading="resultLoading" @click="loadResult(job)"
             >Raporu yeniden yükle</n-button
           >
@@ -94,7 +91,9 @@
           <n-button :disabled="!baselineId.trim()" :loading="comparing" @click="comparePrevious"
             >Bulguları karşılaştır</n-button
           >
-          <n-alert v-if="comparisonError" type="error">{{ comparisonError }}</n-alert>
+          <n-alert v-if="comparisonError" type="error"
+            ><ErrorMessage :message="comparisonError"
+          /></n-alert>
           <n-space v-if="comparison" vertical>
             <n-text
               >{{ comparison.previousComplete ? 'Yeni' : 'Önceki raporda görülmeyen' }} ({{
@@ -161,10 +160,11 @@
 </template>
 
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { formatTurkishTime } from '@/shared/utils/time'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { fetchDoorsStatus, type DoorsStatus } from '@/features/integrations/api/doorsAutomation'
 import {
   compareQualityReports,
@@ -192,12 +192,12 @@ const modulePath = ref('')
 const worker = ref<DoorsStatus | null>(null)
 const statusLoading = ref(false)
 const queueing = ref(false)
-const lastError = ref('')
+const lastError = ref<ErrorFeedback>('')
 const result = ref<DoorsQualityResult | null>(null)
 const baselineId = ref('')
 const comparing = ref(false)
 const comparison = ref<ReturnType<typeof compareQualityReports> | null>(null)
-const comparisonError = ref('')
+const comparisonError = ref<ErrorFeedback>('')
 let comparisonRevision = 0
 watch(
   [result, baselineId],
@@ -232,13 +232,14 @@ async function comparePrevious() {
     if (!disposed && revision === comparisonRevision)
       comparison.value = compareQualityReports(olderReport, report)
   } catch (error) {
-    if (!disposed && revision === comparisonRevision) comparisonError.value = formatApiError(error)
+    if (!disposed && revision === comparisonRevision)
+      comparisonError.value = formatApiErrorFeedback(error)
   } finally {
     if (!disposed && revision === comparisonRevision) comparing.value = false
   }
 }
 const resultLoading = ref(false)
-const resultError = ref('')
+const resultError = ref<ErrorFeedback>('')
 const showDetails = ref(false)
 let disposed = false
 let resultRequest = 0
@@ -297,7 +298,7 @@ async function loadStatus(): Promise<void> {
     worker.value = await fetchDoorsStatus()
   } catch (error) {
     worker.value = null
-    lastError.value = formatApiError(error)
+    lastError.value = formatApiErrorFeedback(error)
   } finally {
     statusLoading.value = false
   }
@@ -312,7 +313,7 @@ async function queueCheck(): Promise<void> {
     const queued = await submission.run(path, (key) => enqueueDoorsQualityCheck(path, key))
     if (!disposed) setJob(queued)
   } catch (error) {
-    lastError.value = formatApiError(error)
+    lastError.value = formatApiErrorFeedback(error)
   } finally {
     queueing.value = false
   }
@@ -326,7 +327,7 @@ async function loadResult(current: Job): Promise<void> {
     const report = await fetchDoorsQualityResult(current)
     if (!disposed && request === resultRequest) result.value = report
   } catch (error) {
-    if (!disposed && request === resultRequest) resultError.value = formatApiError(error)
+    if (!disposed && request === resultRequest) resultError.value = formatApiErrorFeedback(error)
   } finally {
     if (!disposed && request === resultRequest) resultLoading.value = false
   }

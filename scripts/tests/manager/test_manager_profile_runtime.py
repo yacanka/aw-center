@@ -475,10 +475,10 @@ class ProfileRuntimeTests(unittest.TestCase):
 
     def test_migration_error_reports_only_the_last_step_and_exit_code(self):
         output = ('  Applying auth.0001_initial... OK\nprivate-value\n'
-                  '  Applying users.0002_email_identity_guard...')
+                  '  Applying users.0002_account_setup...')
         with patch.object(runner.process, 'controlled_run') as run:
             run.return_value = subprocess.CompletedProcess([], 17, output, 'RuntimeError: private-value')
-            with self.assertRaisesRegex(LauncherError, 'users.0002_email_identity_guard') as failure:
+            with self.assertRaisesRegex(LauncherError, 'users.0002_account_setup') as failure:
                 runner._django(self.project, {}, ['migrate', '--noinput'])
             message = str(failure.exception)
             self.assertIn('17', message)
@@ -914,9 +914,10 @@ class ProfileFirstStartIntegrationTests(unittest.TestCase):
                  patch.object(runner.runtime, 'require_port'), patch.object(runner, '_serve') as serve:
                 settings, *_ = runner._settings(project, values, runner.effective_connection(values), runner._selected(values))
                 runner._django(project, settings, ['migrate', 'users', '0001', '--noinput'])
-                runner._django(project, settings, ['migrate', 'compliance', '0002', '--noinput'])
+                runner._django(project, settings, ['migrate', 'orgs', '0001', '--noinput'])
                 with closing(sqlite3.connect(database)) as db, db:
-                    db.execute("INSERT INTO orgs_project (id, name, slug, enabled) VALUES (112, 'Example', 'example', 1)")
+                    db.execute('INSERT INTO orgs_project (id, name, slug, enabled, label, "order", artwork, version) '
+                               "VALUES (112, 'Example', 'example', 1, '', 0, '', 1)")
                     db.execute("INSERT INTO orgs_panel (id, name, name_key, project_id, discipline, ata) "
                                "VALUES (22, 'Panel', 'panel', 112, '', '')")
                 if os.name == 'nt':
@@ -958,7 +959,7 @@ class ProfileFirstStartIntegrationTests(unittest.TestCase):
             directory, = (home / 'backups' / 'dev').iterdir()
             self.assertEqual(json.loads((directory / 'receipt.json').read_text())['status'], 'verified')
             self.assertEqual((directory / 'private_media' / artifact.name).read_bytes(), b'fixture')
-            query = "SELECT count(*) FROM django_migrations WHERE app = 'users' AND name = '0002_email_identity_guard'"
+            query = "SELECT count(*) FROM django_migrations WHERE app = 'users' AND name = '0002_account_setup'"
             with closing(sqlite3.connect(database)) as updated, closing(sqlite3.connect(directory / 'database.sqlite3')) as backup:
                 self.assertEqual(updated.execute(query).fetchone()[0], 1)
                 self.assertEqual(backup.execute(query).fetchone()[0], 0)
@@ -969,7 +970,10 @@ class ProfileFirstStartIntegrationTests(unittest.TestCase):
                     self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
                     self.assertEqual(db.execute('PRAGMA integrity_check').fetchall(), [('ok',)])
                 self.assertEqual(updated.execute('SELECT version FROM orgs_project WHERE id=112').fetchone(), (1,))
-                self.assertNotIn('version', [row[1] for row in backup.execute('PRAGMA table_info(orgs_project)')])
+                self.assertEqual(backup.execute('SELECT version FROM orgs_project WHERE id=112').fetchone(), (1,))
+                guard = "SELECT name FROM sqlite_master WHERE type='trigger' AND name='users_email_identity_insert'"
+                self.assertIsNotNone(updated.execute(guard).fetchone())
+                self.assertIsNone(backup.execute(guard).fetchone())
                 targets = "SELECT name FROM sqlite_master WHERE type='table' AND name='compliance_certificationtargetrevision'"
                 self.assertIsNotNone(updated.execute(targets).fetchone())
                 self.assertIsNone(backup.execute(targets).fetchone())

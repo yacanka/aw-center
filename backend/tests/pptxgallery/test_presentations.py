@@ -1,4 +1,5 @@
 import hashlib
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from io import BytesIO
@@ -47,6 +48,29 @@ def _png_bytes(color="blue"):
 
 
 class PresentationApiTests(JobTestCase):
+    def test_unreadable_replacement_does_not_overwrite_the_slide(self):
+        presentation = self._create_presentation(self.user, "Owned")
+        payload = _png_bytes()
+        slide = Slide.objects.create(
+            presentation=presentation, index=1, image=ContentFile(payload, name="slide.png"),
+            image_sha256=hashlib.sha256(payload).hexdigest(),
+        )
+        for image, code in (
+            (b"\x89PNG\r\n\x1a\nprivate", "SLIDE_IMAGE_INVALID"),
+            (_png_bytes(), "SLIDE_IMAGE_TOO_LARGE"),
+        ):
+            with self.subTest(code=code), patch.object(Image, "MAX_IMAGE_PIXELS", 100):
+                response = self.client.patch(
+                    f"/api/tools/presentations/slides/{slide.id}/",
+                    {"image": SimpleUploadedFile("private.png", image, content_type="image/png")},
+                    format="multipart",
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.data["code"], code)
+                self.assertNotIn("private", response.data["detail"])
+                slide.refresh_from_db()
+                self.assertEqual(slide.image_sha256, hashlib.sha256(payload).hexdigest())
+
     def test_upload_is_private_durable_and_idempotent(self):
         headers = {"HTTP_IDEMPOTENCY_KEY": "presentation-upload-1"}
         first = self.client.post(
@@ -104,6 +128,22 @@ class PresentationApiTests(JobTestCase):
         self.assertEqual(tampered.status_code, 409)
         self.assertEqual(tampered.data["code"], "SLIDE_INTEGRITY_FAILED")
 
+    @patch("pptxgallery.views.open_verified_private_file", side_effect=FileNotFoundError("private path"))
+    def test_missing_source_and_slide_are_distinct_from_integrity_failures(self, _open):
+        presentation = self._create_presentation(self.user, "Deck")
+        slide = Slide.objects.create(presentation=presentation, index=1)
+        source = self.client.post(
+            f"/api/tools/presentations/presentations/{presentation.id}/reconvert/",
+            HTTP_IDEMPOTENCY_KEY="missing-source",
+        )
+        image = self.client.get(f"/api/tools/presentations/slides/{slide.id}/image/")
+        self.assertEqual(source.status_code, 409)
+        self.assertEqual(image.status_code, 409)
+        self.assertEqual(source.data["code"], "PRESENTATION_SOURCE_MISSING")
+        self.assertEqual(image.data["code"], "SLIDE_IMAGE_MISSING")
+        self.assertNotIn("private path", str(source.data) + str(image.data))
+        self.assertFalse(Job.objects.exists())
+
     def test_gallery_cover_uses_private_thumb_and_only_appears_when_ready(self):
         deck = self._create_presentation(self.user, "Gallery cover")
         payload = _png_bytes()
@@ -138,6 +178,28 @@ class PresentationApiTests(JobTestCase):
 
 
 class PresentationJobTests(JobTestCase):
+    def test_converter_failures_identify_the_stage_without_private_arguments(self):
+        for code, reason, error in (
+            ("PRESENTATION_CONVERTER_MISSING", "installed", FileNotFoundError("private")),
+            ("PRESENTATION_CONVERTER_DENIED", "permission", PermissionError("private")),
+            ("PRESENTATION_CONVERSION_TIMEOUT", "time limit", subprocess.TimeoutExpired(["private"], 10)),
+            ("PRESENTATION_CONVERSION_FAILED", "PDF", subprocess.CalledProcessError(1, ["private"])),
+        ):
+            with self.subTest(code=code):
+                response = self.client.post(
+                    "/api/tools/presentations/presentations/upload/",
+                    {"title": "Slides", "file": _presentation_upload()}, format="multipart",
+                    HTTP_IDEMPOTENCY_KEY=f"convert-{code}",
+                )
+                with patch("pptxgallery.converters._run_command", side_effect=error):
+                    execute_claimed_job(claim_next_job("presentation-worker"), resolve_job_executor)
+                job = Job.objects.get(pk=response.data["id"])
+                self.assertEqual(job.status, JobStatus.FAILED)
+                self.assertEqual(job.error_code, code)
+                self.assertIn(reason, job.message)
+                self.assertNotIn("private", job.message)
+                self.assertFalse(Slide.objects.exists())
+
     @patch("pptxgallery.job_executor.render_pptx_to_images")
     def test_executor_publishes_fenced_private_slides(self, render):
         upload = _presentation_upload()

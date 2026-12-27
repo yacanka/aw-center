@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import Downloader from './Downloader.vue'
 import { useRouter } from 'vue-router'
-import { ArrowDownload24Regular, Edit24Regular, Eye24Regular } from '@vicons/fluent'
+import { Edit24Regular, Eye24Regular } from '@vicons/fluent'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
 import { joinCompdocValues } from '@/features/compliance/api/compdocWorkspace'
 import { useCompdocController } from '@/features/compliance/composables/compdocController'
@@ -13,7 +14,6 @@ const isNarrow = useMediaQuery('(max-width: 640px)')
 const emit = defineEmits<{
   view: []
   edit: []
-  export: []
 }>()
 
 const router = useRouter()
@@ -44,10 +44,7 @@ async function copyLink() {
         Edit
       </n-button>
       <n-button @click="copyLink">Copy document link</n-button>
-      <n-button @click="emit('export')">
-        <template #icon><ArrowDownload24Regular /></template>
-        Export register
-      </n-button>
+      <Downloader />
     </n-flex>
   </section>
   <section class="workspace-section">
@@ -73,6 +70,9 @@ async function copyLink() {
       </n-descriptions-item>
       <n-descriptions-item label="Document Issue">
         {{ document.document_issue || '—' }}
+      </n-descriptions-item>
+      <n-descriptions-item label="Company">
+        {{ document.company || '—' }}
       </n-descriptions-item>
       <n-descriptions-item label="Responsible">
         {{ document.responsible || 'Not assigned' }}

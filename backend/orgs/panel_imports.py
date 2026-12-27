@@ -144,19 +144,20 @@ def prepare_panel_import(uploaded_file, project, *, lock_existing=False) -> Pane
     """Read a workbook and produce a validated, non-mutating import plan."""
 
     import pandas as pd
+    from awcenter.spreadsheet_security import WORKBOOK_READ_ERRORS, workbook_read_detail
 
     try:
         uploaded_file.seek(0)
         sample = pd.read_excel(uploaded_file, header=None, nrows=HEADER_SCAN_ROWS)
-    except Exception as error:
-        raise PanelImportWorkbookInvalid() from error
+    except WORKBOOK_READ_ERRORS as error:
+        raise PanelImportWorkbookInvalid(workbook_read_detail(error, "the panel workbook headers")) from error
 
     header = _choose_header(sample)
     uploaded_file.seek(0)
     try:
         dataframe = pd.read_excel(uploaded_file, header=header.row_index)
-    except Exception as error:
-        raise PanelImportWorkbookInvalid() from error
+    except WORKBOOK_READ_ERRORS as error:
+        raise PanelImportWorkbookInvalid(workbook_read_detail(error, "the panel workbook rows")) from error
 
     mapping = _mapping_preview(dataframe.columns, header)
     if header.missing:

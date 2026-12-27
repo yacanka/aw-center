@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
 const documentId = '00000000-0000-4000-8000-000000000079'
-const reviewId = '00000000-0000-4000-8000-000000000049'
+const followId = '00000000-0000-4000-8000-000000000049'
 const root = '/api/projects/ozgur/compliance-documents/'
 const register = '/compdocs/ozgur'
 const document = {
@@ -14,17 +14,24 @@ const document = {
   cover_page: { number: 'TEST-COVER', issue: '1', version: 1 }
 }
 const empty = { count: 0, results: [], next: null, previous: null }
-type Persona = 'owner' | 'reviewer' | 'operator'
+type Persona = 'viewer' | 'editor' | 'operator' | 'dashboard'
 
 async function syntheticSession(page: Page, persona: Persona) {
-  const workspace = persona === 'owner' ? 'ownership' : 'reviews'
-  const label = persona === 'owner' ? 'Open your document: ' : 'Open assigned review: '
-  const task = {
-    label: label + document.document_name,
-    path: `${register}?document=${documentId}&workspace=${workspace}`
+  let following = persona !== 'operator'
+  const checks: { number: string; provider: string; manual: boolean }[] = []
+  const attention = {
+    id: 'revision-1',
+    kind: 'compliance_revision',
+    severity: 'warning',
+    title: 'Revision mismatch',
+    detail: 'TEST-79 · DocProof issue 2',
+    guidance: 'Compare the document revisions.',
+    action_label: 'Open document',
+    action_path: `${register}?document=${documentId}&workspace=tracking`,
+    occurred_at: '2026-11-24T09:00:00Z'
   }
   await page.route('**/api/**', async (route) => {
-    const { pathname: path, searchParams } = new URL(route.request().url())
+    const { pathname: path } = new URL(route.request().url())
     let json: unknown = empty
     if (path === '/api/session/')
       json = {
@@ -33,6 +40,7 @@ async function syntheticSession(page: Page, persona: Persona) {
           id: 17,
           username: `pilot-${persona}`,
           is_active: true,
+          dashboard_only: persona === 'dashboard',
           is_staff: persona === 'operator',
           is_superuser: persona === 'operator',
           permissions: [],
@@ -49,21 +57,46 @@ async function syntheticSession(page: Page, persona: Persona) {
           name: 'OZGUR',
           capabilities: ['compliance'],
           roles: {
-            compliance: persona === 'owner' ? 'editor' : 'viewer',
+            compliance: persona === 'editor' ? 'editor' : 'viewer',
             organization: null,
             jira: null
           }
         }
       ]
-    else if (path === '/api/attention/')
+    else if (path === '/api/attention/') {
+      const items = following && checks.length ? [attention] : []
       json = {
         generated_at: '2026-11-24T09:00:00Z',
-        items: [],
-        summary: { total: 0, warning: 0, critical: 0 },
-        first_task:
-          searchParams.get('first_task') === 'true' && persona !== 'operator' ? task : null
+        items,
+        summary: { total: items.length, warning: items.length, critical: 0 }
       }
-    else if (path === '/api/integrations/') json = { integrations: [] }
+    } else if (path === '/api/compliance/follows/') {
+      json = following
+        ? {
+            ...empty,
+            count: 1,
+            results: [
+              {
+                id: followId,
+                document_id: documentId,
+                project: 'ozgur',
+                document_no: document.document_no,
+                cover_page_no: document.cover_page.number
+              }
+            ]
+          }
+        : empty
+    } else if (path === '/api/compliance/follows/check/') {
+      const payload = route.request().postDataJSON()
+      checks.push(payload)
+      json = {
+        number: payload.number,
+        issue: '2',
+        in_work: [],
+        checked_at: '2026-11-24T09:00:00Z',
+        error: null
+      }
+    } else if (path === '/api/integrations/') json = { integrations: [] }
     else if (path === root + 'fields/')
       json = {
         schema_version: 5,
@@ -81,83 +114,60 @@ async function syntheticSession(page: Page, persona: Persona) {
       }
     else if (path === root) json = { ...empty, count: 1, results: [document] }
     else if (path === root + documentId + '/') json = document
-    else if (path === root + documentId + '/work/')
-      json = {
-        owner: 17,
-        owner_username: 'pilot-owner',
-        owner_group: null,
-        owner_group_name: '',
-        version: 1,
-        next_action_due_date: null
+    else if (path === root + documentId + '/follow/') {
+      if (route.request().method() === 'DELETE') {
+        following = false
+        return route.fulfill({ status: 204 })
       }
-    else if (path === root + documentId + '/reviews/')
-      json = {
-        ...empty,
-        count: 1,
-        results: [
-          {
-            id: reviewId,
-            kind: 'review',
-            status: 'pending',
-            assignee: 17,
-            assignee_username: 'pilot-reviewer',
-            due_date: null,
-            request_note: 'Review the evidence for TEST-79.',
-            decision_note: '',
-            requested_by_username: 'sample-owner',
-            decided_by_username: '',
-            source_version: 1,
-            created_at: '2026-11-24T09:00:00Z',
-            allowed_actions: { approve: true, request_changes: true, cancel: false }
-          }
-        ]
-      }
+      if (route.request().method() === 'PUT') following = true
+      json = { following }
+    }
     await route.fulfill({ json })
   })
-  return task
+  return { attention, checks }
 }
 
-for (const persona of ['owner', 'reviewer'] as const) {
-  test(`first session reaches the assigned ${persona} task`, async ({ page }, info) => {
-    const task = await syntheticSession(page, persona)
+for (const persona of ['viewer', 'editor'] as const) {
+  test(`revision alerts open personal tracking for ${persona}`, async ({ page }) => {
+    const { attention, checks } = await syntheticSession(page, persona)
     await page.goto('/app/home')
-    const entry = page.getByRole('button', { name: task.label, exact: true })
+    const entry = page.getByRole('button', { name: attention.action_label, exact: true })
     await expect(entry).toBeVisible()
-    // Browser monotonic time starts at the first navigation of this fresh, authenticated context.
-    const entryReadyMs = await page.evaluate(() => performance.now())
+    expect(checks.map((row) => [row.number, row.provider, row.manual]).sort()).toEqual([
+      ['TEST-79', 'docproof', false],
+      ['TEST-79', 'teamcenter', false],
+      ['TEST-COVER', 'docproof', false],
+      ['TEST-COVER', 'teamcenter', false]
+    ])
     await entry.click()
-    await expect(page).toHaveURL(
-      (u) =>
-        u.pathname === '/app' + register &&
-        u.searchParams.get('document') === documentId &&
-        u.searchParams.get('workspace') === (persona === 'owner' ? 'ownership' : 'reviews')
-    )
+    await expect(page).toHaveURL('/app' + attention.action_path)
     const drawer = page.locator('.n-drawer-content')
     await expect(drawer.getByText(document.document_name, { exact: true })).toBeVisible()
-    if (persona === 'owner') {
-      await expect(drawer.getByText('pilot-owner', { exact: true })).toBeVisible()
-      await expect(drawer.getByRole('button', { name: 'Save ownership' })).toBeEnabled()
-    } else {
-      await expect(
-        drawer.getByText('Review the evidence for TEST-79.', { exact: true })
-      ).toBeVisible()
-      await expect(drawer.getByRole('button', { name: 'Approve', exact: true })).toBeEnabled()
-    }
-    const taskReadyMs = await page.evaluate(() => performance.now())
-    const sample = {
-      persona,
-      entryReadyMs: Math.round(entryReadyMs),
-      taskReadyMs: Math.round(taskReadyMs),
-      entryToTaskMs: Math.round(taskReadyMs - entryReadyMs),
-      actions: 1
-    }
-    await info.attach('synthetic-first-session.json', {
-      body: JSON.stringify(sample),
-      contentType: 'application/json'
-    })
-    console.log('Synthetic first session', JSON.stringify(sample))
+    await expect(drawer.getByText('Ownership', { exact: true })).toHaveCount(0)
+    await expect(drawer.getByText('Review & Approval', { exact: true })).toHaveCount(0)
+    await drawer.getByRole('button', { name: 'Unfollow', exact: true }).click()
+    await drawer.getByRole('button', { name: 'Follow', exact: true }).click()
+    await expect(drawer.getByRole('button', { name: 'Unfollow', exact: true })).toBeEnabled()
+    await expect.poll(() => checks.length).toBe(8)
   })
 }
+
+test('dashboard-only accounts skip all follow endpoints even on tracking links', async ({
+  page
+}) => {
+  const requests: string[] = []
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname
+    if (path.includes('/compliance/follows/') || path.endsWith('/follow/')) requests.push(path)
+  })
+  const { attention } = await syntheticSession(page, 'dashboard')
+  await page.goto('/app' + attention.action_path)
+  const drawer = page.locator('.n-drawer-content')
+  await expect(drawer.getByText(document.document_name, { exact: true })).toBeVisible()
+  await expect(drawer.getByText('Quick actions', { exact: true })).toBeVisible()
+  await expect(drawer.getByText('Tracking & Alerts', { exact: true })).toHaveCount(0)
+  expect(requests).toEqual([])
+})
 
 test('keyboard traverses and scrolls the command list with its active option exposed to Chromium', async ({
   page,

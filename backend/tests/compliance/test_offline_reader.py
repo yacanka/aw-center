@@ -59,9 +59,9 @@ class OfflineParityTests(TestCase):
         CertificationTargetRevision.objects.create(project=self.other, version=3, tc_date=self.today)
         self.doc = ComplianceDocument.objects.create(
             project=self.project, document_name="Reference", cover_page=self.cover,
-            document_no="D-1", document_issue="3",
+            document_no="D-1", document_issue="3", company="Alpha Systems",
             panel=panel, status="review", cat="  A\u00a0", moc="2", release_date=self.today - day,
-            target_date=self.today - 80 * day, next_action_due_date=self.today - day,
+            target_date=self.today - 80 * day,
             notes="Private notes",
         )
         WorkflowEvent.objects.bulk_create([
@@ -81,8 +81,8 @@ class OfflineParityTests(TestCase):
             project=self.project, document_name="Unassigned document", cover_page=self.cover, target_date=self.today,
         )
         ComplianceDocument.objects.create(
-            project=self.project, document_name="Archived", cover_page=self.cover, is_archived=True,
-        )
+            project=self.project, document_name="Removed", cover_page=self.cover,
+        ).delete()
         other_cover = CoverPage.objects.create(project=self.other, number="CP-OTHER")
         ComplianceDocument.objects.create(project=self.other, document_name="Other", cover_page=other_cover)
         Project.objects.filter(slug="mmu").update(enabled=False)
@@ -111,7 +111,7 @@ class OfflineParityTests(TestCase):
         rows = {item["id"]: item for item in docs}
         self.assertEqual(rows[str(self.doc.pk)], {
             "id": str(self.doc.pk), "document_name": "Reference", "document_no": "D-1", "document_issue": "3",
-            "risk_level": "low", "quality_issues": [],
+            "company": "Alpha Systems", "risk_level": "low", "quality_issues": [],
             "status": "review", "panel": "Avionics, Systems", "panel_id": str(self.other_panel.pk),
             "ata": "27-00, 28-00, 99-00", "unassigned_atas": ["99-00"],
             "panel_memberships": [
@@ -120,12 +120,31 @@ class OfflineParityTests(TestCase):
             ],
             "cover_page_no": "CP-TEST", "cover_page_issue": "2", "cat": "  A\u00a0", "trimmed_cat": "A",
             "moc": "2", "delivery_bucket": "issued:review", "target_date": "2026-05-03",
-            "revised_target_date": None, "release_date": "2026-07-21", "next_action_due_date": "2026-07-21",
+            "revised_target_date": None, "release_date": "2026-07-21",
         })
         self.assertEqual(rows[str(self.late.pk)]["delivery_bucket"], "delayed")
+        self.assertEqual(rows[str(self.late.pk)]["company"], "")
         self.assertEqual(rows[str(self.unassigned.pk)]["panel_id"], "unassigned")
         self.assertEqual(rows[str(self.unassigned.pk)]["delivery_bucket"], "expected")
         self.assertEqual(self.path.read_bytes(), before)
+
+    def test_legacy_snapshot_without_company_is_read_only_and_returns_empty_company(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("ALTER TABLE compliance_compliancedocument RENAME COLUMN company TO legacy_company")
+        before = self.path.read_bytes()
+        reader = DashboardReader(self.path, immutable=True)
+        rows = reader.documents(self.project.slug)
+        self.assertEqual({row["company"] for row in rows}, {""})
+        self.assertEqual(reader.dashboard(self.project.slug)["total"], len(rows))
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_company_must_be_bounded_text_in_the_selected_database(self):
+        for value in (b"binary", "x" * 129):
+            with self.subTest(value=type(value)):
+                with closing(sqlite3.connect(self.path)) as db, db:
+                    db.execute("UPDATE compliance_compliancedocument SET company = ?", (value,))
+                with self.assertRaises(DashboardReadError):
+                    self.reader.documents(self.project.slug)
 
     def test_legacy_snapshot_without_membership_tables_reads_its_scalar_ata(self):
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -151,7 +170,7 @@ class OfflineParityTests(TestCase):
         ])
         medium = ComplianceDocument.objects.create(
             project=self.project, cover_page=self.cover, panel_id=self.doc.panel_id,
-            document_name="Approaching", status="to_be_issued", target_date=self.today,
+            document_name="Approaching", company="Beta", status="to_be_issued", target_date=self.today,
         )
         self.path.write_bytes(connection.connection.serialize())
         before = self.path.read_bytes()
@@ -168,6 +187,7 @@ class OfflineParityTests(TestCase):
             self.assertEqual(self.reader.risks("hys", query=RiskPageQuery(cover_page_no="CP-OTHER"))["count"], 0)
             filtered = self.reader.risks("hys", query=RiskPageQuery(level="medium", **scope))
             self.assertEqual([row["document_id"] for row in filtered["results"]], [str(medium.pk)])
+            self.assertEqual(filtered["results"][0]["company"], "Beta")
         self.assertEqual(self.path.read_bytes(), before)
 
     def test_source_rejects_partial_membership_schema_or_membership_view(self):

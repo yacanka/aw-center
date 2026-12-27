@@ -1,6 +1,6 @@
 <template>
   <n-alert v-if="contentError" type="error" title="Saved JIRA lists">
-    {{ contentError }}
+    <ErrorMessage :message="contentError" />
     <n-button v-if="!initialized" :disabled="loadingContent" @click="loadSavedLists"
       >Retry loading</n-button
     >
@@ -136,6 +136,7 @@
 </template>
 
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NAlert, NButton, useThemeVars, type InputInst } from 'naive-ui'
 import { MoreHorizontal20Regular, Save24Regular } from '@vicons/fluent'
@@ -148,7 +149,7 @@ import type {
 } from '@/features/integrations/jira/models/jira'
 import { useSessionStore } from '@/features/session/stores/session'
 import { fetchSavedJiraLists, saveJiraLists } from '../api/jiraSavedLists'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 
 const theme = useThemeVars()
 const actionsOpen = ref(false)
@@ -157,7 +158,7 @@ const session = useSessionStore()
 const saving = ref(false)
 const loadingContent = ref(false)
 const initialized = ref(false)
-const contentError = ref('')
+const contentError = ref<ErrorFeedback>('')
 const contentVersion = ref(0)
 let requestSequence = 0
 let disposed = false
@@ -243,7 +244,7 @@ async function saveAllList() {
     if (savedVersion === editVersion) modified.value = false
   } catch (error) {
     if (!disposed && sequence === requestSequence && owner === session.getUser.id)
-      contentError.value = formatApiError(error)
+      contentError.value = formatApiErrorFeedback(error)
   } finally {
     if (!disposed && sequence === requestSequence && owner === session.getUser.id)
       saving.value = false
@@ -377,7 +378,7 @@ function setActiveList(index: number) {
   bulkValues.value = { fields: {} }
   selectedFieldIdentifiers.value = activeFields.value.map((field) => field.id)
   try {
-    localStorage.setItem('jira>activetab>sglist', index.toString())
+    localStorage.setItem(`jira>activetab>sglist>${session.getUser.id}`, index.toString())
   } catch {
     /* Storage is optional. */
   }
@@ -416,14 +417,16 @@ async function loadSavedLists() {
       subtaskLists.value.push({ title: 'New List', list: [], fields: [] })
     let storedTab = 0
     try {
-      storedTab = parseInt(localStorage.getItem('jira>activetab>sglist') || '0')
+      storedTab = parseInt(
+        localStorage.getItem(`jira>activetab>sglist>${session.getUser.id}`) || '0'
+      )
     } catch {
       /* Storage is optional. */
     }
     setActiveList(storedTab >= 0 && storedTab < subtaskLists.value.length ? storedTab : 0)
   } catch (error) {
     if (!disposed && sequence === requestSequence && owner === session.getUser.id)
-      contentError.value = formatApiError(error)
+      contentError.value = formatApiErrorFeedback(error)
   } finally {
     if (!disposed && sequence === requestSequence && owner === session.getUser.id)
       loadingContent.value = false

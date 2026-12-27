@@ -8,9 +8,17 @@ export function humanizeCompdocStatus(status: unknown): string {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
+/** Distinguish matching names and numbers from different issuers. */
+export function withCompany(label: string, company?: string): string {
+  return company ? `${label} · ${company}` : label
+}
+
 /** Return the most useful stable reference for a compliance document. */
 export function getCompdocReference(document: ICompDoc): string {
-  return document.document_no || document.cover_page_no || document.document_name
+  return withCompany(
+    document.document_no || document.cover_page_no || document.document_name,
+    document.company
+  )
 }
 
 /** Join present values without displaying empty separators. */

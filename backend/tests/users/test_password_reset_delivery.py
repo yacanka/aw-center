@@ -292,7 +292,7 @@ class PasswordResetDeliveryTests(TestCase):
         self.assertEqual(delivery.lease_token, token)
         self.assertEqual(delivery.error_code, "")
 
-    @override_settings(AWCENTER_MAIL_TRANSPORT="django", COMPDOC_NOTIFICATION_BATCH_SIZE=2)
+    @override_settings(AWCENTER_MAIL_TRANSPORT="django", NOTIFICATION_BATCH_SIZE=2)
     def test_lease_overrun_is_not_reclaimed_again_in_same_pass(self):
         from integrations.mail import send_html_email
 
@@ -325,7 +325,7 @@ class PasswordResetDeliveryTests(TestCase):
         delivery, _created = enqueue_password_reset(self.user)
 
         call_command(
-            "run_compdoc_notification_worker",
+            "run_notification_worker",
             once=True,
             stdout=StringIO(),
             stderr=StringIO(),

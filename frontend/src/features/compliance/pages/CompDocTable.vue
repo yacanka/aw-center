@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { viewPreferences } from '@/shared/utils/viewPreferences'
+import { showErrorMessage } from '@/shared/services/notify'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, ref, watch, nextTick, shallowRef, onBeforeUnmount } from 'vue'
 import { useThemeVars } from 'naive-ui'
 import { useRoute, useRouter } from 'vue-router'
@@ -6,25 +9,28 @@ import UpdateForm from '@/features/compliance/components/CompDocPopup.vue'
 import CompDocWorkspace from '@/features/compliance/components/CompDocWorkspace.vue'
 import UploadPopup from '@/features/compliance/components/UploadPopup.vue'
 import DoorsImportPopup from '@/features/compliance/components/DoorsImportPopup.vue'
+import DoorsExportPopup from '@/features/compliance/components/DoorsExportPopup.vue'
 import CompDocTableToolbar from '@/features/compliance/components/CompDocTableToolbar.vue'
 import CompDocSavedViews from '@/features/compliance/components/CompDocSavedViews.vue'
 import CompDocBulkNumbering from '@/features/compliance/components/CompDocBulkNumbering.vue'
-import DownloadComponent from '@/features/compliance/components/Downloader.vue'
 import { provideCompdocController } from '@/features/compliance/composables/compdocController'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
+import { useSessionStore } from '@/features/session/stores/session'
+import { panelChapters } from '../api/compdocOptions'
 import { createEmptyCompdoc } from '@/features/compliance/api/compdocCatalog'
 import { createStatusChartRows } from '@/features/compliance/api/compdocChartData'
 import {
   DASHBOARD_FILTER_KEYS,
-  compdocDashboardFilters,
-  compdocQuickFilter,
-  compdocRouteFilters
+  compdocDashboardFilters
 } from '@/features/compliance/api/compdocQuickFilters'
 import { useCompdocColumnOverrides } from '@/features/compliance/composables/columnOverrides'
+import { useFollowMonitor } from '@/features/compliance/composables/useFollowMonitor'
+import { useConnectionPrompt } from '@/features/integrations/composables/useConnectionPrompt'
 import { useCompdocIssueChecks } from '@/features/compliance/composables/issueChecks'
 import { useCompdocRemoteTable } from '@/features/compliance/composables/remoteTable'
 import { useCompdocWorkspace } from '@/features/compliance/composables/workspace'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
+import { getDoorsExportAvailability, type DoorsExportAvailability } from '../api/compdocDoorsExport'
 import './CompDocTable.css'
 
 const theme = useThemeVars()
@@ -40,7 +46,6 @@ const canDelete = permission('manager')
 const canImport = computed(() => canAdd.value && canChange.value)
 const canViewAudits = canView
 const catalogReady = computed(() => projectCatalog.status === 'ready')
-const initialFilters = computed(() => compdocRouteFilters(route.query))
 const dashboardFilters = computed(() => compdocDashboardFilters(route.query))
 const dashboardFilterLabel = computed(() => {
   const {
@@ -85,14 +90,15 @@ const dashboardFilterLabel = computed(() => {
 const workspaceTab = computed(() => {
   const requested = String(route.query.workspace || '')
   if (requested === 'transition' && !canChange.value) return 'overview'
-  return ['tracking', 'ownership', 'reviews', 'transition', 'activity'].includes(requested)
-    ? (requested as 'tracking' | 'ownership' | 'reviews' | 'transition' | 'activity')
+  return ['tracking', 'transition', 'activity'].includes(requested)
+    ? (requested as 'tracking' | 'transition' | 'activity')
     : 'overview'
 })
 const popup = ref()
 const bulkNumbering = ref<InstanceType<typeof CompDocBulkNumbering>>()
 const upload = ref()
 const doorsImport = ref()
+const doorsExport = ref<InstanceType<typeof DoorsExportPopup>>()
 type SummaryComponent = (typeof import('../components/Graph.vue'))['default']
 const GraphComponent = shallowRef<SummaryComponent>()
 const graph = ref<InstanceType<SummaryComponent>>()
@@ -112,19 +118,55 @@ async function openSummary() {
     if (scope === store.scopeVersion) loadingSummary.value = false
   }
 }
-const download = ref()
-const workspace = useCompdocWorkspace(store)
+const followMonitor = useFollowMonitor()
+const workspace = useCompdocWorkspace(store, (id) => {
+  void followMonitor?.refresh()
+  if (route.query.document === id) clearLinkedDocument()
+})
 const { activeDocument, closeWorkspace, confirmDocumentDeletion, rowProps, workspaceVisible } =
   workspace
-const overrides = useCompdocColumnOverrides(store, () => ({
-  ...initialFilters.value,
-  ...dashboardFilters.value
-}))
+const session = useSessionStore()
+const doorsAvailability = shallowRef<DoorsExportAvailability>()
+const exportAvailabilityRefresh = ref(0)
+watch(
+  [project, catalogReady, canView, () => session.getUser.dashboard_only, exportAvailabilityRefresh],
+  async ([slug, ready, allowed, dashboardOnly], previous, onCleanup) => {
+    if (!slug || !ready || !allowed || dashboardOnly) {
+      doorsAvailability.value = undefined
+      return
+    }
+    if (previous[0] !== slug) doorsAvailability.value = undefined
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    try {
+      const availability = await getDoorsExportAvailability(slug, controller.signal)
+      if (!controller.signal.aborted) doorsAvailability.value = availability
+    } catch {
+      if (!controller.signal.aborted) doorsAvailability.value = undefined
+    }
+  },
+  { immediate: true }
+)
+watch(
+  [project, canView],
+  ([slug, allowed]) => {
+    if (slug && allowed) viewPreferences(session.getUser.id, 'certification').save({ recent: slug })
+  },
+  { immediate: true }
+)
+const allowTeamcenter = computed(() => !session.getUser.dashboard_only)
+const issueChecks = useCompdocIssueChecks(
+  computed(() => store.getCompdocs),
+  () => allowTeamcenter.value,
+  followMonitor?.manual,
+  useConnectionPrompt()
+)
+const overrides = useCompdocColumnOverrides(store, issueChecks, () => dashboardFilters.value)
 const table = useCompdocRemoteTable({
+  userId: session.getUser.id,
   project,
   canView,
   columnOverrides: overrides.columns,
-  initialFilters,
   dashboardFilters,
   store
 })
@@ -135,10 +177,6 @@ const tableScrollX = computed(() =>
     const minWidth = 'minWidth' in column ? Number(column.minWidth) : 0
     return total + (Number.isFinite(width) && width > 0 ? width : minWidth || 160)
   }, 0)
-)
-const issueChecks = useCompdocIssueChecks(
-  computed(() => store.getCompdocs),
-  overrides.issueValues
 )
 let linkedDocumentRequest = 0
 function resetWorkspace() {
@@ -176,19 +214,23 @@ watch(
       const fetched = await store.fetchCompdoc(document)
       if (isCurrent()) workspace.openWorkspace(fetched)
     } catch (error) {
-      if (isCurrent()) window.$message.error(formatApiError(error))
+      if (isCurrent()) showErrorMessage(formatApiErrorFeedback(error))
     }
   },
   { immediate: true }
 )
 
 function changeWorkspaceVisibility(visible: boolean) {
-  workspaceVisible.value = visible
-  if (!visible && route.query.document) {
-    const query = { ...route.query }
-    delete query.document
-    void router.replace({ query })
-  }
+  if (visible) return
+  closeWorkspace()
+  if (route.query.document) clearLinkedDocument()
+}
+
+function clearLinkedDocument() {
+  const query = { ...route.query }
+  delete query.document
+  delete query.workspace
+  void router.replace({ query })
 }
 
 function permission(minimum: 'viewer' | 'editor' | 'manager') {
@@ -196,11 +238,16 @@ function permission(minimum: 'viewer' | 'editor' | 'manager') {
 }
 
 function createDocument() {
-  popup.value?.openModal(createEmptyCompdoc(), 'new')
-}
-
-function applyQuickFilter(value: string) {
-  table.replaceQuickFilters(compdocQuickFilter(value))
+  const draft = createEmptyCompdoc()
+  const panels = store.getPanels
+  if (panels.length === 1) {
+    const panel = panels[0]
+    const chapters = [...new Set(panelChapters(panel).filter(Boolean))]
+    draft.panel_assignments = [
+      { panel: panel.id, name: panel.name, ata_chapters: chapters.length === 1 ? chapters : [] }
+    ]
+  }
+  popup.value?.openModal(draft, 'new')
 }
 
 function clearDashboardFilter() {
@@ -215,13 +262,13 @@ void projectCatalog.load().catch(() => undefined)
 <template>
   <n-spin v-if="projectCatalog.status === 'loading'" size="small" />
   <n-alert v-else-if="projectCatalog.error" type="error" :bordered="false">
-    Project access could not be loaded: {{ projectCatalog.error }}
+    Project access could not be loaded: <ErrorMessage :message="projectCatalog.error" />
   </n-alert>
   <n-alert v-else-if="catalogReady && !canView" type="warning" :bordered="false">
     You do not have permission to view this project's compliance documents.
   </n-alert>
   <n-alert v-else-if="store.fieldsError" type="error" :bordered="false">
-    Table schema could not be loaded: {{ store.fieldsError }}
+    Table schema could not be loaded: <ErrorMessage :message="store.fieldsError" />
     <template #action>
       <n-button size="small" @click="table.initialize(project, true)">Retry</n-button>
     </template>
@@ -229,33 +276,53 @@ void projectCatalog.load().catch(() => undefined)
 
   <template v-if="catalogReady && canView" :key="store.scopeVersion">
     <CompDocTableToolbar
+      :key="project"
       :project="project"
       :can-import="canImport"
+      :can-export-doors="doorsAvailability?.allowed"
+      :exporting-excel="store.exporting"
       :can-create="canAdd"
       :can-open-allocations="canChange"
       :numbering-disabled="store.isLoading"
-      :can-delete="canDelete"
       :can-view-audits="canViewAudits"
       :count="store.pagination.count"
       :page-size="table.pageSize.value"
       :search-value="table.search.value"
-      :quick-filter-value="table.quickFilter.value"
-      :checking="issueChecks.checking.value"
+      :checking="issueChecks.checking.value || issueChecks.connecting.value"
+      :missing-providers="issueChecks.missingProviders.value"
+      @connect="issueChecks.connect"
+      :allow-teamcenter="allowTeamcenter"
       :progress="issueChecks.progress.value"
       @import="upload.setActive(true)"
       @import-doors="doorsImport.setActive(true)"
+      @export-excel="store.downloadExcel"
+      @export-doors="doorsExport?.setActive(true)"
+      @check-export-availability="exportAvailabilityRefresh++"
       @create="createDocument"
       @number-missing="bulkNumbering?.open()"
       :loading-summary="loadingSummary"
       @summary="openSummary"
       @check="issueChecks.checkAll"
-      @export="download.openModal('Excel')"
       @settings="router.push({ name: 'compdocsSettings', query: { project } })"
       @page-size="table.handlePageSize"
       @search="table.updateCustomFilter('search', $event)"
-      @quick-filter="applyQuickFilter"
     >
-      <template #saved-views><CompDocSavedViews :project="project" :table="table" /></template>
+      <template #saved-views>
+        <router-link
+          :to="{ name: 'compdocsHome', query: { view: 'documents', picker: '1' } }"
+          custom
+          v-slot="{ href, navigate }"
+        >
+          <n-button tag="a" :href="href" @click="navigate" size="small">Select project</n-button>
+        </router-link>
+        <CompDocSavedViews :project="project" :table="table" />
+        <n-button
+          v-if="table.hasFilters.value"
+          size="small"
+          @click="table.applyView({ filters: {}, ordering: null })"
+          >Clear filters and sort</n-button
+        >
+      </template>
     </CompDocTableToolbar>
     <n-flex v-if="dashboardFilterLabel" align="center">
       <n-tag type="info">{{ dashboardFilterLabel }}</n-tag>
@@ -303,18 +370,22 @@ void projectCatalog.load().catch(() => undefined)
       @update:show="changeWorkspaceVisibility"
       :document="activeDocument"
       :project="project"
-      :can-edit="canChange && !activeDocument?.is_archived"
+      :can-edit="canChange"
       :can-delete="canDelete"
       :initial-tab="workspaceTab"
       @view="popup?.openModal($event, 'view')"
       @edit="popup?.openModal($event, 'update')"
-      @export="download?.openModal('Compliance Document Register')"
       @delete="confirmDocumentDeletion"
       @changed="workspace.refreshWorkspaceDocument"
     />
     <UploadPopup v-if="canImport" ref="upload" :upload-url="store.getUploadUrl" />
     <DoorsImportPopup v-if="canImport" ref="doorsImport" :collection-path="store.getUploadUrl" />
+    <DoorsExportPopup
+      v-if="doorsAvailability?.allowed"
+      ref="doorsExport"
+      :project="project"
+      :available="doorsAvailability.available"
+    />
     <component :is="GraphComponent" v-if="GraphComponent" ref="graph" />
-    <DownloadComponent ref="download" />
   </template>
 </template>

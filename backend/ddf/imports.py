@@ -8,26 +8,21 @@ from lxml.etree import XMLSyntaxError
 
 
 class DDFImportError(Exception):
-    """An unreadable Word package or unsupported DDF table structure."""
+    """A safe explanation of an unreadable Word package or unsupported DDF layout."""
 
 
 def read_ddf(uploaded_file):
     try:
         document = Document(uploaded_file)
         if document._element.body is None:
-            raise DDFImportError()
+            raise DDFImportError("The Word document has no body containing the DDF table.")
         rows = [cell_texts(row) for table in document.tables for row in table.rows]
-    except (BadZipFile, PackageNotFoundError, XMLSyntaxError, KeyError, ValueError) as error:
-        raise DDFImportError() from error
+    except (BadZipFile, PackageNotFoundError, KeyError) as error:
+        raise DDFImportError("The Word file is missing a required document component or is incomplete.") from error
+    except (XMLSyntaxError, IndexError, ValueError) as error:
+        raise DDFImportError("The Word document contains damaged or unsupported document data.") from error
 
-    if len(rows) < 5 or any(len(rows[index]) < width for index, width in ((0, 2), (1, 2), (2, 6), (3, 2))):
-        raise DDFImportError()
-    # Metadata has label/value pairs; comments have at least number, authority,
-    # and text. Do not assume label language or remove repeated field values.
-    if any(not rows[row][column] for row, column in ((0, 0), (1, 0), (2, 0), (2, 2), (2, 4), (3, 0))):
-        raise DDFImportError()
-    if len(rows[4]) < 3 or any(len(row) < 3 for row in rows[5:]):
-        raise DDFImportError()
+    _validate_layout(rows)
     return {
         "project": rows[0][1],
         "doc_name": rows[1][1],
@@ -37,6 +32,30 @@ def read_ddf(uploaded_file):
         "commentor": rows[3][1],
         "comments": rows[5:],
     }
+
+
+def _validate_layout(rows):
+    if not rows:
+        raise DDFImportError("The Word document contains no table rows for a DDF.")
+    if len(rows) < 5:
+        raise DDFImportError("The DDF needs four rows of document details followed by a comment header row.")
+    # Metadata has label/value pairs; comments have at least number, authority,
+    # and text. Do not assume label language or remove repeated field values.
+    fields = (("project",), ("document name",), ("number", "issue", "date"), ("reviewer",))
+    for number, labels in enumerate(fields, start=1):
+        if len(rows[number - 1]) < 2 * len(labels):
+            raise DDFImportError(
+                f"DDF row {number} needs separate label and value cells for {', '.join(labels)}."
+            )
+    for number, labels in enumerate(fields, start=1):
+        for index, label in enumerate(labels):
+            if not rows[number - 1][2 * index]:
+                raise DDFImportError(f"The {label} label is missing in DDF row {number}, cell {2 * index + 1}.")
+    for number, row in enumerate(rows[4:], start=5):
+        if len(row) < 3:
+            raise DDFImportError(
+                f"DDF row {number} needs at least three cells for the comment number, authority and review text."
+            )
 
 
 def cell_texts(row):

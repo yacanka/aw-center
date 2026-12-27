@@ -7,17 +7,18 @@ import { chapterLabel, documentPanels } from '../models/documentPanels'
 import { statusTagColors } from '@/features/compliance/api/compdocStatusColors'
 import { humanizeCompdocStatus } from '@/features/compliance/api/compdocWorkspace'
 import { useCompdocIssueColumns } from '@/features/compliance/composables/issueColumns'
+import type { IssueChecks } from './issueChecks'
 import type { CompdocController } from '@/features/compliance/composables/compdocController'
 
 /** Return renderer-only overrides layered onto the server field schema. */
 export function useCompdocColumnOverrides(
   store: CompdocController,
+  checks: IssueChecks,
   routeFilters: () => Record<string, string>
 ) {
   const themeVars = useThemeVars()
-  const issueColumns = useCompdocIssueColumns()
   const columns = ref<DataTableColumns<ICompDoc>>([
-    ...issueColumns.columns,
+    ...useCompdocIssueColumns(checks),
     {
       key: 'document_name',
       render: (row) =>
@@ -35,9 +36,7 @@ export function useCompdocColumnOverrides(
             )
           : row.document_name
     },
-    ...(
-      ['target_date', 'revised_target_date', 'release_date', 'next_action_due_date'] as const
-    ).map((key) => ({
+    ...(['target_date', 'revised_target_date', 'release_date'] as const).map((key) => ({
       key,
       render: (row: ICompDoc) => (row[key] ? formatTurkishDate(row[key]) : '—')
     })),
@@ -56,9 +55,10 @@ export function useCompdocColumnOverrides(
         '—'
     },
     { key: 'ata', render: (row) => chapterLabel(row) || '—' },
+    { key: 'company', render: (row) => row.company || '—' },
     { key: 'status', render: (row) => renderStatus(row, themeVars.value.cardColor) }
   ])
-  return { columns, issueValues: issueColumns.issueValues }
+  return { columns }
 }
 
 function renderStatus(row: ICompDoc, surface: string) {

@@ -147,6 +147,79 @@ it('reset releases pending actions and rejects their late errors', async () => {
   wrapper.unmount()
 })
 
+it('downloads one explicitly submitted result and never downloads a restored job or a later poll', async () => {
+  let monitor!: ReturnType<typeof usePageJob>
+  const result = {
+    id: 'old-job',
+    status: 'succeeded',
+    download_url: '/api/jobs/old-job/download/'
+  } as Job
+  mocks.fetch.mockResolvedValue(result)
+  const wrapper = mount(
+    defineComponent({
+      setup() {
+        monitor = usePageJob('comparison_job', { downloadOnSuccess: true })
+        return () => null
+      }
+    })
+  )
+  await flushPromises()
+  expect(mocks.download).not.toHaveBeenCalled()
+  monitor.setJob({ id: 'report', status: 'queued' } as Job)
+  mocks.fetch.mockResolvedValue({ ...result, id: 'report' })
+  await monitor.refresh()
+  await monitor.refresh()
+  expect(mocks.download).toHaveBeenCalledOnce()
+  const isCurrent = mocks.download.mock.calls[0][1]
+  expect(isCurrent()).toBe(true)
+  monitor.reset()
+  expect(isCurrent()).toBe(false)
+  monitor.setJob({ ...result, status: 'cancelled' })
+  expect(mocks.download).toHaveBeenCalledOnce()
+  wrapper.unmount()
+})
+
+it('waits for the job URL before downloading and ignores completion after leaving the screen', async () => {
+  const { monitor, wrapper } = setupMonitor()
+  let release!: () => void
+  const navigation = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  mocks.replace.mockReturnValue(navigation)
+  const completed = {
+    id: 'old-job',
+    status: 'succeeded',
+    download_url: '/api/jobs/old-job/download/'
+  } as Job
+  monitor.setJob(completed, true, true)
+  expect(mocks.download).not.toHaveBeenCalled()
+  wrapper.unmount()
+  release()
+  await flushPromises()
+  expect(mocks.download).not.toHaveBeenCalled()
+})
+
+it('keeps the manual action available without automatically retrying a failed download', async () => {
+  const { monitor, wrapper } = setupMonitor()
+  mocks.replace.mockResolvedValue(undefined)
+  mocks.download.mockRejectedValueOnce(new Error('unavailable')).mockResolvedValue(undefined)
+  const completed = {
+    id: 'old-job',
+    status: 'succeeded',
+    download_url: '/api/jobs/old-job/download/'
+  } as Job
+  monitor.setJob(completed, true, true)
+  await flushPromises()
+  expect(monitor.errorMessage.value).toBeTruthy()
+  expect(monitor.downloading.value).toBe(false)
+  monitor.setJob(completed, false)
+  await flushPromises()
+  expect(mocks.download).toHaveBeenCalledTimes(1)
+  await monitor.download()
+  expect(mocks.download).toHaveBeenCalledTimes(2)
+  wrapper.unmount()
+})
+
 it('does not show cancellation success after unmount', async () => {
   let complete!: (job: Job) => void
   mocks.cancel.mockReturnValue(

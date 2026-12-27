@@ -6,7 +6,9 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from django.conf import settings
 from docx import Document
 from docxtpl import DocxTemplate
+from rest_framework.exceptions import ValidationError
 
+from awcenter.spreadsheet_security import WORKBOOK_READ_ERRORS, workbook_read_detail
 from jobs.artifacts import materialize_job_input, temporary_output
 from jobs.contracts import JobExecutionFailure, JobExecutionResult
 from jobs.execution import update_progress
@@ -29,8 +31,13 @@ def inspect_workbook_columns(file_source):
         columns = [str(column).strip() for column in frame.columns]
         missing = [column for column in REQUIRED_COLUMNS if column.casefold() not in casefolded(columns)]
         return columns, missing
-    except Exception as error:
-        raise ValueError("The Excel workbook could not be read.") from error
+    except WORKBOOK_READ_ERRORS as error:
+        raise ValidationError({"detail": workbook_read_detail(error), "code": "EXCEL_INVALID"}) from error
+    except ImportError as error:
+        raise ValidationError({
+            "detail": "The server cannot read the workbook format. Save it as an XLSX file.",
+            "code": "EXCEL_INVALID",
+        }) from error
     finally:
         if hasattr(file_source, "seek"):
             file_source.seek(0)
@@ -64,8 +71,8 @@ def load_cover_rows(input_path):
     import pandas as pd
     try:
         frame = pd.read_excel(input_path)
-    except Exception as error:
-        raise JobExecutionFailure("The Excel workbook could not be read.", "EXCEL_INVALID") from error
+    except WORKBOOK_READ_ERRORS as error:
+        raise JobExecutionFailure(workbook_read_detail(error, "the cover page workbook"), "EXCEL_INVALID") from error
     frame = canonicalize_columns(frame)
     frame = frame.dropna(subset=["Cover Page Number", "Cover Page Issue"], how="any").fillna("")
     if frame.empty:

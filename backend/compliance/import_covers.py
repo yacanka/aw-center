@@ -6,7 +6,7 @@ from dataclasses import replace
 from .cover_changes import cover_changed
 from .identity import identity_value
 from .import_groups import batches
-from .models import ComplianceDocument, CoverPage, ReviewTask
+from .models import ComplianceDocument, CoverPage
 
 
 def _cover_impacts(project, changes, rows, lock_existing):
@@ -14,33 +14,23 @@ def _cover_impacts(project, changes, rows, lock_existing):
     if not changes:
         return (), ()
     documents = ComplianceDocument.objects.filter(project=project)
-    reviews = ReviewTask.objects.filter(
-        document__project=project, status=ReviewTask.Status.PENDING,
-    )
     if lock_existing:
         documents = documents.select_for_update()
-        reviews = reviews.select_for_update(of=("self",))
     members = []
-    by_document = defaultdict(list)
     for batch in batches(changes):
         members.extend(documents.filter(cover_page_id__in=batch).order_by("cover_page_id", "pk").values_list(
-            "cover_page_id", "pk", "document_name", "document_no", "version",
+            "cover_page_id", "pk", "document_name", "document_no", "company", "version",
         ))
-        for document_id, pk, source_version in reviews.filter(
-            document__cover_page_id__in=batch,
-        ).order_by("document_id", "pk").values_list("document_id", "pk", "source_version"):
-            by_document[document_id].append((str(pk), source_version))
 
     target_positions = {row.target.pk: index for index, row in enumerate(rows) if row.target}
     snapshot, warnings = [], []
-    for cover_id, pk, name, number, version in members:
+    for cover_id, pk, name, number, company, version in members:
         writer_index, old_issue, new_issue, revision_source = changes[cover_id]
         # An earlier accepted group can already have moved this member away.
         if pk in target_positions and target_positions[pk] < writer_index:
             continue
         writer = rows[writer_index]
-        pending = by_document[pk]
-        snapshot.append((str(cover_id), str(pk), version, pending))
+        snapshot.append((str(cover_id), str(pk), version))
         if writer.target and pk == writer.target.pk:
             continue
         warnings.append({
@@ -48,6 +38,7 @@ def _cover_impacts(project, changes, rows, lock_existing):
             "source_rows": list(revision_source.source_rows),
             "positions": list(revision_source.positions),
             "code": "IMPORT_SHARED_COVER_IMPACT",
+            "company": company,
             "fields": {
                 "cover_page_no": writer.payload["cover_page"]["number"],
                 "previous_issue": old_issue,
@@ -57,7 +48,6 @@ def _cover_impacts(project, changes, rows, lock_existing):
                 "document_no": number,
                 "version": version,
                 "version_after_cover_change": version + 1,
-                "pending_reviews": [review_id for review_id, _ in pending],
             },
         })
     return tuple(warnings), tuple(snapshot)
@@ -140,6 +130,7 @@ def plan_covers(rows, project, *, lock_existing):
                 "row": row.row_number, "source_rows": list(row.source_rows),
                 "positions": list(row.positions),
                 "document_name": row.payload["document_name"], "document_no": row.payload.get("document_no"),
+                "company": row.payload.get("company", ""),
                 "code": "IMPORT_CONFLICTING_COVER_PAGE_ISSUE",
                 "fields": fields,
             })

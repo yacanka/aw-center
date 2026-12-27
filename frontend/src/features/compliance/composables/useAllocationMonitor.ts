@@ -1,13 +1,13 @@
 import { ref } from 'vue'
 import { isActiveJobStatus } from '@/features/jobs/api/jobs'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
 import { usePolling } from '@/shared/composables/usePolling'
 import { fetchCoverPageAllocation, type CoverPageAllocation } from '../api/compdocNumbering'
 
 export interface AllocationState {
   allocation: CoverPageAllocation | null
-  error: string
+  error: ErrorFeedback
 }
 
 interface MonitorOptions<Row extends AllocationState> {
@@ -15,7 +15,7 @@ interface MonitorOptions<Row extends AllocationState> {
   enabled: () => boolean
   rows: () => readonly Row[]
   accept: (row: Row, allocation: CoverPageAllocation) => void
-  onError?: (message: string) => void
+  onError?: (message: ErrorFeedback) => void
   intervalMs: number
 }
 
@@ -73,7 +73,7 @@ export function useAllocationMonitor<Row extends AllocationState>(options: Monit
       options.accept(row, result)
     } catch (cause) {
       if (!isCurrent() || row.allocation?.id !== id) return
-      row.error = formatApiError(cause)
+      row.error = formatApiErrorFeedback(cause)
       options.onError?.(row.error)
     }
   }

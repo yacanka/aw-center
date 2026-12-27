@@ -84,7 +84,7 @@ bırakır. İzin değişikliği ve son doğrulama aynı açık dosya üzerinden 
 | Modül | Sorumluluk | Bağımlılık kuralı |
 |---|---|---|
 | `awcenter` | Composition root, settings, root URLs, health, logging, API/file security | Feature business logic'i barındırmaz |
-| `compliance` | Canonical Compliance Document aggregate, import, lifecycle, review, audit, notification | Project'e FK ile scope edilir; project app'i yoktur |
+| `compliance` | Compliance belgeleri, içe aktarma, durum geçişleri, geçmiş ve kişisel takip | Project'e FK ile scope edilir; project app'i yoktur |
 | `projects` | Katalog sorguları, doğrulama, sürüm denetimi ve dosya aktarımı | Desteklenen iş akışları kodda tanımlıdır |
 | `orgs` | Proje, grup, modül, entegrasyon, sertifika ve rol kayıtları | `Project` tüm proje ilişkilerinin ortak kimliğidir |
 | `jobs` | Durable job state, leases, fencing, private artifact lifecycle | Feature package import etmez |
@@ -138,29 +138,38 @@ karşılaştırılır.
 Belge listeleme sorgusu ve istemciye bildirilen filtre seçenekleri
 `compliance.document_filters` içinde aynı alan tanımlarını kullanır.
 `compliance.urls` belge işlemlerini `api`, numaralandırmayı `numbering_views`,
-dashboard sorgularını `dashboard_views`, belge geçişleri, inceleme ve takip
-işlemlerini `lifecycle_views` üzerinden bağlar. Excel ve DOORS için ortak
+dashboard sorgularını `dashboard_views`, belge geçişlerini `lifecycle_views`,
+kişisel takibi `follow_views` üzerinden bağlar. Excel ve DOORS için ortak
 `import_groups.expand` satır ve satır içi konum bilgisini hata raporuna kadar korur.
 
 `orgs.Project` ve ilişkili tablolar proje kataloğunun tek kaynağıdır. Proje kodu (`slug`) kalıcıdır. Grup, sıra, etiket, etkin modüller ve entegrasyon eşlemeleri veritabanından okunur. Kod yalnızca desteklenen modülleri, izin verilen işlem türlerini ve davranışlarını tanımlar. Yeni bir projeye mevcut işlevleri atamak için sürüm dağıtımı gerekmez.
 
 [Proje yönetiminde](private-workflow-configuration.md) elle kayıt ve seçili JSON aktarımı aynı doğrulama ve yazma yolunu kullanır. Yönetim, Dashboard User grubunda bulunmayan etkin superuser hesaplarıyla sınırlıdır. Eski sürümle yazma reddedilir ve başarılı işlemler kaydedilir. Kullanıcı kataloğu yalnız etkin ve erişilebilen projeleri gösterir. Katalog aktarımı kullanıcıya rol vermez.
 
-Compliance kayıtları tek `compliance.ComplianceDocument` tablosundadır ve `project` foreign key'i taşır. Cover page, workflow event, review, tracking, notification policy/log ve import audit aynı aggregate çevresindeki canonical modellerdir. Proje farkı schema/model kopyasıyla değil, gerekirse `projects/policies/` altındaki küçük ve testli strategy ile uygulanır.
+Compliance kayıtları tek `compliance.ComplianceDocument` tablosundadır ve `project` foreign key'i taşır. Kapak, durum geçişleri ve içe aktarma geçmişi aynı uygulamada saklanır. `DocumentFollow` kullanıcı ile belgeyi eşleştirir. `RevisionCheck` her takip için teknik belge ve kapak revizyonlarının dış kaynak sonuçlarını ayrı tutar.
 
-Compliance Excel ve DOORS içe aktarmaları aynı önizleme ve onay akışını kullanır. Dolu teknik belge numarası proje içinde benzersizdir. Numarasız belgelerde normalize ad benzersizdir. İçe aktarım aynı belgeyi tarif eden satırları birleştirir. Numarasız kayıt tek anlamlı ad eşleşmesiyle numara kazanabilir. Kayıt UUID’siyle boşta olan bir numaraya düzeltme yapılabilir. Kapak birden fazla belge tarafından paylaşılabilir.
+Compliance Excel ve DOORS içe aktarmaları aynı önizleme ve onay akışını kullanır. Teknik belge numarası, numarasız belgelerde ise normalize ad, proje ve şirket içinde benzersizdir. İsteğe bağlı `company` en fazla 128 karakterlik tek satır metindir. Karşılaştırmada `strip().casefold()` uygulanır. Boş şirket yalnızca boş şirketle eşleşir. Aynı belgeyi tarif eden satırlar birleştirilir. Numarasız kayıt aynı şirkette tek anlamlı ad eşleşmesiyle numara kazanabilir. Kapak paylaşımı proje kapsamında kalır.
+
+Bir Excel satırı veya DOORS objesi tek şirket belirtir. Belge numarası satırlarının tamamı boş veya `TBD` ise belgeler adlardan çıkarılır. Gerçek numaralar arasında `TBD` bulunduğunda o konumdaki belge adıyla eşleştirilir. Boş ara satır hata sayılır. UUID ile düzenlenen Excel satırında şirket değişikliği aynı belgeye uygulanır. Sütun yoksa mevcut şirket korunur, eşlenmiş boş hücre şirketi temizler. Hedef şirkette kimlik çakışması önizlemede reddedilir.
 
 Belgeyi başka bir ortak kapağa bağlarken önce yalnız kapak numarasını kaydet. Hedef kapağın revizyonunu değiştirmek için bağlantı kurulduktan sonra hedefin güncel sürümünü kullan. Eski kapağın sürümü hedefte geçerli sayılmaz. Düzenleyicide yalnız kapak numarası temizlenirse revizyon korunur. Revizyonu temizlemek için ilgili alanı ayrıca boşalt. Boş revizyon için `null` ve boş metin eşdeğerdir. Onaylı içe aktarma hedef kapağı ve etkilenen belgeleri ayrıca doğrular.
 
 Excel ve DOORS onayında süresi dolmuş imza `COMPDOC_IMPORT_PREVIEW_EXPIRED`, geçersiz imza `COMPDOC_IMPORT_PREVIEW_INVALID`, uyuşmayan kaynak veya eşleme `COMPDOC_IMPORT_PREVIEW_MISMATCH` koduyla reddedilir. Onay eksikse `COMPDOC_IMPORT_CONFIRMATION_REQUIRED` döner. Süre aşımı veya sürüm uyuşmazlığında arayüz önizlemeyi bir kez yeniler ve yeniden onay bekler. Proje değiştiğinde eski projenin taslağı, önizlemesi ve geç gelen yanıtları yeni projede kullanılmaz.
 
-Takip ayarlarında hem otomatik hem özel modda gönderilen kişi kimlikleri belgenin proje, panel ve ATA atamalarıyla sınırlıdır. En fazla 100 kimlik toplu doğrulanır. Güncelliğini kaybeden seçimler yanıta eklenmez. Gönderim sırasında uygunluk yeniden doğrulanır.
+Compliance Manager ve Superuser, seçili projede tek belgeyi onayla kalıcı olarak silebilir. `DELETE /api/projects/<slug>/compliance-documents/<uuid>/` isteği güncel `version` ve URL ile eşleşen `confirm_document_id` gerektirir. Açık numara tahsisi veya sürüm çakışması silmeyi engeller. Belge geçmişi, `DocumentPurgeAudit`, kapak ve tamamlanmış numara tahsisleri korunur. İş akışı olayları, panel ve ATA bağlantıları, kişisel takipler ve karşılaştırma sonuçları belgeyle birlikte silinir. `compliance.0002_remove_document_archive` geçişi eski arşiv kayıtlarını normal listeye ve raporlara dahil eder.
+
+Kişisel takip, projeyi okuyabilen ve Aksiyon Merkezi erişimi olan kullanıcılar içindir. Belge ayrıntılarında takip açılıp kapatılabilir. Bu tercih belge sürümünü, değişiklik geçmişini veya Excel’deki harici sorumlu metnini (`responsible`) değiştirmez. Dashboard User ve salt okunur Windows görüntüleyicisi takip başlatamaz.
+
+- Oturum açıldığında, takip değiştiğinde ve uygulama açıkken 30 dakikada bir teknik belge ve kapak numaraları kullanıcının kendi bağlantılarıyla kontrol edilir. Belge tablosundan elle de sorgu yapılabilir. Aynı numarayı paylaşan takipler için her kaynağa bir kez başvurulur.
+- DocProof’ta yayımlanmış veya Teamcenter’da `Released` durumundaki revizyon, AW Center değerinden farklıysa takipçiye bildirim gösterilir. AW Center alanının boş olması da fark sayılır. `In Work` sonuçları bildirim oluşturmaz. Yerel numara veya revizyon değişince ilgili sonuç temizlenir. Şirket değişikliği yalnız ilgili belgenin teknik revizyon sonucunu temizler. Yeni farkın gösterilmesi için yeniden sorgu gerekir.
+- Revize hedef tarihi varsa o tarih, yoksa ilk hedef tarihi esas alınır. Teslim tarihi boşsa ve hedef tarihi geçmişse Aksiyon Merkezi takipçiye sorumlulara e-posta göndermeyi önerir. Uygulama taslak oluşturmaz ve e-posta göndermez.
+- Proje erişimi kalkarsa takip kontrolleri ve bildirimler durur. Takibi bırakmak o kullanıcının kayıtlı karşılaştırmalarını siler.
 
 Belge numarası veya numara yoksa belge adı hücresindeki satırlar belge sayısını belirler. Tek adı birden çok belge paylaşabilir. Dolu issue listesi her belge için bir değer gerektirir. Eşlenen panel ve ATA sütunları belgenin güncel üyeliklerini verir. Kapak, ATA ve document issue sütunları eşlenmediğinde önceki değerler korunur. Eşlenen sütunda belgenin bütün değerleri boşsa alan temizlenir. Çelişen tek değerli alanlar ilgili belgeyi durdurur. Diğer geçerli belgeler aktarılabilir.
 
 AW Center Excel çıktısı belge UUID’sini ve `record_version` değerini içerir. Eski sürümlü bir satır mevcut belgeyi, kapak revizyonunu veya panel üyeliklerini değiştirecekse belge grubu reddedilir. Aynı dosyanın değişiklik gerektirmeyen satırları yeniden aktarılabilir. Sürüm alanı bulunmayan kaynaklarda eşzamanlı değişiklik denetimi önizlemeden itibaren uygulanır. Eşlenmiş bir hücre Excel hatası veya sonucu kaydedilmemiş formül içeriyorsa ilgili belge grubu reddedilir.
 
-Organizasyon kataloğu proje ve normalize ad başına bir panel tutar. Bir panel birden fazla ATA içerebilir ve bir belge birden fazla panele bağlanabilir. Excel ve DOORS belge aktarımlarında sayısal ATA kodları `XX-XX` biçimine dönüştürülür. Rakam içermeyen `Hardware` veya `Software` gibi ATA değerleri yazıldığı biçimde, baştaki ve sondaki boşluklar kaldırılarak saklanır. Kesin eşleşen ATA'lar ilgili panele bağlanır. Belirsiz veya katalogla çelişen ATA'lar belge üzerinde boşta saklanır ve önizleme uyarısı oluşturur. Bildirim adayları, belgeye bağlı panel geneli sorumluları ve eşleşen ATA'ların sorumlularını kapsar.
+Organizasyon kataloğu proje ve normalize ad başına bir panel tutar. Bir panel birden fazla ATA içerebilir ve bir belge birden fazla panele bağlanabilir. Excel ve DOORS belge aktarımlarında sayısal ATA kodları `XX-XX` biçimine dönüştürülür. Rakam içermeyen `Hardware` veya `Software` gibi ATA değerleri yazıldığı biçimde, baştaki ve sondaki boşluklar kaldırılarak saklanır. Kesin eşleşen ATA'lar ilgili panele bağlanır. Belirsiz veya katalogla çelişen ATA'lar belge üzerinde boşta saklanır ve önizleme uyarısı oluşturur.
 
 Varsayılan `to_be_issued` ve `airworthiness_review` kodları değiştirilmeden `In Design` ve `Aw Review` olarak gösterilir. Hedef tarihi bulunmayan varsayılan In Design kaydı `In Design (date missing)` etiketi alır; gecikme hesaplaması revize hedefi önceleyerek Türkiye takvim gününü kullanır. Kullanıcıların özel durum etiketleri, kayıtlı katalog verisi ve audit geçmişi değiştirilmez. Compliance tarih görünümleri ve Excel tarih hücreleri `dd.MM.yyyy` kullanır; API ve date-picker kayıt değerleri ISO kalır.
 
@@ -254,7 +263,7 @@ Watcher reminder endpoint'i owner/assignee scope'undaki DCC kaydını, optimisti
 
 Ortak mail adapter'ında `EMAIL_TIMEOUT` varsayılan 10 saniyelik socket bekleme sınırıdır; değer pozitif, en fazla 30 saniye ve notification lease'inden kısa olmalıdır. Bu sınır DNS çözümlemesi veya tüm SMTP konuşması için toplam süre garantisi değildir. Worker her kuyrukta mevcut batch sayısı sınırını koruyarak kayıtları gönderimden hemen önce tek tek claim eder; sırada bekleyen kayıtların lease'i tüketilmez. Her kayıt aynı turda en fazla bir kez denenir; lease/retry süresi tur içinde dolsa da yeniden seçilmez. Timeout `MAIL_DELIVERY_TIMEOUT` ile mevcut retry akışına girer; Message-ID ve password-reset link'i korunur. Süresi dolmuş veya değişmiş lease ile gönderim başlatılmaz ve terminal sonuç yazılmaz. SMTP kabulünden sonra bağlantı kaybolursa retry yineleme riski taşır; stable Message-ID tam olarak bir kez teslim garantisi vermez.
 
-Parola sıfırlama, JIRA hatırlatması ve Compliance bildirimleri için
+`run_notification_worker` parola sıfırlama ile JIRA hatırlatma kuyruklarını işler.
 `backend/integrations/mail_delivery.py` sıradaki uygun kayıtları kilitler,
 süreli gönderim hakkı verir ve sonuç yazarken aynı hakkın hâlâ geçerli olduğunu
 denetler. Her modül kendi sorgusunu ve sırasını belirler. Alıcı denetimi, içerik,
@@ -440,11 +449,13 @@ View/component'ler doğrudan Axios import etmez, global store locator kullanmaz 
 
 ## Deployment ve migration ilkeleri
 
-18.12.2026 migration baseline’ı güncel modellerden yeniden üretilmiştir ve yalnız boş
-veritabanına kurulum içindir. Yeni kurulum boş katalogla açılır. Her yeni proje oluşturulduğunda bir `Unknown` durumu alır. Eski geliştirme
-veritabanına migration veya `--fake` uygulamak desteklenmez; disposable local reset
-için [runbook](local-database-reset.md) kullanılır. Bu baseline’dan sonraki model
-değişiklikleri yeni forward migration’larla ilerler.
+25.12.2026 tarihli `0001_baseline_20261225` her uygulamanın güncel model
+şemasını boş bir veritabanına kurar. `users.0002_account_setup` e-posta
+kimliği korumasını ve `Dashboard User` grubunu kurar. Proje kataloğu boş
+başlar. Yeni projelere oluşturulurken `Unknown` durumu eklenir. Eski
+geliştirme veritabanlarında yükseltme ve `--fake` desteklenmez. Yalnızca
+gözden çıkarılabilir veriler için [yerel sıfırlama kılavuzunu](local-database-reset.md)
+kullanın. Sonraki şema değişiklikleri için yeni migration oluşturun.
 
 Güncel production Windows'ta versioned release checkout'undan `launcher.py prod`
 ile çalışır. Database ayrı production SQLite dosyasıdır; development database'iyle
@@ -496,7 +507,7 @@ modülünü kullanır. `@reject_jira_credentials` dekoratörü, DRF kimlik doğr
 ardından ve iş akışı başlamadan önce gövde ve sorgu parametrelerini denetler.
 JIRA ekranı bağlantı kurulduğunda beş aracı da gösterir. Her aracın API’si `integrations.jira.permissions` içindeki Django uygulama izinlerini denetler. JIRA proje rolleri bu araçlara erişim sağlamaz. Proje gerektiren işlemlerde etkinlik ve `orgs.ProjectCapability` kontrolü, kayıt sahibi ve atanan kullanıcı sınırları korunur. Watcher ve Meeting Minutes için `/api/integrations/jira/projects/` yalnız etkin JIRA projelerinin adını ve slug değerini verir. Ayrı ECR iş akışı kendi proje rollerini kullanır.
 
-JIRA client/session ve business akışları `integrations/jira/` içindedir; model discovery `integrations/models.py`, signal wiring `IntegrationsConfig.ready` üzerinden yapılır. Proje capability ve erişim domain'i `jira` değeridir. 18.12.2026 fresh-only baseline’ında eski `dcc` migration-only app’i yoktur. JIRA tabloları ve M2M ilişkileri doğrudan `integrations/0001_baseline` ile oluşturulur; mevcut fiziksel tablo adları korunur. DCC doküman formatı ve persist edilmiş job-kind kimlikleri bu uygulama adından bağımsızdır.
+JIRA client/session ve business akışları `integrations/jira/` içindedir; model discovery `integrations/models.py`, signal wiring `IntegrationsConfig.ready` üzerinden yapılır. Proje capability ve erişim domain'i `jira` değeridir. 25.12.2026 fresh-only baseline’ında eski `dcc` migration-only app’i yoktur. JIRA tabloları ve M2M ilişkileri doğrudan `integrations/0001_baseline_20261225` ile oluşturulur; mevcut fiziksel tablo adları korunur. DCC doküman formatı ve persist edilmiş job-kind kimlikleri bu uygulama adından bağımsızdır.
 
 JIRA bağlantısı `/api/integrations/jira/session/` kaynağında yönetilir. POST gövdesi yalnız bir credential içerir: `JSESSIONID` veya `personal_access_token`. Data Center PAT, Bearer authentication ile doğrulanır; Jira kullanıcı adı AW Center kullanıcı adıyla büyük/küçük harf duyarsız eşleşmelidir. Session ID yöntemi farklı Jira hesabına bağlanabilir. GET/POST yalnız bağlantı durumu, süre sonu ve doğrulanmış `user: { username, display_name }` bilgisini döner; bağlantı yokken `user` null olur. Aktif bağlantı kullanıcıya özel şifreli cache içinde `JIRA_SESSION_TTL_SECONDS` boyunca yaşar. Başarılı PAT girişinde veritabanına ayrıca kullanıcıya ve JIRA adresine bağlı şifreli bir kayıt yazılır. JIRA bağlantısı ve PAT için kullanılan Fernet anahtarı, `INTEGRATION_CREDENTIAL_ENCRYPTION_KEY` üzerinden JIRA ve ortam için türetilir. JIRA ekranı açıldığında gövdesiz, CSRF korumalı PUT bu tokenı JIRA üzerinden tekrar doğrular. AW Center logout yalnız aktif bağlantıyı temizler. JIRA bağlantısını kesmek veya Session ID ile başarılı giriş yapmak kayıtlı PAT’ı siler. Anahtar değişirse kullanıcı yeni token girebilir. Credential URL/query, browser storage, kayıtlı içerik veya job payload'ına yazılmaz. Cache kaydında yöntem bulunmuyorsa mevcut Session ID bağlantısı olarak okunur.
 

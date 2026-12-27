@@ -4,15 +4,17 @@ from dataclasses import asdict
 import json
 import time
 
+from openpyxl.utils.exceptions import IllegalCharacterError
+
 from jobs.artifacts import materialize_job_input, temporary_output, remove_temporary_artifact
-from jobs.contracts import JobExecutionFailure, JobExecutionResult, JobCancelled, JobLeaseLost
+from jobs.contracts import JobExecutionFailure, JobExecutionResult, JobCancelled
 from jobs.execution import update_progress, cancellation_requested
 
 from .contracts import CompareError, ComparisonResult, resolve_options
 from .excel import inspect_excel, compare_excel
 from .matching import compare_text
 from .packaging import read_package
-from .readers import read_document
+from .readers import read_document, reading_input
 from .reports import write_report
 
 
@@ -69,11 +71,6 @@ def execute(job, *, inspection):
         return result
     except CompareError as error:
         raise JobExecutionFailure(error.detail, error.code) from error
-    except (JobCancelled, JobLeaseLost, JobExecutionFailure):
-        raise
-    except Exception as error:
-        raise JobExecutionFailure('The supplied files could not be compared. Check that they are readable and supported.',
-                                  'COMPARE_FAILED') from error
     finally:
         if input_path:
             remove_temporary_artifact(input_path)
@@ -85,17 +82,28 @@ def render_comparison(job, family, contents, selection, options, checkpoint):
     if family == 'excel':
         result = compare_excel(*contents, selection, options, checkpoint)
     else:
-        old, old_warnings = read_document(contents[0], family, checkpoint)
-        new, new_warnings = read_document(contents[1], family, checkpoint)
+        with reading_input('old', family):
+            old, old_warnings = read_document(contents[0], family, checkpoint)
+        with reading_input('new', family):
+            new, new_warnings = read_document(contents[1], family, checkpoint)
         result = ComparisonResult(family, options, compare_text(old, new, options, checkpoint), 'text',
                                   [f'Old: {item}' for item in old_warnings] + [f'New: {item}' for item in new_warnings])
     update_progress(job.id, 75, 'Writing comparison report.')
     extension = '.xlsx' if options.output_type == 'excel' else '.docx'
     path = temporary_output(extension)
+    completed = False
     try:
         write_report(result, path, checkpoint)
-        return JobExecutionResult(path, 'Comparison Result' + extension, 'Comparison report ready.',
-                                  {**result.counts, 'format': family, 'output_type': options.output_type})
-    except BaseException:
-        remove_temporary_artifact(path)
-        raise
+        report = JobExecutionResult(path, 'Comparison Result' + extension, 'Comparison report ready.',
+                                    {**result.counts, 'format': family, 'output_type': options.output_type})
+        completed = True
+        return report
+    except (IllegalCharacterError, ValueError) as error:
+        output = 'Excel' if options.output_type == 'excel' else 'Word'
+        raise CompareError(
+            f'The files were compared, but the {output} report could not represent the compared values.',
+            'COMPARE_REPORT_FAILED',
+        ) from error
+    finally:
+        if not completed:
+            remove_temporary_artifact(path)

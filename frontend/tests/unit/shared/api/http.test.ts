@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AxiosError, type AxiosAdapter } from 'axios'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
+import { handleRequest } from '@/shared/composables/promise'
 import {
   apiClient,
   cancelSessionScopedRequests,
@@ -13,6 +15,65 @@ afterEach(() => {
 })
 
 describe('authentication errors in binary downloads', () => {
+  it('retains the cause when an adapter resolves a non-success status', async () => {
+    const adapter: AxiosAdapter = async (config) => ({
+      config,
+      headers: {},
+      status: 409,
+      statusText: 'Conflict',
+      data: {
+        code: 'VERSION_CONFLICT',
+        detail: 'The document changed.',
+        recovery_hint: 'Reload the document.'
+      }
+    })
+    const notify = vi.fn()
+    const request = apiClient.put('test/', {}, { adapter })
+    await expect(handleRequest(request, undefined, notify)).rejects.toMatchObject({
+      status: 409,
+      code: 'VERSION_CONFLICT',
+      message: 'The document changed.'
+    })
+    expect(notify).toHaveBeenCalledWith({
+      detail: 'The document changed.',
+      hint: 'Reload the document.'
+    })
+  })
+
+  it('preserves specific non-authentication download failures across handleRequest', async () => {
+    const payload = {
+      detail: 'The job result has expired.',
+      code: 'JOB_OUTPUT_MISSING',
+      recovery_hint: 'Check the original job in Job Center.',
+      request_id: 'internal-only'
+    }
+    const adapter: AxiosAdapter = async (config) => {
+      throw new AxiosError('Not found', 'ERR_BAD_REQUEST', config, undefined, {
+        data: new Blob([JSON.stringify(payload)], { type: 'application/json; charset=utf-8' }),
+        status: 404,
+        statusText: 'Not found',
+        headers: {},
+        config
+      })
+    }
+    const notify = vi.fn()
+    const request = apiClient.get('jobs/example/download/', { responseType: 'blob', adapter })
+    const error = await handleRequest(request, undefined, notify).catch((reason) => reason)
+    expect(error).toMatchObject({ status: 404, code: payload.code })
+    expect(notify).toHaveBeenCalledWith({ detail: payload.detail, hint: payload.recovery_hint })
+    expect(formatApiErrorFeedback(error)).toEqual(notify.mock.calls[0][0])
+  })
+
+  it('distinguishes an offline browser when no response exists', async () => {
+    vi.stubGlobal('navigator', { onLine: false })
+    const notify = vi.fn()
+    const request = Promise.reject(new AxiosError('technical details', 'ERR_NETWORK'))
+    await expect(handleRequest(request, undefined, notify)).rejects.toThrow(/offline/i)
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ hint: expect.stringMatching(/connect/i) })
+    )
+  })
+
   it.each(['NOT_AUTHENTICATED', 'PERMISSION_DENIED', 'malformed', 'html', 'oversized'])(
     'invalidates the session only for a bounded JSON NOT_AUTHENTICATED response: %s',
     async (kind) => {

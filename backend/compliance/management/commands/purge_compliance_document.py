@@ -4,14 +4,16 @@ from uuid import UUID
 
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
+from rest_framework.exceptions import APIException
 
-from compliance.purging import DocumentPurgeError, purge_document
+from compliance.models import ComplianceDocument
+from compliance.purging import purge_document
 
 
 class Command(BaseCommand):
-    """Permanently delete exactly one archived document after operator confirmation."""
+    """Permanently delete exactly one document after operator confirmation."""
 
-    help = "Permanently purge one archived compliance document and retain audit evidence."
+    help = "Permanently purge one compliance document and retain audit evidence."
 
     def add_arguments(self, parser):
         parser.add_argument("--document-id", required=True, type=UUID)
@@ -33,17 +35,21 @@ class Command(BaseCommand):
 
         user_model = get_user_model()
         try:
-            operator = user_model.objects.get(username=options["operator"], is_active=True)
+            operator = user_model.objects.get(username=options["operator"], is_active=True, is_superuser=True)
         except user_model.DoesNotExist as error:
             raise CommandError("The purge operator is unavailable.") from error
         try:
+            document = ComplianceDocument.objects.select_related("project").get(pk=document_id)
             purge_document(
+                project=document.project,
                 document_id=document_id,
                 expected_version=expected_version,
                 operator=operator,
                 reason=reason,
             )
-        except DocumentPurgeError as error:
+        except ComplianceDocument.DoesNotExist as error:
+            raise CommandError("The compliance document does not exist.") from error
+        except APIException as error:
             raise CommandError(str(error)) from error
 
         self.stdout.write(self.style.SUCCESS(f"Purged compliance document {document_id}."))

@@ -34,10 +34,7 @@ function activityContent(item: ICompDocActivity): string {
     const transitionLabel = `${item.previous_status || 'Unknown'} → ${item.status}`
     return item.reason ? `${transitionLabel}: ${item.reason}` : transitionLabel
   }
-  if (item.type === 'history') {
-    return item.reason || `Document ${String(item.status || 'updated').toLowerCase()}`
-  }
-  return `${item.type}: ${item.status}${item.reason ? ` — ${item.reason}` : ''}`
+  return item.reason || `Document ${String(item.status || 'updated').toLowerCase()}`
 }
 </script>
 

@@ -1,5 +1,6 @@
 import { createUuid } from '@/shared/utils/uuid'
 import { apiClient } from '@/shared/api/http'
+import { errorFeedback, RequestError } from '@/shared/api/apiError'
 import { compdocCollectionPath } from '@/shared/api/apiPaths'
 import type { CompDocCreatePayload } from '@/features/compliance/api/compdocPayload'
 import type { Job, JobStatus } from '@/features/jobs/api/jobs'
@@ -93,6 +94,7 @@ export type OpenAllocation = Pick<
   'id' | 'version' | 'status' | 'number' | 'updated_at'
 > & {
   document_name: string
+  company?: string
   job_status: JobStatus | null
 }
 
@@ -153,7 +155,11 @@ export async function fetchNumberingFormat(
     job = (await apiClient.get<Job>(`jobs/${job.id}/`, { signal })).data
   }
   if (job.status !== 'succeeded' || !job.download_url) {
-    throw new Error(job.message || 'Number format fields could not be loaded.')
+    throw new RequestError(
+      errorFeedback(job.message || 'Number format fields could not be loaded.', job.recovery_hint),
+      undefined,
+      job.error_code
+    )
   }
   const { data } = await apiClient.get<NumberingFormat>(job.download_url, {
     responseType: 'json',

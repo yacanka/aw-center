@@ -25,7 +25,7 @@
       </n-form>
 
       <n-alert v-if="errorMessage" type="error" closable @close="errorMessage = ''">
-        {{ errorMessage }}
+        <ErrorMessage :message="errorMessage" />
       </n-alert>
 
       <DccCreationPreview
@@ -48,6 +48,8 @@
 </template>
 
 <script setup lang="ts">
+import { issueReference } from '../models/issueReference'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
@@ -58,15 +60,23 @@ import {
   confirmDccDocumentJob,
   previewDccDocumentJob
 } from '@/features/integrations/jira/api/dccJobs'
+import { useJiraConnectionNavigation } from '../composables/useJiraConnectionNavigation'
 import { useJiraStore } from '@/features/integrations/jira/stores/jira'
 
 const jiraStore = useJiraStore()
+const { reconnectJira } = useJiraConnectionNavigation()
+function handleFailure(error: unknown): never {
+  void reconnectJira(error)
+  throw error
+}
 const preview = useIdempotentAction()
 const initialUrl = useRoute().query.url
 const issueUrl = ref(typeof initialUrl === 'string' ? initialUrl : '')
 const submitting = ref(false)
 const confirming = ref(false)
-const canSubmit = computed(() => Boolean(jiraStore.isJiraConnected && issueUrl.value.trim()))
+const canSubmit = computed(() =>
+  Boolean(jiraStore.isJiraConnected && issueUrl.value.trim() && !submitting.value)
+)
 const {
   job: currentJob,
   errorMessage,
@@ -80,10 +90,11 @@ const {
 
 async function previewDcc(): Promise<void> {
   if (!canSubmit.value) return
-  const issue = issueUrl.value.trim()
+  const issue = issueReference(issueUrl.value) ?? issueUrl.value.trim()
+  issueUrl.value = issue
   await runAction(
     submitting,
-    () => preview.run(issue, (key) => previewDccDocumentJob(issue, key)),
+    () => preview.run(issue, (key) => previewDccDocumentJob(issue, key)).catch(handleFailure),
     () =>
       window.$notification.success({
         title: 'DCC preview ready',
@@ -95,16 +106,18 @@ async function previewDcc(): Promise<void> {
 
 async function confirmPreview(warningCodes: string[]): Promise<void> {
   const job = currentJob.value
-  if (job?.status !== 'awaiting_confirmation') return
+  if (confirming.value || job?.status !== 'awaiting_confirmation') return
   await runAction(
     confirming,
-    () => confirmDccDocumentJob(job.id, warningCodes),
+    () => confirmDccDocumentJob(job.id, warningCodes).catch(handleFailure),
     () =>
       window.$notification.success({
         title: 'DCC queued',
-        description: 'The reviewed snapshot is available to the worker.',
+        description:
+          'The DOCX will download when ready. Stay on this screen or return to Job Center later.',
         duration: 3000
-      })
+      }),
+    true
   )
 }
 </script>

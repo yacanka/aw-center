@@ -1,4 +1,5 @@
-import type { RouteMeta, RouteRecordName } from 'vue-router'
+import { canUseJiraDocuments } from '../models/jiraAccess'
+import type { LocationQuery, RouteMeta, RouteRecordName } from 'vue-router'
 import type { IUser } from '@/features/session/models/auth'
 import {
   AUTHENTICATED_ACCESS,
@@ -11,6 +12,7 @@ import type { SessionStatus } from '@/features/session/stores/session'
 export interface SessionRouteTarget {
   name: RouteRecordName | null | undefined
   fullPath: string
+  query?: LocationQuery
   meta: RouteMeta
 }
 
@@ -51,7 +53,13 @@ export async function resolveSessionRoute(
   if (user?.dashboard_only === true && target.meta.certification !== true) {
     return authenticatedHomeRoute(user)
   }
-  if (decision === 'forbidden') {
+  const tab = target.query?.jira_tab
+  const documentRequest =
+    target.name === 'jira' &&
+    (tab === 'documents' ||
+      tab === 'templateLibrary' ||
+      (!tab && typeof target.query?.document_job === 'string'))
+  if (decision === 'forbidden' || (documentRequest && user && !canUseJiraDocuments(user))) {
     return { name: 'unauthorized', query: { from: target.fullPath } }
   }
   return true

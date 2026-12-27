@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { formatTurkishDate } from '@/shared/utils/time'
 import { computed, h, ref, onMounted } from 'vue'
 import { useDdfAssessment } from '@/features/tools/composables/useDdfAssessment'
@@ -281,7 +282,7 @@ onMounted(() => fetchDdf())
     </n-flex>
   </n-flex>
   <n-alert v-if="store.listError" type="error" role="alert">
-    {{ store.listError }}
+    <ErrorMessage :message="store.listError" />
     <n-button :loading="store.isLoading" @click="store.fetchDdf()">Retry</n-button>
   </n-alert>
   <n-flex v-else justify="end">
@@ -302,6 +303,6 @@ onMounted(() => fetchDdf())
     @update:page-size="(size: number) => fetchDdf(1, size)"
   />
   <UpdateForm ref="viewPopup" />
-  <UploadPopup ref="uploadPopup" />
+  <UploadPopup ref="uploadPopup" @saved="viewPopup?.openModal($event, 'view')" />
   <Graph ref="graph" />
 </template>

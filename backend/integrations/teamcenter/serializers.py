@@ -65,7 +65,7 @@ class ExecuteSavedQuerySerializer(serializers.Serializer):
     def validate(self, attributes):
         """Require one value for every query entry."""
         if len(attributes["entries"]) != len(attributes["values"]):
-            raise serializers.ValidationError("entries and values must have equal lengths.")
+            raise serializers.ValidationError("Provide exactly one value for each Teamcenter query entry.")
         return attributes
 
 

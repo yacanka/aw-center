@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { ErrorFeedback } from '@/shared/api/apiError'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { onMounted, ref } from 'vue'
 import { projectError } from '../models/management'
 import {
@@ -9,7 +11,7 @@ import {
 const emit = defineEmits<{ close: []; saved: [message: string] }>()
 const settings = ref<ProjectSettings>()
 const busy = ref(false)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 onMounted(async () => {
   try {
     settings.value = await fetchProjectSettings()
@@ -68,7 +70,7 @@ async function save() {
           <template #create-button-default>Klasör ekle</template>
         </n-dynamic-input>
       </n-form>
-      <n-alert v-if="error" type="error" role="alert">{{ error }}</n-alert>
+      <n-alert v-if="error" type="error" role="alert"><ErrorMessage :message="error" /></n-alert>
       <template #footer>
         <n-space>
           <n-button :disabled="busy" @click="emit('close')">Vazgeç</n-button>

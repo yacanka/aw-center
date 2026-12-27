@@ -18,6 +18,7 @@
                 </div>
                 <CertificationLayout v-else-if="isDashboardOnly" />
                 <AuthenticatedLayout v-else />
+                <ConnectionPrompt v-if="pending" :request="pending" />
               </UiFeedbackBridge>
               <PwaInstallPrompt v-if="!isDashboardOnly" />
             </div>
@@ -29,20 +30,28 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, ref, watchEffect } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch, watchEffect } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
 import { darkTheme, lightTheme, dateTrTR, trTR, enUS } from 'naive-ui'
+import { provideConnectionPrompt } from '@/features/integrations/composables/useConnectionPrompt'
 import UiFeedbackBridge from '@/app/components/UiFeedbackBridge.vue'
 import PwaInstallPrompt from '@/app/components/PwaInstallPrompt.vue'
 import { useSessionStore } from '@/features/session/stores/session'
 import { applyPreferredTheme, resolvePreferredTheme, themeOverrides } from './services/theme'
 
+const ConnectionPrompt = defineAsyncComponent(
+  () => import('@/features/integrations/components/ConnectionPrompt.vue')
+)
 const AuthenticatedLayout = defineAsyncComponent(() => import('@/app/layouts/ProtectedLayout.vue'))
 const CertificationLayout = defineAsyncComponent(
   () => import('@/app/layouts/CertificationLayout.vue')
 )
 const userStore = useSessionStore()
 const route = useRoute()
+const { pending, cancel } = provideConnectionPrompt()
+watch([() => route.path, () => userStore.isAuthenticated, () => userStore.getUser.id], cancel, {
+  flush: 'sync'
+})
 const isDashboardOnly = computed(() => userStore.getUser.dashboard_only === true)
 const scheme = window.matchMedia('(prefers-color-scheme: dark)')
 const systemTheme = ref<'dark' | 'light'>(scheme.matches ? 'dark' : 'light')

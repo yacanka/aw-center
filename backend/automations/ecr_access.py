@@ -28,6 +28,18 @@ def has_ecr_role(user, workflow, minimum_role) -> bool:
     return minimum_role in ecr_roles(user, workflow)
 
 
+def require_ecr_preview_role(user) -> None:
+    """Authorize parsing one's own upload before any project has been selected."""
+
+    if not authorized_project_ids(user, JIRA_DOMAIN, OPERATOR).exists():
+        raise PermissionDenied(
+            detail={
+                "detail": "An enabled project with the JIRA operator role is required.",
+                "code": "DCC_PROJECT_ROLE_REQUIRED",
+            }
+        )
+
+
 def require_ecr_role(user, workflow, minimum_role) -> None:
     """Reject an ECR transition without disclosing project internals."""
 

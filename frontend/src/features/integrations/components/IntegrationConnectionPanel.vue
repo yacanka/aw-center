@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { ErrorFeedback } from '@/shared/api/apiError'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import {
   CheckmarkCircle20Regular,
   Circle16Regular,
@@ -14,7 +16,7 @@ import type { HubStatus } from '../models/integrationDiagnostics'
 defineProps<{
   name: string
   state?: ConnectionState
-  detail?: string
+  detail?: ErrorFeedback
   connectedLabel?: string
   faultStage?: string
   hub?: HubStatus
@@ -76,13 +78,15 @@ const healthIcons = {
           </n-tag>
         </n-flex>
         <div v-if="hub?.diagnostic" class="connection-info">
-          <n-text v-if="detail" class="app-long-content">{{ detail }}</n-text>
+          <n-text v-if="detail" class="app-long-content"><ErrorMessage :message="detail" /></n-text>
           <IntegrationFaultPath
             :target="hub.diagnostic.target"
             :stage="hub.diagnostic.stage"
             :icon="hub.diagnostic.icon"
           />
-          <n-text class="app-long-content">{{ hub.diagnostic.detail }}</n-text>
+          <n-text class="app-long-content"
+            ><ErrorMessage :message="hub.diagnostic.detail"
+          /></n-text>
         </div>
         <div
           v-else-if="hub && (detail || (faultStage && state === 'disconnected'))"
@@ -93,9 +97,11 @@ const healthIcons = {
             :target="name"
             :stage="faultStage"
           />
-          <n-text v-if="detail" class="app-long-content">{{ detail }}</n-text>
+          <n-text v-if="detail" class="app-long-content"><ErrorMessage :message="detail" /></n-text>
         </div>
-        <n-text v-else-if="detail" class="connection-detail app-long-content">{{ detail }}</n-text>
+        <n-text v-else-if="detail" class="connection-detail app-long-content"
+          ><ErrorMessage :message="detail"
+        /></n-text>
       </component>
     </div>
     <div v-if="$slots.actions" class="connection-actions">

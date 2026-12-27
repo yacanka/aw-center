@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from rest_framework import status
 from rest_framework.exceptions import APIException
 
-from .models import CoverPage
+from .models import ComplianceDocument, CoverPage, RevisionCheck
 
 
 class CoverPageVersionConflict(APIException):
@@ -62,3 +62,17 @@ def decide_cover_change(data, *, creating, current, matched, shared_blank, confi
     if expected != target.version:
         raise CoverPageVersionConflict()
     return CoverChange(target, data["number"], data.get("issue", target.issue), revise=True)
+
+
+def version_shared_documents(cover_page, user, *, editing_document_id=None):
+    """Version every existing sibling under the caller's project/cover locks."""
+
+    RevisionCheck.objects.filter(follow__document__cover_page=cover_page, target=RevisionCheck.Target.COVER).delete()
+    documents = ComplianceDocument.objects.select_for_update().filter(
+        cover_page=cover_page,
+    ).exclude(pk=editing_document_id).order_by("pk")
+    for document in documents:
+        document.version += 1
+        document._history_user = user
+        document._change_reason = "Shared cover page revision changed."
+        document.save(update_fields=["version", "updated_at"])

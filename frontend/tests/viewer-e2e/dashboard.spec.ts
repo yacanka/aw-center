@@ -118,6 +118,7 @@ for (const [width, theme] of [
       id: summary.risk.priorities[0].document_id,
       document_name: 'Read-only document',
       document_no: 'DOC-01',
+      company: 'Alpha Systems',
       status: 'to_be_issued',
       panel: 'Controls, Systems',
       panel_id: '23',
@@ -138,8 +139,7 @@ for (const [width, theme] of [
       cover_page_issue: '1',
       target_date: '2026-11-25',
       revised_target_date: null,
-      release_date: null,
-      next_action_due_date: null
+      release_date: null
     }
     const rows = [
       first,
@@ -147,6 +147,7 @@ for (const [width, theme] of [
         ...first,
         id: randomUUID(),
         document_name: 'Other ATA',
+        company: 'Beta',
         panel: 'Systems',
         panel_id: '21',
         panel_memberships: [{ id: '21', panel: 'Systems', atas: ['28'] }],
@@ -242,7 +243,7 @@ for (const [width, theme] of [
       /^\/assets\/favicon-[\w-]+\.ico$/
     )
     await expect(page.locator('.project-label')).toHaveText([
-      'Hürjet',
+      'Hürjet · HRJ',
       'OGM SAH / 10 TON GMH',
       'Özgür',
       'BKM'
@@ -253,16 +254,17 @@ for (const [width, theme] of [
     const ogm = page.getByRole('link', { name: 'OGM SAH / 10 TON GMH', exact: true })
     await expect(ogm.locator('.artwork svg')).toBeVisible()
     await expect(ogm.locator('img')).toHaveCount(0)
-    const customArtwork = page.getByRole('button', { name: 'Hürjet', exact: true }).locator('img')
+    const customArtwork = page
+      .getByRole('link', { name: 'Hürjet · HRJ', exact: true })
+      .locator('img')
     await expect(customArtwork).toHaveCSS('object-fit', 'contain')
     await expect(customArtwork).toHaveAttribute('alt', '')
     await expect(customArtwork).toHaveAttribute('src', /^blob:/)
     await customArtwork.evaluate((image: HTMLImageElement) => image.decode())
-    await page.getByRole('button', { name: 'Hürjet', exact: true }).click()
-    const hurjetPicker = page.getByRole('dialog', { name: 'Hürjet' })
-    await expect(hurjetPicker.getByRole('link', { name: 'HRJ' })).toHaveAttribute('href', /#\/hrj$/)
-    await page.keyboard.press('Escape')
-    await expect(hurjetPicker).toBeHidden()
+    const single = page.getByRole('link', { name: 'Hürjet · HRJ', exact: true })
+    await expect(single).toHaveAttribute('href', /#\/hrj$/)
+    await expect(single).toHaveAttribute('target', '_blank')
+    await expect(single).not.toHaveAttribute('aria-haspopup', 'dialog')
     await expect(page.getByText('Son okuma', { exact: false })).toContainText('25.11.2026 12:00:00')
     const family = page.getByRole('button', { name: 'Özgür', exact: true })
     await expect(family).toBeVisible()
@@ -390,6 +392,7 @@ for (const [width, theme] of [
     await expect(page.getByRole('button', { name: /^Tip sertifikasını önizle/ })).toHaveCount(0)
     await expect(preview).toBeHidden()
     await expect(page.getByText('Active documents', { exact: true })).toBeVisible()
+    await expect(page.getByText('Overdue actions', { exact: true })).toHaveCount(0)
     await expect(page.getByText('Document release status', { exact: true })).toBeVisible()
     await expect(page.getByText('12 days late', { exact: true })).toBeVisible()
     await expect(page.getByText('Revised plan · 10.07.2026', { exact: true })).toBeVisible()
@@ -471,7 +474,14 @@ for (const [width, theme] of [
     const firstDocument = page.getByRole('button', { name: first.document_name })
     await expect(firstDocument).toBeVisible()
     await expect(page.getByRole('button', { name: 'Other ATA' })).toHaveCount(0)
-    const search = page.getByRole('textbox', { name: 'Ad veya numara ara' })
+    const search = page.getByRole('textbox', { name: 'Ad, numara veya şirket ara' })
+    const company = page.getByRole('textbox', { name: 'Şirkete göre filtrele' })
+    await expect(page.getByRole('cell', { name: first.company })).toBeVisible()
+    await search.fill('alpha')
+    await expect(firstDocument).toBeVisible()
+    await company.fill('Beta')
+    await expect(page.getByText('0 doküman', { exact: true })).toBeVisible()
+    await company.clear()
     await search.fill('DOC-02')
     await expect(firstDocument).toHaveCount(0)
     await search.fill('doc-01')
@@ -487,6 +497,7 @@ for (const [width, theme] of [
       detail.getByText('Paneli atanmamış ATA').locator('xpath=following-sibling::dd[1]')
     ).toHaveText('99')
     for (const [label, value] of [
+      ['Şirket', first.company],
       ['Doküman revizyonu', '2'],
       ['Kapak revizyonu', '1']
     ]) {
@@ -508,14 +519,21 @@ for (const [width, theme] of [
       .toEqual(['POST /viewer/refresh', 'GET /viewer/projects/blok30/documents'])
     await expect(page.getByText('Son okuma', { exact: false })).toContainText('12:20:00')
     await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
+    const restoredRow = page.getByRole('row', { name: 'Focus Systems · 27', exact: true })
+    await expect(restoredRow).toHaveAttribute('aria-selected', 'true')
+    await restoredRow.press('Enter')
     await expect(labels).toHaveCount(10)
     await page.getByRole('tab', { name: 'Cover Page Number' }).click()
-    await page.getByRole('row', { name: 'Focus C1', exact: true }).press('Enter')
+    await page.getByRole('row', { name: 'Focus Systems · 27, 28', exact: true }).press('Enter')
     await page.getByRole('link', { name: 'Delayed', exact: true }).click()
-    await expect(page).toHaveURL(/dashboard_cover_page_no=C1/)
+    await expect(page).toHaveURL(/dashboard_panel=Systems/)
     await expect(firstDocument).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Other ATA' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Other ATA' })).toBeVisible()
+    await company.fill('beta')
+    await expect(firstDocument).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Other ATA' })).toBeVisible()
     await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
+    await page.getByRole('row', { name: 'Focus Systems · 27, 28', exact: true }).press('Enter')
     await page.getByRole('link', { name: 'A', exact: true }).click()
     await expect(firstDocument).toBeVisible()
     await expect(page.getByRole('button', { name: 'Other ATA' })).toHaveCount(0)
@@ -554,8 +572,15 @@ for (const [width, theme] of [
     await expect(firstDocument).toHaveCount(0)
     returnAesaRows()
     await expect(page.getByText('0 doküman', { exact: true })).toBeVisible()
-    source.projects = []
+    source.projects = source.projects.filter((item) => item.slug === 'blok30')
+    await page.goto('/ui/test/#/')
+    await page.reload()
+    await expect(page).toHaveURL('/ui/test/#/blok30')
     await page.getByRole('link', { name: 'Proje seçimi' }).click()
+    await expect(page).toHaveURL('/ui/test/#/?picker=1')
+    await expect(page.getByRole('link', { name: /Blok 30/ })).toBeVisible()
+    source.projects = []
+    await page.reload()
     await expect(page.getByText('Kaynakta görüntülenebilecek proje bulunamadı.')).toBeVisible()
     await expect(page.getByRole('link', { name: 'Dashboard', exact: true })).toHaveCount(0)
     expect(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0])

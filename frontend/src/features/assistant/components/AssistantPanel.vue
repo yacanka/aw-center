@@ -43,7 +43,7 @@
         </div>
         <n-spin v-if="store.catalogPending" size="small" aria-label="Loading applications" />
         <n-alert v-if="store.catalogError" type="warning" class="panel-alert"
-          ><span class="plain-error">{{ store.catalogError }}</span
+          ><span class="plain-error"><ErrorMessage :message="store.catalogError" /></span
           ><n-button class="touch-control" @click="store.loadCatalog(true)"
             >Reload applications</n-button
           ></n-alert
@@ -61,7 +61,7 @@
           type="info"
           class="panel-alert"
         >
-          Connect AI Chat in Integration Hub to send messages.
+          Connect AI Chat to send messages.
           <n-button text type="primary" class="touch-control" @click="openAiConnection">
             Connect AI Chat
           </n-button>
@@ -116,8 +116,7 @@
         </div>
         <n-button v-if="newReply" @click="scrollToLatest">New reply</n-button>
         <n-alert v-if="store.error" type="warning" class="panel-alert" role="alert"
-          ><span class="plain-error">{{ store.error }}</span>
-          <p v-if="store.errorCode === 'THROTTLED'">Wait a minute before trying again.</p>
+          ><span class="plain-error"><ErrorMessage :message="store.error" /></span>
           <n-button v-if="store.canRetry && configured" class="touch-control" @click="store.retry"
             >Try again</n-button
           ></n-alert
@@ -157,24 +156,33 @@
 </template>
 
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, nextTick, ref, watch } from 'vue'
-import { NDrawer, NDrawerContent, useThemeVars, type InputInst } from 'naive-ui'
-import { useRoute, useRouter } from 'vue-router'
-import { useAssistantStore } from '@/features/assistant/stores/assistant'
-import { assistantCharacterCount } from '@/features/assistant/api/assistant'
+import { NDrawer, NDrawerContent, useThemeVars } from 'naive-ui'
+import { useConnectionPrompt } from '@/features/integrations/composables/useConnectionPrompt'
+import { useAssistantConversation } from '../composables/useAssistantConversation'
 import AssistantMessage from './AssistantMessage.vue'
 
 const props = defineProps<{ show: boolean }>()
 const emit = defineEmits<{ 'update:show': [value: boolean] }>()
-const store = useAssistantStore()
-const route = useRoute()
-const router = useRouter()
+const {
+  store,
+  input,
+  draft,
+  newReply,
+  configured,
+  characterCount,
+  tooLong,
+  canSend,
+  trackScroll,
+  scrollToLatest,
+  newConversation,
+  submit,
+  onKeydown
+} = useAssistantConversation(() => props.show)
+const promptConnection = useConnectionPrompt()
 const themeVars = useThemeVars()
-const draft = ref('')
-const input = ref<InputInst | null>(null)
-const conversation = ref<HTMLElement | null>(null)
 let returnFocus: HTMLElement | null = null
-const configured = computed(() => store.catalog?.status === 'configured')
 const showFallback = computed(() =>
   Boolean(store.catalog && (!configured.value || store.errorCode === 'AI_CONFIGURATION_ERROR'))
 )
@@ -199,25 +207,6 @@ const matchingGuides = computed(() => {
     return terms.every((term) => text.includes(term))
   })
 })
-let following = true
-const newReply = ref(false)
-function trackScroll() {
-  const el = conversation.value
-  if (!el) return
-  following = el.scrollHeight - el.clientHeight - el.scrollTop < 32
-  if (following) newReply.value = false
-}
-function scrollToLatest() {
-  const el = conversation.value
-  if (el) el.scrollTop = el.scrollHeight
-  following = true
-  newReply.value = false
-}
-const characterCount = computed(() => assistantCharacterCount(draft.value))
-const tooLong = computed(() => characterCount.value > 4000)
-const canSend = computed(
-  () => configured.value && !store.pending && Boolean(draft.value.trim()) && !tooLong.value
-)
 
 watch(
   () => props.show,
@@ -225,17 +214,10 @@ watch(
     if (!show) return
     returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
     await store.loadCatalog(store.catalog?.status === 'disconnected')
+    if (props.show && store.catalog?.status === 'disconnected') await promptConnection('ai-chat')
     if (props.show) await focusInput()
   },
   { immediate: true }
-)
-watch(
-  () => [store.messages.length, store.pending],
-  async () => {
-    await nextTick()
-    if (following) scrollToLatest()
-    else if (!store.pending && store.messages.at(-1)?.role === 'assistant') newReply.value = true
-  }
 )
 
 async function focusInput(): Promise<void> {
@@ -246,26 +228,7 @@ function restoreFocus(): void {
   returnFocus?.focus()
 }
 function openAiConnection() {
-  emit('update:show', false)
-  void router.push({ name: 'integrations', query: { connect: 'ai-chat' } })
-}
-async function newConversation(): Promise<void> {
-  scrollToLatest()
-  store.resetConversation()
-  draft.value = ''
-  await focusInput()
-}
-async function submit(): Promise<void> {
-  if (!canSend.value) return
-  const message = draft.value
-  draft.value = ''
-  await store.send(message, route.path)
-  if (props.show && following) await focusInput()
-}
-function onKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
-  event.preventDefault()
-  void submit()
+  void promptConnection('ai-chat')
 }
 </script>
 

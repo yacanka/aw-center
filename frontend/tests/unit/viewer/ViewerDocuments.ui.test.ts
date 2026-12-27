@@ -12,6 +12,7 @@ const multiPanel: ViewerDocument = {
   id: '00000000-0000-4000-8000-000000000021',
   document_name: 'Multi-panel CAT A',
   document_no: null,
+  company: 'Alpha Systems',
   status: 'unknown',
   panel: 'Controls, Systems',
   panel_id: controls.id,
@@ -29,13 +30,13 @@ const multiPanel: ViewerDocument = {
   cover_page_issue: null,
   target_date: null,
   revised_target_date: null,
-  release_date: null,
-  next_action_due_date: null
+  release_date: null
 }
 const unassigned: ViewerDocument = {
   ...multiPanel,
   id: '00000000-0000-4000-8000-000000000023',
   document_name: 'Unassigned CAT',
+  company: '',
   panel: 'Unassigned',
   panel_id: 'unassigned',
   panel_memberships: [],
@@ -101,7 +102,7 @@ const cases: Array<[string, LocationQueryRaw, string[]]> = [
   ['unassigned ID excludes members', { dashboard_cat: 'A', dashboard_panel_id: 'unassigned' }, []]
 ]
 
-it.each(cases)('filters document rows for %s', async (_label, query, expected) => {
+async function mountDocuments(query: LocationQueryRaw, rows: ViewerDocument[]) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/', component: ViewerDocuments }]
@@ -109,7 +110,7 @@ it.each(cases)('filters document rows for %s', async (_label, query, expected) =
   await router.push({ path: '/', query })
   const table = { name: 'NDataTable', props: ['data'], template: '<div />' }
   const wrapper = mount(ViewerDocuments, {
-    props: { project: 'hys', loadDocuments: async () => [multiPanel, unassigned] },
+    props: { project: 'hys', loadDocuments: async () => rows },
     global: {
       plugins: [router],
       stubs: {
@@ -117,7 +118,6 @@ it.each(cases)('filters document rows for %s', async (_label, query, expected) =
         NFlex: { template: '<div><slot /></div>' },
         NAlert: true,
         NButton: true,
-        NInput: true,
         NModal: true,
         NTag: true,
         NText: true,
@@ -125,11 +125,40 @@ it.each(cases)('filters document rows for %s', async (_label, query, expected) =
       }
     }
   })
-
-  try {
-    await flushPromises()
+  await flushPromises()
+  const visibleIds = () => {
     const displayed: ViewerDocument[] = wrapper.findComponent(table).props('data')
-    expect(displayed.map(({ id }) => id)).toEqual(expected)
+    return displayed.map(({ id }) => id)
+  }
+  return { wrapper, visibleIds }
+}
+
+it.each(cases)('filters document rows for %s', async (_label, query, expected) => {
+  const { wrapper, visibleIds } = await mountDocuments(query, [multiPanel, unassigned])
+  try {
+    expect(visibleIds()).toEqual(expected)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('distinguishes identical names and numbers by company and resets both filters on project change', async () => {
+  const first = { ...multiPanel, document_no: 'DOC-1' }
+  const second = { ...first, id: '00000000-0000-4000-8000-000000000024', company: 'Beta' }
+  const { wrapper, visibleIds } = await mountDocuments({}, [first, second, unassigned])
+  try {
+    const [search, company] = wrapper.findAll('input')
+    await search.setValue('  ALPHA  ')
+    expect(visibleIds()).toEqual([first.id])
+    await search.setValue('doc-1')
+    await company.setValue('  bET  ')
+    expect(visibleIds()).toEqual([second.id])
+    await company.setValue('')
+    expect(visibleIds()).toEqual([first.id, second.id])
+    await company.setValue('alpha')
+    await wrapper.setProps({ project: 'other' })
+    await flushPromises()
+    expect(visibleIds()).toEqual([first.id, second.id, unassigned.id])
   } finally {
     wrapper.unmount()
   }

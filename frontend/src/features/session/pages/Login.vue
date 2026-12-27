@@ -100,7 +100,7 @@ function openPasswordRecovery(): void {
                 v-model:value="loginCredentials.username"
                 type="text"
                 maxlength="6"
-                placeholder="Enter your registration number"
+                placeholder="Enter your registration number (e.g. U12345)"
                 :input-props="{
                   autocomplete: 'username',
                   spellcheck: false,

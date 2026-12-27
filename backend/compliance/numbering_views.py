@@ -79,6 +79,7 @@ class CoverPageAllocationCollectionView(ProjectComplianceMixin, APIView):
         return paginator.get_paginated_response([{
             "id": str(item.pk), "version": item.version, "status": item.status,
             "document_name": item.document_snapshot.get("document_name", ""),
+            "company": item.document_snapshot.get("company", ""),
             "number": item.remote_number, "updated_at": item.updated_at,
             "job_status": item.current_job.status if item.current_job_id else None,
         } for item in page])

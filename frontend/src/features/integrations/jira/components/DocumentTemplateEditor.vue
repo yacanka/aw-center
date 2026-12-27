@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import type { ErrorFeedback } from '@/shared/api/apiError'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import { matchFields } from '@/shared/utils/matchFields'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import type { UploadFileInfo } from 'naive-ui'
 import { selectedUploadFile } from '@/shared/utils/uploads'
@@ -26,10 +29,36 @@ const file = ref<File | null>(null)
 const issue = ref<ResolvedDocumentIssue | null>(props.initialIssue ?? null)
 const placeholders = ref<Placeholder[]>(props.template?.placeholders || [])
 const mapped = ref(new Map(Object.entries(props.template?.mapping || {})))
+const manual = new Set<string>(props.template?.placeholders.map((item) => item.name) ?? [])
+const suggestions = ref(new Map<string, string>())
+const automatic = ref(new Set<string>())
+const showAll = ref(false)
+const visiblePlaceholders = computed(() =>
+  placeholders.value.filter((item) => showAll.value || !automatic.value.has(item.name))
+)
+watch([issue, placeholders], ([example, items]) => {
+  for (const name of automatic.value) mapped.value.delete(name)
+  automatic.value.clear()
+  suggestions.value.clear()
+  if (!example) return
+  const targets = example.fields
+    .filter((field) => field.supported)
+    .map((field) => ({ value: field.id, label: field.name }))
+  for (const match of matchFields(
+    items.map((item) => item.name),
+    targets
+  )) {
+    if (manual.has(match.source)) continue
+    if (match.value) {
+      mapped.value.set(match.source, match.value)
+      automatic.value.add(match.source)
+    } else if (match.suggestion) suggestions.value.set(match.source, match.suggestion)
+  }
+})
 const inspecting = ref(false)
 const validFile = ref(false)
 const saving = ref(false)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 let revision = 0
 onBeforeUnmount(() => {
   revision++
@@ -125,15 +154,24 @@ onBeforeRouteUpdate(
     confirmDiscard()
 )
 
-async function inspect({ file: upload }: { file: UploadFileInfo }) {
+function choose({ file: upload }: { file: UploadFileInfo }) {
   const selected = selectedUploadFile([upload])
   if (!selected || saving.value) return
-  const current = ++revision
+  revision++
+  inspecting.value = false
   file.value = selected
   validFile.value = false
+  error.value = validSelection.value ? '' : 'Choose a non-empty .docx file.'
+  placeholders.value = []
+  showAll.value = false
+}
+const validSelection = computed(() => !!file.value?.size && /\.docx$/i.test(file.value.name))
+async function inspect() {
+  const selected = file.value
+  if (!selected || !validSelection.value || inspecting.value || saving.value) return
+  const current = ++revision
   inspecting.value = true
   error.value = ''
-  placeholders.value = []
   try {
     const result = await inspectDocumentTemplate(selected)
     if (current !== revision) return
@@ -147,6 +185,8 @@ async function inspect({ file: upload }: { file: UploadFileInfo }) {
 }
 
 function selectField(name: string, id: string | null) {
+  manual.add(name)
+  automatic.value.delete(name)
   if (id) mapped.value.set(name, id)
   else mapped.value.delete(name)
 }
@@ -192,13 +232,21 @@ async function save() {
           :file-list="[]"
           accept=".docx"
           :disabled="saving"
-          @change="inspect"
+          @change="choose"
         >
           <n-button :disabled="saving">{{
             template || file ? 'Replace DOCX' : 'Choose DOCX'
           }}</n-button>
         </n-upload>
         <n-text v-if="file">{{ file.name }} · </n-text>
+        <n-button
+          v-if="file && !validFile"
+          type="primary"
+          :disabled="!validSelection || saving"
+          :loading="inspecting"
+          @click="inspect"
+          >Analyse DOCX</n-button
+        >
         <n-text depth="3"
           >Use <span v-pre>{{Field name}}</span> for each placeholder in your Word document.</n-text
         >
@@ -227,11 +275,17 @@ async function save() {
       >
       <div v-if="placeholders.length">
         <n-h3>Field mappings</n-h3>
+        <n-flex v-if="automatic.size" align="center">
+          <n-text>{{ automatic.size }} matched automatically</n-text>
+          <n-button size="small" :aria-expanded="showAll" @click="showAll = !showAll">{{
+            showAll ? 'Hide matched fields' : 'Show all mappings'
+          }}</n-button>
+        </n-flex>
         <n-text depth="3"
           >Leave the field empty for optional manual entry during generation.</n-text
         >
         <n-form-item
-          v-for="item in placeholders"
+          v-for="item in visiblePlaceholders"
           :key="item.name"
           :label="
             item.name + ' · ' + item.count + (item.count === 1 ? ' occurrence' : ' occurrences')
@@ -248,6 +302,17 @@ async function save() {
               placeholder="Manual entry"
               @update:value="(id: string | null) => selectField(item.name, id)"
             />
+            <n-button
+              v-if="!mapped.has(item.name) && suggestions.has(item.name)"
+              text
+              type="primary"
+              :disabled="saving"
+              @click="selectField(item.name, suggestions.get(item.name)!)"
+              >Use
+              {{
+                issue?.fields.find((field) => field.id === suggestions.get(item.name))?.name
+              }}</n-button
+            >
             <n-text v-if="mapped.has(item.name) && issue" depth="3">
               {{
                 issue.fields.find((field) => field.id === mapped.get(item.name))?.value ||
@@ -257,7 +322,7 @@ async function save() {
           </div>
         </n-form-item>
       </div>
-      <n-alert v-if="error" type="error" role="alert">{{ error }}</n-alert>
+      <n-alert v-if="error" type="error" role="alert"><ErrorMessage :message="error" /></n-alert>
       <n-flex justify="end">
         <n-button :disabled="saving" @click="cancel">Cancel</n-button>
         <n-button type="primary" :disabled="!canSave" :loading="saving" @click="save">{{

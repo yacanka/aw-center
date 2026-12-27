@@ -12,8 +12,7 @@ const fieldLabels: Record<string, string> = {
   ata: 'ATA',
   document_id: 'Document ID',
   document_no: 'Document number',
-  cover_page_no: 'Cover page number',
-  pending_reviews: 'Pending reviews'
+  cover_page_no: 'Cover page number'
 }
 
 function fieldLabel(field: string): string {
@@ -35,18 +34,15 @@ function fieldValue(field: string, value: unknown): string {
 }
 
 export function diagnosticDocument(issue: ImportDiagnostic): string {
-  return [issue.document_no, issue.document_name || issue.name].filter(Boolean).join(' · ')
+  return [issue.document_no, issue.document_name || issue.name, issue.company]
+    .filter(Boolean)
+    .join(' · ')
 }
 
 export function diagnosticDetails(issue: ImportDiagnostic): string[] {
   return [
     ...(issue.detail ? [issue.detail] : []),
     ...Object.entries(issue.fields ?? {}).map(([field, value]) => {
-      if (field === 'pending_reviews' && Array.isArray(value)) {
-        return value.length
-          ? `Pending reviews (${value.length}): ${value.join(', ')}`
-          : 'Pending reviews: 0'
-      }
       return `${fieldLabel(field)}: ${fieldValue(field, value)}`
     })
   ]

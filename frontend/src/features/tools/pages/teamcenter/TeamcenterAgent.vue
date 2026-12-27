@@ -103,6 +103,10 @@
                 :autosize="{ minRows: 3, maxRows: 8 }"
               />
             </n-form-item>
+            <n-text v-if="allUids.length" role="status">
+              {{ parsedUids.length }} unique objects ·
+              {{ allUids.length - parsedUids.length }} duplicates ignored
+            </n-text>
             <n-button
               type="primary"
               :loading="isLoadingObjects"
@@ -126,12 +130,33 @@
         <n-form-item label="Validated updates JSON">
           <n-input
             v-model:value="propertyUpdatesJson"
-            :readonly="Boolean(reviewJobId)"
+            :readonly="Boolean(reviewJobId) || isQueueingUpdate"
+            :placeholder="updateExample"
+            :input-props="{ 'aria-label': 'Validated updates JSON' }"
             type="textarea"
             :autosize="{ minRows: 8, maxRows: 18 }"
           />
         </n-form-item>
-        <n-button :disabled="!status?.configured" :loading="reviewLoading" @click="reviewUpdates"
+        <n-text
+          v-if="review.error"
+          :type="propertyUpdatesJson.trim() ? 'error' : 'default'"
+          role="status"
+          >{{ review.error }}</n-text
+        >
+        <n-text v-else-if="review.updates" role="status">
+          {{ review.updates.length }} objects ·
+          {{
+            review.updates.reduce(
+              (count, update) => count + Object.keys(update.properties).length,
+              0
+            )
+          }}
+          property changes
+        </n-text>
+        <n-button
+          :disabled="!status?.configured || !review.updates || isQueueingUpdate || reviewLoading"
+          :loading="reviewLoading"
+          @click="reviewUpdates"
           >Read current values</n-button
         >
         <n-table v-if="reviewRows.length" size="small">
@@ -157,7 +182,7 @@
             v-if="!reviewJobId"
             type="warning"
             :loading="isQueueingUpdate"
-            :disabled="!status?.configured"
+            :disabled="!status?.configured || !review.updates || isQueueingUpdate || reviewLoading"
             @click="queuePropertyUpdate"
           >
             Queue property update
@@ -172,10 +197,12 @@
 </template>
 
 <script setup lang="ts">
+import { useTeamcenterConnection } from '@/features/integrations/composables/useConnectionPrompt'
+import { showErrorMessage } from '@/shared/services/notify'
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
 import TeamcenterExplorer from '@/features/integrations/components/TeamcenterExplorer.vue'
 import {
   executeTeamcenterQuery,
@@ -188,9 +215,9 @@ import {
   fetchTeamcenterStatus,
   loadTeamcenterObjects,
   probeTeamcenter,
-  type TeamcenterPropertyUpdate,
   type TeamcenterStatus
 } from '@/features/integrations/api/teamcenter'
+import { inspectTeamcenterUpdates } from '@/features/tools/models/teamcenterUpdates'
 import { useSessionStore } from '@/features/session/stores/session'
 import type { Job } from '@/features/jobs/api/jobs'
 import { useMediaQuery } from '@/shared/composables/mediaQuery'
@@ -202,6 +229,7 @@ const reviewJobId = computed(() =>
 )
 const session = useSessionStore()
 const isNarrow = useMediaQuery('(max-width: 700px)')
+const connection = useTeamcenterConnection()
 const status = ref<TeamcenterStatus | null>(null)
 const savedQueries = ref<Record<string, unknown> | null>(null)
 const objects = ref<Record<string, unknown> | null>(null)
@@ -220,19 +248,19 @@ const isLoadingQueries = ref(false)
 const isLoadingObjects = ref(false)
 const isQueueingUpdate = ref(false)
 const lastUpdateJob = ref<Job | null>(null)
-const propertyUpdatesJson = ref(
-  JSON.stringify(
-    {
-      updates: [
-        {
-          object: { uid: 'UID-1', type: 'WorkspaceObject' },
-          properties: { object_name: ['Reviewed name'] }
-        }
-      ]
-    },
-    null,
-    2
-  )
+const propertyUpdatesJson = ref('')
+const review = computed(() => inspectTeamcenterUpdates(propertyUpdatesJson.value))
+const updateExample = JSON.stringify(
+  {
+    updates: [
+      {
+        object: { uid: 'UID-1', type: 'WorkspaceObject' },
+        properties: { object_name: ['Reviewed name'] }
+      }
+    ]
+  },
+  null,
+  2
 )
 const propertyUpdate = useIdempotentAction()
 
@@ -241,12 +269,13 @@ const statusMessage = computed(() =>
     ? 'Your personal Teamcenter session is connected.'
     : 'Teamcenter environment variables are incomplete.'
 )
-const parsedUids = computed(() =>
+const allUids = computed(() =>
   objectUids.value
     .split(/[\n,]/)
     .map((value) => value.trim())
     .filter(Boolean)
 )
+const parsedUids = computed(() => [...new Set(allUids.value)])
 const canAdminister = computed(() =>
   Boolean(session.getUser.is_staff || session.getUser.is_superuser)
 )
@@ -276,15 +305,15 @@ watch(
       propertyUpdatesJson.value = JSON.stringify({ updates }, null, 2)
       await reviewUpdates()
     } catch (error) {
-      if (reviewJobId.value === id) window.$message.error(formatApiError(error))
+      if (reviewJobId.value === id) showErrorMessage(formatApiErrorFeedback(error))
     }
   },
   { immediate: true }
 )
 
 async function reviewUpdates() {
-  const updates = parsePropertyUpdates(propertyUpdatesJson.value)
-  if (!updates) return
+  const { updates } = review.value
+  if (!updates || reviewLoading.value || isQueueingUpdate.value) return
   const revision = ++reviewRevision
   reviewLoading.value = true
   reviewRows.value = []
@@ -292,7 +321,7 @@ async function reviewUpdates() {
     const rows = await reviewTeamcenterUpdates(updates)
     if (revision === reviewRevision) reviewRows.value = rows
   } catch (error) {
-    if (revision === reviewRevision) window.$message.error(formatApiError(error))
+    if (revision === reviewRevision) showErrorMessage(formatApiErrorFeedback(error))
   } finally {
     if (revision === reviewRevision) reviewLoading.value = false
   }
@@ -304,7 +333,7 @@ async function loadStatus() {
   try {
     status.value = await fetchTeamcenterStatus()
   } catch (error) {
-    window.$message.error(formatApiError(error))
+    showErrorMessage(formatApiErrorFeedback(error))
   }
 }
 
@@ -312,10 +341,10 @@ async function verifyConnection() {
   isProbing.value = true
   version.value = ''
   try {
-    version.value = (await probeTeamcenter()).server_version
+    version.value = (await connection.read(probeTeamcenter)).server_version
     window.$message.success('Teamcenter connection verified.')
   } catch (error) {
-    window.$message.error(formatApiError(error))
+    showErrorMessage(formatApiErrorFeedback(error))
   } finally {
     isProbing.value = false
   }
@@ -326,9 +355,11 @@ async function resolveItem() {
   itemLoading.value = true
   item.value = undefined
   try {
-    item.value = await resolveTeamcenterItem(itemId.value.trim(), revisionId.value.trim())
+    item.value = await connection.read(() =>
+      resolveTeamcenterItem(itemId.value.trim(), revisionId.value.trim())
+    )
   } catch (error) {
-    window.$message.error(formatApiError(error))
+    showErrorMessage(formatApiErrorFeedback(error))
   } finally {
     itemLoading.value = false
   }
@@ -350,9 +381,11 @@ async function runQuery() {
   queryResults.value = undefined
   try {
     const values = lines.map((line) => line.slice(line.indexOf('=') + 1).trim())
-    queryResults.value = await executeTeamcenterQuery(queryUid.value.trim(), entries, values)
+    queryResults.value = await connection.read(() =>
+      executeTeamcenterQuery(queryUid.value.trim(), entries, values)
+    )
   } catch (error) {
-    window.$message.error(formatApiError(error))
+    showErrorMessage(formatApiErrorFeedback(error))
   } finally {
     queryLoading.value = false
   }
@@ -361,9 +394,9 @@ async function runQuery() {
 async function loadSavedQueries() {
   isLoadingQueries.value = true
   try {
-    savedQueries.value = await fetchTeamcenterSavedQueries()
+    savedQueries.value = await connection.read(fetchTeamcenterSavedQueries)
   } catch (error) {
-    window.$message.error(formatApiError(error))
+    showErrorMessage(formatApiErrorFeedback(error))
   } finally {
     isLoadingQueries.value = false
   }
@@ -372,17 +405,25 @@ async function loadSavedQueries() {
 async function loadObjects() {
   isLoadingObjects.value = true
   try {
-    objects.value = await loadTeamcenterObjects(parsedUids.value)
+    objects.value = await connection.read(() => loadTeamcenterObjects(parsedUids.value))
   } catch (error) {
-    window.$message.error(formatApiError(error))
+    showErrorMessage(formatApiErrorFeedback(error))
   } finally {
     isLoadingObjects.value = false
   }
 }
 
 async function queuePropertyUpdate(): Promise<void> {
-  const updates = parsePropertyUpdates(propertyUpdatesJson.value)
-  if (!updates) return
+  const { updates } = review.value
+  if (
+    !updates ||
+    reviewJobId.value ||
+    !canAdminister.value ||
+    isQueueingUpdate.value ||
+    reviewLoading.value ||
+    !status.value?.configured
+  )
+    return
   const fingerprint = JSON.stringify(updates)
 
   isQueueingUpdate.value = true
@@ -392,43 +433,11 @@ async function queuePropertyUpdate(): Promise<void> {
     )
     window.$message.success('Teamcenter property update queued.')
   } catch (error) {
-    window.$message.error(formatApiError(error))
+    showErrorMessage(formatApiErrorFeedback(error))
+    void connection.reconnect(error)
   } finally {
     isQueueingUpdate.value = false
   }
-}
-
-function parsePropertyUpdates(source: string): TeamcenterPropertyUpdate[] | null {
-  try {
-    const payload: unknown = JSON.parse(source)
-    if (!isRecord(payload) || !Array.isArray(payload.updates) || !payload.updates.length) {
-      throw new Error('Provide a non-empty updates array.')
-    }
-    if (!payload.updates.every(isPropertyUpdate)) {
-      throw new Error('Each update needs an object UID and string-list properties.')
-    }
-    return payload.updates
-  } catch (error) {
-    window.$message.error(error instanceof Error ? error.message : 'Updates JSON is invalid.')
-    return null
-  }
-}
-
-function isPropertyUpdate(value: unknown): value is TeamcenterPropertyUpdate {
-  if (!isRecord(value) || !isRecord(value.object) || !isRecord(value.properties)) return false
-  return (
-    typeof value.object.uid === 'string' &&
-    Boolean(value.object.uid.trim()) &&
-    Object.keys(value.properties).length > 0 &&
-    Object.values(value.properties).every(
-      (items) =>
-        Array.isArray(items) && items.length > 0 && items.every((item) => typeof item === 'string')
-    )
-  )
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Object.prototype.toString.call(value) === '[object Object]'
 }
 
 function openUpdateJob(): void {

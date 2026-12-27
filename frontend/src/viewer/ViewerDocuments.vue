@@ -21,6 +21,7 @@ const route = useRoute()
 const router = useRouter()
 const documents = shallowRef<ViewerDocument[]>([])
 const search = ref('')
+const companyFilter = ref('')
 const loading = ref(false)
 const error = ref('')
 const revision = ref(0)
@@ -32,6 +33,7 @@ watch(
     if (project !== previous?.[0]) {
       documents.value = []
       search.value = ''
+      companyFilter.value = ''
     }
     loading.value = true
     error.value = ''
@@ -53,15 +55,23 @@ watch(
 
 const filters = computed(() => compdocDashboardFilters(route.query))
 const scoped = computed(() => {
-  const term = search.value.trim().toLocaleLowerCase('tr')
-  return documents.value.filter(
-    (row) =>
-      matchesViewerDashboardSlice(row, filters.value) &&
-      (!term ||
-        [row.document_name, row.document_no].some((value) =>
-          value?.toLocaleLowerCase('tr').includes(term)
-        ))
-  )
+  const searchText = search.value.trim()
+  const term = searchText.toLocaleLowerCase('tr')
+  const companyTerm = searchText.toLowerCase()
+  const company = companyFilter.value.trim().toLowerCase()
+  return documents.value.filter((row) => {
+    if (!matchesViewerDashboardSlice(row, filters.value)) return false
+    if (!term && !company) return true
+    const publisher = row.company.toLowerCase()
+    if (company && !publisher.includes(company)) return false
+    return (
+      !term ||
+      publisher.includes(companyTerm) ||
+      [row.document_name, row.document_no].some((value) =>
+        value?.toLocaleLowerCase('tr').includes(term)
+      )
+    )
+  })
 })
 const scopeLabels = computed(() => {
   const f = filters.value
@@ -95,6 +105,7 @@ const columns: DataTableColumns<ViewerDocument> = [
       )
   },
   { title: 'Doküman no', key: 'document_no' },
+  { title: 'Şirket', key: 'company', minWidth: 140, render: (row) => row.company || '—' },
   { title: 'Durum', key: 'status', render: (row) => humanizeCompdocStatus(row.status) },
   { title: 'Panel', key: 'panel' },
   { title: 'ATA', key: 'ata' },
@@ -103,6 +114,7 @@ const columns: DataTableColumns<ViewerDocument> = [
 ]
 const fields: Array<[keyof ViewerDocument, string]> = [
   ['document_no', 'Doküman no'],
+  ['company', 'Şirket'],
   ['document_issue', 'Doküman revizyonu'],
   ['status', 'Durum'],
   ['cat', 'CAT'],
@@ -111,8 +123,7 @@ const fields: Array<[keyof ViewerDocument, string]> = [
   ['cover_page_issue', 'Kapak revizyonu'],
   ['target_date', 'Hedef tarih'],
   ['revised_target_date', 'Revize hedef tarih'],
-  ['release_date', 'Yayın tarihi'],
-  ['next_action_due_date', 'Sonraki aksiyon tarihi']
+  ['release_date', 'Yayın tarihi']
 ]
 function displayField(row: ViewerDocument, key: keyof ViewerDocument) {
   const value = row[key]
@@ -146,8 +157,14 @@ function closeDocument() {
       <NInput
         v-model:value="search"
         clearable
-        placeholder="Ad veya numara ara"
-        aria-label="Ad veya numara ara"
+        placeholder="Ad, numara veya şirket ara"
+        :input-props="{ 'aria-label': 'Ad, numara veya şirket ara' }"
+      />
+      <NInput
+        v-model:value="companyFilter"
+        clearable
+        placeholder="Şirkete göre filtrele"
+        :input-props="{ 'aria-label': 'Şirkete göre filtrele' }"
       />
       <n-text>{{ scoped.length }} doküman</n-text>
       <n-tag v-if="scopeLabels.length" closable @close="router.replace({ query: {} })">{{
@@ -159,7 +176,7 @@ function closeDocument() {
       :columns="columns"
       :loading="loading"
       :row-key="(row: ViewerDocument) => row.id"
-      :scroll-x="840"
+      :scroll-x="980"
       :pagination="{ pageSize: 25 }"
       size="small"
       striped

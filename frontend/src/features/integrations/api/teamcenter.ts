@@ -20,6 +20,7 @@ export interface TeamcenterPropertyUpdate {
 }
 
 export interface TeamcenterHit extends TeamcenterObjectReference {
+  released_at?: string | null
   name: string
   description: string
   revision: string
@@ -47,9 +48,10 @@ interface TeamcenterProbe {
   service_root: string
 }
 
-async function read<T>(path: string, body: object): Promise<T> {
-  return (await apiClient.post<T>(`${API_PATHS.teamcenter}/${path}/`, body, { timeout: 90000 }))
-    .data
+async function read<T>(path: string, body: object, signal?: AbortSignal): Promise<T> {
+  return (
+    await apiClient.post<T>(`${API_PATHS.teamcenter}/${path}/`, body, { timeout: 90000, signal })
+  ).data
 }
 
 export function searchTeamcenter(text: string, start = 0, limit = 25) {
@@ -178,15 +180,20 @@ export async function reviewTeamcenterUpdates(
 }
 
 export interface DocumentIssue {
+  released_at?: string | null
   document_number: string
   name: string
   issue: string
   statuses: string[]
 }
 
-export function findDocumentIssues(documentNumber: string, start: number) {
-  return read<{ results: DocumentIssue[]; next_start: number | null }>('document-issue', {
-    document_number: documentNumber,
-    start
-  })
+export function findDocumentIssues(documentNumber: string, start: number, signal?: AbortSignal) {
+  return read<{ results: DocumentIssue[]; next_start: number | null }>(
+    'document-issue',
+    {
+      document_number: documentNumber,
+      start
+    },
+    signal
+  )
 }

@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { onBeforeUnmount, ref } from 'vue'
 import { CalendarLtr24Regular } from '@vicons/fluent'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { readCertificationTargets, saveCertificationTargets } from '../api/compdocDashboard'
 import type { CertificationTargets } from '../models/compdocDashboard'
 
@@ -12,7 +13,7 @@ const dates = [
 ] as const
 const visible = ref(false)
 const targets = ref<CertificationTargets>()
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 const loading = ref(false)
 const saving = ref(false)
 let controller: AbortController | undefined
@@ -30,7 +31,7 @@ async function load() {
     const result = await readCertificationTargets(props.project, next.signal)
     if (!next.signal.aborted) targets.value = result
   } catch (reason) {
-    if (!next.signal.aborted) error.value = formatApiError(reason)
+    if (!next.signal.aborted) error.value = formatApiErrorFeedback(reason)
   } finally {
     if (!next.signal.aborted) loading.value = false
   }
@@ -44,7 +45,7 @@ async function save() {
     await saveCertificationTargets(props.project, targets.value)
     visible.value = false
   } catch (reason) {
-    error.value = formatApiError(reason)
+    error.value = formatApiErrorFeedback(reason)
   } finally {
     saving.value = false
   }
@@ -69,7 +70,7 @@ async function save() {
     <n-flex vertical>
       <n-text depth="3">Bu tarihler projenin burndown grafiğinde gösterilir.</n-text>
       <n-alert v-if="error" role="alert" type="error">
-        {{ error }}
+        <ErrorMessage :message="error" />
         <template #action><n-button size="small" @click="load">Yeniden yükle</n-button></template>
       </n-alert>
       <n-spin v-if="loading" size="small" />

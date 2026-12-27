@@ -4,6 +4,7 @@ from django.db import transaction
 from django.db.models import Q
 
 from .models import (
+    DoorsExportTarget,
     Panel,
     PanelAtaChapter,
     Person,
@@ -62,6 +63,17 @@ class ProjectAdmin(GlobalProjectRoleAdminMixin, admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(DoorsExportTarget)
+class DoorsExportTargetAdmin(GlobalProjectRoleAdminMixin, admin.ModelAdmin):
+    list_display = ("project", "database_id", "folder_path")
+    list_filter = ("project",)
+    search_fields = ("database_id", "folder_path", "project__name")
+
+    @staticmethod
+    def _can_manage(request):
+        return bool(request.user.is_active and request.user.is_staff and request.user.is_superuser)
 
 
 class ProjectRoleAssignmentForm(forms.ModelForm):

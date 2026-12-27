@@ -39,8 +39,12 @@ def request_cancellation(job):
             set_job_state(locked, JobStatus.CANCEL_REQUESTED, locked.progress, "Cancellation requested.")
         elif locked.status == JobStatus.CANCEL_REQUESTED:
             pass
+        elif locked.status == JobStatus.AWAITING_CONFIRMATION:
+            raise ValidationError({
+                "status": "This job is waiting for confirmation. It will not run unless you confirm it."
+            })
         elif locked.status not in TERMINAL_STATUSES:
-            raise ValidationError({"status": "Job cannot be cancelled from its current state."})
+            raise ValidationError({"status": "Only queued or running jobs can be cancelled."})
         return locked
 
 

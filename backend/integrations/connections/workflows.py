@@ -15,13 +15,14 @@ def connect(owner, provider, credential):
     else:
         version = service.start_validation(owner, provider, credential)
         try:
-            validator = {
-                "ai-chat": ai_chat.validate_connection,
-                "docproof": docproof.validate_connection,
-                "teamcenter": teamcenter.validate_connection,
-            }[provider]
-            validator(credential)
-            if not service.finish_validation(owner, provider, version, True):
+            ciphertext = None
+            if provider == "docproof":
+                member = docproof.validate_connection(credential)
+                ciphertext = service.seal_credential(owner, provider, credential, docproof_user=member)
+            else:
+                validator = {"ai-chat": ai_chat.validate_connection, "teamcenter": teamcenter.validate_connection}
+                validator[provider](credential)
+            if not service.finish_validation(owner, provider, version, True, validated_ciphertext=ciphertext):
                 raise service.connection_changed()
         except Exception:
             service.finish_validation(owner, provider, version, False)

@@ -1,4 +1,5 @@
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
+import { getTodayEUFormat } from '@/shared/utils/time'
 import { readJson, writeJson } from '@/shared/services/storage'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type {
@@ -19,7 +20,7 @@ import {
   createReportRequestGuard,
   normalizeReportScope
 } from '@/features/management-reports/services/managementReportHelpers'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { saveBlobAsFile } from '@/shared/services/download'
 
 export function useManagementReports(userId?: number) {
@@ -36,11 +37,22 @@ export function useManagementReports(userId?: number) {
   const history = ref<ReportPage>({ count: 0, next: null, previous: null, results: [] })
   const page = ref(1)
   const title = ref('')
+  let previousTitle = ''
+  function suggestTitle() {
+    const names = options.value
+      .filter((item) => selected.value.includes(item.slug))
+      .map((item) => item.display_name)
+    const scopeName =
+      names.length === options.value.length && names.length > 1 ? 'All projects' : names.join(', ')
+    const generated = scopeName ? scopeName.slice(0, 100) + ' · ' + getTodayEUFormat() : ''
+    if (title.value === previousTitle) title.value = generated
+    previousTitle = generated
+  }
   const note = ref('')
   const baseline = ref<string | null>(null)
   const loading = ref(false)
   const downloading = ref(false)
-  const error = ref('')
+  const error = ref<ErrorFeedback>('')
   const initialized = ref(false)
   const guard = createReportRequestGuard()
   const historyGuard = createReportRequestGuard()
@@ -67,7 +79,7 @@ export function useManagementReports(userId?: number) {
       history.value = result
       page.value = nextPage
     } catch (cause) {
-      if (request.isCurrent()) error.value = formatApiError(cause)
+      if (request.isCurrent()) error.value = formatApiErrorFeedback(cause)
     }
   }
 
@@ -89,7 +101,7 @@ export function useManagementReports(userId?: number) {
       baselinePage.value = nextPage
       moreBaselines.value = Boolean(result.next)
     } catch (cause) {
-      if (request.isCurrent()) error.value = formatApiError(cause)
+      if (request.isCurrent()) error.value = formatApiErrorFeedback(cause)
     }
   }
 
@@ -117,11 +129,13 @@ export function useManagementReports(userId?: number) {
       envelope.value = result
       if (mode === 'save') {
         title.value = ''
+        previousTitle = ''
+        suggestTitle()
         note.value = ''
         await Promise.all([loadHistory(), findBaselines()])
       }
     } catch (cause) {
-      if (request.isCurrent()) error.value = formatApiError(cause)
+      if (request.isCurrent()) error.value = formatApiErrorFeedback(cause)
     } finally {
       if (request.isCurrent()) loading.value = false
     }
@@ -136,8 +150,15 @@ export function useManagementReports(userId?: number) {
     baselineGuard.cancel()
     moreBaselines.value = false
     baselineResults.value = null
-    if (scopeStorage) writeJson(scopeStorage, value)
+    if (scopeStorage) {
+      try {
+        writeJson(scopeStorage, value)
+      } catch {
+        /* Optional when browser storage is unavailable. */
+      }
+    }
     selected.value = value
+    suggestTitle()
     envelope.value = null
     baseline.value = null
     error.value = ''
@@ -170,7 +191,7 @@ export function useManagementReports(userId?: number) {
       if (!request.isCurrent()) return
       saveBlobAsFile(blob, `Management Report ${id}.pdf`)
     } catch (cause) {
-      if (request.isCurrent()) error.value = formatApiError(cause)
+      if (request.isCurrent()) error.value = formatApiErrorFeedback(cause)
     } finally {
       if (request.isCurrent()) downloading.value = false
     }
@@ -185,12 +206,16 @@ export function useManagementReports(userId?: number) {
       options.value = projects
       initialized.value = true
       const allowed = projects.map((option) => option.slug)
-      const saved = scopeStorage ? readJson<unknown>(scopeStorage, null) : null
-      await changeScope(
-        Array.isArray(saved) ? allowed.filter((slug) => saved.includes(slug)) : allowed
-      )
+      let saved: unknown
+      try {
+        saved = scopeStorage ? readJson<unknown>(scopeStorage, null) : null
+      } catch {
+        saved = null
+      }
+      const restored = Array.isArray(saved) ? allowed.filter((slug) => saved.includes(slug)) : []
+      await changeScope(allowed.length > 1 && Array.isArray(saved) ? restored : allowed)
     } catch (cause) {
-      if (request.isCurrent()) error.value = formatApiError(cause)
+      if (request.isCurrent()) error.value = formatApiErrorFeedback(cause)
     } finally {
       if (request.isCurrent()) loading.value = false
     }

@@ -37,7 +37,9 @@
         />
       </n-form-item>
       <n-text depth="2">One reminder per issue can be queued each hour.</n-text>
-      <n-alert v-if="errorMessage" role="alert" type="error">{{ errorMessage }}</n-alert>
+      <n-alert v-if="errorMessage" role="alert" type="error"
+        ><ErrorMessage :message="errorMessage"
+      /></n-alert>
     </n-space>
     <template #action>
       <n-button :disabled="submitting" @click="visible = false">Cancel</n-button>
@@ -54,11 +56,12 @@
 </template>
 
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { ref } from 'vue'
 import type { IJiraTrackedIssue } from '@/features/integrations/jira/models/records'
 import { createDccReminder } from '@/features/integrations/jira/api/jiraRecords'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 
 const reminder = useIdempotentAction()
 const visible = ref(false)
@@ -66,7 +69,7 @@ const record = ref<IJiraTrackedIssue | null>(null)
 const ccbNo = ref<number | null>(null)
 const dueDate = ref<string | null>(null)
 const submitting = ref(false)
-const errorMessage = ref('')
+const errorMessage = ref<ErrorFeedback>('')
 
 function open(value: IJiraTrackedIssue): void {
   record.value = value
@@ -92,7 +95,7 @@ async function submit(): Promise<void> {
     })
     visible.value = false
   } catch (error) {
-    errorMessage.value = formatApiError(error)
+    errorMessage.value = formatApiErrorFeedback(error)
   } finally {
     submitting.value = false
   }

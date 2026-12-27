@@ -11,6 +11,7 @@ from django.dispatch import receiver
 
 
 from .ata import is_single_line, normalize_ata_chapter, validate_ata_chapter
+from .doors_paths import MAX_DOORS_PATH_LENGTH, validate_doors_folder_path
 
 
 def normalize_panel_name(name: str) -> str:
@@ -81,6 +82,20 @@ class ProjectConfiguration(models.Model):
     dcc_template_name = models.CharField(max_length=255, blank=True)
     mail_template_name = models.CharField(max_length=255, blank=True)
     numarator_formats = models.JSONField(default=list, blank=True)
+
+
+class DoorsExportTarget(models.Model):
+    """Allow a project to write only below this folder in the named DOORS database."""
+
+    project = models.ForeignKey(Project, related_name="doors_export_targets", on_delete=models.CASCADE)
+    database_id = models.CharField(max_length=128)
+    folder_path = models.CharField(max_length=MAX_DOORS_PATH_LENGTH, validators=[validate_doors_folder_path])
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=("database_id", "folder_path"), name="orgs_doors_export_target_unique")]
+
+    def __str__(self):
+        return f"{self.project}: {self.folder_path}"
 
 
 class ProjectComponent(models.Model):

@@ -45,7 +45,7 @@ class StatusConcurrencyTests(TransactionTestCase):
         outcomes = self.race([
             lambda: transition_document(project=self.project, document_id=document.pk,
                 expected_version=1, new_status=option.value, effective_date=date.today(),
-                next_action_due_date=None, reason="Concurrency test", user=self.user),
+                reason="Concurrency test", user=self.user),
             lambda: delete_status(self.project, option.pk),
         ])
         self.assertEqual(outcomes.count(200), 1, outcomes)

@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, ref } from 'vue'
 import { useThemeVars, type UploadFileInfo } from 'naive-ui'
 import ProjectArtworkPicker from './ProjectArtworkPicker.vue'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import {
   fetchProjectHistory,
@@ -17,6 +18,7 @@ const props = defineProps<{ project?: ManagedProject; projects: ManagedProject[]
 const emit = defineEmits<{ close: []; saved: [message: string] }>()
 const theme = useThemeVars()
 const uploading = ref(false)
+const pendingArtwork = ref(false)
 const initial = projectForm(props.project)
 if (!props.project)
   initial.order = Math.min(
@@ -24,12 +26,30 @@ if (!props.project)
     props.projects.reduce((max, p) => Math.max(max, p.order), -1) + 1
   )
 const form = ref(structuredClone(initial))
+const manualSlug = ref(false)
+function updateName(name: string) {
+  form.value.name = name
+  if (props.project || manualSlug.value) return
+  const slug = name
+    .toLowerCase()
+    .replace(/ı/g, 'i')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, 50)
+    .replace(/^-|-$/g, '')
+  form.value.slug =
+    ['settings', 'home', 'coverpagecreator'].includes(slug) ||
+    props.projects.some((project) => project.slug === slug)
+      ? ''
+      : slug
+}
 const dirty = computed(() => JSON.stringify(form.value) !== JSON.stringify(initial))
 const saving = ref(false)
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 const history = ref<ProjectChange[]>()
 const loadingHistory = ref(false)
-const historyError = ref('')
+const historyError = ref<ErrorFeedback>('')
 const certificate = ref<File>()
 const actions: Record<string, string> = {
   create: 'Oluşturma',
@@ -80,14 +100,14 @@ async function loadHistory(tab: string) {
   try {
     history.value = await fetchProjectHistory(props.project.slug)
   } catch (e) {
-    historyError.value = formatApiError(e)
+    historyError.value = formatApiErrorFeedback(e)
   } finally {
     loadingHistory.value = false
   }
 }
 
 async function save() {
-  if (saving.value || uploading.value) return
+  if (saving.value || uploading.value || pendingArtwork.value) return
   const value = form.value
   if (!value.name.trim() || !/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/.test(value.slug)) {
     error.value = 'Proje adını ve geçerli bir proje kodunu girin.'
@@ -113,7 +133,15 @@ async function save() {
   }
 }
 function selectPdf(files: UploadFileInfo[]) {
-  certificate.value = files[0]?.file ?? undefined
+  const file = files[0]?.file
+  error.value = ''
+  certificate.value = undefined
+  if (!file) return
+  if (!/\.pdf$/i.test(file.name) || !file.size || file.size > 20 * 1024 * 1024) {
+    error.value = 'En fazla 20 MiB boyutunda, boş olmayan bir PDF seçin.'
+    return
+  }
+  certificate.value = file
 }
 async function upload() {
   if (!props.project || !certificate.value || dirty.value || saving.value) return
@@ -122,7 +150,7 @@ async function upload() {
     await uploadCertificate(props.project, certificate.value)
     emit('saved', 'TC sertifikası yüklendi.')
   } catch (e) {
-    error.value = formatApiError(e)
+    error.value = formatApiErrorFeedback(e)
   } finally {
     saving.value = false
   }
@@ -162,11 +190,16 @@ async function upload() {
           <n-form label-placement="top" :disabled="saving">
             <div class="field-pair">
               <n-form-item label="Proje adı" required
-                ><n-input v-model:value="form.name" :maxlength="255" aria-label="Proje adı"
+                ><n-input
+                  :value="form.name"
+                  @update:value="updateName"
+                  :maxlength="255"
+                  aria-label="Proje adı"
               /></n-form-item>
               <n-form-item label="Proje kodu" required>
                 <n-input
                   v-model:value="form.slug"
+                  @update:value="manualSlug = true"
                   :disabled="!!project"
                   :maxlength="50"
                   aria-label="Proje kodu"
@@ -199,6 +232,7 @@ async function upload() {
               v-model:value="form.artwork"
               :disabled="saving"
               @busy="uploading = $event"
+              @pending="pendingArtwork = $event"
             />
           </n-form>
         </n-tab-pane>
@@ -212,7 +246,12 @@ async function upload() {
                 placeholder="Modül seçin"
               />
             </n-form-item>
-            <n-card size="small" class="integration" title="Numarator">
+            <n-card
+              v-if="form.capabilities.includes('compliance')"
+              size="small"
+              class="integration"
+              title="Numarator"
+            >
               <template #header-extra
                 ><n-tooltip trigger="hover"
                   ><template #trigger
@@ -227,7 +266,12 @@ async function upload() {
                 ><n-dynamic-tags v-model:value="form.numarator_formats" :max="100"
               /></n-form-item>
             </n-card>
-            <n-card size="small" class="integration" title="JIRA ve DCC">
+            <n-card
+              v-if="form.capabilities.includes('jira')"
+              size="small"
+              class="integration"
+              title="JIRA ve DCC"
+            >
               <template #header-extra
                 ><n-tooltip
                   ><template #trigger
@@ -238,35 +282,30 @@ async function upload() {
                   aynı bileşeni tanımlar. Word şablonuna yalnız dosya adını girin.</n-tooltip
                 ></template
               >
-              <template v-if="form.capabilities.includes('jira')">
-                <n-form-item label="JIRA bileşeni"
-                  ><n-input v-model:value="form.jira_component" placeholder="Örn. Uçuş Testleri"
+
+              <n-form-item label="JIRA bileşeni"
+                ><n-input v-model:value="form.jira_component" placeholder="Örn. Uçuş Testleri"
+              /></n-form-item>
+              <n-form-item label="Alternatif adlar"
+                ><n-dynamic-tags v-model:value="form.aliases" :max="20"
+              /></n-form-item>
+              <div class="field-pair">
+                <n-form-item label="DCC iş akışı"
+                  ><n-select v-model:value="form.dcc_controller" :options="workflows"
                 /></n-form-item>
-                <n-form-item label="Alternatif adlar"
-                  ><n-dynamic-tags v-model:value="form.aliases" :max="20"
+                <n-form-item label="DCC etiketi"
+                  ><n-input v-model:value="form.dcc_label"
                 /></n-form-item>
-                <div class="field-pair">
-                  <n-form-item label="DCC iş akışı"
-                    ><n-select v-model:value="form.dcc_controller" :options="workflows"
-                  /></n-form-item>
-                  <n-form-item label="DCC etiketi"
-                    ><n-input v-model:value="form.dcc_label"
-                  /></n-form-item>
-                  <n-form-item label="DCC Word şablonu"
-                    ><n-input
-                      v-model:value="form.dcc_template_name"
-                      placeholder="Örn. kontrol.docx"
-                  /></n-form-item>
-                  <n-form-item label="E-posta şablonu"
-                    ><n-input
-                      v-model:value="form.mail_template_name"
-                      placeholder="Örn. inceleme_mail"
-                  /></n-form-item></div
-              ></template>
-              <n-text v-else depth="3"
-                >JIRA ve DCC ayarları için JIRA modülünü seçin.</n-text
-              ></n-card
-            >
+                <n-form-item label="DCC Word şablonu"
+                  ><n-input v-model:value="form.dcc_template_name" placeholder="Örn. kontrol.docx"
+                /></n-form-item>
+                <n-form-item label="E-posta şablonu"
+                  ><n-input
+                    v-model:value="form.mail_template_name"
+                    placeholder="Örn. inceleme_mail"
+                /></n-form-item>
+              </div>
+            </n-card>
           </n-form>
         </n-tab-pane>
         <n-tab-pane
@@ -297,7 +336,9 @@ async function upload() {
         </n-tab-pane>
         <n-tab-pane v-if="project" name="history" tab="Geçmiş">
           <n-spin v-if="loadingHistory" />
-          <n-alert v-else-if="historyError" type="error">{{ historyError }}</n-alert>
+          <n-alert v-else-if="historyError" type="error"
+            ><ErrorMessage :message="historyError"
+          /></n-alert>
           <n-empty v-else-if="!history?.length" description="Değişiklik kaydı yok." />
           <n-list v-else>
             <n-list-item v-for="change in history" :key="change.version">
@@ -316,10 +357,19 @@ async function upload() {
       </n-tabs>
       <template #footer>
         <n-space vertical style="width: 100%">
-          <n-alert v-if="error" type="error" role="alert">{{ error }}</n-alert>
+          <n-alert v-if="error" type="error" role="alert"
+            ><ErrorMessage :message="error"
+          /></n-alert>
           <n-flex justify="end">
+            <n-text v-if="pendingArtwork" type="warning"
+              >Proje sekmesinde görseli yükleyin veya seçimden vazgeçin.</n-text
+            >
             <n-button :disabled="saving || uploading" @click="emit('close')">Vazgeç</n-button>
-            <n-button :disabled="!dirty || uploading" :loading="saving" type="primary" @click="save"
+            <n-button
+              :disabled="!dirty || uploading || pendingArtwork"
+              :loading="saving"
+              type="primary"
+              @click="save"
               >Kaydet</n-button
             >
           </n-flex>

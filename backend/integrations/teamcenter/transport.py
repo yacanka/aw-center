@@ -12,6 +12,7 @@ from .config import TeamcenterClientConfig
 from .exceptions import (
     TeamcenterAuthenticationError,
     TeamcenterConnectionError,
+    TeamcenterHTTPError,
     TeamcenterProtocolError,
 )
 from .protocol import make_envelope
@@ -121,7 +122,7 @@ class TeamcenterTransport:
     def extract_bootstrap_token(self, response) -> str:
         """Validate a bootstrap response and return its XSRF token."""
         if response.status_code >= 400:
-            raise TeamcenterProtocolError("Teamcenter CSRF bootstrap was rejected.")
+            raise TeamcenterHTTPError(response.status_code)
         token = self.sync_csrf_token(response)
         if not token:
             raise TeamcenterAuthenticationError("Teamcenter did not issue an XSRF token.")

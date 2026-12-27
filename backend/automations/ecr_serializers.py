@@ -9,6 +9,8 @@ from jobs.models import JobStatus
 from orgs.access_policy import enabled_for_module
 
 from .ecr_access import OPERATOR, PUBLISHER, ecr_roles
+from .ecr_contracts import ecr_parent_description
+from .ecr_parser import MAX_CELL_CHARACTERS, SNAPSHOT_KEYS, normalize_cell
 from .models import EcrWorkflow, EcrWorkflowEvent, EcrWorkflowStatus
 
 MAX_ECR_PROJECTS = 9
@@ -63,6 +65,7 @@ class EcrApprovalSerializer(serializers.Serializer):
     version = serializers.IntegerField(min_value=1)
     project_key = serializers.CharField(max_length=20)
     extra_fields = serializers.JSONField(required=False, default=dict)
+    corrections = serializers.JSONField(required=False, default=dict)
     subtasks = EcrSubtaskSerializer(
         many=True,
         required=False,
@@ -73,6 +76,25 @@ class EcrApprovalSerializer(serializers.Serializer):
 
     def validate_project_key(self, value):
         return normalize_project_key(value)
+
+    def validate_corrections(self, value):
+        """Accept only bounded ECR text, never project grants or JIRA fields."""
+
+        if not isinstance(value, dict) or not value.keys() <= set(SNAPSHOT_KEYS):
+            raise serializers.ValidationError("Corrections must use known ECR fields.")
+        corrections = {}
+        for key, text in value.items():
+            limit = 255 if key == "title" else MAX_CELL_CHARACTERS
+            if not isinstance(text, str) or len(text) > limit:
+                raise serializers.ValidationError(f"{key} must be text of at most {limit} characters.")
+            corrections[key] = normalize_cell(text)
+            if key in {"title", "ecr_number"} and not corrections[key]:
+                raise serializers.ValidationError("The ECR number and title are required.")
+        # Never silently truncate a user edit at the JIRA description boundary.
+        if corrections:
+            snapshot = self.instance.snapshot if self.instance is not None else {}
+            ecr_parent_description({**snapshot, **corrections}, require_complete=True)
+        return corrections
 
     def validate_extra_fields(self, value):
         protected = {"project", "summary", "description", "issuetype", "labels"}
@@ -124,13 +146,17 @@ class EcrWorkflowSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_approval(self, workflow):
-        return {
+        result = {
             "project_key": workflow.project_key,
             "extra_fields": workflow.extra_fields,
             "subtasks": normalized_public_subtasks(workflow.selected_subtasks),
             "approved_at": workflow.approved_at,
             "rejected_at": workflow.rejected_at,
         }
+        corrections = (workflow.publication_state or {}).get("corrections")
+        if corrections:
+            result["corrections"] = corrections
+        return result
 
     def get_publication(self, workflow):
         state = workflow.publication_state or {}

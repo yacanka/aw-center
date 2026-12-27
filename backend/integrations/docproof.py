@@ -8,22 +8,26 @@ from urllib.parse import urlsplit
 from urllib.request import Request
 
 import requests
+from defusedxml import ElementTree
+from defusedxml.common import DefusedXmlException
 from django.conf import settings
 from requests import Session
 from requests.exceptions import RequestException
 
 from awcenter.outbound_urls import normalize_outbound_base_url
+from integrations.connections.identity import DocProofUser
 from integrations.tls import NoTargetAuth, configure_session_tls
 
 REQUEST_TIMEOUT_SECONDS = 10
 VALIDATION_TIMEOUT_SECONDS = 4
 SEARCH_PATH = "/realtime-queries/dprf_search_proof_readin"
-SESSION_PROBE_NUMBER = "AWCENTER-SESSION-CHECK-NO-DOCUMENT"
+CURRENT_USER_PATH = "/currentuser"
 SESSION_ID_PATTERN = re.compile(r"[A-Za-z0-9._~+%:=/-]{1,512}", re.ASCII)
 
 
 class DocProofSessionRejected(RequestException):
     """DocProof rejected or redirected the JSESSIONID."""
+
 
 class DocProofAccessDenied(RequestException):
     """DocProof refused access to the requested resource."""
@@ -45,14 +49,12 @@ def configure_client(client: Session, credential: str | None) -> None:
         )
 
 
-def validate_connection(credential: str) -> None:
-    """Verify the cookie against a protected read without a real document number."""
+def validate_connection(credential: str) -> DocProofUser:
+    """Return the member only if the same endpoint refuses anonymous access."""
     from integrations.connections.service import ConnectionsError
 
     try:
-        with requests.Session() as client:
-            configure_client(client, credential)
-            _search_payload(client, SESSION_PROBE_NUMBER, timeout=VALIDATION_TIMEOUT_SECONDS)
+        user = _current_user(credential)
     except (DocProofSessionRejected, DocProofAccessDenied):
         raise ConnectionsError(
             "DocProof rejected the session.", "INTEGRATION_CREDENTIAL_INVALID", 400,
@@ -61,12 +63,9 @@ def validate_connection(credential: str) -> None:
         raise ConnectionsError("DocProof could not be reached.", "DOCPROOF_UNAVAILABLE", 503) from None
 
     try:
-        # A successful read only proves authentication if an anonymous read is refused.
-        with requests.Session() as client:
-            configure_client(client, None)
-            _search_payload(client, SESSION_PROBE_NUMBER, timeout=VALIDATION_TIMEOUT_SECONDS)
+        _current_user(None)
     except (DocProofSessionRejected, DocProofAccessDenied):
-        return
+        return user
     except RequestException:
         raise ConnectionsError("DocProof could not be reached.", "DOCPROOF_UNAVAILABLE", 503) from None
     raise ConnectionsError(
@@ -74,8 +73,59 @@ def validate_connection(credential: str) -> None:
     )
 
 
-def get_json(client: Session, path: str, params: dict[str, Any], *, timeout=REQUEST_TIMEOUT_SECONDS) -> dict[str, Any]:
-    """Fetch one bounded JSON object with TLS verification enabled by policy."""
+def _current_user(credential: str | None) -> DocProofUser:
+    with requests.Session() as client:
+        configure_client(client, credential)
+        client.headers["Accept"] = "application/json"
+        body = _get_body(client, CURRENT_USER_PATH, {}, timeout=VALIDATION_TIMEOUT_SECONDS)
+    properties = _member_properties(body)
+    email = properties.get("member_email")
+    try:
+        user = DocProofUser(
+            login_name=properties.get("login_name"),
+            name=properties.get("name"),
+            member_email="" if email is None else email,
+        )
+    except ValueError:
+        raise RequestException("Invalid DocProof member.") from None
+    # The display name is the only member field sent back to the browser.
+    if credential and credential in user.name:
+        raise RequestException("Invalid DocProof member.")
+    return user
+
+
+def _member_properties(body: bytes) -> dict[str, Any]:
+    if body.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"<"):
+        return _xml_member_properties(body)
+    payload = _json_object(body)
+    member = payload.get("content", payload)
+    properties = member.get("properties", member) if isinstance(member, dict) else None
+    if not isinstance(properties, dict):
+        raise RequestException("Invalid DocProof member.")
+    return properties
+
+
+def _xml_member_properties(body: bytes) -> dict:
+    """Read xCP member values, never field labels from the member-type definition."""
+    try:
+        member = ElementTree.fromstring(body, forbid_dtd=True)
+    except (ElementTree.ParseError, DefusedXmlException, ValueError, LookupError):
+        raise RequestException("Invalid DocProof member XML.") from None
+    if member.tag.rsplit("}", 1)[-1] not in {"member", "user", "currentuser", "xcp_member"}:
+        raise RequestException("Invalid DocProof member XML.")
+    properties = member.find("{*}properties")
+    fields = properties if properties is not None else member
+    values = {}
+    for field in fields:
+        tag = field.tag.rsplit("}", 1)[-1]
+        key = field.get("name") if tag == "property" else tag
+        if key in {"login_name", "name", "member_email"}:
+            values[key] = field.get("value", field.findtext("{*}value", field.text))
+    return values
+
+
+def _get_body(client: Session, path: str, params: dict[str, Any], *, timeout) -> bytes:
+    """Fetch a bounded response without following login redirects."""
 
     response = client.get(
         f"{base_url()}{path}",
@@ -95,14 +145,23 @@ def get_json(client: Session, path: str, params: dict[str, Any], *, timeout=REQU
         content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
         if content_type == "text/html":
             raise DocProofSessionRejected("DocProof did not return protected data.")
-        payload = json.loads(read_bounded_response(response).decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError) as error:
-        raise RequestException("DocProof returned an invalid response.") from error
+        return read_bounded_response(response)
     finally:
         response.close()
+
+
+def _json_object(body: bytes) -> dict[str, Any]:
+    try:
+        payload = json.loads(body.decode("utf-8-sig"))
+    except (ValueError, RecursionError):
+        raise RequestException("DocProof returned an invalid response.") from None
     if not isinstance(payload, dict):
         raise RequestException("DocProof returned an invalid response.")
     return payload
+
+
+def get_json(client: Session, path: str, params: dict[str, Any], *, timeout=REQUEST_TIMEOUT_SECONDS) -> dict[str, Any]:
+    return _json_object(_get_body(client, path, params, timeout=timeout))
 
 
 def search_document_issue(document_number: str, *, owner) -> tuple[int | None, str | None]:
@@ -176,15 +235,18 @@ def find_latest_edms_object_id(entries: list[dict[str, Any]]) -> str | None:
     return str(latest.get("id")) if latest and latest.get("id") is not None else None
 
 
-def find_document_issue(entries: list[dict[str, Any]]) -> int:
+def find_document_issue(entries: list[dict[str, Any]]) -> int | None:
     """Return the first supported technical document issue number."""
 
-    supported_types = {"dprf_technical_document", "dprf_cdcp_document"}
+    supported_types = ("dprf_technical_document", "dprf_cdcp_document")
     for entry in entries:
-        content = entry.get("content", {})
-        if isinstance(content, dict) and content.get("type") in supported_types:
-            return _safe_number(_properties(entry).get("issue"))
-    return 0
+        content = entry.get("content") if isinstance(entry, dict) else None
+        if not isinstance(content, dict) or content.get("type") not in supported_types:
+            continue
+        issue = str(_properties(entry).get("issue")).strip()
+        if re.fullmatch(r"[0-9]{1,255}", issue):
+            return int(issue)
+    return None
 
 
 def search_issue_number(
@@ -201,7 +263,8 @@ def search_issue_number(
         return None, "unpublished"
     result = get_json(client, f"/folders/dprf_proof_reading/{object_id}/objects", {"inline": "true"})
     objects = result.get("entries", [])
-    return find_document_issue(objects if isinstance(objects, list) else []), None
+    issue = find_document_issue(objects if isinstance(objects, list) else [])
+    return (issue, None) if issue is not None else (None, "unpublished")
 
 
 def _search_payload(client, document_number, *, timeout=REQUEST_TIMEOUT_SECONDS):

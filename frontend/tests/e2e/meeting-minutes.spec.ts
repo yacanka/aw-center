@@ -102,13 +102,15 @@ for (const [theme, width] of [
       mimeType: 'application/octet-stream',
       buffer: Buffer.from('upload-fixture')
     })
+    await expect(page.getByText('Uploading minutes.docx', { exact: true })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Analyse minutes and prepare drafts' }).click()
     await expect(page.getByText('Uploading minutes.docx', { exact: true })).toBeVisible()
     finishUpload()
     await expect(page.getByRole('link', { name: 'Open in Job Center' })).toHaveAttribute(
       'href',
       /job=source$/
     )
-    await page.getByRole('button', { name: 'Review meeting actions' }).click()
+    expect(published).toBeUndefined()
     const review = page.getByRole('region', { name: 'Meeting actions' })
     const include = review.getByRole('checkbox', { name: 'Include action 2' })
     await include.press('Space')

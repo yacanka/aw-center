@@ -1,8 +1,10 @@
+import { useJiraConnectionNavigation } from './useJiraConnectionNavigation'
+import { showErrorMessage } from '@/shared/services/notify'
 import { useWorkflowActionKeys } from './workflows/useWorkflowActionKeys'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import type { JiraFieldValue } from '@/features/integrations/jira/models/jira'
 import { supportsJiraIssueDraft } from '../models/meetingMinutes'
-import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, getApiErrorCode } from '@/shared/api/apiError'
 import type { Job } from '@/features/jobs/api/jobs'
 import {
   approveJiraIssueDraft,
@@ -27,6 +29,7 @@ function lostDraftAccess(error: unknown) {
 /** Coordinate the owner-visible JIRA draft review lifecycle for one selected job. */
 export function useJiraIssueDraft(selectedJob: () => Job) {
   const jiraStore = useJiraStore()
+  const { reconnectJira, openJiraConnection, readJira } = useJiraConnectionNavigation()
   const session = useSessionStore()
   const draft = ref<JiraIssueDraft | null>(null)
   const busy = ref(false)
@@ -69,6 +72,19 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
         projectOptions.value.some((option) => option.value === slug)
       )
   )
+  const connectionChecked = ref(false)
+  watch(
+    () =>
+      connectionChecked.value &&
+      draft.value &&
+      !locked.value &&
+      (canPreflight.value || canPublish.value)
+        ? draft.value.id
+        : null,
+    (id) => {
+      if (id && !jiraStore.isJiraConnected) void openJiraConnection()
+    }
+  )
   const isJiraConnected = computed(() => jiraStore.isJiraConnected)
   const statusType = computed(() => draftStatusType(draft.value))
   const dirty = computed(
@@ -102,7 +118,13 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
     resetPanel()
     if (!eligible.value) return
     // The store reports connection failures independently of local draft review.
-    void jiraStore.fetchJiraConnection().catch(() => undefined)
+    connectionChecked.value = false
+    void jiraStore
+      .fetchJiraConnection()
+      .then(() => {
+        if (isCurrent()) connectionChecked.value = true
+      })
+      .catch(() => undefined)
     const reference = selectedJob().jira_draft
     busy.value = true
     try {
@@ -112,7 +134,7 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
         if (isCurrent()) setDraft(loaded)
       }
     } catch (error) {
-      if (isCurrent()) window.$message.error(formatApiError(error))
+      if (isCurrent()) showErrorMessage(formatApiErrorFeedback(error))
     } finally {
       if (isCurrent()) busy.value = false
     }
@@ -174,11 +196,12 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
     const current = draft.value
     if (!current || !canActOnDraft() || !canPreflight.value || dirty.value || locked.value) return
     await run(
-      () => preflightJiraIssueDraft(current),
+      (isCurrent) => readJira(() => preflightJiraIssueDraft(current), isCurrent),
       (value) => {
         preflight.value = value
       },
-      'JIRA requirements checked.'
+      'JIRA requirements checked.',
+      false
     )
   }
 
@@ -232,7 +255,8 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
   async function run<T>(
     action: (isCurrent: () => boolean) => Promise<T>,
     accept: (value: T) => void,
-    successMessage: string
+    successMessage: string,
+    prompt = true
   ): Promise<void> {
     if (disposed || busy.value) return
     const isCurrent = captureSelection()
@@ -245,9 +269,10 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
     } catch (error) {
       if (!isCurrent()) return
       jiraStore.invalidateIfSessionError(error)
+      if (prompt) void reconnectJira(error)
       if (lostDraftAccess(error)) resetPanel()
       else await recoverDraft(isCurrent)
-      if (isCurrent()) window.$message.error(formatApiError(error))
+      if (isCurrent()) showErrorMessage(formatApiErrorFeedback(error))
     } finally {
       if (isCurrent()) busy.value = false
     }
@@ -326,7 +351,7 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
     } catch (error) {
       if (!isCurrent()) return
       projectOptions.value = []
-      window.$message.error(formatApiError(error))
+      showErrorMessage(formatApiErrorFeedback(error))
     } finally {
       if (isCurrent()) projectsLoading.value = false
     }

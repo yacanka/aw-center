@@ -31,7 +31,17 @@ class ApplicationAccessTests(TestCase):
                 response = getattr(self.client, method)("/api/integrations/jira/" + path)
                 self.assertEqual(response.status_code, 403)
 
+    def test_document_grant_without_staff_does_not_allow_catalog_or_generation(self):
+        self.user.user_permissions.add(Permission.objects.get(codename="use_jira_documents"))
+        for method, path in (("get", "document-templates/"), ("post", "document-generation/resolve/"),
+                             ("post", "document-generation/jobs/")):
+            with self.subTest(path=path):
+                response = getattr(self.client, method)("/api/integrations/jira/" + path)
+                self.assertEqual(response.status_code, 403)
+
     def test_users_admin_grant_and_revocation_apply_to_existing_session(self):
+        self.user.is_staff = True
+        self.user.save(update_fields=["is_staff"])
         admin = get_user_model().objects.create_superuser("tools-admin")
         editor = APIClient()
         editor.force_authenticate(admin)

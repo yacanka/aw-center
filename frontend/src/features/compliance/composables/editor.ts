@@ -1,3 +1,4 @@
+import { showErrorMessage } from '@/shared/services/notify'
 import { createUuid } from '@/shared/utils/uuid'
 import { computed, onBeforeUnmount, reactive, ref, toRefs, type Ref } from 'vue'
 import { isFailedJobStatus } from '@/features/jobs/api/jobs'
@@ -16,7 +17,7 @@ import {
   fetchNumberingOptions,
   resumeCoverPageAllocation
 } from '@/features/compliance/api/compdocNumbering'
-import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
+import { errorFeedback, formatApiErrorFeedback, getApiErrorCode } from '@/shared/api/apiError'
 import { isoToTurkishDateTime } from '@/shared/utils/time'
 import { numberingDocument, useNumberingContext } from './numberingContext'
 import {
@@ -29,10 +30,16 @@ import { useCompdocController } from '@/features/compliance/composables/compdocC
 
 export function useCompDocEditor(canEdit: Ref<boolean>) {
   const compdocStore = useCompdocController()
-  type ComparedFields = Pick<ICompDoc, 'document_name' | 'target_date' | 'version'>
+  type ComparedFields = Pick<ICompDoc, 'document_name' | 'company' | 'target_date' | 'version'>
   const conflict = ref<{ opened: ComparedFields; attempted: ComparedFields } | null>(null)
-  const comparedFields = ({ document_name, target_date, version }: ICompDoc): ComparedFields => ({
+  const comparedFields = ({
     document_name,
+    company,
+    target_date,
+    version
+  }: ICompDoc): ComparedFields => ({
+    document_name,
+    company,
     target_date,
     version
   })
@@ -64,7 +71,7 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
       }
       handleAllocationState()
     },
-    onError: (message) => window.$message.error(message)
+    onError: (message) => showErrorMessage(message)
   })
   const selectedChapter = ref<string | null>(null)
   const chapters = computed(() => resolvedChapters(compdoc.value))
@@ -103,14 +110,17 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
   })
   const allocationMessage = computed(() => {
     if (!allocation.value) return ''
+    if (allocationPollError.value && typeof allocationPollError.value !== 'string')
+      return allocationPollError.value
     if (allocationPollError.value)
       return `${allocationPollError.value} Retry to reload the allocation status.`
     if (allocation.value.status === 'completed') return 'Cover page number assigned.'
     if (allocationFailed.value) {
-      return (
+      return errorFeedback(
         allocation.value.error_detail ||
-        allocation.value.job?.message ||
-        'Allocation needs attention.'
+          allocation.value.job?.message ||
+          'Allocation needs attention.',
+        allocation.value.job?.recovery_hint
       )
     }
     return allocation.value.job?.message || 'Cover page number allocation queued.'
@@ -238,7 +248,7 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
     await update()
   }
 
-  async function loadNumberingOptions(): Promise<void> {
+  async function loadNumberingOptions(afterConnection = false): Promise<void> {
     const revision = editorRevision
     if (allocationSubmitting.value) return
     const documentId = popupMode.value !== 'new' && canEdit.value ? compdoc.value.id : undefined
@@ -254,7 +264,14 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
       numberingConfigured.value = options.configured === true
       numberingAvailable.value = options.available
       numberingFormats.value = options.formats
-      numberingFormat.value = options.formats.length === 1 ? options.formats[0] : null
+      if (
+        !afterConnection ||
+        !numberingFormat.value ||
+        !options.formats.includes(numberingFormat.value)
+      )
+        numberingFormat.value = options.formats.length === 1 ? options.formats[0] : null
+      if (afterConnection && options.available && !compdoc.value.cover_page_no)
+        numberSource.value = 'numarator'
       if (pending) {
         allocation.value = pending
         selectedChapter.value =
@@ -270,7 +287,7 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
     } catch (error) {
       if (!isCurrentEditor(revision)) return
       numberingAvailable.value = false
-      window.$message.error(formatApiError(error))
+      showErrorMessage(formatApiErrorFeedback(error))
     } finally {
       if (isCurrentEditor(revision)) allocationSubmitting.value = false
     }
@@ -299,9 +316,8 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
       if (!isCurrentEditor(revision)) return
       if (getApiErrorCode(error) === 'INTEGRATION_CONNECTION_REQUIRED') {
         numberingAvailable.value = false
-        numberSource.value = 'manual'
       }
-      window.$message.error(formatApiError(error))
+      showErrorMessage(formatApiErrorFeedback(error))
     } finally {
       if (isCurrentEditor(revision)) allocationSubmitting.value = false
     }
@@ -324,12 +340,12 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
       if (!isCurrentEditor(revision)) return
       if (getApiErrorCode(error) === 'INTEGRATION_CONNECTION_REQUIRED') {
         numberingAvailable.value = false
-        window.$message.error(formatApiError(error))
+        showErrorMessage(formatApiErrorFeedback(error))
         return
       }
       // A lost response may hide a resumed attempt with a newer version.
-      allocationPollError.value = formatApiError(error)
-      window.$message.error(allocationPollError.value)
+      allocationPollError.value = formatApiErrorFeedback(error)
+      showErrorMessage(allocationPollError.value)
     } finally {
       if (isCurrentEditor(revision)) allocationSubmitting.value = false
     }
@@ -373,8 +389,6 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
   function handleUpdateError(error: unknown, documentId: string): void {
     if (error instanceof RequestError && error.status === 409) {
       showConflictDialog(documentId)
-    } else if (error instanceof RequestError && error.errors) {
-      window.$message.error(formatFieldErrors(error.errors))
     }
   }
 
@@ -460,14 +474,6 @@ export function useCompDocEditor(canEdit: Ref<boolean>) {
     setUpdateMode,
     showModal
   }
-}
-
-function formatFieldErrors(errors: unknown): string {
-  if (!errors || typeof errors !== 'object') return 'Review the highlighted fields.'
-  return Object.entries(errors as Record<string, unknown>)
-    .map(([field, value]) => `${field}: ${String(value)}`)
-    .join(' · ')
-    .slice(0, 500)
 }
 
 function formatHistoryDate(item: IHistory): IHistory {

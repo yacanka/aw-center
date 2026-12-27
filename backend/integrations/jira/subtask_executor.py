@@ -2,16 +2,18 @@
 
 import json
 
+from rest_framework.exceptions import PermissionDenied, ValidationError
+
 from integrations.jira.contracts import validate_issue_key
 from integrations.jira.field_values import encode_value
-from integrations.jira.failures import create_result_is_uncertain
+from integrations.jira.failures import JIRA_READ_ERRORS, create_result_is_uncertain, jira_read_failure, jira_write_detail
 from integrations.jira.sessions import JiraSessionError, jira_connector_for, require_jira_session
 from jobs.artifacts import materialize_job_input, temporary_output
 from jobs.contracts import JobExecutionFailure, JobExecutionResult, JobExecutionUncertain
 from jobs.execution import cancellation_requested, update_progress
 
-from .access_policy import enabled_projects_by_ids, require_project_scope
-from .subtask_jobs import JOB_KIND, batch_application
+from .access_policy import enabled_projects_by_ids
+from .subtask_jobs import JOB_KIND, load_payload, require_batch_scope
 
 
 def execute_jira_subtask_batch(job):
@@ -58,11 +60,11 @@ def execute_jira_subtask_batch(job):
                 created_keys.append(validate_issue_key(issue.key))
             except Exception as error:
                 if create_result_is_uncertain(error):
-                    raise JobExecutionUncertain(
-                        f"JIRA may have created subtask {index}; resume to reconcile its marker."
-                    ) from error
+                    raise JobExecutionUncertain(jira_write_detail(
+                        error, f"JIRA may have created subtask {index}. Resume the original batch to check.",
+                    )) from error
                 raise JobExecutionFailure(
-                    f"JIRA rejected subtask {index}.",
+                    jira_write_detail(error, f"JIRA rejected subtask {index}."),
                     "JIRA_SUBTASK_CREATE_REJECTED",
                     retryable=False,
                 ) from error
@@ -90,46 +92,14 @@ def execute_jira_subtask_batch(job):
             output_path.unlink(missing_ok=True)
 
 
-def load_payload(path, job):
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as error:
-        raise JobExecutionFailure(
-            "The JIRA subtask plan is invalid.",
-            "JIRA_SUBTASK_INPUT_INVALID",
-        ) from error
-    required = {"schema_version", "operation_id", "issue_key", "project_ids", "items"}
-    if not isinstance(payload, dict) or not required.issubset(payload):
-        raise JobExecutionFailure("The JIRA subtask plan is invalid.", "JIRA_SUBTASK_INPUT_INVALID")
-    expected = {
-        "schema_version": job.parameters.get("schema_version"),
-        "operation_id": job.parameters.get("operation_id"),
-        "meeting": job.parameters.get("meeting", False),
-        "issue_key": job.parameters.get("issue_key"),
-        "project_ids": job.parameters.get("project_ids"),
-        "item_count": job.parameters.get("item_count"),
-    }
-    actual = {
-        "schema_version": payload.get("schema_version"),
-        "operation_id": payload.get("operation_id"),
-        "meeting": payload.get("meeting", False),
-        "issue_key": payload.get("issue_key"),
-        "project_ids": payload.get("project_ids"),
-        "item_count": len(payload.get("items", ())) if isinstance(payload.get("items"), list) else -1,
-    }
-    if actual != expected or not 1 <= actual["item_count"] <= 100:
-        raise JobExecutionFailure("The JIRA subtask plan is invalid.", "JIRA_SUBTASK_INPUT_INVALID")
-    return payload
-
-
 def validate_authorization(job, payload):
     if not job.owner.is_active:
         # Preserve credential invalidation and the reconnect error for disabled accounts.
         ensure_session(job)
     try:
         projects = enabled_projects_by_ids(payload["project_ids"])
-        require_project_scope(job.owner, projects, batch_application(job.parameters))
-    except Exception as error:
+        require_batch_scope(job.owner, projects, job.parameters)
+    except PermissionDenied as error:
         raise JobExecutionFailure(
             "JIRA application access or project scope is no longer available.",
             "JIRA_APPLICATION_REQUIRED",
@@ -174,9 +144,14 @@ def prepare_extra_fields(client, payload):
                 if value not in (None, "", [])
             })
         return encoded_items
-    except Exception as error:
+    except JIRA_READ_ERRORS as error:
+        detail, code = jira_read_failure(
+            error, "check JIRA fields before creating subtasks", "JIRA_SUBTASK_FIELDS_UNAVAILABLE",
+        )
+        raise JobExecutionFailure(detail, code) from error
+    except (ValidationError, ValueError, KeyError, TypeError) as error:
         raise JobExecutionFailure(
-            "Reload JIRA fields before creating subtasks.",
+            "The saved subtask values no longer match the current JIRA fields.",
             "JIRA_SUBTASK_FIELD_CONTRACT_CHANGED",
         ) from error
 
@@ -188,7 +163,7 @@ def find_existing(job, client, marker):
         return validate_issue_key(issue.key) if issue else None
     except Exception as error:
         raise JobExecutionFailure(
-            "JIRA subtask marker lookup failed.",
+            jira_write_detail(error, "AW Center could not check which subtasks already exist."),
             "JIRA_SUBTASK_MARKER_LOOKUP_FAILED",
         ) from error
 

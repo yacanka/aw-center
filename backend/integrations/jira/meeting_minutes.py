@@ -171,12 +171,15 @@ def _action_rows(cells):
     next(rows, None)  # Section heading, which can span several columns.
     next(rows, None)  # Column headings.
     items = []
-    for _, row in rows:
+    for (table_index, row_index), row in rows:
         cells_in_row = list(row)
         if not any(cell.text for cell in cells_in_row):
             continue
         if len(cells_in_row) != 4:
-            raise MinutesParseError("Each action row must contain four columns.")
+            raise MinutesParseError(
+                f"The action in table {table_index + 1}, row {row_index + 1} must have four separate cells "
+                "for the number, action, responsible person and due date."
+            )
         values = [cell.text for cell in cells_in_row]
         items.append(dict(zip(("no", "action_item", "responsible", "due_date"), values)))
     return items
@@ -186,7 +189,7 @@ def parse_minutes_document(file):
     """Extract meeting fields and four-column actions from a validated DOCX."""
     document = Document(file)
     if not document.tables:
-        raise MinutesParseError("Word dosyasında tablo bulunamadı.")
+        raise MinutesParseError("The Word document has no meeting tables.")
 
     cells = []
     content_blocks = []
@@ -202,7 +205,7 @@ def parse_minutes_document(file):
         table = block
         for row_index, row in enumerate(table.rows):
             if sum(cell.grid_span for cell in row._tr.tc_lst) > 256:
-                raise MinutesParseError("The minutes contain too many columns.")
+                raise MinutesParseError(f"Meeting table {table_index + 1}, row {row_index + 1} exceeds 256 columns.")
             for column_index, cell in enumerate(row.cells):
                 if cell._tc in seen_cells:
                     continue
@@ -219,7 +222,7 @@ def parse_minutes_document(file):
                 if text:
                     content_blocks.append(MinutesTextBlock(text=text))
                 if len(cells) > 10000:
-                    raise MinutesParseError("The minutes contain too many cells.")
+                    raise MinutesParseError("The meeting tables exceed the limit of 10,000 cells.")
         table_index += 1
 
     return _extract_mapped_data(cells, content_blocks)

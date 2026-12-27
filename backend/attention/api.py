@@ -22,7 +22,7 @@ class AttentionDecisionSerializer(serializers.Serializer):
 def action_center(request):
     """Return the current user's bounded cross-workflow attention queue."""
 
-    return Response(build_action_center(request.user, onboarding=request.query_params.get("first_task") == "true"))
+    return Response(build_action_center(request.user))
 
 
 @api_view(["POST"])

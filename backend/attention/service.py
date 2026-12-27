@@ -6,7 +6,8 @@ from itertools import islice
 from django.db.models import Count, F, Q, Subquery
 from django.utils import timezone
 
-from compliance.attention import compliance_attention_items, first_assignment
+from awcenter.job_links import visible_owned_jobs
+from compliance.attention import compliance_attention_items
 from compliance.models import ImportAudit
 from integrations.jira.issue_draft_models import JiraIssueDraft, JiraIssueDraftStatus
 from jobs.models import Job, JobStatus
@@ -23,13 +24,12 @@ RECENT_WINDOW = timedelta(days=14)
 INVITATION_WARNING_WINDOW = timedelta(hours=6)
 SEVERITY_ORDER = {"critical": 0, "warning": 1}
 
-def build_action_center(user, *, onboarding=False):
+def build_action_center(user):
     """Return one user's bounded and decision-filtered attention payload."""
 
     items = sorted(available_items(user), key=item_sort_key)
     visible_items = items[:MAX_ITEMS]
     return {
-        **({"first_task": first_assignment(user)} if onboarding else {}),
         "generated_at": timezone.now(),
         "summary": item_summary(visible_items),
         "items": [public_item(item) for item in visible_items],
@@ -60,8 +60,7 @@ def job_items(user, visible):
 
     retried_ids = Job.objects.filter(owner=user, retry_of__isnull=False).values("retry_of_id")
     jobs = (
-        Job.objects.filter(
-            owner=user,
+        visible_owned_jobs(user, Job.objects).filter(
             status=JobStatus.FAILED,
             updated_at__gte=recent_boundary(),
         )
@@ -74,12 +73,17 @@ def job_items(user, visible):
 def job_item(job):
     """Convert one safe job failure into an attention item."""
 
+    detail = job.message or {
+        "JOB_TIMEOUT": "The job exceeded its time limit.",
+        "JOB_LEASE_EXPIRED": "The worker stopped reporting progress before the job finished.",
+        "JOB_INPUT_CORRUPT": "The saved input no longer matches the original upload.",
+    }.get(job.error_code, "The worker stopped before it could confirm a result for this job.")
     return attention_item(
         identifier=f"job:{job.pk}",
         kind="job",
         severity="critical",
         title=job.title,
-        detail=job.error_code or "Background operation failed.",
+        detail=detail,
         guidance=recovery_hint(job.error_code),
         action_label="Review job",
         action_path=f"/jobs?job={job.pk}",
@@ -122,11 +126,14 @@ def jira_draft_item(draft):
     """Convert one unresolved JIRA bridge state into a safe attention item."""
 
     failed = draft.status == JiraIssueDraftStatus.FAILED
+    detail = "Approved draft awaits publication."
+    if failed:
+        detail = draft.last_error_message or "AW Center could not confirm publication of this draft in JIRA."
     return attention_item(
         identifier=f"jira-draft:{draft.pk}", kind="jira_draft",
         severity="critical" if failed else "warning",
-        title=draft.summary, detail=draft.last_error_code or "Approved draft awaits publication.",
-        guidance=("Verify the JIRA session and safely retry." if failed
+        title=draft.summary, detail=detail,
+        guidance=(recovery_hint(draft.last_error_code or "JIRA_DRAFT_PUBLISH_FAILED") if failed
                   else "Publish the approved version or revise it before sending."),
         action_label="Review JIRA draft", action_path=f"/jobs?job={draft.source_job_id}",
         occurred_at=draft.updated_at,
@@ -154,13 +161,22 @@ def import_item(audit):
 
     failed = audit.status == ImportAudit.Status.FAILED
     detail = f"{audit.rejected_count} of {audit.total_rows} rows rejected."
+    guidance = "Review the recorded row errors, correct the source file, and import again."
+    if failed:
+        first = next(iter(audit.error_summary or []), {})
+        if isinstance(first, dict) and first.get("code") in ("IMPORT_TARGET_CONFLICT", "VERSION_CONFLICT"):
+            detail = "The import targets changed after preview."
+            guidance = "Run a new preview and review the changes before confirming the import."
+        else:
+            detail = "AW Center could not finish confirming this import."
+            guidance = "Review the import history and current records before starting a new preview."
     return attention_item(
         identifier=f"import:{audit.pk}",
         kind="import",
         severity="critical" if failed else "warning",
         title=f"CompDoc import: {audit.source_filename}",
         detail=detail,
-        guidance="Review the recorded row errors, correct the source file, and import again.",
+        guidance=guidance,
         action_label="Review import",
         action_path=f"/compdocs/{audit.project.slug}?audit={audit.pk}",
         occurred_at=audit.started_at,

@@ -12,7 +12,8 @@
     <n-space vertical size="large">
       <n-alert type="info" :bordered="false">
         The module is read by the Windows DOORS worker. Data is validated with the same identity,
-        required-field, project, version, and concurrency checks as Excel imports.
+        required-field, project, version, and concurrency checks as Excel imports. Use one company
+        per object. All documents in that object share the same company.
       </n-alert>
 
       <n-form-item label="DOORS module path">
@@ -24,6 +25,12 @@
         />
       </n-form-item>
       <n-space>
+        <n-button
+          v-if="suggestedPath && !modulePath"
+          :disabled="busy"
+          @click="modulePath = suggestedPath"
+          >Use last module · {{ suggestedPath }}</n-button
+        >
         <n-button
           type="primary"
           :loading="loadingSource"
@@ -38,15 +45,23 @@
       <template v-if="source">
         <n-alert type="success" :bordered="false">
           {{ source.row_count }} objects and {{ source.columns.length }} fields loaded from
-          {{ source.module_path }}. The last successful mapping is selected when available.
-          Populated counts and examples reflect this export; a linked field may still be empty on
-          individual objects.
+          {{ source.module_path }}. {{ selectedTargets.length }} fields linked. Populated counts and
+          examples reflect this export; a linked field may still be empty on individual objects.
         </n-alert>
 
+        <n-flex>
+          <n-button v-if="hasSuggestions" :disabled="busy" @click="applySuggestions"
+            >Apply suggested links</n-button
+          >
+          <n-button v-if="selectedTargets.length" @click="showAll = !showAll">{{
+            showAll ? 'Show unlinked fields' : 'Review all fields'
+          }}</n-button>
+        </n-flex>
         <n-data-table
+          v-if="visibleRows.length"
           class="doors-link-table"
           :columns="linkColumns"
-          :data="linkRows"
+          :data="visibleRows"
           :pagination="false"
           :scroll-x="1060"
           table-layout="fixed"
@@ -58,6 +73,7 @@
         <n-space justify="end">
           <n-button
             type="primary"
+            v-if="!preview"
             :loading="previewing"
             :disabled="Boolean(mappingProblem) || busy"
             @click="loadPreview()"
@@ -101,6 +117,7 @@
 </template>
 
 <script setup lang="ts">
+import { matchFields } from '@/shared/utils/matchFields'
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import ImportPreviewNotices from './ImportPreviewNotices.vue'
 import ImportProgressIndicator from './ImportProgressIndicator.vue'
@@ -108,7 +125,8 @@ import ImportValidationErrors from './ImportValidationErrors.vue'
 import { notifyImportResult } from '../composables/importNotification'
 import { computed, h, ref } from 'vue'
 import { NSelect, type DataTableColumns } from 'naive-ui'
-import { formatApiError } from '@/shared/api/apiError'
+import { notifyError } from '@/shared/services/notify'
+import { errorFeedback, formatApiErrorFeedback } from '@/shared/api/apiError'
 import {
   REFRESHED_IMPORT_NOTICE,
   shouldRefreshImportPreview,
@@ -136,6 +154,8 @@ const props = defineProps<{ collectionPath: string }>()
 const store = useCompdocController()
 const show = ref(false)
 const modulePath = ref('')
+const suggestedPath = ref('')
+const showAll = ref(false)
 const moduleExport = useIdempotentAction()
 const job = ref<Job | null>(null)
 const source = ref<DoorsImportSource | null>(null)
@@ -158,6 +178,26 @@ const linkRows = computed<LinkRow[]>(() =>
   }))
 )
 const selectedTargets = computed(() => Object.values(mapping.value).filter(Boolean))
+const visibleRows = computed(() =>
+  showAll.value ? linkRows.value : linkRows.value.filter((row) => !row.target)
+)
+function suggestion(row: LinkRow) {
+  if (row.target || !source.value) return
+  const key = source.value.default_mapping[row.source]
+  return source.value.target_fields.find(
+    (field) => field.key === key && !selectedTargets.value.includes(key)
+  )
+}
+const hasSuggestions = computed(() => linkRows.value.some((row) => suggestion(row)))
+function applySuggestions() {
+  if (busy.value) return
+  for (const row of linkRows.value) {
+    const next = suggestion(row)
+    if (next) mapping.value[row.source] = next.key
+  }
+  showAll.value = true
+  preview.value = null
+}
 const mappingProblem = computed(() => {
   if (!source.value) return ''
   const duplicates = selectedTargets.value.filter(
@@ -182,7 +222,9 @@ const linkColumns: DataTableColumns<LinkRow> = [
         value: row.target,
         clearable: true,
         filterable: true,
-        placeholder: 'Ignore this field',
+        placeholder: suggestion(row)
+          ? 'Suggested · ' + suggestion(row)?.label
+          : 'Ignore this field',
         options: (source.value?.target_fields || []).map((field) => ({
           label: `${field.label}${field.required ? ' (required)' : ''}`,
           value: field.key,
@@ -228,19 +270,17 @@ async function setActive(active: boolean) {
   const { signal } = requests.start()
   try {
     const settings = await fetchDoorsImportSettings(props.collectionPath, signal)
-    if (!signal.aborted && !modulePath.value) modulePath.value = settings.module_path
+    if (!signal.aborted) suggestedPath.value = settings.module_path
   } catch (error) {
     if (!signal.aborted)
-      window.$notification.error({
-        title: 'DOORS import settings could not be loaded',
-        description: formatApiError(error)
-      })
+      notifyError(formatApiErrorFeedback(error), 'DOORS import settings could not be loaded', 0)
   }
 }
 
 function clearLoadedSource() {
   requests.cancel()
   source.value = null
+  showAll.value = false
   mapping.value = {}
   preview.value = null
   job.value = null
@@ -261,20 +301,26 @@ async function loadModule() {
     const exported = await waitForJob(queued, signal)
     if (signal.aborted) return
     if (exported.status !== 'succeeded') {
-      throw new Error(exported.recovery_hint || exported.message || 'DOORS export failed.')
+      notifyError(
+        errorFeedback(exported.message || 'DOORS export failed.', exported.recovery_hint),
+        'DOORS module could not be loaded',
+        0
+      )
+      return
     }
     const loaded = await fetchDoorsImportSource(collection, exported.id, signal)
     if (signal.aborted) return
     source.value = loaded
-    mapping.value = Object.fromEntries(
-      loaded.columns.map((column) => [column, loaded.default_mapping[column] || null])
-    )
+    const fields = loaded.target_fields.map((field) => ({ label: field.label, value: field.key }))
+    const matches = matchFields(loaded.columns, fields)
+    mapping.value = Object.fromEntries(matches.map((item) => [item.source, item.value ?? null]))
+    if (!mappingProblem.value && !visibleRows.value.length) {
+      loadingSource.value = false
+      await loadPreview()
+    }
   } catch (error) {
     if (signal.aborted) return
-    window.$notification.error({
-      title: 'DOORS module could not be loaded',
-      description: formatApiError(error)
-    })
+    notifyError(formatApiErrorFeedback(error), 'DOORS module could not be loaded', 0)
   } finally {
     if (!signal.aborted) loadingSource.value = false
   }
@@ -311,10 +357,7 @@ async function loadPreview(refreshed = false) {
     previewNotice.value = refreshed ? REFRESHED_IMPORT_NOTICE : ''
   } catch (error) {
     if (signal.aborted) return
-    window.$notification.error({
-      title: 'DOORS import validation failed',
-      description: formatApiError(error)
-    })
+    notifyError(formatApiErrorFeedback(error), 'DOORS import validation failed', 0)
   } finally {
     if (!signal.aborted) {
       previewing.value = false
@@ -350,10 +393,7 @@ async function confirmImport() {
       confirming.value = false
       await loadPreview(true)
     } else {
-      window.$notification.error({
-        title: 'DOORS import failed',
-        description: formatApiError(error)
-      })
+      notifyError(formatApiErrorFeedback(error), 'DOORS import failed', 0)
     }
   } finally {
     if (!signal.aborted) {
@@ -375,6 +415,7 @@ function reset() {
   previewing.value = false
   confirming.value = false
   modulePath.value = ''
+  suggestedPath.value = ''
   clearLoadedSource()
   previewNotice.value = ''
 }

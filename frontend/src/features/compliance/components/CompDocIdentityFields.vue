@@ -17,7 +17,7 @@
           <n-radio-button value="numarator">Create with Numarator</n-radio-button>
         </n-radio-group>
       </n-form-item-gi>
-      <n-form-item-gi span="0:12 700:5" path="panel_assignments" label="Panels">
+      <n-form-item-gi span="0:12 700:4" path="panel_assignments" label="Panels">
         <n-select
           :value="assignments.map((item) => item.name)"
           placeholder="Select panels"
@@ -31,13 +31,24 @@
           @update:value="selectPanels"
         />
       </n-form-item-gi>
-      <n-form-item-gi span="0:12 700:7" path="document_name" label="Document Name">
+      <n-form-item-gi span="0:12 700:5" path="document_name" label="Document Name">
         <n-input
           v-model:value="compdoc.document_name"
           :input-props="{ 'aria-label': 'Document Name' }"
           maxlength="256"
           :readonly="readonly"
           :status="changed('document_name')"
+          @keydown.enter.prevent
+        />
+      </n-form-item-gi>
+      <n-form-item-gi span="0:12 700:3" path="company" label="Company">
+        <n-input
+          v-model:value="compdoc.company"
+          :input-props="{ 'aria-label': 'Company' }"
+          maxlength="128"
+          placeholder="Issuing company"
+          :readonly="readonly"
+          :status="changed('company')"
           @keydown.enter.prevent
         />
       </n-form-item-gi>
@@ -178,6 +189,20 @@ function changed(field: keyof ICompDoc): '' | 'warning' {
     : 'warning'
 }
 
+function singleChapter(name: string) {
+  const chapters = [
+    ...new Set(
+      store.getPanels
+        .filter((item) => item.name === name)
+        .flatMap(panelChapters)
+        .filter(Boolean)
+    )
+  ]
+  return chapters.length === 1 && !props.compdoc.unassigned_ata_chapters?.includes(chapters[0])
+    ? chapters
+    : []
+}
+
 function selectPanels(names: string[]): void {
   props.compdoc.panel_assignments = [
     ...new Set(names.map((name) => name.trim()).filter(Boolean))
@@ -186,7 +211,7 @@ function selectPanels(names: string[]): void {
       assignments.value.find((item) => item.name === name) ?? {
         panel: store.getPanels.find((panel) => panel.name === name)?.id ?? null,
         name,
-        ata_chapters: []
+        ata_chapters: singleChapter(name)
       }
   )
 }

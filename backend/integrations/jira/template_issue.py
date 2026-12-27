@@ -8,11 +8,10 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
-from jira import JIRAError
-from requests.exceptions import RequestException
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
 
-from .sessions import jira_connector_for, jira_status_code
+from .failures import JIRA_READ_ERRORS, jira_read_failure, jira_status_code
+from .sessions import jira_connector_for
 from .template_docx import INVALID_XML_CHAR, MAX_VALUE_LENGTH
 
 
@@ -78,7 +77,7 @@ def read_template_issue(user, issue):
     try:
         with closing(jira_connector_for(user).get_client()) as client:
             resource = client.issue(key, fields="*all", expand="names,schema")
-    except JIRAError as error:
+    except JIRA_READ_ERRORS as error:
         status = jira_status_code(error)
         if status == 401:
             raise TemplateIssueSessionExpired() from None
@@ -86,9 +85,10 @@ def read_template_issue(user, issue):
             raise PermissionDenied("Your JIRA account cannot read this issue.") from None
         if status == 404:
             raise NotFound("The JIRA issue is unavailable.") from None
-        raise TemplateIssueUnavailable() from None
-    except RequestException:
-        raise TemplateIssueUnavailable() from None
+        detail, code = jira_read_failure(
+            error, "load the JIRA issue for this document template", TemplateIssueUnavailable.default_code,
+        )
+        raise TemplateIssueUnavailable(detail, code=code) from None
     return _project_issue(getattr(resource, "raw", None))
 
 

@@ -1,13 +1,49 @@
 """Content-only Word/PDF readers; no macros, OCR, layout or formula execution."""
 
+from contextlib import contextmanager
 from io import BytesIO
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 from xml.etree import ElementTree
 import re
+
+from lxml.etree import XMLSyntaxError
+from openpyxl.utils.exceptions import InvalidFileException
+from pypdf.errors import DependencyError, FileNotDecryptedError, PyPdfError
 
 from .contracts import CompareError, TextBlock, MAX_BLOCKS, MAX_CHARACTERS, MAX_PAGES, check_limit
 
 WORD_NAMESPACE = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+
+
+@contextmanager
+def reading_input(position, family):
+    """Identify a bad input by position without exposing names, contents or parser diagnostics."""
+    kind = {'word': 'Word document', 'excel': 'Excel workbook', 'pdf': 'PDF'}[family]
+    subject = f'the {position} {kind}'
+    try:
+        yield
+    except CompareError as error:
+        raise CompareError(f'Check {subject}. {error.detail}', error.code) from error
+    except FileNotDecryptedError as error:
+        raise CompareError(f'A password is required to open {subject}.',
+                           'COMPARE_PDF_ENCRYPTED') from error
+    except DependencyError as error:
+        raise CompareError(f'A feature in {subject} is unsupported by the PDF reader.',
+                           'COMPARE_PDF_INVALID') from error
+    except (FileNotFoundError, PermissionError, ConnectionError, TimeoutError):
+        raise
+    except (BadZipFile, InvalidFileException, ElementTree.ParseError, XMLSyntaxError, PyPdfError,
+            ValueError, IndexError, KeyError, EOFError, OSError) as error:
+        # Some workbook parsers signal missing workbook content with a bare OSError.
+        if isinstance(error, OSError) and (family != 'excel' or error.errno is not None):
+            raise
+        raise CompareError(
+            f'The structure of {subject} is incomplete or unreadable.',
+            f'COMPARE_{family.upper()}_INVALID',
+        ) from error
+    except RuntimeError as error:
+        raise CompareError(f'Content extraction stopped while reading {subject}.',
+                           'COMPARE_FAILED') from error
 
 
 def read_document(content, family, checkpoint=lambda: None):
@@ -20,7 +56,7 @@ def read_document(content, family, checkpoint=lambda: None):
     check_limit(len(blocks) > MAX_BLOCKS, 'The document exceeds the text block limit.')
     check_limit(sum(len(block.text) for block in blocks) > MAX_CHARACTERS, 'The document exceeds the extracted text limit.')
     if not blocks:
-        raise CompareError('No extractable text was found. Scanned documents require OCR, which is not supported.',
+        raise CompareError('No selectable text could be extracted from this document.',
                            'COMPARE_TEXT_UNAVAILABLE')
     return blocks, warnings
 
@@ -81,7 +117,7 @@ def read_pdf(content, checkpoint):
 
     document = PdfReader(BytesIO(content))
     if document.is_encrypted:
-        raise CompareError('Password-protected PDFs are not supported.', 'COMPARE_PDF_ENCRYPTED')
+        raise CompareError('The PDF is encrypted.', 'COMPARE_PDF_ENCRYPTED')
     check_limit(len(document.pages) > MAX_PAGES, 'The PDF exceeds the 1,000-page limit.')
     blocks, warnings = [], []
     characters = 0
@@ -90,7 +126,7 @@ def read_pdf(content, checkpoint):
         text = page.extract_text() or ''
         if not text.strip():
             if len(page.images):
-                raise CompareError('A PDF page contains images but no extractable text. OCR is required.',
+                raise CompareError(f'Page {number} contains images but no extractable text.',
                                    'COMPARE_TEXT_UNAVAILABLE')
             warnings.append(f'Page {number} contains no extractable text; visual content is not compared.')
         characters += len(text)

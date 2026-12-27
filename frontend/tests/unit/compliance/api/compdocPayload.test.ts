@@ -1,9 +1,24 @@
 import { expect, it } from 'vitest'
 import { createEmptyCompdoc } from '@/features/compliance/api/compdocCatalog'
+import { normalizeCompdoc } from '@/features/compliance/api/compdocContract'
 import {
   buildCompdocCreatePayload,
   buildCompdocUpdatePayload
 } from '@/features/compliance/api/compdocPayload'
+
+it('round-trips Company without sending its internal key and supports clearing it', () => {
+  expect(createEmptyCompdoc().company).toBe('')
+  expect(normalizeCompdoc({}).company).toBe('')
+  const document = normalizeCompdoc({ company: 'Acme', company_key: 'acme', version: 2 })
+  expect(document.company).toBe('Acme')
+  const payload = buildCompdocCreatePayload(document)
+  expect(payload.company).toBe('Acme')
+  expect(payload).not.toHaveProperty('company_key')
+  expect(buildCompdocUpdatePayload({ ...document, company: '' }, document)).toMatchObject({
+    company: '',
+    version: 2
+  })
+})
 
 it('carries a named ATA-less panel when no catalog ID exists yet', () => {
   const document = { ...createEmptyCompdoc(), panel_name: 'Systems' }

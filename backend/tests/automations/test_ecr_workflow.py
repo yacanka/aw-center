@@ -183,6 +183,7 @@ class EcrWorkflowApiTests(CatalogTestMixin, JobTestCase):
 
         self.assertEqual(invalid.status_code, 422)
         self.assertEqual(invalid.data["code"], "ECR_PDF_INVALID")
+        self.assertIn("page structure", invalid.data["detail"])
         self.assertNotIn("pdfplumber", json.dumps(invalid.data).casefold())
         self.assertEqual(credential.status_code, 400)
         self.assertEqual(credential.data["code"], "JIRA_SESSION_CANONICAL_REQUIRED")
@@ -212,6 +213,21 @@ class EcrWorkflowApiTests(CatalogTestMixin, JobTestCase):
         self.assertEqual(approved.data["approval"]["subtasks"][0]["due_date"], "2026-09-01")
         self.assertFalse(approved.data["allowed_actions"]["approve"])
         self.assertTrue(approved.data["allowed_actions"]["publish"])
+
+    @patch("automations.ecr_views.jira_connector_for")
+    def test_preflight_explains_jira_timeout_without_returning_transport_details(self, connector_for):
+        from requests.exceptions import ReadTimeout
+
+        created = self.create_workflow(key="ecr-timeout-preflight").data
+        connector_for.return_value.get_create_fields.side_effect = ReadTimeout("private-marker")
+        response = self.client.post(
+            f"/api/workflows/ecr/{created['id']}/preflight/",
+            approval_payload(created["version"]), format="json",
+        )
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.data["code"], "JIRA_TIMEOUT")
+        self.assertIn("JIRA fields for this ECR", response.data["detail"])
+        self.assertNotIn("private-marker", str(response.data))
 
     @patch("automations.ecr_views.jira_connector_for")
     def test_preflight_exposes_required_jira_fields_before_approval(self, connector_for):
@@ -560,6 +576,7 @@ class EcrPublicationExecutorTests(CatalogTestMixin, JobTestCase):
                 execute_ecr_jira_publication(job)
 
         self.assertNotIn("private upstream", str(raised.exception))
+        self.assertIn("ECR issue", str(raised.exception))
         workflow.refresh_from_db()
         self.assertEqual(workflow.status, EcrWorkflowStatus.RECONCILIATION_REQUIRED)
         self.assertEqual(workflow.publication_state["uncertain_operation"], "parent")

@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, h, toRef } from 'vue'
 import { NCheckbox, NSelect, NText, type DataTableColumns } from 'naive-ui'
 import { resolvedChapters } from '../models/documentPanels'
+import { withCompany } from '../api/compdocWorkspace'
 import type { ICompDoc } from '../models/compdocs'
 import NumberingContextFields from './NumberingContextFields.vue'
 import NumaratorConnectionPrompt from './NumaratorConnectionPrompt.vue'
@@ -35,6 +37,8 @@ const allSelected = computed(
   () => rows.value.length > 0 && selected.value.length === rows.value.length
 )
 type NumberingRow = (typeof rows.value)[number]
+const documentLabel = ({ document }: NumberingRow) =>
+  withCompany(document.document_name, document.company)
 const columns = computed<DataTableColumns<NumberingRow>>(() => [
   {
     key: 'selection',
@@ -55,13 +59,13 @@ const columns = computed<DataTableColumns<NumberingRow>>(() => [
       h(NCheckbox, {
         checked: row.selected,
         disabled: started.value || !props.canEdit,
-        'aria-label': `Select ${row.document.document_name}`,
+        'aria-label': `Select ${documentLabel(row)}`,
         'onUpdate:checked': (checked: boolean) => {
           row.selected = checked
         }
       })
   },
-  { title: 'Document Name', key: 'document.document_name', minWidth: 220 },
+  { title: 'Document Name', key: 'document.document_name', minWidth: 220, render: documentLabel },
   ...(state.usesAta.value
     ? [
         {
@@ -75,13 +79,23 @@ const columns = computed<DataTableColumns<NumberingRow>>(() => [
               value: row.selectedChapter,
               options: chapters.map((value) => ({ label: value, value })),
               disabled: started.value || !row.selected || !props.canEdit,
-              'aria-label': `ATA chapter for ${row.document.document_name}`,
+              'aria-label': `ATA chapter for ${documentLabel(row)}`,
               placeholder: 'Select one ATA chapter',
               'onUpdate:value': (value: string) => {
                 row.selectedChapter = value
               }
             })
           }
+        }
+      ]
+    : []),
+  ...(state.context.fields.value.some((field) => field.key === 'moc')
+    ? [
+        {
+          title: 'MoC',
+          key: 'document.moc',
+          width: 90,
+          render: (row: NumberingRow) => row.document.moc || '—'
         }
       ]
     : []),
@@ -101,7 +115,7 @@ const columns = computed<DataTableColumns<NumberingRow>>(() => [
         {
           type: row.error ? 'error' : row.allocation?.status === 'completed' ? 'success' : undefined
         },
-        () => state.status(row)
+        () => h(ErrorMessage, { message: state.status(row) })
       )
   }
 ])
@@ -130,7 +144,7 @@ defineExpose({ open: state.open })
       </n-flex>
       <n-alert v-else-if="error" type="error" :bordered="false" role="alert">
         <n-space vertical>
-          <span>{{ error }}</span>
+          <span><ErrorMessage :message="error" /></span>
           <n-button size="small" @click="state.load">Retry loading</n-button>
         </n-space>
       </n-alert>
@@ -155,10 +169,27 @@ defineExpose({ open: state.open })
           Applies only to selected documents on the current table page. Existing requests keep their
           original format.
         </n-text>
+        <n-text
+          v-if="
+            selected.length > 1 &&
+            state.context.fields.value.some((field) => field.key === 'moc') &&
+            !state.context.displayValues.value.moc
+          "
+        >
+          MoC varies or is missing. Review each document below.
+        </n-text>
         <NumberingContextFields
           v-if="available && format"
           id-prefix="bulk-context"
-          :fields="state.context.fields.value.filter((field) => field.key !== 'ata')"
+          :fields="
+            state.context.fields.value.filter(
+              (field) =>
+                field.key !== 'ata' &&
+                (field.key !== 'moc' ||
+                  selected.length <= 1 ||
+                  Boolean(state.context.displayValues.value.moc))
+            )
+          "
           :values="state.context.displayValues.value"
           :loading="state.context.loading.value"
           :error="state.context.error.value"
@@ -167,6 +198,7 @@ defineExpose({ open: state.open })
           @retry="state.context.load"
         />
         <NumaratorConnectionPrompt
+          required
           v-if="configured && !available"
           @refresh="state.refreshConnection"
         />

@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { ImportWarning } from '../api/compdocImports'
-import { diagnosticDetails, diagnosticSource } from '../models/importDiagnostics'
+import {
+  diagnosticDetails,
+  diagnosticDocument,
+  diagnosticSource
+} from '../models/importDiagnostics'
 
 const descriptions: Record<string, string> = {
   IMPORT_ATA_UNASSIGNED: 'Document accepted. The listed ATA chapters have no panel assignment.',
   IMPORT_SHARED_COVER_NUMBER: 'This cover page number appears on multiple source rows.',
   IMPORT_SHARED_COVER_IMPACT:
-    'Changing the shared cover issue increments this linked document’s version and supersedes its pending reviews.'
+    'Changing the shared cover issue increments this linked document’s version.'
 }
 
 const props = defineProps<{ warnings?: ImportWarning[]; count?: number }>()
@@ -34,6 +38,7 @@ function toggle(event: Event) {
       <li v-for="(warning, index) in warnings" :key="index">
         <strong>{{ diagnosticSource(warning) }}</strong> ·
         {{ descriptions[warning.code] || warning.code }}
+        <div v-if="warning.company">{{ diagnosticDocument(warning) }}</div>
         <div v-for="detail in diagnosticDetails(warning)" :key="detail">{{ detail }}</div>
       </li>
     </ul>

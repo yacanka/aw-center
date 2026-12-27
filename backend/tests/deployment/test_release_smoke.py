@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.core import mail
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -20,7 +21,7 @@ from orgs.models import Project
 from users.models import PasswordResetDelivery
 from users.username_policy import validate_username_format
 
-from awcenter.release_smoke import _smoke_username
+from awcenter.release_smoke import _grant_smoke_roles, _smoke_username
 
 
 class ReleaseSmokeTests(CatalogTestMixin, TestCase):
@@ -37,6 +38,27 @@ class ReleaseSmokeTests(CatalogTestMixin, TestCase):
             username = _smoke_username("S")
         validate_username_format(username)
         self.assertEqual(username, "S12346")
+
+    def test_smoke_roles_grant_only_the_dcc_application_permission(self):
+        user = get_user_model().objects.create_user(username="S12345")
+        _grant_smoke_roles(user, Project.objects.get(slug="hys"))
+
+        user = get_user_model().objects.get(pk=user.pk)
+        self.assertEqual(user.get_all_permissions(), {"integrations.use_jira_dcc"})
+
+    def test_missing_dcc_permission_stops_core_smoke_and_cleans_up(self):
+        with patch.object(Permission.objects, "get_by_natural_key", side_effect=Permission.DoesNotExist):
+            with self.assertRaisesRegex(CommandError, "JIRA DCC permission is missing"):
+                call_command(
+                    "run_release_smoke",
+                    stage="core",
+                    operator_username=self.operator.username,
+                    project="hys",
+                    confirm_fresh_install=True,
+                )
+
+        self.assertEqual(list(get_user_model().objects.all()), [self.operator])
+        self.assertFalse(Job.objects.exists())
 
     @override_settings(SECURE_SSL_REDIRECT=True)
     def test_core_stage_exercises_contracts_and_removes_ephemeral_state(self):

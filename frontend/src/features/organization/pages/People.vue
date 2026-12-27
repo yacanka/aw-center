@@ -62,7 +62,9 @@
     class="app-modal app-modal--large"
   >
     <n-spin :show="assignmentLoading">
-      <n-alert v-if="assignmentError" type="error">{{ assignmentError }}</n-alert>
+      <n-alert v-if="assignmentError" type="error"
+        ><ErrorMessage :message="assignmentError"
+      /></n-alert>
       <n-list v-else-if="assignments.length">
         <n-list-item v-for="item in assignments" :key="item.id">
           <n-flex align="center">
@@ -91,11 +93,19 @@
         @update:page="loadAssignments"
       />
     </n-spin>
+    <template #footer v-if="store.canManageProject(project) && selectedPerson">
+      <n-button type="primary" :loading="loadingPanels" @click="assignPerson"
+        >New assignment</n-button
+      >
+    </template>
   </n-modal>
+  <ResponsiblePopup ref="assignmentEditor" @saved="loadAssignments" />
   <PeoplePopup ref="peoplePopup" @saved="load" />
   <PeopleUpload ref="peopleUpload" :query="query" />
 </template>
 <script setup lang="ts">
+import { showErrorMessage } from '@/shared/services/notify'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { useDebouncedSearch } from '@/shared/composables/useDebouncedSearch'
 import { computed, ref, watch, onMounted } from 'vue'
 import {
@@ -103,11 +113,13 @@ import {
   removePersonAssignment,
   type PersonAssignment
 } from '../api/organizationPeople'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { provideOrganizationDirectory } from '../composables/organizationController'
 import { useSessionStore } from '@/features/session/stores/session'
 import type { IPerson } from '../models/orgs'
 import PeoplePopup from '../components/PeoplePopup.vue'
+import ResponsiblePopup from '../components/ResponsiblePopup.vue'
+import { viewPreferences } from '@/shared/utils/viewPreferences'
 import PeopleUpload from '../components/PeopleUpload.vue'
 import OrganizationDirectory from '../components/OrganizationDirectory.vue'
 
@@ -125,20 +137,24 @@ const peopleUpload = ref<InstanceType<typeof PeopleUpload>>()
 const search = ref('')
 const appliedSearch = ref('')
 const page = ref(1)
-const pageSize = ref(24)
+const prefs = viewPreferences(session.getUser.id, 'people')
+const previousSize = prefs.read().pageSize
+const pageSize = ref(
+  typeof previousSize === 'number' && [24, 50, 100].includes(previousSize) ? previousSize : 24
+)
 const query = computed(() => ({
   page: page.value,
   page_size: pageSize.value,
   search: appliedSearch.value
 }))
-const error = ref('')
+const error = ref<ErrorFeedback>('')
 async function load() {
   const requested = query.value
   error.value = ''
   try {
     await store.fetchPeople(true, requested)
   } catch (e) {
-    if (requested === query.value) error.value = formatApiError(e)
+    if (requested === query.value) error.value = formatApiErrorFeedback(e)
   }
 }
 useDebouncedSearch([search], () => {
@@ -147,6 +163,7 @@ useDebouncedSearch([search], () => {
 })
 watch(query, load)
 function changeSize(size: number) {
+  prefs.save({ pageSize: size })
   pageSize.value = size
   page.value = 1
 }
@@ -173,11 +190,41 @@ function deletePerson(person: IPerson) {
 const selectedPerson = ref<IPerson | null>(null)
 const assignments = ref<PersonAssignment[]>([])
 const showAssignments = ref(false)
-const assignmentError = ref('')
+const assignmentError = ref<ErrorFeedback>('')
 const assignmentPage = ref(1)
 const assignmentCount = ref(0)
 const assignmentLoading = ref(false)
 let assignmentRevision = 0
+const assignmentEditor = ref<InstanceType<typeof ResponsiblePopup>>()
+const loadingPanels = ref(false)
+async function assignPerson() {
+  const person = selectedPerson.value
+  if (!person || loadingPanels.value || !store.canManageProject(props.project)) return
+  loadingPanels.value = true
+  try {
+    await store.fetchPanels()
+    if (!showAssignments.value || person !== selectedPerson.value) return
+    if (!store.getPanels.length) {
+      window.$message.warning('Create a project panel before assigning a person.')
+      return
+    }
+    assignmentEditor.value?.openModal(
+      {
+        project: props.project,
+        person_id: person.person_id,
+        name: person.name,
+        email: person.email,
+        panel: null,
+        responsibility_role: ''
+      },
+      'new'
+    )
+  } catch (e) {
+    assignmentError.value = formatApiErrorFeedback(e)
+  } finally {
+    loadingPanels.value = false
+  }
+}
 
 async function loadAssignments() {
   if (!selectedPerson.value?.id) return
@@ -196,7 +243,7 @@ async function loadAssignments() {
       assignmentCount.value = result.count
     }
   } catch (error) {
-    if (request === assignmentRevision) assignmentError.value = formatApiError(error)
+    if (request === assignmentRevision) assignmentError.value = formatApiErrorFeedback(error)
   } finally {
     if (request === assignmentRevision) assignmentLoading.value = false
   }
@@ -227,7 +274,7 @@ function confirmRemove(item: PersonAssignment) {
         if (assignments.value.length === 1 && assignmentPage.value > 1) assignmentPage.value--
         await loadAssignments()
       } catch (error) {
-        window.$message.error(formatApiError(error))
+        showErrorMessage(formatApiErrorFeedback(error))
         return false
       }
     }

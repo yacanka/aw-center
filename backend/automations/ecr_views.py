@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+from django.conf import settings
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -13,6 +14,7 @@ from awcenter.file_security import UploadPolicy, validate_request_upload
 from awcenter.pagination import StandardResultsSetPagination
 from integrations.jira.create_contract import inspect_create_contract, safe_identity
 from integrations.jira.contracts import JiraDraftPreflightUnavailable
+from integrations.transport_errors import transport_failure
 from integrations.jira.sessions import (
     JiraSessionError,
     has_legacy_jira_credential,
@@ -22,7 +24,7 @@ from integrations.jira.sessions import (
 from orgs.access_policy import catalog_roles
 
 from .ecr_effectivity import add_effectivity_suggestion
-from .ecr_access import OPERATOR, readable_ecr_workflows, require_ecr_role
+from .ecr_access import OPERATOR, readable_ecr_workflows, require_ecr_preview_role, require_ecr_role
 from .ecr_contracts import EcrStateConflict, ecr_parent_description, validate_ecr_version
 from .ecr_publication_jobs import enqueue_ecr_publication
 from .ecr_serializers import (
@@ -36,6 +38,7 @@ from .ecr_serializers import (
 from .ecr_services import (
     approve_ecr_workflow,
     create_ecr_workflow,
+    read_ecr_snapshot,
     reject_ecr_workflow,
 )
 from .models import EcrWorkflow, EcrWorkflowStatus
@@ -45,6 +48,22 @@ ECR_PDF_POLICY = UploadPolicy(
     "ECR_MAX_PDF_BYTES",
     10 * 1024 * 1024,
 )
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def ecr_preview(request):
+    """Show the uploaded PDF before project selection, without storing it."""
+
+    require_ecr_preview_role(request.user)
+    legacy_error = reject_credential_payload(request)
+    if legacy_error:
+        return legacy_error
+    upload = validate_request_upload(request, "file", ECR_PDF_POLICY)
+    return Response({
+        "snapshot": read_ecr_snapshot(upload),
+        "project_key": settings.JIRA_DEFAULT_PROJECT_KEY,
+    })
 
 
 def owned_ecr_workflows(request):
@@ -123,8 +142,8 @@ def ecr_workflow_approve(request, workflow_id):
     legacy_error = reject_credential_payload(request)
     if legacy_error:
         return legacy_error
-    get_object_or_404(owned_ecr_workflows(request), pk=workflow_id)
-    serializer = EcrApprovalSerializer(data=request.data)
+    workflow = get_object_or_404(owned_ecr_workflows(request), pk=workflow_id)
+    serializer = EcrApprovalSerializer(workflow, data=request.data)
     serializer.is_valid(raise_exception=True)
     workflow = approve_ecr_workflow(
         workflow_id,
@@ -144,16 +163,17 @@ def ecr_workflow_preflight(request, workflow_id):
         return legacy_error
     workflow = get_object_or_404(owned_ecr_workflows(request), pk=workflow_id)
     require_ecr_role(request.user, workflow, OPERATOR)
-    serializer = EcrApprovalSerializer(data=request.data)
+    serializer = EcrApprovalSerializer(workflow, data=request.data)
     serializer.is_valid(raise_exception=True)
     values = serializer.validated_data
     validate_ecr_version(workflow.version, values["version"])
     if workflow.status != EcrWorkflowStatus.REVIEW:
         raise EcrStateConflict()
+    snapshot = {**workflow.snapshot, **values.get("corrections", {})}
     draft = SimpleNamespace(
         project_key=values["project_key"],
-        summary=str(workflow.snapshot.get("title") or "")[:255],
-        description=ecr_parent_description(workflow.snapshot),
+        summary=str(snapshot.get("title") or "")[:255],
+        description=ecr_parent_description(snapshot),
         extra_fields=values.get("extra_fields", {}),
     )
     try:
@@ -162,12 +182,15 @@ def ecr_workflow_preflight(request, workflow_id):
             draft,
             connector,
         )
-        add_effectivity_suggestion(result, metadata, workflow.snapshot.get("effectivity", ""))
+        add_effectivity_suggestion(result, metadata, snapshot.get("effectivity", ""))
         if values.get("subtasks"):
             result = _include_subtask_contract(result, connector, values["project_key"])
     except JiraSessionError as error:
         return error_response(error.detail, error.code, response_status=error.response_status)
     except Exception as error:
+        if failure := transport_failure("JIRA", error):
+            detail, code = failure
+            return error_response(f"AW Center could not load the JIRA fields for this ECR. {detail}", code, response_status=502)
         raise JiraDraftPreflightUnavailable() from error
     return Response(result)
 

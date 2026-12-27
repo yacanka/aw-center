@@ -37,12 +37,13 @@
 </template>
 
 <script setup lang="ts">
+import { showErrorMessage } from '@/shared/services/notify'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { computed, h, onBeforeUnmount, watch, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { NButton, NTag, type DataTableColumns, type PaginationInfo } from 'naive-ui'
 import ImportAuditDetail from '@/features/compliance/components/ImportAuditDetail.vue'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
 import {
   listImportAudits,
   type ImportAudit,
@@ -173,7 +174,7 @@ async function fetchAudits(): Promise<void> {
     audits.value = result.results
     count.value = result.count
   } catch (error) {
-    if (requestSequence === sequence) window.$message.error(formatApiError(error))
+    if (requestSequence === sequence) showErrorMessage(formatApiErrorFeedback(error))
   } finally {
     if (requestSequence === sequence) loading.value = false
   }

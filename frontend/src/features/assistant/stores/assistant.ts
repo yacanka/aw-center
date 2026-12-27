@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { formatApiError, getApiErrorCode } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, getApiErrorCode, type ErrorFeedback } from '@/shared/api/apiError'
 import {
   buildAssistantRequest,
   fetchAssistantCatalog,
@@ -21,11 +21,11 @@ export type AssistantMessage = AssistantHistoryMessage & {
 export const useAssistantStore = defineStore('assistant', () => {
   const messages = ref<AssistantMessage[]>([])
   const pending = ref(false)
-  const error = ref('')
+  const error = ref<ErrorFeedback>('')
   const errorCode = ref('')
   const catalog = ref<AssistantCatalog | null>(null)
   const catalogPending = ref(false)
-  const catalogError = ref('')
+  const catalogError = ref<ErrorFeedback>('')
   const failedRequest = ref<AssistantRequest | null>(null)
   const canRetry = computed(() => Boolean(failedRequest.value) && !pending.value)
   let chatGeneration = 0
@@ -46,7 +46,7 @@ export const useAssistantStore = defineStore('assistant', () => {
       if (generation === catalogGeneration && !controller.signal.aborted) catalog.value = response
     } catch (cause) {
       if (generation === catalogGeneration && !controller.signal.aborted)
-        catalogError.value = formatApiError(cause)
+        catalogError.value = formatApiErrorFeedback(cause)
     } finally {
       if (generation === catalogGeneration) {
         catalogPending.value = false
@@ -66,7 +66,7 @@ export const useAssistantStore = defineStore('assistant', () => {
         current_path: currentPath
       })
     } catch (cause) {
-      error.value = formatApiError(cause)
+      error.value = formatApiErrorFeedback(cause)
       errorCode.value = 'VALIDATION_ERROR'
       return false
     }
@@ -94,7 +94,7 @@ export const useAssistantStore = defineStore('assistant', () => {
       })
     } catch (cause) {
       if (generation !== chatGeneration || controller.signal.aborted) return
-      error.value = formatApiError(cause)
+      error.value = formatApiErrorFeedback(cause)
       errorCode.value = getApiErrorCode(cause) || ''
       if (errorCode.value === 'INTEGRATION_CONNECTION_REQUIRED' && catalog.value) {
         catalog.value = { ...catalog.value, status: 'disconnected' }

@@ -16,7 +16,6 @@ export interface ResetPreview {
       current_job_id: string | null
     }[]
     allocation_count: number
-    notification_count: number
   }
   confirmation_phrase: string
   confirmation_token: string

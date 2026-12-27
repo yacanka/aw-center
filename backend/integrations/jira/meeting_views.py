@@ -4,20 +4,19 @@ from collections import defaultdict
 
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
-from jira import JIRAError
 from rest_framework.response import Response
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.exceptions import ValidationError
 
-from awcenter.api_errors import error_response
 from awcenter.file_security import WORD_DOCUMENT_POLICY, validate_request_upload
 from jobs.api import job_creation_response
 from jobs.models import Job, JobStatus
 from jobs.services import calculate_upload_sha256, create_job, find_idempotent_job
 from orgs.models import Person
 
-from .session_http import jira_session_error_response, reject_jira_credentials
+from .failures import JIRA_READ_ERRORS
+from .session_http import jira_read_error_response, jira_session_error_response, reject_jira_credentials
 from .access_policy import OPERATOR, require_resource_role
 from .permissions import MINUTES, application_access
 from .issue_draft_builder import load_draft_report
@@ -73,8 +72,10 @@ def meeting_actions(request, draft_id):
         metadata = sanitize_subtask_fields(connector.get_subtask_fields())
     except JiraSessionError as error:
         return jira_session_error_response(error)
-    except JIRAError:
-        return error_response("JIRA subtask fields are unavailable.", "JIRA_SUBTASK_FIELDS_UNAVAILABLE", response_status=502)
+    except JIRA_READ_ERRORS as error:
+        return jira_read_error_response(
+            error, "load JIRA subtask fields for meeting actions", "JIRA_SUBTASK_FIELDS_UNAVAILABLE",
+        )
     if request.method == "GET":
         report = load_draft_report(draft.source_job)
         return Response({"actions": match_directory_assignees(report["actions"]), "fields": metadata})

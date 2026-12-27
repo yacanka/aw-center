@@ -1,6 +1,6 @@
 import { usePolling } from '@/shared/composables/usePolling'
 import { ref, shallowRef, type Ref } from 'vue'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
 
 interface WorkflowDetailOptions<T> {
@@ -8,8 +8,8 @@ interface WorkflowDetailOptions<T> {
   shouldPoll: (workflow: T) => boolean
   onLoaded: (workflow: T) => void
   onSelect?: (id: string) => Promise<unknown>
-  detailError: Ref<string>
-  actionError: Ref<string>
+  detailError: Ref<ErrorFeedback>
+  actionError: Ref<ErrorFeedback>
   intervalMs?: number
 }
 
@@ -64,7 +64,7 @@ export function useWorkflowDetail<T extends { id: string }>(options: WorkflowDet
       if (current()) detailError.value = ''
       return current()
     } catch (error) {
-      if (current()) detailError.value = formatApiError(error)
+      if (current()) detailError.value = formatApiErrorFeedback(error)
       return false
     } finally {
       if (current()) {

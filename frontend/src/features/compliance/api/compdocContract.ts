@@ -10,6 +10,7 @@ const TABLE_FIELDS = new Set([
   'panel',
   'ata',
   'document_name',
+  'company',
   'cover_page',
   'document_no',
   'document_issue',
@@ -21,8 +22,6 @@ const TABLE_FIELDS = new Set([
   'target_date',
   'revised_target_date',
   'release_date',
-  'next_action_due_date',
-  'is_archived',
   'created_at',
   'updated_at'
 ])
@@ -31,6 +30,7 @@ const DEFAULT_FIELDS = new Set([
   'panel',
   'ata',
   'document_name',
+  'company',
   'cover_page_no',
   'cover_page_issue',
   'document_no',
@@ -46,7 +46,6 @@ const DATE_FIELDS = new Set([
   'target_date',
   'revised_target_date',
   'release_date',
-  'next_action_due_date',
   'created_at',
   'updated_at'
 ])
@@ -72,6 +71,7 @@ export function normalizeCompdoc(value: unknown): ICompDoc {
       : undefined,
     unassigned_ata_chapters: stringArray(value.unassigned_ata_chapters),
     document_name: stringValue(value.document_name),
+    company: stringValue(value.company),
     signature_panel: stringArray(value.signature_panel),
     ata: nullableString(value.ata),
     cover_page_no: stringValue(coverPage.number),
@@ -87,12 +87,6 @@ export function normalizeCompdoc(value: unknown): ICompDoc {
     status_flow: [],
     status: stringValue(value.status),
     status_label: stringOrUndefined(value.status_label),
-    owner: nullableNumber(value.owner),
-    owner_group: nullableNumber(value.owner_group),
-    next_action_due_date: nullableString(value.next_action_due_date),
-    is_archived: Boolean(value.is_archived),
-    archived_at: nullableString(value.archived_at),
-    archive_reason: stringValue(value.archive_reason),
     target_date: nullableString(value.target_date),
     revised_target_date: nullableString(value.revised_target_date),
     release_date: nullableString(value.release_date),

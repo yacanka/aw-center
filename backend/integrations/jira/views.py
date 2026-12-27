@@ -1,7 +1,5 @@
 """Canonical owner-scoped JIRA session resource."""
 
-import logging
-
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -22,8 +20,6 @@ from .sessions import (
     get_jira_session,
     has_legacy_jira_credential,
 )
-
-logger = logging.getLogger(__name__)
 
 
 @api_view(["GET"])
@@ -71,16 +67,6 @@ class JiraSessionView(APIView):
             )
         except JiraSessionError as error:
             return jira_session_error_response(error)
-        except Exception as error:
-            logger.warning(
-                "JIRA session connection failed failure_type=%s",
-                error.__class__.__name__,
-            )
-            return error_response(
-                "JIRA session validation is unavailable.",
-                code="JIRA_SESSION_UNAVAILABLE",
-                response_status=502,
-            )
         return Response(record.public_payload())
 
     def put(self, request):

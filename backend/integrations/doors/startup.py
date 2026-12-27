@@ -28,15 +28,17 @@ def has_startup_dialog(process_id: int) -> bool:
         ) from None
 
     dialogs = []
+    has_enabled_main_window = False
 
     def collect_dialog(hwnd, _):
+        nonlocal has_enabled_main_window
         try:
-            if (
-                win32gui.IsWindowVisible(hwnd)
-                and win32process.GetWindowThreadProcessId(hwnd)[1] == process_id
-                and win32gui.GetClassName(hwnd) == "#32770"
-            ):
+            if not win32gui.IsWindowVisible(hwnd) or win32process.GetWindowThreadProcessId(hwnd)[1] != process_id:
+                return True
+            if win32gui.GetClassName(hwnd) == "#32770":
                 dialogs.append(hwnd)
+            elif not win32gui.GetWindow(hwnd, win32con.GW_OWNER) and win32gui.IsWindowEnabled(hwnd):
+                has_enabled_main_window = True
         except window_error:
             pass  # The window may have closed since enumeration began.
         return True
@@ -74,10 +76,13 @@ def has_startup_dialog(process_id: int) -> bool:
                 "DOORS reported a memory error during startup.", "DOORS_STARTUP_MEMORY_ERROR"
             )
         try:
-            # A modeless window leaves its owner enabled. An unowned dialog
-            # may be the initial login window, before the main window exists.
+            # A modal dialog disables its owner. Without an owner, treat it
+            # as possible login only while no usable main window is visible.
             owner = win32gui.GetWindow(dialog, win32con.GW_OWNER)
-            blocking |= not owner or not win32gui.IsWindowEnabled(owner)
+            if owner:
+                blocking |= not win32gui.IsWindowEnabled(owner)
+            else:
+                blocking |= not has_enabled_main_window
         except window_error:
             pass
     return blocking

@@ -1,15 +1,19 @@
 """Shared API error contract utilities for AW Center."""
 
 import logging
-from http import HTTPStatus
 
+from django.http import Http404, JsonResponse
+from django.views.csrf import csrf_failure as django_csrf_failure
 from rest_framework import status
+from rest_framework.exceptions import ParseError, UnsupportedMediaType, ValidationError
 from rest_framework.response import Response
-from rest_framework.views import exception_handler
+from rest_framework.views import exception_handler, set_rollback
 
-from awcenter.error_guidance import guidance_for
+from awcenter.api_failures import describe_failure
+from awcenter.error_guidance import CSRF_DETAIL, guidance_for
 from awcenter.logging import exception_log_context
 from awcenter.request_context import get_request_id
+from awcenter.validation_details import public_validation_errors, validation_detail
 
 DEFAULT_ERROR_CODE = "ERROR"
 VALIDATION_ERROR_CODE = "VALIDATION_ERROR"
@@ -56,6 +60,34 @@ _STATUS_CODE_MAP = {
     status.HTTP_429_TOO_MANY_REQUESTS: ErrorCodes.THROTTLED,
 }
 
+_STATUS_DETAILS = {
+    400: "AW Center could not read the submitted fields in the expected format.",
+    401: "Sign in to AW Center to continue.",
+    403: "Your account does not have permission to perform this action.",
+    404: "The selected item is unavailable or you no longer have access to it.",
+    405: "This action is not available for the selected item.",
+    408: "AW Center did not receive the complete request in time.",
+    409: "The submitted change conflicts with the current record.",
+    413: "The submitted data exceeds the server size limit.",
+    415: "AW Center does not accept the submitted data format.",
+    422: "AW Center could not validate the submitted values.",
+    429: "Too many requests reached AW Center in a short time.",
+    502: "AW Center could not obtain a usable response from a required service.",
+    503: "AW Center is temporarily unable to accept requests.",
+    504: "A required service did not respond within the time limit.",
+}
+
+
+def csrf_failure(request, reason=""):
+    """Return an actionable API response for Django's pre-DRF form rejection."""
+
+    if not request.path_info.startswith("/api/"):
+        return django_csrf_failure(request, reason=reason)
+    payload = build_error_payload(
+        {"detail": CSRF_DETAIL}, 403, code=ErrorCodes.FORBIDDEN, request_id=getattr(request, "request_id", None),
+    )
+    return JsonResponse(payload, status=403)
+
 
 def api_exception_handler(exception, context):
     """Convert DRF exceptions to the standard AW Center error contract."""
@@ -63,6 +95,17 @@ def api_exception_handler(exception, context):
     response = exception_handler(exception, context)
     if response is None:
         return _unexpected_error_response(exception, context)
+
+    if isinstance(exception, ValidationError):
+        response.data = public_validation_errors(response.data)
+    elif isinstance(exception, ParseError):
+        is_json = str(exception.detail).startswith("JSON parse error")
+        response.data = {"detail": "The submitted JSON is incomplete or incorrectly formatted." if is_json
+                         else "AW Center could not read the submitted form or file data."}
+    elif isinstance(exception, UnsupportedMediaType):
+        response.data = {"detail": _STATUS_DETAILS[415]}
+    elif isinstance(exception, Http404):
+        response.data = {"detail": _STATUS_DETAILS[404]}
 
     request = context.get("request")
     request_id = getattr(request, "request_id", None)
@@ -73,6 +116,7 @@ def api_exception_handler(exception, context):
 
 
 def _unexpected_error_response(exception, context):
+    set_rollback()
     request = context.get("request")
     request_id = getattr(request, "request_id", None)
     logger.error(
@@ -85,13 +129,9 @@ def _unexpected_error_response(exception, context):
             **exception_log_context(type(exception), exception.__traceback__),
         },
     )
-    payload = build_error_payload(
-        {"detail": "An unexpected server error occurred."},
-        status.HTTP_500_INTERNAL_SERVER_ERROR,
-        code="INTERNAL_ERROR",
-        request_id=request_id,
-    )
-    return Response(payload, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    status_code, code, detail = describe_failure(exception, request)
+    payload = build_error_payload({"detail": detail}, status_code, code=code, request_id=request_id)
+    return Response(payload, status=status_code)
 
 
 def error_response(detail, code=DEFAULT_ERROR_CODE, errors=None, response_status=400):
@@ -107,11 +147,11 @@ def build_error_payload(data, status_code, exception=None, code=None, request_id
     """Build a serializable API error payload with detail, code, and optional errors."""
 
     errors = _extract_errors(data)
-    detail = _extract_detail(data) or _default_detail(status_code)
     error_code = code or _extract_code(data) or _exception_code(exception)
     normalized_code = _normalize_code(error_code, status_code)
-    payload = {"detail": str(detail), "code": normalized_code}
-    payload.update(guidance_for(normalized_code, status_code).as_payload())
+    detail = _public_detail(data, errors, normalized_code, status_code)
+    payload = {"detail": detail, "code": normalized_code}
+    payload.update(guidance_for(normalized_code, status_code, detail=payload["detail"]).as_payload())
     if errors is not None:
         payload["errors"] = errors
     active_request_id = request_id or get_request_id()
@@ -137,7 +177,8 @@ def normalize_error_response(response, request_id=None):
 def _enrich_standard_payload(data, status_code, request_id=None):
     payload = dict(data)
     code = _normalize_code(payload.get("code"), status_code)
-    payload.update(guidance_for(code, status_code).as_payload())
+    payload["detail"] = _public_detail(data, data.get("errors"), code, status_code)
+    payload.update(guidance_for(code, status_code, detail=payload["detail"]).as_payload())
     if request_id:
         payload.setdefault("request_id", request_id)
     return payload
@@ -155,12 +196,24 @@ def _is_standard_error_payload(data):
     return isinstance(data.get("detail"), str) and isinstance(data.get("code"), str)
 
 
-def _extract_detail(data):
+def _public_detail(data, errors, code, status_code):
+    detail = data
     if isinstance(data, dict):
-        return data.get("detail") or data.get("message") or data.get("error")
-    if isinstance(data, list):
-        return _join_values(data)
-    return data
+        detail = data.get("detail") or data.get("message") or data.get("error")
+    if isinstance(detail, str) and detail.strip():
+        if code in ("PERMISSION_DENIED", "FORBIDDEN") and detail.startswith("CSRF Failed:"):
+            return CSRF_DETAIL
+        if code == "NOT_AUTHENTICATED" and detail == "Authentication credentials were not provided.":
+            return _STATUS_DETAILS[401]
+        if detail in ("Not found.",
+                      "You do not have permission to perform this action."):
+            return _STATUS_DETAILS.get(status_code, detail)
+        return str(detail)
+    if isinstance(detail, (dict, list)) or status_code in (400, 422):
+        summary = validation_detail(detail or errors)
+        if summary:
+            return summary
+    return _STATUS_DETAILS.get(status_code, f"AW Center returned status {status_code} without an explanation.")
 
 
 def _extract_errors(data):
@@ -172,7 +225,9 @@ def _extract_errors(data):
 
 
 def _validation_errors(data):
-    non_error_keys = {"detail", "message", "error", "code", "retryable", "recovery_hint"}
+    non_error_keys = {"detail", "message", "error", "code", "retryable", "recovery_hint", "request_id"}
+    if isinstance(data.get("code"), (dict, list)):
+        non_error_keys.remove("code")
     errors = {key: value for key, value in data.items() if key not in non_error_keys}
     return errors or None
 
@@ -187,21 +242,20 @@ def _exception_code(exception):
     if exception is None or not hasattr(exception, "get_codes"):
         return None
     codes = exception.get_codes()
-    return codes if isinstance(codes, str) else None
+    # DRF wraps singular ValidationError messages in a list or a field map.
+    # Preserve an explicit domain code without promoting "required" etc.
+    if isinstance(codes, str):
+        return codes
+    if isinstance(codes, dict) and len(codes) == 1:
+        codes = next(iter(codes.values()))
+    if isinstance(codes, list) and len(codes) == 1:
+        codes = codes[0]
+    if isinstance(codes, str) and codes.isupper() and "_" in codes:
+        return codes
+    return None
 
 
 def _normalize_code(code, status_code):
     if isinstance(code, str) and code:
         return code.upper()
     return _STATUS_CODE_MAP.get(status_code, DEFAULT_ERROR_CODE)
-
-
-def _default_detail(status_code):
-    try:
-        return HTTPStatus(status_code).phrase
-    except ValueError:
-        return "Request failed."
-
-
-def _join_values(values):
-    return " ".join(str(value) for value in values if value)

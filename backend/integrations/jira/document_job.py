@@ -19,7 +19,9 @@ from projects.configuration import ProjectConfigurationError
 from .permissions import DCC, require_job_access
 from .job_parameters import revisions_match
 from .services.render_controllers import apply_project_dcc_controller
-from .services.template_resolver import DccTemplateResolutionError, resolve_dcc_template_path
+from .services.template_resolver import (
+    DccTemplateNotFoundError, InvalidDccTemplateNameError, resolve_dcc_template_path,
+)
 
 SUPPORTED_SNAPSHOT_SCHEMA_VERSIONS = frozenset({1, 2})
 LEGACY_PANEL_FIELD_PATTERN = re.compile(
@@ -55,16 +57,16 @@ def load_snapshot(path):
 
     try:
         snapshot = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as error:
-        raise JobExecutionFailure("The DCC source snapshot is invalid.", "DCC_SNAPSHOT_INVALID") from error
+    except (ValueError, RecursionError) as error:
+        raise JobExecutionFailure("AW Center could not decode the DCC source snapshot.", "DCC_SNAPSHOT_INVALID") from error
     required = {"schema_version", "issue_key", "project_slug", "output_name", "placeholders"}
-    if (
-        snapshot.get("schema_version") not in SUPPORTED_SNAPSHOT_SCHEMA_VERSIONS
-        or not required.issubset(snapshot)
-    ):
-        raise JobExecutionFailure("The DCC source snapshot is unsupported.", "DCC_SNAPSHOT_INVALID")
+    if not isinstance(snapshot, dict) or not required.issubset(snapshot):
+        raise JobExecutionFailure("The DCC source snapshot is incomplete.", "DCC_SNAPSHOT_INVALID")
+    version = snapshot["schema_version"]
+    if type(version) is not int or version not in SUPPORTED_SNAPSHOT_SCHEMA_VERSIONS:
+        raise JobExecutionFailure("The DCC source snapshot uses an unsupported version.", "DCC_SNAPSHOT_INVALID")
     if not isinstance(snapshot["placeholders"], dict):
-        raise JobExecutionFailure("The DCC source snapshot is invalid.", "DCC_SNAPSHOT_INVALID")
+        raise JobExecutionFailure("The DCC source snapshot has invalid template fields.", "DCC_SNAPSHOT_INVALID")
     return snapshot
 
 
@@ -88,9 +90,25 @@ def render_snapshot(snapshot, output_path):
             "The private DCC signatory policy is unavailable or invalid.",
             "DCC_POLICY_UNAVAILABLE", True,
         ) from error
-    except (ImportError, OSError, DccTemplateResolutionError) as error:
+    except InvalidDccTemplateNameError as error:
         raise JobExecutionFailure(
-            "The configured DCC template is unavailable.", "DCC_TEMPLATE_UNAVAILABLE", True
+            "The project has an invalid DCC template name.", "DCC_TEMPLATE_UNAVAILABLE", True,
+        ) from error
+    except DccTemplateNotFoundError as error:
+        raise JobExecutionFailure(
+            "The project's configured DCC template is missing.", "DCC_TEMPLATE_UNAVAILABLE", True,
+        ) from error
+    except ImportError as error:
+        raise JobExecutionFailure(
+            "AW Center could not load the DCC document renderer.", "DCC_TEMPLATE_UNAVAILABLE", True,
+        ) from error
+    except PermissionError as error:
+        raise JobExecutionFailure(
+            "AW Center lacks permission to read the DCC template or save the document.", "JOB_ACCESS_DENIED", True,
+        ) from error
+    except OSError as error:
+        raise JobExecutionFailure(
+            "AW Center could not read the DCC template or save the document.", "JOB_FILE_IO_ERROR", True,
         ) from error
     except UnknownProjectDefinitionError as error:
         raise JobExecutionFailure("The DCC project is no longer available.", "DCC_PROJECT_INVALID") from error

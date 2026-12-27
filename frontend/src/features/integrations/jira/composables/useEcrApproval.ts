@@ -1,10 +1,10 @@
 import { computed, reactive, ref } from 'vue'
-import type { EcrWorkflow, EcrSubtask, EcrApprovalInput } from '../api/ecrWorkflows'
+import type { EcrWorkflow, EcrSubtask, EcrApprovalInput, EcrSnapshot } from '../api/ecrWorkflows'
 import type { JiraIssueDraftPreflight } from '../api/jiraIssueDrafts'
 import type { JiraFieldValue } from '../models/jira'
 
 /** Bind the readiness check to the exact normalized draft that was submitted. */
-export function useEcrApproval() {
+export function useEcrApproval(corrections?: () => Partial<EcrSnapshot>) {
   const preflightResult = ref<JiraIssueDraftPreflight | null>(null)
   const preflightFingerprint = ref('')
   const maxSubtasks = 20
@@ -56,6 +56,7 @@ export function useEcrApproval() {
 
   function approvalPayload(): EcrApprovalInput {
     return {
+      ...(corrections && { corrections: corrections() }),
       project_key: approvalForm.project_key.trim(),
       extra_fields: { ...approvalForm.extra_fields },
       subtasks: approvalForm.subtasks.map(normalizeSubtask)

@@ -2,7 +2,7 @@
 
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { UploadCustomRequestOptions, UploadFileInfo } from 'naive-ui'
+import type { UploadFileInfo } from 'naive-ui'
 import type { Job } from '@/features/jobs/api/jobs'
 
 const api = vi.hoisted(() => ({ getExcelColumns: vi.fn(), createDoorsScript: vi.fn() }))
@@ -40,7 +40,7 @@ const stubs = {
   NFormItem: { props: ['label'], template: '<label>{{ label }}<slot /></label>' },
   NUpload: {
     name: 'NUpload',
-    props: ['customRequest'],
+    props: ['defaultUpload'],
     emits: ['change', 'remove'],
     template: '<div><slot /></div>'
   },
@@ -110,12 +110,16 @@ describe('DOORS script mapping form', () => {
       file: new File(['workbook'], 'input.xlsx')
     }
     const control = wrapper.getComponent({ name: 'NUpload' })
+    expect(control.props('defaultUpload')).toBe(false)
     control.vm.$emit('change', { fileList: [file] })
-    control.props('customRequest')({
-      file,
-      onError: vi.fn()
-    } as unknown as UploadCustomRequestOptions)
     await flushPromises()
+    expect(api.getExcelColumns).not.toHaveBeenCalled()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Upload and read columns')!
+      .trigger('click')
+    await flushPromises()
+    expect(api.getExcelColumns).toHaveBeenCalledOnce()
   }
 
   async function mapAll() {
@@ -290,6 +294,40 @@ describe('DOORS script mapping form', () => {
     await vi.advanceTimersByTimeAsync(2000)
     await flushPromises()
   }
+
+  it.each([true, false])(
+    'maps only exact unique fields, loading attributes first: %s',
+    async (first) => {
+      attributesApi.enqueueDoorsModuleAttributes.mockResolvedValue(attributeJob('succeeded'))
+      attributesApi.fetchDoorsModuleAttributesResult.mockResolvedValue(
+        attributeResult(['Key', 'Group', 'group', 'Object Text'])
+      )
+      if (first) await loadAttributes()
+      await upload()
+      if (!first) await loadAttributes()
+      const controls = wrapper.findAll('select[aria-label^="DOORS attribute for"]')
+      expect(controls.map((control) => (control.element as HTMLSelectElement).value)).toEqual([
+        'Key',
+        '',
+        ''
+      ])
+      expect(
+        wrapper
+          .findAll('input[type="checkbox"]')
+          .every((box) => !(box.element as HTMLInputElement).checked)
+      ).toBe(true)
+      await controls[0].setValue('')
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Unload Attributes')!
+        .trigger('click')
+      await loadAttributes()
+      expect(wrapper.get('select[aria-label="DOORS attribute for Key"]').element).toHaveProperty(
+        'value',
+        ''
+      )
+    }
+  )
 
   it('loads selectable attributes, clears unknown names, and preserves choices on unload', async () => {
     await upload()

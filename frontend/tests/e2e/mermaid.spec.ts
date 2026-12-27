@@ -211,8 +211,8 @@ test('supports keyboard tab navigation and confirms removal of the requested dia
 test('cancels pending project confirmations when navigating away', async ({ page }) => {
   await sessionApi(page)
   await page.goto('/app/home')
-  await page.getByRole('menuitem', { name: 'Tools', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Mermaid Atölyesi', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'More Tools', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Create Diagrams', exact: true }).click()
   await expect(rendered(page)).toBeVisible()
   await code(page).fill('flowchart LR\n Keep --> Draft')
   await page.getByRole('button', { name: 'Yeni proje', exact: true }).click()
@@ -222,7 +222,7 @@ test('cancels pending project confirmations when navigating away', async ({ page
   await expect(
     page.getByRole('button', { name: 'Projeyi değiştir', exact: true })
   ).not.toBeVisible()
-  await page.getByRole('menuitem', { name: 'Mermaid Atölyesi', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Create Diagrams', exact: true }).click()
   await expect(code(page)).toHaveValue('flowchart LR\n Keep --> Draft')
 })
 

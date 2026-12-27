@@ -58,36 +58,19 @@ export const register = {id:'compliance-register',title:'Belge listesinden yeni 
     await seen(txt(D(d),updatedTitle))
   })
 ]}
-export const workspace = {id:'compliance-workflow',title:'Sorumluluk, inceleme ve karar geçmişi',route:project,beats:[
+export const workspace = {id:'compliance-workflow',title:'Belge takibi ve durum geçmişi',route:project,beats:[
   beat('Belge özeti ve bağlamsal yardım','Belgenin paneli, kapak ve teknik belge numarası çalışma alanında birlikte duruyor. Yardım, açık sekmeye göre değişiyor.',async d=>{
     await searchRow(d,'ATL-DOK-011')
     await enterRow(d)
     await clickButton(d,'Help for current workspace tab',drawer(d))
     await seen(D(d).locator('.context-help'))
   }),
-  beat('Belge sorumluluğu','Bir sonraki işlemin sahibini seçip atamanın gerekçesini saklıyoruz.',async d=>{
-    await drawerTab(d,'Ownership')
-    const pane=drawer(d).locator('.n-tab-pane:visible')
-    await choose(d,pane.locator('.n-select').first(),/D10001|Deniz/)
-    await d.fill(pane.getByPlaceholder('Optional ownership explanation'),'Teslim dosyasının kontrolü')
-    await clickButton(d,'Save ownership',pane)
-    await seen(txt(D(d),'Document ownership updated.'))
+  beat('Kişisel belge takibi','Bu belgeyi takip ediyoruz. Teknik belge veya kapak revizyonu dış kaynaktan farklıysa Aksiyon Merkezi’nde bildirim göreceğiz.',async d=>{
+    await drawerTab(d,'Tracking & Alerts')
+    await clickButton(d,'Follow',drawer(d))
+    await seen(btn(drawer(d),'Unfollow'))
   }),
-  beat('İnceleme görevi','Belgeyi bir inceleyiciye atayıp kontrol edeceği noktayı yazıyoruz. İstek, belgenin kendi görev listesine ekleniyor.',async d=>{
-    await drawerTab(d,'Review & Approval')
-    const pane=drawer(d).locator('.n-tab-pane:visible')
-    await choose(d,pane.locator('.n-select').nth(1),/D10001|Deniz/)
-    await d.fill(input(pane,'Request note'),'Dizin ve sürüm eşleşmesini doğrula.')
-    await clickButton(d,'Create task',pane)
-    await seen(txt(pane,'Dizin ve sürüm eşleşmesini doğrula.'))
-  }),
-  beat('İnceleme kararı','İnceleyici kararını bir notla kaydediyor. Onaylanan görev listede durumuyla kalıyor.',async d=>{
-    const card=drawer(d).locator('.n-card').filter({has:txt(D(d),'Dizin ve sürüm eşleşmesini doğrula.')}).first()
-    await d.fill(card.getByPlaceholder('Decision note'),'Dizin ve sürüm eşleşiyor.')
-    await clickButton(d,'Approve', card)
-    await seen(txt(drawer(d),'approved'))
-  }),
-  beat('Durum geçişi ve işlem geçmişi','Belgenin durum geçişine gerekçe ekliyoruz. İşlem geçmişi, atamayı ve kararı daha sonra izlememizi sağlıyor.',async d=>{
+  beat('Durum geçişi ve işlem geçmişi','Belgenin durum geçişine gerekçe ekliyoruz. Geçmişte bu değişikliği kimin yaptığını ve gerekçesini görebiliyoruz.',async d=>{
     await drawerTab(d,'Transition')
     const pane=drawer(d).locator('.n-tab-pane:visible')
     await choose(d,pane.locator('.n-select').first())
@@ -97,39 +80,24 @@ export const workspace = {id:'compliance-workflow',title:'Sorumluluk, inceleme v
     await drawerTab(d,'Activity')
     await seen(drawer(d).locator('.n-timeline-item'))
   }),
-  beat('Belge takibi ve bildirim politikası','Belge bazında uyarıları, proje düzeyinde ise ortak bildirim politikasını yönetebiliyoruz.',async d=>{
-    await drawerTab(d,'Tracking & Alerts')
-    const pane=drawer(d).locator('.n-tab-pane:visible')
-    await seen(txt(pane,'DocProof revision'))
-    await d.click(pane.locator('.n-switch').first())
-    await clickButton(d,'Save tracking',pane)
-    await clickButton(d,'Manage policy',pane)
-    await seen(pane.getByPlaceholder('Reason for this policy revision'))
-    await d.scroll(pane.getByPlaceholder('Reason for this policy revision'))
-  }),
 ]}
-export const archive = {id:'compliance-archive',title:'Arşive kaldırma ve geri alma',route:project,beats:[
-  beat('Arşiv onayı','Kullanımdan kalkan bir belgeyi gerekçesiyle arşive alıyoruz. Onay açıkça isteniyor.',async d=>{
-    await searchRow(d,'ATL-DOK-017')
-    await enterRow(d)
-    d.archivedTitle=await drawer(d).locator('.workspace-title').innerText()
-    await clickButton(d,'Archive',drawer(d))
-    await d.fill(D(d).getByPlaceholder(/Reason for archiving/),'Teslim tamamlandı.')
-    await seen(btn(D(d),'Archive document'))
+export const deletion = {id:'compliance-delete',title:'Belgeyi kalıcı olarak silme',route:project,beats:[
+  beat('Belge kontrolü','Hatalı kaydı numarasıyla buluyoruz. Silme onayında belgenin adı ve numarası birlikte görünüyor.',async d=>{
+    await searchRow(d,'ATL-HATA-001')
+    await enterRow(d,'Yanlış açılan örnek kayıt')
+    await clickButton(d,'Delete',drawer(d))
+    await seen(D(d).locator('.n-dialog').filter({hasText:'ATL-HATA-001'}))
   }),
-  beat('Arşiv filtresi','Arşiv filtresini seçtiğimizde kaydı arşivlenmiş belgelerin arasında tekrar buluyoruz.',async d=>{
-    await clickButton(d,'Archive document')
-    await gone(drawer(d))
-    await choose(d,D(d).locator('[aria-label="Compliance document quick filter"]').first(),/^Archived$/)
-    await seen(workspaceRows(d).filter({hasText:d.archivedTitle}))
+  beat('İptal','İptal seçeneği belgeyi değiştirmeden çalışma alanına döndürüyor.',async d=>{
+    await clickButton(d,'Cancel',D(d).locator('.n-dialog'))
+    await gone(D(d).locator('.n-dialog'))
+    await seen(drawer(d).locator('.workspace-title'))
   }),
-  beat('Geri yükleme','Gerektiğinde aynı kaydı tekrar etkinleştiriyoruz. Arşiv listesi işlemden sonra güncelleniyor.',async d=>{
-    await enterRow(d,d.archivedTitle)
-    await btn(drawer(d),'Restore').click({trial:true})
-    await clickButton(d,'Restore',drawer(d))
-    await clickButton(d,'Restore document')
+  beat('Kalıcı silme','Onayladığımızda kayıt listeden siliniyor. Bu işlemi geri alamayız.',async d=>{
+    await clickButton(d,'Delete',drawer(d))
+    await clickButton(d,'Delete',D(d).locator('.n-dialog').filter({hasText:'ATL-HATA-001'}))
     await gone(drawer(d))
-    await gone(workspaceRows(d).filter({hasText:d.archivedTitle}))
+    await gone(workspaceRows(d).filter({hasText:'Yanlış açılan örnek kayıt'}))
   }),
 ]}
 export const imports = {id:'compliance-import',title:'Excel doğrulaması, aktarım ve denetim',route:project,beats:[
@@ -261,36 +229,4 @@ export const tableTools={id:'compliance-inspection',title:'Liste filtreleri ve D
     await clickButton(d,'Check Issues')
     await seen(D(d).getByText(/Checking the issues is over! Success: [1-9][0-9]*, Fail: 0/))
   }),
-]}
-
-export const decisions = {id:'compliance-decisions',title:'Düzeltme isteme, iptal ve bildirim politikası',route:project,simulated:true,beats:[
-  beat('Düzeltme talebi','İnceleyici, eksik bir revizyon açıklamasını not ederek belgeyi düzeltmeye gönderebiliyor.',async d=>{
-    await searchRow(d,'ATL-DOK-019')
-    await enterRow(d)
-    await drawerTab(d,'Review & Approval')
-    const card=drawer(d).locator('.n-card').filter({has:txt(D(d),'Teslim listesinin sürümünü incele.')})
-    await d.fill(card.getByPlaceholder('Decision note'),'Sürüm açıklamasını ekleyin.')
-    await clickButton(d,'Request changes',card)
-    await seen(txt(card,'changes_requested'))
-  }),
-  beat('Onay görevi iptali','Ayrıca açılmış bir onay isteği geri alınabiliyor. İptal edilen görevi kararıyla birlikte listede görüyoruz.',async d=>{
-    const card=drawer(d).locator('.n-card').filter({has:txt(D(d),'Dizin taslağını onayla.')})
-    await d.fill(card.getByPlaceholder('Decision note'),'Düzeltme bekleniyor.')
-    await clickButton(d,'Cancel task',card)
-    await seen(txt(card,'cancelled'))
-  }),
-  beat('DocProof kaynağını yenileme','Takip sekmesinde belge sürümünü yeniden sorguluyoruz. Son kontrol zamanı ve örnek kaynak sürümü belgeye kaydediliyor.',async d=>{
-    await drawerTab(d,'Tracking & Alerts')
-    await clickButton(d,'Refresh',drawer(d))
-    await seen(txt(D(d),'DocProof evidence refreshed.'))
-  }),
-  beat('Proje politikasında yeni sürüm','Yönetici bildirim kuralını değiştirip gerekçesini kaydediyor. Yeni politika sürümü proje için geçerli oluyor.',async d=>{
-    const card=drawer(d).locator('.n-card').filter({has:txt(D(d),'Project notification policy')})
-    await clickButton(d,'Manage policy',card)
-    await d.click(card.locator('.n-switch').first())
-    await d.fill(card.getByPlaceholder('Reason for this policy revision'),'Teslim takvimi için bildirim ayarı.')
-    await clickButton(d,'Publish revision',card)
-    await seen(btn(card,'Manage policy'))
-    await d.scroll(btn(card,'Manage policy'))
-  })
 ]}

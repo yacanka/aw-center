@@ -52,6 +52,7 @@ AUTOMATION_JIRA_IMPORTS = frozenset(
         "integrations.jira.effectivity.split_effectivity_values",
         "integrations.jira.failures.create_result_is_uncertain",
         "integrations.jira.publisher.build_create_fields",
+        "integrations.jira.reviewed_subtasks.reviewed_subtask_response",
         "integrations.jira.sessions.JiraSessionError",
         "integrations.jira.sessions.has_legacy_jira_credential",
         "integrations.jira.sessions.jira_connector_for",
@@ -65,6 +66,36 @@ LEGACY_RUNTIME_PACKAGES = frozenset({"common", "core", "doors", "docproof", "tea
 
 
 class ArchitectureFitnessTests(SimpleTestCase):
+    def test_explicit_public_failure_codes_have_specific_recovery_steps(self):
+        """Guard literal backend codes from silently falling back to a generic hint."""
+
+        from awcenter.error_guidance import guidance_for
+
+        helpers = {
+            "JobExecutionFailure", "error_response", "integration_error", "ValidationError",
+            "ScriptGenerationError", "_reject", "ConnectionsError",
+        }
+        missing = []
+        for module, path in production_modules().items():
+            tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call) and getattr(node.func, "id", "") in helpers:
+                    values = [arg.value for arg in node.keywords if arg.arg == "code"]
+                    if not values and len(node.args) > 1:
+                        values = [node.args[1]]
+                elif isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "default_code":
+                    values = [node.value]
+                else:
+                    continue
+                for value in values:
+                    code = getattr(value, "value", None)
+                    if not isinstance(code, str) or not code.isupper():
+                        continue
+                    fallback = guidance_for(code.partition("_")[0] + "_UNKNOWN", 400)
+                    if guidance_for(code, 400).recovery_hint == fallback.recovery_hint:
+                        missing.append(f"{module}:{node.lineno} {code}")
+        self.assertEqual(missing, [])
+
     def test_layer_tests_stay_out_of_product_sources(self):
         misplaced = []
         for layer in ("backend", "scripts"):
@@ -301,6 +332,7 @@ class JobBoundaryRuleTests(SimpleTestCase):
         self.check_boundary("automations", "from integrations.jira.client import JiraConnector as adapter")
         self.check_boundary("automations", "from integrations.jira.sessions import JiraSessionError, jira_connector_for")
         self.check_boundary("automations", "from integrations.jira.contracts import validate_issue_key")
+        self.check_boundary("automations", "from integrations.jira.reviewed_subtasks import reviewed_subtask_response")
         self.check_boundary("automations", "from integrations.jira import clear_jira_session")
 
     def test_feature_imports_are_rejected_in_jobs(self):
@@ -328,6 +360,7 @@ class JobBoundaryRuleTests(SimpleTestCase):
             "from ..integrations.jira.sessions import JiraSessionError, JiraSavedToken as token",
             "from integrations.jira.sessions import *",
             "from integrations.jira.issue_draft_services import approve",
+            "from integrations.jira.reviewed_subtasks import enqueue_subtask_batch",
         ):
             with self.subTest(source=source), self.assertRaises(AssertionError):
                 self.check_boundary("automations", source)

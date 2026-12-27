@@ -44,7 +44,8 @@ Diğer attribute'ların yazma yetkisi DXL çalışırken kontrol edilir.
 - **Create New Objects** modunda **Unique Attribute** seçimi isteğe bağlıdır.
   Script yeni objeleri Excel sırasıyla modül sonuna en üst seviyede ekler ve
   eşleştirilmiş bütün değerleri yazar. Filtreler ve mevcut alt objeler ekleme
-  konumunu değiştirmez.
+  konumunu değiştirmez. Script başlangıçta son canlı üst seviye objeyi bulur ve
+  her eklemeden sonra yeni objeyi sonraki satır için referans alır.
   - Seçim yoksa eşleştirilmiş hücrelerinden en az biri dolu olan her satır için
     yeni obje oluşturur. Tekrarlanan satırlar ayrı objeler oluşturur. Aynı
     scripti yeniden çalıştırmak da bu objeleri tekrar ekler.
@@ -93,6 +94,9 @@ Attribute okuma/yazma veya obje oluşturma hatasında script durur. Önceki
 değişiklikler ve hata alan objede kısmi yazmalar modülde kalabilir; script
 transaction/rollback sağlamaz ve otomatik kaydetmez. Kullanıcı modülü inceleyerek
 değişiklikleri kaydetmeli veya kendi DOORS oturumunda geri almalıdır.
+Obje oluşturma hatası, kaynak Excel satır numarasıyla birlikte gösterilir.
+Bağımsız script `pragma runLim, 0` ile DOORS'un varsayılan DXL yürütme döngüsü
+sınırını kaldırır. Worker işleri kendi süre sınırlarına tabidir.
 
 ## API
 

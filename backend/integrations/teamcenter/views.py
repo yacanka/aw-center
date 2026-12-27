@@ -1,6 +1,5 @@
 import logging
 from django.conf import settings
-from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
@@ -16,6 +15,7 @@ from .exceptions import (
     TeamcenterConnectionError,
     TeamcenterProtocolError,
     TeamcenterServiceError,
+    public_failure,
 )
 from .models import ModelReference
 from .operations import compare_objects, document_issues, related_objects
@@ -36,17 +36,10 @@ LOGGER = logging.getLogger(__name__)
 
 
 def validate(serializer_class, data):
-    """Validate request data and return values or a contract response."""
+    """Let the shared DRF handler report specific invalid fields and rows."""
     serializer = serializer_class(data=data)
-    if serializer.is_valid():
-        return serializer.validated_data, None
-    response = error_response(
-        "Invalid Teamcenter request.",
-        ErrorCodes.VALIDATION_ERROR,
-        errors=serializer.errors,
-        response_status=status.HTTP_400_BAD_REQUEST,
-    )
-    return None, response
+    serializer.is_valid(raise_exception=True)
+    return serializer.validated_data
 
 
 def execute(request, operation):
@@ -69,7 +62,7 @@ def execute(request, operation):
         return integration_error("Teamcenter authentication failed.", "TEAMCENTER_AUTH_FAILED", 502)
     except (TeamcenterConnectionError, TeamcenterProtocolError, TeamcenterServiceError) as error:
         LOGGER.warning("Teamcenter operation failed: %s", type(error).__name__)
-        return integration_error("Teamcenter operation failed.", "TEAMCENTER_OPERATION_FAILED", 502)
+        return integration_error(*public_failure(error), response_status=502)
     except ValueError:
         return integration_error("Invalid Teamcenter operation parameters.", ErrorCodes.VALIDATION_ERROR, 400)
 
@@ -101,9 +94,7 @@ def probe(request):
 @permission_classes([IsAuthenticated])
 def document_issue(request):
     """Return just the displayed revision hits for one Active Workspace page."""
-    values, failure = validate(DocumentIssueSerializer, request.data)
-    if failure:
-        return failure
+    values = validate(DocumentIssueSerializer, request.data)
     return execute(request, lambda client: document_issues(client, **values))
 
 
@@ -117,27 +108,21 @@ def saved_queries(request):
 @api_view(["POST"])
 @permission_classes([IsAdminUser])
 def search(request):
-    values, failure = validate(SearchSerializer, request.data)
-    if failure:
-        return failure
+    values = validate(SearchSerializer, request.data)
     return execute(request, lambda client: client.search(**values))
 
 
 @api_view(["POST"])
 @permission_classes([IsAdminUser])
 def get_item(request):
-    values, failure = validate(ItemSerializer, request.data)
-    if failure:
-        return failure
+    values = validate(ItemSerializer, request.data)
     return execute(request, lambda client: client.get_item(**values))
 
 
 @api_view(["POST"])
 @permission_classes([IsAdminUser])
 def where_used(request):
-    values, failure = validate(WhereUsedSerializer, request.data)
-    if failure:
-        return failure
+    values = validate(WhereUsedSerializer, request.data)
     objects = [ModelReference(**item) for item in values["objects"]]
     rule = ModelReference(values["rule_uid"], "RevisionRule") if "rule_uid" in values else None
     return execute(request, lambda client: client.where_used(objects, values["levels"], values["precise"], rule))
@@ -146,9 +131,7 @@ def where_used(request):
 @api_view(["POST"])
 @permission_classes([IsAdminUser])
 def related(request):
-    values, failure = validate(RelatedObjectsSerializer, request.data)
-    if failure:
-        return failure
+    values = validate(RelatedObjectsSerializer, request.data)
     source = ModelReference(**values["object"])
     return execute(request, lambda client: related_objects(
         client, source, values["relation"], values["start"], values["limit"],
@@ -158,9 +141,7 @@ def related(request):
 @api_view(["POST"])
 @permission_classes([IsAdminUser])
 def compare(request):
-    values, failure = validate(CompareObjectsSerializer, request.data)
-    if failure:
-        return failure
+    values = validate(CompareObjectsSerializer, request.data)
     objects = [ModelReference(**item) for item in values["objects"]]
     return execute(request, lambda client: compare_objects(client, objects, values["properties"]))
 
@@ -169,9 +150,7 @@ def compare(request):
 @permission_classes([IsAdminUser])
 def execute_saved_query(request):
     """Execute a bounded Teamcenter saved query."""
-    values, failure = validate(ExecuteSavedQuerySerializer, request.data)
-    if failure:
-        return failure
+    values = validate(ExecuteSavedQuerySerializer, request.data)
     return execute(
         request,
         lambda client: client.execute_saved_query(
@@ -184,9 +163,7 @@ def execute_saved_query(request):
 @permission_classes([IsAdminUser])
 def load_objects(request):
     """Load a bounded list of Teamcenter objects."""
-    values, failure = validate(LoadObjectsSerializer, request.data)
-    if failure:
-        return failure
+    values = validate(LoadObjectsSerializer, request.data)
     return execute(request, lambda client: client.load_objects(values["uids"]))
 
 
@@ -194,8 +171,6 @@ def load_objects(request):
 @permission_classes([IsAdminUser])
 def get_properties(request):
     """Read selected Teamcenter properties."""
-    values, failure = validate(GetPropertiesSerializer, request.data)
-    if failure:
-        return failure
+    values = validate(GetPropertiesSerializer, request.data)
     objects = [ModelReference(**item) for item in values["objects"]]
     return execute(request, lambda client: client.get_properties(objects, values["properties"]))

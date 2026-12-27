@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { useSessionStore } from '@/features/session/stores/session'
 import { computed, ref, watch } from 'vue'
 import { useManagementReports } from '@/features/management-reports/composables/useManagementReports'
@@ -47,6 +48,10 @@ const baselineOptions = computed(() =>
     value: item.id
   }))
 )
+const latestBaseline = computed(
+  () =>
+    [...baselines.value].sort((a, b) => Date.parse(b.captured_at) - Date.parse(a.captured_at))[0]
+)
 const canSave = computed(
   () =>
     selected.value.length > 0 &&
@@ -61,7 +66,7 @@ const canSave = computed(
   <main class="management-reports">
     <n-flex justify="space-between" align="center">
       <div>
-        <n-h1 style="margin: 0">Management Reports</n-h1>
+        <n-h1 style="margin: 0">Project Reports</n-h1>
         <n-text depth="3">Executive portfolio summary · weekly net comparison · saved PDF</n-text>
       </div>
       <n-tag :type="report?.id ? 'info' : 'default'" round>
@@ -69,9 +74,9 @@ const canSave = computed(
       </n-tag>
     </n-flex>
 
-    <n-alert v-if="error" type="error" title="Report request failed" role="alert">{{
-      error
-    }}</n-alert>
+    <n-alert v-if="error" type="error" title="Report request failed" role="alert"
+      ><ErrorMessage :message="error"
+    /></n-alert>
     <n-empty
       v-if="initialized && !options.length"
       description="No authorized compliance projects are available."
@@ -158,6 +163,14 @@ const canSave = computed(
               @update:value="compare"
             />
           </n-form-item>
+          <n-button
+            v-if="latestBaseline && !baseline"
+            text
+            type="primary"
+            @click="compare(latestBaseline.id)"
+          >
+            Compare with latest match · {{ formatTurkishDate(latestBaseline.captured_at) }}
+          </n-button>
           <n-button v-if="moreBaselines" size="small" @click="nextBaselines"
             >Load older matches</n-button
           >

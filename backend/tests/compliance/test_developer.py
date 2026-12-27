@@ -17,7 +17,6 @@ from compliance.developer import RESET_PHRASE
 from compliance.models import ComplianceDocument, CoverPage, CoverPageNumberAllocation, DeveloperResetState
 from compliance.reset_guard import ResetInProgress
 from compliance.numbering import resume_allocation
-from compliance.notifications import scan_notifications
 
 
 @override_settings(DEBUG=True, AWCENTER_DEPLOYMENT_MODE="development")
@@ -161,14 +160,11 @@ class DeveloperResetTests(CatalogTestMixin, TestCase):
         self.assertEqual(self.client.post(self.url, payload, format="json").status_code, 400)
         self.assertNotEqual(self.client.post(url, {}, format="json").status_code, 409)
 
-    def test_preparation_blocks_service_resume_and_pauses_notification_scan(self):
+    def test_preparation_blocks_service_resume(self):
         allocation = self.allocation(self.job())
         self.payload()
         with self.assertRaises(ResetInProgress):
             resume_allocation(allocation=allocation, expected_version=1)
-        with patch("compliance.notifications._prepare_scan") as scan:
-            self.assertEqual(scan_notifications()["processed"], 0)
-        scan.assert_not_called()
 
     def test_reset_requires_preparation(self):
         preview = self.client.get(self.url).data
@@ -212,20 +208,17 @@ class DeveloperResetTests(CatalogTestMixin, TestCase):
         self.assertTrue(CoverPage.objects.filter(pk=self.cover.pk).exists())
         self.assertTrue(ResponsibleAssignment.objects.exists())
 
-    def test_claimed_notification_blocks_reset_until_delivery_finishes(self):
-        from compliance.models import NotificationLog, TrackingProfile
+    def test_reset_removes_personal_follows_and_revision_checks(self):
+        from compliance.models import DocumentFollow, RevisionCheck
+        from django.utils import timezone
 
-        profile = TrackingProfile.objects.create(document=self.document)
-        log = NotificationLog.objects.create(
-            profile=profile, event_type="overdue", event_key="reset-test-notification",
-            message_id="<reset-test@example.invalid>", status=NotificationLog.Status.CLAIMED,
+        follow = DocumentFollow.objects.create(document=self.document, user=self.user)
+        RevisionCheck.objects.create(
+            follow=follow, target="cover", provider="docproof", number="CP", checked_at=timezone.now(),
         )
-        payload = self.payload()
-        self.assertEqual(self.client.get(self.url).data["blockers"]["notification_count"], 1)
-        self.assertEqual(self.client.post(self.url, payload, format="json").status_code, 400)
-        log.status = NotificationLog.Status.SENT
-        log.save()
         self.assertEqual(self.client.post(self.url, self.payload(), format="json").status_code, 200)
+        self.assertFalse(DocumentFollow.objects.exists())
+        self.assertFalse(RevisionCheck.objects.exists())
 
     def test_successful_resume_does_not_leave_old_uncertain_job_as_a_blocker(self):
         allocation_id = uuid.uuid4()

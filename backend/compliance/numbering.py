@@ -136,10 +136,6 @@ class CoverPageAllocationRequestSerializer(serializers.Serializer):
         validate_document_identity(project, attrs["document"], document)
         if document is None:
             return attrs
-        if document.is_archived:
-            raise serializers.ValidationError(
-                {"document_id": "Restore the document before assigning its number."}
-            )
         if document.cover_page.number:
             raise serializers.ValidationError(
                 {"document_id": "The document already has a cover page number."}
@@ -198,6 +194,9 @@ def create_allocation(
         with transaction.atomic():
             snapshot = dict(document)
             if existing_document is not None:
+                # The target may have been deleted after serializer validation.
+                if not project.compliance_documents.select_for_update().filter(pk=existing_document.pk).exists():
+                    raise VersionConflict("The document no longer exists.")
                 snapshot.setdefault("version", existing_document.version)
                 snapshot["cover_page"] = dict(snapshot["cover_page"])
                 snapshot["cover_page"].setdefault("version", existing_document.cover_page.version)

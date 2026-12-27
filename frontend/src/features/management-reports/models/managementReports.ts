@@ -11,11 +11,6 @@ export interface ReportMetrics {
   scheduled_count: number
   schedule_variance: number
   high_risk_count: number
-  action_overdue_count: number
-  action_due_soon_count: number
-  unassigned_count: number
-  pending_review_count: number
-  pending_approval_count: number
   data_quality_issue_count: number
 }
 
@@ -40,8 +35,6 @@ export interface ReportPriority {
   level: string
   stage_age_days: number
   reason: string
-  owner: string | null
-  next_action_due_date: string | null
 }
 
 export interface ManagementReport extends Omit<ReportListItem, 'id'> {

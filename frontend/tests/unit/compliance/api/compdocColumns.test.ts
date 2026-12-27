@@ -16,6 +16,27 @@ const fields = normalizeCompdocFields({
 
 beforeEach(() => localStorage.clear())
 
+it('shows the filterable Company column by default without changing saved layouts', () => {
+  const { fields: available } = normalizeCompdocFields({
+    schema_version: 5,
+    fields: [
+      { key: 'document_name', label: 'Document Name', required: true, read_only: false },
+      {
+        key: 'company',
+        label: 'Company',
+        required: false,
+        read_only: false,
+        filter_kind: 'text',
+        sortable: true
+      }
+    ]
+  })
+  const defaults = readCompdocColumnSettings('demo', available, 5)
+  expect(defaults[1]).toMatchObject({ key: 'company', filter: true, sorter: true })
+  saveCompdocColumnSettings('demo', 5, [defaults[0]])
+  expect(readCompdocColumnSettings('demo', available, 5)).toEqual([defaults[0]])
+})
+
 it('resets only this project column layout after a schema change', () => {
   saveCompdocColumnSettings('ozgur', 3, [
     { key: 'name', width: 250, sorter: false, filter: false, ellipsis: false }

@@ -31,7 +31,7 @@ def process_dcc_reminder_deliveries():
 def claim_dcc_reminders(*, now=None, limit=None, exclude_ids=()):
     return claim_deliveries(
         JiraReminderDelivery.objects.order_by("created_at", "id"),
-        lease_seconds=15 * 60, now=now, limit=limit, exclude_ids=exclude_ids,
+        lease_seconds=settings.NOTIFICATION_LOCK_SECONDS, now=now, limit=limit, exclude_ids=exclude_ids,
     )
 
 
@@ -76,6 +76,6 @@ def finish_failure(delivery_id, lease_token, error_code):
         JiraReminderDelivery, delivery_id, lease_token,
         status=JiraReminderDelivery.Status.FAILED, error_code=error_code,
         next_attempt_at=timezone.now()
-        + timedelta(seconds=max(int(settings.COMPDOC_NOTIFICATION_RETRY_SECONDS), 30)),
+        + timedelta(seconds=max(int(settings.JIRA_REMINDER_RETRY_SECONDS), 30)),
     )
     return False

@@ -48,7 +48,7 @@ def measure(root, documents, repetitions):
             status = "to_be_issued" if index % 4 else "authority_review"
             doc = ComplianceDocument.objects.create(project=project, cover_page=cover,
                 document_name=f"Synthetic document {index}", document_no=f"D-{index}",
-                next_action_due_date=due, target_date=due, status=status)
+                target_date=due, status=status)
             WorkflowEvent.objects.create(document=doc, sequence=1, status=status,
                 effective_date=due - timedelta(days=30), source="import", reason="Synthetic")
     results = []

@@ -1,5 +1,8 @@
 # Windows DOORS execution
 
+Compliance Docs’tan DOORS’a yazma yetkisi ve hedef klasör ayarları için
+[Compliance Docs Excel ve DOORS aktarımı](compliance-doors-export.md) rehberine bakın.
+
 Güncel production'da AW Center ve IBM Rational DOORS aynı Windows cihazda, aynı
 logged-in kullanıcı oturumunda çalışır. `DOORS_EXECUTABLE` veya `DOORS_DATABASE` tanımlandığında
 `launcher.py prod`, genel job worker'ına varsayılan olarak hem `local` hem `doors`
@@ -40,6 +43,8 @@ Alt süreç, aynı oturumdaki istemcinin COM kaydını ve DXL/Result hazır olma
 kontrolünü bekler. `GetActiveObject` ile erişilemeyen COM nesnesini yapılandırılmış
 ProgID'nin sınıf kimliğiyle çalışan nesneler tablosunda arar. Ana pencereyi
 kilitleyen bir iletişim kutusu açıkken OLE çağrısı ertelenir.
+Kullanılabilir bir ana pencere varsa sahipsiz bir iletişim kutusu tek başına
+bağlantıyı engellemez. Ana pencere henüz açılmadıysa giriş penceresi beklenir.
 Tanınan bir bellek hatası penceresi işi `DOORS_STARTUP_MEMORY_ERROR` ile bitirir.
 Otomatik başlatma normal masaüstü kipini kullanır.
 

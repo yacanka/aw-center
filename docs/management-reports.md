@@ -1,25 +1,26 @@
 # Management Reports
 
 Management Reports is a separate application area at `/app/management-reports`,
-available from the main menu. Existing Compliance Docs dashboards are unchanged.
+available under **Administration → Project Reports** for active staff and superusers. Project access and snapshot ownership are checked independently.
 
 ## Before first use
 
-Install the updated backend dependencies using the normal setup flow, and apply
-the new migration explicitly:
+Install backend dependencies and apply the initial migrations to an empty database.
 
 ```bash
 python launcher.py setup
 python launcher.py dev --migrate
 ```
 
-Setup/check commands do not apply database migrations automatically. The
-`management_reports.0001_initial` migration creates the private report snapshot
-table. The feature reads the canonical `compliance.ComplianceDocument` aggregate without changing documents. All API routes are under `/api/management-reports/`; the browser uses the shared session/CSRF client. Project names and enabled state come from `orgs.Project`, and technical eligibility comes from the read-only registry. Frontend code lives in `frontend/src/features/management-reports/`.
+The initial migration creates a private report snapshot table. The feature reads
+the canonical `compliance.ComplianceDocument` aggregate without changing documents.
+The browser uses the shared session/CSRF client for `/api/management-reports/`.
+Project names, enabled state and capabilities come from the project catalog.
+Frontend code lives in `frontend/src/features/management-reports/`.
 
 ## Capture and compare
 
-1. Open **Management Reports** and select the portfolio projects. The API lists
+1. Open **Project Reports** and select the portfolio projects. The API lists
    only enabled compliance projects for which you currently have a compliance viewer, editor or manager role (directly or through a group).
 2. Inspect the live executive metrics, project breakdown and risk priorities.
 3. Enter a report title and optional management context/decision request, then
@@ -46,7 +47,7 @@ the automatic previous-week baseline.
 - Approval is authority-approved documents divided by all active documents in
   scope. Portfolio percentages use document totals, not average project rates.
 - Issued follows the existing CompDoc dashboard definition and is distinct from
-  authority approval. Review/approval task counts are internal task counts.
+  authority approval.
 - Schedule variance is issued minus scheduled documents at capture time. A
   negative number indicates fewer issued documents than planned; it is not a
   completion-date forecast.

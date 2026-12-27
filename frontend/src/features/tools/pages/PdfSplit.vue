@@ -20,39 +20,39 @@
           </n-upload>
         </n-grid-item>
         <n-gi span="0:12 640:5">
+          <n-select
+            v-model:value="mode"
+            :options="modes"
+            aria-label="Split by"
+            :disabled="submitting"
+          />
+        </n-gi>
+        <n-gi span="0:12 640:4">
           <n-input-number
-            v-model:value="splitter.parts"
+            :key="mode"
+            v-model:value="splitter[mode]"
             :min="1"
             :precision="0"
-            placeholder="Parts"
-            :disabled="splitter.pages_per_parts ? true : false"
+            :placeholder="modeLabel"
+            :aria-label="modeLabel"
+            :disabled="submitting"
             style="width: 100%"
           />
         </n-gi>
-        <n-gi span="0:12 640:5">
-          <n-input-number
-            v-model:value="splitter.pages_per_parts"
-            :min="1"
-            :precision="0"
-            placeholder="Maximum pages per part"
-            :disabled="splitter.parts ? true : false"
-            style="width: 100%"
-          />
+        <n-gi span="0:12 640:3">
+          <n-button block type="primary" :loading="submitting" :disabled="!ready" @click="splitPdf">
+            Split and download
+          </n-button>
         </n-gi>
-        <n-gi span="0:12 640:2">
-          <n-button
-            block
-            type="info"
-            ghost
-            :loading="submitting"
-            :disabled="
-              submitting ||
-              (splitter.parts == null && splitter.pages_per_parts == null) ||
-              fileList.length == 0
-            "
-            @click="splitPdf"
-            >Split</n-button
-          >
+        <n-gi span="12">
+          <n-text role="status" :type="fileError ? 'error' : 'default'">{{
+            fileError ||
+            (!file
+              ? 'Select a PDF to begin.'
+              : !splitter[mode]
+                ? 'Enter ' + modeLabel.toLowerCase() + '.'
+                : '')
+          }}</n-text>
         </n-gi>
       </n-grid>
     </n-card>
@@ -60,11 +60,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, onBeforeUnmount } from 'vue'
 import { getFileNameAndExt } from '@/shared/utils/text'
 import { selectedUploadFile } from '@/shared/utils/uploads'
 import { UploadFileInfo } from 'naive-ui'
-import { formatApiError } from '@/shared/api/apiError'
+import { notifyError } from '@/shared/services/notify'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
 import { splitPdfArchive, type PdfSplitParameters } from '@/features/tools/api/pdfTools'
 import { saveBlobAsFile } from '@/shared/services/download'
 
@@ -73,6 +74,25 @@ const splitter = ref<PdfSplitParameters>({
   pages_per_parts: null
 })
 
+const mode = ref<keyof PdfSplitParameters>('parts')
+const modes = [
+  { label: 'Number of parts', value: 'parts' },
+  { label: 'Maximum pages per part', value: 'pages_per_parts' }
+]
+const modeLabel = computed(() => modes.find((item) => item.value === mode.value)!.label)
+const file = computed(() => selectedUploadFile(fileList.value, false))
+const fileError = computed(() =>
+  file.value && (!/\.pdf$/i.test(file.value.name) || !file.value.size)
+    ? 'Select a non-empty PDF.'
+    : ''
+)
+const ready = computed(
+  () => !submitting.value && file.value && !fileError.value && (splitter.value[mode.value] ?? 0) > 0
+)
+let disposed = false
+onBeforeUnmount(() => {
+  disposed = true
+})
 const submitting = ref(false)
 
 const fileList = ref<UploadFileInfo[]>([])
@@ -83,23 +103,26 @@ function handleFileChange(options: { fileList: UploadFileInfo[] }) {
 
 async function splitPdf() {
   const selectedFile = selectedUploadFile(fileList.value)
-  if (!selectedFile || submitting.value) return
+  if (!selectedFile || !ready.value) return
   submitting.value = true
   window.$loadingBar.start()
   try {
     const { name } = getFileNameAndExt(fileList.value[0].name)
-    saveBlobAsFile(await splitPdfArchive(selectedFile, splitter.value), `${name || 'Split'}.zip`)
+    const output = await splitPdfArchive(selectedFile, {
+      parts: null,
+      pages_per_parts: null,
+      [mode.value]: splitter.value[mode.value]
+    })
+    window.$loadingBar.finish()
+    if (disposed) return
+    saveBlobAsFile(output, `${name || 'Split'}.zip`)
     window.$notification.success({
       title: 'Success',
       description: 'Split completed',
       duration: 3000
     })
-    window.$loadingBar.finish()
   } catch (error) {
-    window.$notification.error({
-      title: 'Error',
-      description: `Error while uploading file: ${formatApiError(error)}`
-    })
+    notifyError(formatApiErrorFeedback(error), 'Error while uploading file', 0)
     window.$loadingBar.error()
   } finally {
     submitting.value = false

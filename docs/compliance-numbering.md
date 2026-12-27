@@ -1,11 +1,10 @@
 # Bulk cover page numbering
 
-**Name** is required for manual creation and Excel/DOORS imports. Within a project,
-the combination of name, cover number and technical document number is unique.
-Either number may be blank. Imports look for the complete identity first, then a
-single compatible record with a matching name and number, or name alone when one
-side has no numbers. Empty import cells preserve stored numbers. Use the document
-UUID to explicitly rename a document or replace one of its supplied numbers.
+**Name** is required for manual creation and Excel/DOORS imports. Within a project
+and company, each technical document number is unique. Unnumbered documents use
+their name instead. A blank company matches only a blank company. A cover may be
+shared across companies. In an exported workbook, keep the UUID and version to
+edit the same document, including its company.
 
 Single-document Numarator creation assigns a number before persisting the document.
 Unnumbered records have their own cover record and remain eligible for ordinary
@@ -35,11 +34,13 @@ when the panel closes; leaving the project stops submitting remaining rows.
 **Retry unfinished** reuses existing allocations rather than generating replacement
 numbers. After leaving the page, reopen the document editor to recover an unfinished
 allocation, including a number already bound locally but awaiting Numarator's
-mark-used confirmation. Version conflicts, archived documents and shared unnumbered
+mark-used confirmation. Version conflicts and shared unnumbered
 cover pages retain the existing allocation API's validation and audit behavior.
 
 The list API accepts `missing_cover_page=true|false` in addition to its existing
-project scope, archive filter, ordering and pagination. No schema change is required. The read-only
+project scope, ordering and pagination. An unfinished allocation blocks permanent
+deletion of the document. Completed allocations retain the number and cover page
+after document deletion. The read-only
 `compliance.describe_numbering_format` job reads the selected format through the
 existing local worker and publishes an owner-scoped, verified JSON artifact.
 The web process never receives the Numarator API key. Numarator configuration and a running allocation worker

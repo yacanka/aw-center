@@ -11,7 +11,7 @@ import {
 } from '@/features/projects/models/projectRegistry'
 import { fetchProjectRegistry } from '@/features/projects/api/projectRegistry'
 import { fetchProjectOverview, type ProjectOverview } from '@/features/projects/api/projectOverview'
-import { formatApiError } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 
 export type ProjectCatalogStatus = 'unknown' | 'loading' | 'ready' | 'error'
 
@@ -22,7 +22,7 @@ export const useProjectCatalogStore = defineStore('projectCatalog', {
   state: () => ({
     projects: [] as ProjectRegistryItem[],
     status: 'unknown' as ProjectCatalogStatus,
-    error: '',
+    error: '' as ErrorFeedback,
     requestVersion: 0
   }),
   getters: {
@@ -87,7 +87,7 @@ export const useProjectCatalogStore = defineStore('projectCatalog', {
         if (requestVersion !== this.requestVersion) return []
         this.projects = []
         this.status = 'error'
-        this.error = formatApiError(error)
+        this.error = formatApiErrorFeedback(error)
         throw error
       } finally {
         if (pendingRequest === request) pendingRequest = null

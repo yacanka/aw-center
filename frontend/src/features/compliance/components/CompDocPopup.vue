@@ -40,6 +40,12 @@
                 <td>{{ originalCompdoc.document_name }}</td>
               </tr>
               <tr>
+                <th>Company</th>
+                <td>{{ conflict.opened.company || '—' }}</td>
+                <td>{{ conflict.attempted.company || '—' }}</td>
+                <td>{{ originalCompdoc.company || '—' }}</td>
+              </tr>
+              <tr>
                 <th>Target date</th>
                 <td>{{ formatTurkishDate(conflict.opened.target_date) }}</td>
                 <td>{{ formatTurkishDate(conflict.attempted.target_date) }}</td>
@@ -58,12 +64,13 @@
           @update:number-source="numberSource = $event"
         />
         <NumaratorConnectionPrompt
+          :required="allocationFailed || numberSource === 'numarator'"
           v-if="
             numberingConfigured &&
             !numberingAvailable &&
             ((popupMode !== 'view' && !originalCompdoc.cover_page_no) || allocationFailed)
           "
-          @refresh="loadNumberingOptions"
+          @refresh="loadNumberingOptions(true)"
         />
         <n-form-item v-if="numberSource === 'numarator'" label="Cover page number format">
           <n-select
@@ -106,7 +113,7 @@
           title="Numarator"
         >
           <n-space vertical>
-            <span>{{ allocationMessage }}</span>
+            <span><ErrorMessage :message="allocationMessage" /></span>
             <n-button
               v-if="allocationFailed"
               size="small"
@@ -118,11 +125,6 @@
           </n-space>
         </n-alert>
         <CompDocReferenceFields
-          :compdoc="compdoc"
-          :original="originalCompdoc"
-          :readonly="formReadonly"
-        />
-        <CompDocOwnershipFields
           :compdoc="compdoc"
           :original="originalCompdoc"
           :readonly="formReadonly"
@@ -162,6 +164,7 @@
 </template>
 
 <script setup lang="ts">
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { formatTurkishDate } from '@/shared/utils/time'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { toRef } from 'vue'
@@ -171,7 +174,6 @@ import NumberingContextFields from './NumberingContextFields.vue'
 import CompDocHistory from '@/features/compliance/components/CompDocHistory.vue'
 import CompDocIdentityFields from '@/features/compliance/components/CompDocIdentityFields.vue'
 import CompDocNotesFields from '@/features/compliance/components/CompDocNotesFields.vue'
-import CompDocOwnershipFields from '@/features/compliance/components/CompDocOwnershipFields.vue'
 import CompDocReferenceFields from '@/features/compliance/components/CompDocReferenceFields.vue'
 import CompDocWorkflowFields from '@/features/compliance/components/CompDocWorkflowFields.vue'
 import { useCompDocEditor } from '@/features/compliance/composables/editor'

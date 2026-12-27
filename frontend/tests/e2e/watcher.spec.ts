@@ -181,6 +181,24 @@ test('operator can open the ECR link in another tab', async ({ page }) => {
   await expect(page).toHaveURL(/\/app\/jira$/)
 })
 
+test('recognizes a pasted tracked link without importing it twice', async ({ page }) => {
+  const state = await shell(page, 'light')
+  state.records = [{ ...state.seed }]
+  await page.goto('/app/jira?jira_tab=watcher')
+  await expect(page.getByRole('button', { name: 'More actions for CHN-42' })).toBeVisible()
+  await page.getByRole('button', { name: 'Add JIRA issue', exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'JIRA issue URL or key' })
+    .evaluate((field: HTMLInputElement) => {
+      field.value = 'https://jira.example.test/browse/CHN-42?tab=notes'
+      field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }))
+    })
+  await expect(page.getByText(/CHN-42 is already tracked/)).toBeVisible()
+  await page.getByRole('button', { name: 'Open tracked issue' }).click()
+  await expect(page.getByRole('button', { name: 'Close details' })).toBeVisible()
+  expect(state.importStarted).toBe(false)
+})
+
 for (const theme of ['light', 'dark']) {
   for (const width of [375, 1440]) {
     test(`Watcher workflow ${theme} ${width}px`, async ({ page }) => {

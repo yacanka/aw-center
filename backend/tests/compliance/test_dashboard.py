@@ -16,7 +16,7 @@ from compliance.models import ComplianceDocument, CoverPage, DocumentAtaChapter,
 
 
 TODAY = date(2026, 7, 22)
-DASHBOARD_QUERIES = 7  # Six document/status queries and one project-wide certification target lookup.
+DASHBOARD_QUERIES = 6  # Five document/status queries and one project-wide certification target lookup.
 
 
 class DashboardTests(CatalogTestMixin, TestCase):
@@ -75,7 +75,6 @@ class DashboardTests(CatalogTestMixin, TestCase):
             }),
             ("Unassigned", {"panel": None, "cat": "\t "}),
             ("Distinct CAT", {"cat": "\ufeffA+", "release_date": TODAY, "status": "constructor"}),
-            ("Archived", {"is_archived": True, "cat": "A"}),
         ]
         ComplianceDocument.objects.bulk_create([
             ComplianceDocument(
@@ -103,7 +102,6 @@ class DashboardTests(CatalogTestMixin, TestCase):
             ({"dashboard_cat": "A", "dashboard_panel": "Systems"}, {"Issued", "Delayed"}),
             ({"dashboard_cat": "AA", "dashboard_panel_id": self.panel.pk}, set()),
             ({"dashboard_cat": "AA", "dashboard_panel_id": self.other_panel.pk}, {"Expected"}),
-            ({"dashboard_cat": "A", "archived": "all"}, {"Issued", "Delayed"}),
         ]
         with patch("compliance.dashboard.timezone.localdate", return_value=TODAY):
             for query, expected in cases:
@@ -122,7 +120,6 @@ class DashboardTests(CatalogTestMixin, TestCase):
         medium = self.document("Approaching", status="to_be_issued", target_date=TODAY)
         missing = self.document("Unassigned", panel=None)
         self.document("Zero score", status="authority_approved", target_date=date(2027, 1, 1))
-        self.document("Archived risk", is_archived=True)
         with patch("compliance.dashboard.timezone.localdate", return_value=TODAY):
             page = self.client.get(collection, {"dashboard_risk": "medium", "dashboard_panel_id": self.panel.pk})
             self.assertEqual([row["id"] for row in page.data["results"]], [str(medium.pk)])
@@ -187,7 +184,7 @@ class DashboardTests(CatalogTestMixin, TestCase):
     def test_panel_scopes_share_all_chart_and_risk_inputs(self):
         self.document(
             "Overdue", status="to_be_issued", target_date=date(2026, 7, 1),
-            next_action_due_date=date(2026, 7, 21), document_no=None,
+            document_no=None,
             events=[("to_be_issued", date(2026, 7, 1))],
         )
         self.document(
@@ -209,8 +206,8 @@ class DashboardTests(CatalogTestMixin, TestCase):
         self.assertEqual(overdue["chart_status_counts"], {"delayed": 1})
         self.assertEqual(overdue["pending_days"], {"ubm": 21, "aw": 0, "authority": 0})
         self.assertEqual(review["pending_days"], {"ubm": 0, "aw": 2, "authority": 17})
-        self.assertEqual(overdue["overdue"], 1)
-        self.assertEqual(review["overdue"], 0)
+        for scope in (summary, overdue, review):
+            self.assertNotIn("overdue", scope)
         self.assertEqual(overdue["timeline"]["today"], [{"x": "22.07.2026", "y": 1}])
         self.assertEqual(review["timeline"]["today"], [{"x": "22.07.2026", "y": 0}])
         self.assertEqual(review["performance"]["actual"]["percentage"], 100)
@@ -219,9 +216,8 @@ class DashboardTests(CatalogTestMixin, TestCase):
         self.assertEqual(review["risk"]["priorities"][0]["document_name"], "In review")
         self.assertEqual(summary["pending_days"]["authority"], review["pending_days"]["authority"])
 
-    def test_unassigned_archived_and_other_project_documents_are_isolated(self):
+    def test_unassigned_and_other_project_documents_are_isolated(self):
         self.document("Unassigned", panel=None)
-        self.document("Archived", is_archived=True)
         other_cover = CoverPage.objects.create(project=self.other_project, number="CP-OTHER")
         ComplianceDocument.objects.create(
             project=self.other_project, cover_page=other_cover, document_name="Other project",
@@ -230,7 +226,7 @@ class DashboardTests(CatalogTestMixin, TestCase):
         summary = build_dashboard(self.project, today=TODAY)
 
         self.assertEqual(summary["total"], 1)
-        self.assertEqual(summary["archived"], 1)
+        self.assertNotIn("archived", summary)
         self.assertEqual(summary["panels"][0]["id"], "unassigned")
         self.assertEqual(summary["data_quality"]["missing_panel"], 1)
         self.assertEqual(summary["data_quality"]["unknown_status"], 1)
@@ -239,7 +235,6 @@ class DashboardTests(CatalogTestMixin, TestCase):
     def test_named_panel_groups_use_complete_analytics_across_ata_chapters(self):
         self.document(
             "Overdue", status="to_be_issued", target_date=date(2026, 7, 1),
-            next_action_due_date=date(2026, 7, 21),
             events=[("to_be_issued", date(2026, 7, 1))],
         )
         approved = self.document(
@@ -250,7 +245,6 @@ class DashboardTests(CatalogTestMixin, TestCase):
         chapter = PanelAtaChapter.objects.create(project=self.project, panel=self.panel, ata="29")
         DocumentPanel.objects.create(document=approved, panel=self.panel)
         DocumentAtaChapter.objects.create(document=approved, ata=chapter.ata, panel_chapter=chapter)
-        self.document("Archived", is_archived=True)
         with self.assertNumQueries(DASHBOARD_QUERIES):
             summary = build_dashboard(self.project, today=TODAY)
 
@@ -265,6 +259,29 @@ class DashboardTests(CatalogTestMixin, TestCase):
         self.assertEqual(group["analytics"]["performance"]["approved"]["percentage"], 50)
         self.assertEqual(group["analytics"]["timeline"]["today"], [{"x": "22.07.2026", "y": 1}])
 
+    def test_panel_counts_use_distinct_names_or_covers_without_merging_blank_covers(self):
+        self.document("First", target_date=date(2020, 1, 1))
+        self.document("Second")
+        self.document("First", document_no="D3", cover_page=CoverPage.objects.create(project=self.project))
+        self.document("Fourth", cover_page=CoverPage.objects.create(project=self.project))
+        self.document("Other", panel=self.other_panel)
+        summary = build_dashboard(self.project, today=date(2026, 1, 1))
+        panels = {row["panel"]: row for row in summary["panel_groups"]}
+        self.assertEqual(panels["Systems"]["analytics"]["total"], 4)
+        self.assertEqual(panels["Systems"]["breakdown_counts"], {
+            "document_name": {"delayed": 1, "missing_target": 2},
+            "cover_page_no": {"delayed": 1, "missing_target": 2},
+        })
+        self.assertEqual(panels["Avionics"]["breakdown_counts"]["cover_page_no"], {"missing_target": 1})
+
+    def test_breakdown_selects_least_advanced_issued_status_per_panel(self):
+        for i, status in enumerate(("authority_approved", "airworthiness_review", "authority_review")):
+            self.document("Report", document_no=f"D{i}", status=status, release_date=date(2025, 1, 1))
+        group, = build_dashboard(self.project)["panel_groups"]
+        self.assertEqual(group["breakdown_counts"], {
+            "document_name": {"airworthiness_review": 1}, "cover_page_no": {"airworthiness_review": 1},
+        })
+
     def test_cover_breakdown_uses_exact_nonblank_active_numbers_for_risks_and_documents(self):
         ProjectRoleAssignment.objects.create(project=self.project, user=self.user, domain="compliance", role="viewer")
         self.client.force_authenticate(self.user)
@@ -272,10 +289,12 @@ class DashboardTests(CatalogTestMixin, TestCase):
         for name, value in (("First", " CP.+1\u00a0"), ("Second", number), ("Other", "CPx1"), ("Empty", "  ")):
             cover = CoverPage.objects.create(project=self.project, number=value)
             self.document(name, cover_page=cover, cat="X", status="to_be_issued", target_date=date(2020, 1, 1))
-        self.document("Archived", is_archived=True, cat="X")
         summary = self.client.get(self.url).data
         groups = {row["cover_page_no"]: row["analytics"]["total"] for row in summary["cover_page_groups"]}
         self.assertEqual(groups, {number: 2, "CPx1": 1})
+        self.assertEqual(summary["panel_groups"][0]["breakdown_counts"], {
+            "document_name": {"delayed": 4}, "cover_page_no": {"delayed": 3},
+        })
         collection = self.url.removesuffix("dashboard/")
         documents = self.client.get(collection, {"dashboard_cover_page_no": number, "dashboard_cat": "X"}).data
         risks = self.client.get(self.url + "risks/", {"cover_page_no": number}).data
@@ -359,7 +378,6 @@ class DashboardTests(CatalogTestMixin, TestCase):
         self.document("CAT B", cat="B", panel=self.other_panel)
         self.document("Missing CAT", cat=None)
         self.document("Blank CAT", cat="  ", panel=None)
-        self.document("Archived CAT", cat="C", is_archived=True)
         other_cover = CoverPage.objects.create(project=self.other_project, number="CP-CAT-OTHER")
         ComplianceDocument.objects.create(
             project=self.other_project, cover_page=other_cover, document_name="Other CAT", cat="C",
@@ -422,7 +440,6 @@ class DashboardTests(CatalogTestMixin, TestCase):
         self.document("No target", status="authority_approved", moc=None)
         self.document("Delivered", status="custom_review", release_date=TODAY, moc="3")
         self.document("Future delivery", status="to_be_issued", release_date=date(2026, 8, 2))
-        self.document("Archived", is_archived=True, moc="4")
         with self.assertNumQueries(DASHBOARD_QUERIES):
             summary = build_dashboard(self.project, today=TODAY)
         self.assertEqual(summary["publication"], {
