@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, h, onScopeDispose, ref } from 'vue'
+import { computed, h, onScopeDispose, ref, watch } from 'vue'
 import { NSelect, type DataTableColumns } from 'naive-ui'
 import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { fetchJob, isActiveJobStatus, type Job } from '@/features/jobs/api/jobs'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import {
   errorFeedback,
   formatApiErrorFeedback,
@@ -14,6 +15,7 @@ import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { usePolling } from '@/shared/composables/usePolling'
 import { formatTurkishDate } from '@/shared/utils/time'
 import {
+  checkDoorsExportSubmission,
   doorsExportActions,
   queueDoorsExportApply,
   queueDoorsExportPreview,
@@ -198,13 +200,24 @@ function updatePath(value: string) {
   path.value = value
 }
 
+watch(
+  () => props.project,
+  () => {
+    clearReview()
+    path.value = ''
+    show.value = false
+  },
+  { flush: 'sync' }
+)
+
 onScopeDispose(() => {
   generation++
 })
 defineExpose({ setActive })
 
 async function submit(operation: 'preview' | 'apply') {
-  if (busy.value || !props.available || requiresReconciliation.value) return
+  if (busy.value || !props.available || requiresReconciliation.value || submissionUnconfirmed.value)
+    return
   if (operation === 'apply' && !canApply.value) return
   const input = operation === 'preview' ? path.value.trim() : previewJobId.value
   if (!input) return
@@ -235,7 +248,9 @@ async function submit(operation: 'preview' | 'apply') {
       clearReview()
       error.value = t('The reviewed data changed. Create a new preview.')
     } else {
-      submissionUnconfirmed.value = operation === 'apply'
+      const status = (failure as { response?: { status?: number } } | null)?.response?.status
+      submissionUnconfirmed.value =
+        operation === 'apply' && (!status || status === 408 || status >= 500)
       error.value = formatApiErrorFeedback(failure)
     }
   } finally {
@@ -245,16 +260,27 @@ async function submit(operation: 'preview' | 'apply') {
 
 async function refreshJob() {
   const activeJob = job.value
-  if (!activeJob || loading.value) return
+  if (loading.value || (!activeJob && !submissionUnconfirmed.value)) return
   const request = generation
   loading.value = true
   error.value = undefined
   try {
-    const next = await fetchJob(activeJob.id)
-    if (request === generation) await acceptJob(next, request)
+    const next = activeJob
+      ? await fetchJob(activeJob.id)
+      : await checkDoorsExportSubmission(props.project, previewJobId.value)
+    if (request !== generation) return
+    if (!next) {
+      error.value = errorText(
+        'No export was found yet. Check again before submitting another export.',
+        'Aktarım henüz bulunamadı. Yeni bir aktarım başlatmadan önce tekrar kontrol edin.'
+      )
+      return
+    }
+    submissionUnconfirmed.value = false
+    await acceptJob(next, request)
   } catch (failure) {
     if (request === generation) {
-      monitorFailed.value = true
+      monitorFailed.value = Boolean(activeJob)
       error.value = formatApiErrorFeedback(failure)
     }
   } finally {
@@ -273,6 +299,16 @@ async function acceptJob(next: Job, request: number) {
     if (next.error_code === 'COMPDOC_DOORS_PREVIEW_STALE') {
       clearReview()
       error.value = t('The reviewed data changed. Create a new preview.')
+    } else if (next.error_code === 'COMPDOC_DOORS_TARGET_OPEN') {
+      error.value = errorText(
+        'Close the target module in DOORS, then create a new preview.',
+        'DOORS’ta hedef modülü kapatıp yeni bir önizleme oluşturun.'
+      )
+    } else if (next.error_code === 'COMPDOC_DOORS_SCHEMA_CONFLICT') {
+      error.value = errorText(
+        'Check the DOORS attribute names and types, then create a new preview.',
+        'DOORS alan adlarını ve türlerini kontrol edip yeni bir önizleme oluşturun.'
+      )
     } else {
       error.value = errorFeedback(
         next.message || t('The DOORS export job did not finish.'),
@@ -336,7 +372,11 @@ async function acceptJob(next: Job, request: number) {
       </n-alert>
       <n-space v-if="busy" vertical size="small">
         <n-text role="status">{{
-          step === 'preview' ? t('Preparing DOORS preview…') : t('Applying changes to DOORS…')
+          submissionUnconfirmed || monitorFailed
+            ? errorText('Checking export status…', 'Aktarım durumu kontrol ediliyor…')
+            : step === 'preview'
+              ? t('Preparing DOORS preview…')
+              : t('Applying changes to DOORS…')
         }}</n-text>
         <n-progress type="line" :percentage="job?.progress ?? 0" processing />
       </n-space>
@@ -398,6 +438,14 @@ async function acceptJob(next: Job, request: number) {
         <n-button v-if="monitorFailed" type="primary" :disabled="busy" @click="refreshJob">
           {{ t('Check job status') }}
         </n-button>
+        <n-button
+          v-else-if="submissionUnconfirmed"
+          type="primary"
+          :disabled="busy"
+          @click="refreshJob"
+        >
+          {{ t('Check export submission') }}
+        </n-button>
         <template v-else-if="!result && !requiresReconciliation">
           <n-button
             v-if="preview && !submissionUnconfirmed"
@@ -428,7 +476,7 @@ async function acceptJob(next: Job, request: number) {
             :disabled="busy || !available || !canApply"
             @click="submit('apply')"
           >
-            {{ submissionUnconfirmed ? t('Check export submission') : t('Apply to DOORS') }}
+            {{ t('Apply to DOORS') }}
           </n-button>
         </template>
       </n-space>

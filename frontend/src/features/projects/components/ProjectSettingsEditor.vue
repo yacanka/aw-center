@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import type { ErrorFeedback } from '@/shared/api/apiError'
-import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import { getApiErrorCode, type ErrorFeedback } from '@/shared/api/apiError'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import { onMounted, ref } from 'vue'
 import { projectError } from '../models/management'
 import {
@@ -12,20 +13,37 @@ const emit = defineEmits<{ close: []; saved: [message: string] }>()
 const settings = ref<ProjectSettings>()
 const busy = ref(false)
 const error = ref<ErrorFeedback>('')
-onMounted(async () => {
+const conflict = ref(false)
+const latest = ref<ProjectSettings>()
+async function load() {
+  if (busy.value) return
+  busy.value = true
   try {
-    settings.value = await fetchProjectSettings()
+    const data = await fetchProjectSettings()
+    if (settings.value) latest.value = data
+    else settings.value = data
+    error.value = ''
   } catch (e) {
     error.value = projectError(e)
+  } finally {
+    busy.value = false
   }
-})
+}
+onMounted(load)
+function chooseLatest() {
+  if (!latest.value) return
+  settings.value = latest.value
+  latest.value = undefined
+  conflict.value = false
+}
 async function save() {
-  if (!settings.value || busy.value) return
+  if (!settings.value || busy.value || conflict.value) return
   busy.value = true
   try {
     await saveProjectSettings(settings.value)
     emit('saved', 'Ortak ayarlar kaydedildi.')
   } catch (e) {
+    conflict.value = getApiErrorCode(e) === 'PROJECT_CONFLICT'
     error.value = projectError(e)
   } finally {
     busy.value = false
@@ -70,11 +88,42 @@ async function save() {
           <template #create-button-default>Klasör ekle</template>
         </n-dynamic-input>
       </n-form>
-      <n-alert v-if="error" type="error" role="alert"><ErrorMessage :message="error" /></n-alert>
+      <RecoveryAlert
+        v-if="error"
+        :message="error"
+        :busy="busy"
+        :action-label="
+          conflict || !settings ? errorText('Reload settings', 'Ayarları yenile') : undefined
+        "
+        @action="load"
+      />
+      <n-alert v-if="latest" type="warning">
+        {{
+          errorText(
+            'The draft above was kept. Current server settings',
+            'Yukarıdaki taslağınız korundu. Güncel sunucu ayarları'
+          )
+        }}
+        <p>
+          {{ latest.cover_pages.match_text }} · {{ latest.cover_pages.match_label }} ·
+          {{ latest.cover_pages.default_label }}
+        </p>
+        <p>
+          {{
+            errorText(
+              `${latest.dashboard_shares.length} trusted folders`,
+              `${latest.dashboard_shares.length} güvenilen klasör`
+            )
+          }}
+        </p>
+        <n-button @click="chooseLatest">{{
+          errorText('Replace draft with current settings', 'Taslağı güncel ayarlarla değiştir')
+        }}</n-button>
+      </n-alert>
       <template #footer>
         <n-space>
           <n-button :disabled="busy" @click="emit('close')">Vazgeç</n-button>
-          <n-button type="primary" :disabled="!settings" :loading="busy" @click="save"
+          <n-button type="primary" :disabled="!settings || conflict" :loading="busy" @click="save"
             >Kaydet</n-button
           >
         </n-space>

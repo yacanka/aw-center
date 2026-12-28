@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorText } from '@/shared/api/errorLanguage'
 import Downloader from './Downloader.vue'
 import { useRouter } from 'vue-router'
 import { Edit24Regular, Eye24Regular } from '@vicons/fluent'
@@ -27,7 +28,12 @@ async function copyLink() {
     await navigator.clipboard.writeText(new URL(href, window.location.href).href)
     window.$message.success('Document link copied.')
   } catch {
-    window.$message.error('The document link could not be copied.')
+    window.$message.error(
+      errorText(
+        'The document link could not be copied. Open the document and copy its address.',
+        'Belge bağlantısı kopyalanamadı. Belgeyi açıp adresini kopyalayın.'
+      )
+    )
   }
 }
 </script>

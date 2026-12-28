@@ -187,6 +187,8 @@ onBeforeUnmount(() => sourceRequest?.abort())
       />
       <ComplianceDashboard
         v-else
+        retry-label="Kaynağı yenile"
+        error-title="Pano yüklenemedi"
         :project="project.slug"
         :load-dashboard="loadDashboard"
         :preferences="dashboardPreferences(project.slug)"
@@ -198,7 +200,7 @@ onBeforeUnmount(() => sourceRequest?.abort())
     </template>
     <n-alert v-else-if="sourceError" type="error">
       {{ sourceError }}
-      <n-button @click="initialize(true)">Tekrar dene</n-button>
+      <n-button @click="initialize(true)">Kaynağı yenile</n-button>
     </n-alert>
     <footer v-if="source">
       <n-text depth="3">

@@ -21,6 +21,7 @@ export function useFollowMonitor() {
 export function createFollowMonitor(account: () => number | undefined) {
   const attentionVersion = ref(0)
   const unavailable = ref(false)
+  const disconnectedProviders = ref<IssueProvider[]>([])
   const polling = usePolling(refresh, INTERVAL)
   let index = { targets: new Map<string, FollowTarget>(), hasFollows: false }
   let loading: ReturnType<typeof loadIndex> | undefined
@@ -59,6 +60,7 @@ export function createFollowMonitor(account: () => number | undefined) {
       const hadFollows = index.hasFollows
       index = updated
       unavailable.value = false
+      disconnectedProviders.value = []
       return updated.hasFollows || hadFollows
     } catch {
       if (!signal.aborted) unavailable.value = true
@@ -81,6 +83,7 @@ export function createFollowMonitor(account: () => number | undefined) {
         Promise.all(PROVIDERS.map((provider) => scan(target, provider, signal, disconnected)))
       )
       if (signal.aborted) return
+      disconnectedProviders.value = [...disconnected]
       // A numberless follow can still produce an overdue delivery reminder.
       attentionVersion.value++
     }
@@ -110,6 +113,7 @@ export function createFollowMonitor(account: () => number | undefined) {
     (id, _, cleanup) => {
       index.targets.clear()
       index.hasFollows = false
+      disconnectedProviders.value = []
       unavailable.value = false
       cleanup(stop)
       if (id) void refresh()
@@ -140,5 +144,5 @@ export function createFollowMonitor(account: () => number | undefined) {
     }
   }
 
-  return { refresh, attentionVersion, manual, unavailable }
+  return { refresh, attentionVersion, manual, unavailable, disconnectedProviders }
 }

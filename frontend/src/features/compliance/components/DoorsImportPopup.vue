@@ -19,7 +19,7 @@
       <n-form-item label="DOORS module path">
         <n-input
           v-model:value="modulePath"
-          :disabled="busy"
+          :disabled="busy || !!pendingReceipt"
           placeholder="/Project/Folder/Module"
           @update:value="clearLoadedSource"
         />
@@ -34,7 +34,7 @@
         <n-button
           type="primary"
           :loading="loadingSource"
-          :disabled="!modulePath.trim() || busy"
+          :disabled="!modulePath.trim() || busy || !!pendingReceipt"
           @click="loadModule"
         >
           Load module fields
@@ -50,7 +50,10 @@
         </n-alert>
 
         <n-flex>
-          <n-button v-if="hasSuggestions" :disabled="busy" @click="applySuggestions"
+          <n-button
+            v-if="hasSuggestions"
+            :disabled="busy || !!pendingReceipt"
+            @click="applySuggestions"
             >Apply suggested links</n-button
           >
           <n-button v-if="selectedTargets.length" @click="showAll = !showAll">{{
@@ -98,17 +101,33 @@
           documents.
         </n-alert>
 
-        <ImportValidationErrors :errors="preview.invalid_documents" />
+        <ImportValidationErrors
+          :errors="preview.invalid_documents"
+          :total="preview.rejected_count"
+        />
         <ImportProgressIndicator v-if="confirming && !previewing" :progress="progress" />
         <n-space justify="end" style="margin-top: 16px">
-          <n-button :disabled="busy" @click="preview = null">Back to mapping</n-button>
+          <n-button
+            v-if="pendingReceipt && canViewAudits"
+            :disabled="busy"
+            @click="emit('history')"
+          >
+            {{ errorText('Open import history', 'Aktarım geçmişini aç') }}
+          </n-button>
+          <n-button v-if="!pendingReceipt" :disabled="busy" @click="preview = null"
+            >Back to mapping</n-button
+          >
           <n-button
             type="primary"
             :loading="confirming"
             :disabled="busy || !preview.confirmation_token"
             @click="confirmImport"
           >
-            Confirm import
+            {{
+              pendingReceipt
+                ? errorText('Check import status', 'Aktarım durumunu kontrol et')
+                : 'Confirm import'
+            }}
           </n-button>
         </n-space>
       </template>
@@ -118,6 +137,7 @@
 
 <script setup lang="ts">
 import { matchFields } from '@/shared/utils/matchFields'
+import { errorText } from '@/shared/api/errorLanguage'
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import ImportPreviewNotices from './ImportPreviewNotices.vue'
 import ImportProgressIndicator from './ImportProgressIndicator.vue'
@@ -150,7 +170,8 @@ interface LinkRow {
   target: string | null
 }
 
-const props = defineProps<{ collectionPath: string; project: string }>()
+const props = defineProps<{ collectionPath: string; project: string; canViewAudits?: boolean }>()
+const emit = defineEmits<{ history: [] }>()
 const store = useCompdocController()
 const show = ref(false)
 const modulePath = ref('')
@@ -230,7 +251,7 @@ const linkColumns: DataTableColumns<LinkRow> = [
           value: field.key,
           disabled: field.key !== row.target && selectedTargets.value.includes(field.key)
         })),
-        disabled: busy.value,
+        disabled: busy.value || !!pendingReceipt.value,
         'onUpdate:value': (value: string | null) => {
           mapping.value[row.source] = value
           preview.value = null
@@ -261,7 +282,7 @@ const linkColumns: DataTableColumns<LinkRow> = [
 ]
 
 const requests = useImportRequests(() => props.collectionPath, reset)
-const { progress } = requests
+const { progress, pendingReceipt } = requests
 
 async function setActive(active: boolean) {
   if (busy.value) return
@@ -279,6 +300,7 @@ async function setActive(active: boolean) {
 
 function clearLoadedSource() {
   requests.cancel()
+  pendingReceipt.value = undefined
   source.value = null
   showAll.value = false
   mapping.value = {}
@@ -371,12 +393,10 @@ async function confirmImport() {
   const { signal, report } = requests.start()
   confirming.value = true
   try {
-    const result = await confirmDoorsImport(
-      props.collectionPath,
-      job.value.id,
-      activeMapping(),
-      preview.value.confirmation_token,
-      report,
+    const id = job.value.id
+    const token = preview.value.confirmation_token
+    const result = await requests.confirm(
+      () => confirmDoorsImport(props.collectionPath, id, activeMapping(), token, report, signal),
       signal
     )
     if (signal.aborted) return
@@ -389,10 +409,13 @@ async function confirmImport() {
     if (!signal.aborted) reset()
   } catch (error) {
     if (signal.aborted) return
-    if (shouldRefreshImportPreview(error)) {
+    if (pendingReceipt.value) {
+      previewNotice.value = pendingReceipt.value.message
+    } else if (shouldRefreshImportPreview(error)) {
       confirming.value = false
       await loadPreview(true)
     } else {
+      preview.value = null
       notifyError(formatApiErrorFeedback(error), 'DOORS import failed', 0)
     }
   } finally {

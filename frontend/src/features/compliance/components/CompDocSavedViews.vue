@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorText } from '@/shared/api/errorLanguage'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSessionStore } from '@/features/session/stores/session'
@@ -53,7 +54,12 @@ function persist(updated: View[]) {
     views.value = updated
     return true
   } catch {
-    window.$message.error('Could not save views on this device.')
+    window.$message.error(
+      errorText(
+        'Could not save views on this device. Check browser storage permissions.',
+        'Görünümler bu cihaza kaydedilemedi. Tarayıcının depolama izinlerini kontrol edin.'
+      )
+    )
     return false
   }
 }
@@ -61,7 +67,9 @@ function save() {
   const label = name.value.trim()
   if (!label) return
   if (views.value.some((v) => v.name === label)) {
-    window.$message.error('Use a different view name.')
+    window.$message.error(
+      errorText('Use a different view name.', 'Farklı bir görünüm adı kullanın.')
+    )
     return
   }
   if (

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { showErrorMessage } from '@/shared/services/notify'
-import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import { computed, h, onMounted, ref } from 'vue'
 import { ArrowDown20Regular, ArrowUp20Regular } from '@vicons/fluent'
 import { NFlex, NIcon, NButton, NTag, NText, useMessage, type DataTableColumns } from 'naive-ui'
@@ -195,7 +196,13 @@ onMounted(() => load())
         </n-flex>
         <n-button @click="dialog = 'settings'">Ortak ayarlar</n-button>
       </n-flex>
-      <n-alert v-if="error" type="error" role="alert"><ErrorMessage :message="error" /></n-alert>
+      <RecoveryAlert
+        v-if="error"
+        :message="error"
+        :busy="loading"
+        :action-label="errorText('Reload projects', 'Projeleri yenile')"
+        @action="load(true)"
+      />
       <n-spin v-else-if="loading && !projects.length" aria-label="Projeler yükleniyor" />
       <n-empty
         v-else-if="!projects.length"

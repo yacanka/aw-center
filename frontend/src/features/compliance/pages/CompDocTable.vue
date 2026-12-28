@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorText } from '@/shared/api/errorLanguage'
 import { viewPreferences } from '@/shared/utils/viewPreferences'
 import { showErrorMessage } from '@/shared/services/notify'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
@@ -55,8 +56,16 @@ const canImportDoors = computed(() => canIntegrate.value && (canAdd.value || can
 const canNumberExisting = computed(() => canIntegrate.value && canChange.value)
 const canViewAudits = canView
 const catalogReady = computed(() => projectCatalog.status === 'ready')
-const dashboardFilters = computed(() => compdocDashboardFilters(route.query))
+const dashboardFilters = computed<Record<string, string>>(() => {
+  const panel = route.query.related_panel
+  if (typeof panel === 'string' && /^[1-9]\d*$/.test(panel) && Number.isSafeInteger(Number(panel)))
+    return { panel }
+  return compdocDashboardFilters(route.query)
+})
 const dashboardFilterLabel = computed(() => {
+  const linked = dashboardFilters.value.panel
+  if (linked)
+    return store.getPanels.find((item) => String(item.id) === linked)?.name || `Panel #${linked}`
   const {
     dashboard_risk: risk,
     dashboard_quality: quality,
@@ -106,6 +115,7 @@ const workspaceTab = computed(() => {
 const popup = ref()
 const bulkNumbering = ref<InstanceType<typeof CompDocBulkNumbering>>()
 const upload = ref()
+const toolbar = ref<InstanceType<typeof CompDocTableToolbar>>()
 const doorsImport = ref()
 const doorsExport = ref<InstanceType<typeof DoorsExportPopup>>()
 type SummaryComponent = (typeof import('../components/Graph.vue'))['default']
@@ -122,7 +132,9 @@ async function openSummary() {
     if (scope === store.scopeVersion) graph.value?.openModal(store.getCompdocs)
   } catch {
     if (scope === store.scopeVersion)
-      window.$message.error('Could not load the summary. Please retry.')
+      window.$message.error(
+        errorText('Could not load the summary. Please retry.', 'Özet yüklenemedi. Tekrar deneyin.')
+      )
   } finally {
     if (scope === store.scopeVersion) loadingSummary.value = false
   }
@@ -299,6 +311,7 @@ function createDocument() {
 
 function clearDashboardFilter() {
   const query = { ...route.query }
+  delete query.related_panel
   DASHBOARD_FILTER_KEYS.forEach((key) => delete query[key])
   void router.replace({ query })
 }
@@ -323,6 +336,7 @@ void projectCatalog.load().catch(() => undefined)
 
   <template v-if="catalogReady && canView" :key="store.scopeVersion">
     <CompDocTableToolbar
+      ref="toolbar"
       :key="project"
       :project="project"
       :can-import="canAdd"
@@ -443,11 +457,19 @@ void projectCatalog.load().catch(() => undefined)
       @delete="confirmDocumentDeletion"
       @changed="workspace.refreshWorkspaceDocument"
     />
-    <UploadPopup v-if="canAdd" ref="upload" :upload-url="store.getUploadUrl" />
+    <UploadPopup
+      v-if="canAdd"
+      ref="upload"
+      :upload-url="store.getUploadUrl"
+      :can-view-audits="canViewAudits"
+      @history="toolbar?.openImportHistory()"
+    />
     <DoorsImportPopup
       v-if="canImportDoors"
       :project="project"
       ref="doorsImport"
+      :can-view-audits="canViewAudits"
+      @history="toolbar?.openImportHistory()"
       :collection-path="store.getUploadUrl"
     />
     <DoorsExportPopup

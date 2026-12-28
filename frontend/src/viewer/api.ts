@@ -13,6 +13,20 @@ export interface ViewerSource {
   warning: string
 }
 
+// The desktop interface is Turkish. Never interpolate server text or local database paths.
+function sourceProblem(detail: unknown): string {
+  switch (detail) {
+    case 'Ağ yedeğine erişilemiyor.':
+      return 'Ağ yedeğine erişilemiyor. Bağlantıyı kontrol edip kaynağı yenileyin.'
+    case 'Dosyayı okumak için Windows erişim izni gerekiyor.':
+      return 'Windows okuma iznini kontrol edin veya masaüstü uygulamasından başka bir kaynak seçin.'
+    case 'Veritabanı bulunamadı.':
+      return 'Veritabanı bulunamadı. Masaüstü uygulamasından geçerli bir kaynak seçin.'
+    default:
+      return 'Veriler güncellenemedi. Kaynağı yenileyin veya masaüstü uygulamasından başka bir dosya seçin.'
+  }
+}
+
 export interface ViewerDocument {
   id: string
   document_name: string
@@ -75,7 +89,7 @@ async function request(
     }
     if (response.status === 409) {
       const problem = await response.json().catch(() => null)
-      if (typeof problem?.detail === 'string') throw new Error(problem.detail)
+      throw new Error(sourceProblem(problem?.detail))
     }
     if (method === 'POST' && path !== '/viewer/refresh') {
       throw new Error(
@@ -159,8 +173,8 @@ export async function readSource(signal: AbortSignal, refresh = false): Promise<
     ? await read('/viewer/refresh', 'POST', signal)
     : await read('/viewer/projects', 'GET', signal)
   if (!Array.isArray(result?.projects))
-    throw new Error(result?.warning || 'Masaüstü uygulamasından bir veri kaynağı seçin.')
-  return result
+    throw new Error('Masaüstü uygulamasından bir veri kaynağı seçin.')
+  return { ...result, warning: result.warning ? sourceProblem(result.warning) : '' }
 }
 
 export async function readDashboard(project: string, signal: AbortSignal) {

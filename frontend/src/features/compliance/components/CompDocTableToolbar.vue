@@ -61,6 +61,11 @@ const emit = defineEmits<{
 const importMenuOpen = ref(false)
 const exportMenuOpen = ref(false)
 const importHistory = ref<InstanceType<typeof ImportAuditHistory>>()
+defineExpose({
+  openImportHistory() {
+    if (props.canViewAudits) importHistory.value?.openModal()
+  }
+})
 const numberingMenuOpen = ref(false)
 const openAllocations = ref<InstanceType<typeof CompDocOpenAllocations>>()
 const importOptions = computed<DropdownOption[]>(() => {

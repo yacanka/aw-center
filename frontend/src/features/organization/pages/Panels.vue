@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, getApiErrorCode, type ErrorFeedback } from '@/shared/api/apiError'
+import PanelReferences from '../components/PanelReferences.vue'
 import { provideOrganizationDirectory } from '../composables/organizationController'
 import { assignmentRemovalNotice, type IPanel } from '../models/orgs'
 import { useRefreshAccess } from '../composables/useOrganizationData'
@@ -18,6 +19,8 @@ const search = ref('')
 const page = ref(1)
 const pageSize = 12
 const error = ref<ErrorFeedback>('')
+const linkedPanel = ref<number>()
+const deleting = ref(false)
 function chapters(panel: IPanel) {
   return panel.ata_chapters?.map((item) => item.ata).join(', ') || panel.ata
 }
@@ -45,14 +48,27 @@ async function load() {
   }
 }
 function remove(panel: IPanel) {
-  if (panel.id === undefined) return
+  if (panel.id === undefined || deleting.value) return
   const id = panel.id
   window.$dialog.warning({
     title: 'Delete panel?',
     content: `Delete ${panel.name} and its responsible assignments? ${assignmentRemovalNotice}`,
     positiveText: 'Delete panel',
     negativeText: 'Cancel',
-    onPositiveClick: () => store.deletePanel(id).then(refreshAccess, () => false)
+    async onPositiveClick() {
+      if (deleting.value) return false
+      deleting.value = true
+      linkedPanel.value = undefined
+      try {
+        await store.deletePanel(id)
+      } catch (error) {
+        if (getApiErrorCode(error) === 'PANEL_IN_USE') linkedPanel.value = id
+        return
+      } finally {
+        deleting.value = false
+      }
+      await refreshAccess()
+    }
   })
 }
 onMounted(load)
@@ -73,8 +89,9 @@ onMounted(load)
         >New panel</n-button
       ></template
     >
-    <template #filters
-      ><n-input
+    <template #filters>
+      <PanelReferences v-if="linkedPanel" :panel-id="linkedPanel" :project="project" />
+      <n-input
         v-model:value="search"
         clearable
         placeholder="Find a panel or ATA chapter"

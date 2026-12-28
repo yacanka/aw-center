@@ -8,6 +8,12 @@
     :mask-closable="!saving"
     :close-on-esc="!saving"
   >
+    <PanelReferences
+      v-if="chapterInUse && panel.id"
+      :project="orgsStore.project"
+      :panel-id="panel.id"
+      chapter
+    />
     <n-form :disabled="saving" ref="formRef" :model="panel" :rules="rules">
       <n-grid responsive="self" item-responsive :x-gap="12" :cols="12">
         <n-form-item-gi span="12" path="project" label="Project">
@@ -53,10 +59,13 @@ import { type FormInst, type FormRules } from 'naive-ui'
 import type { IPanel, PanelAtaChapter } from '../models/orgs'
 import { useOrganizationController } from '../composables/organizationController'
 import { validateForm } from '@/shared/composables/forms'
+import { getApiErrorCode } from '@/shared/api/apiError'
+import PanelReferences from './PanelReferences.vue'
 
 const orgsStore = useOrganizationController()
 const emit = defineEmits<{ saved: [] }>()
 const saving = ref(false)
+const chapterInUse = ref(false)
 const showModal = ref(false)
 const popupMode = ref<'new' | 'update'>('new')
 const formRef = ref<FormInst | null>(null)
@@ -76,6 +85,7 @@ const projectOptions = computed(() =>
 const chapters = ref<PanelAtaChapter[]>([])
 
 function openModal(value: IPanel, mode: 'new' | 'update') {
+  chapterInUse.value = false
   popupMode.value = mode
   panel.value = { ...value }
   chapters.value = (value.ata_chapters ?? (value.ata ? [{ ata: value.ata }] : [])).map(
@@ -94,8 +104,8 @@ async function save() {
       await orgsStore.updatePanel(panel.value.id, { ...panel.value, ata_chapters: chapters.value })
     showModal.value = false
     emit('saved')
-  } catch {
-    /* The API reports the error and the draft stays open. */
+  } catch (error) {
+    chapterInUse.value = getApiErrorCode(error) === 'PANEL_CHAPTER_IN_USE'
   } finally {
     saving.value = false
   }

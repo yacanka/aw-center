@@ -22,6 +22,7 @@ vi.mock('@/features/compliance/composables/compdocController', () => ({
   })
 }))
 import { useCompdocImport } from '@/features/compliance/composables/useCompdocImport'
+import { PendingImportReceipt } from '@/features/compliance/api/importReceipt'
 
 const path = 'projects/ozgur/compliance-documents/'
 const file = new File(['workbook'], 'documents.xlsx')
@@ -67,6 +68,44 @@ beforeEach(() => {
 afterEach(() => scope.stop())
 
 describe('Excel linking preview workflow', () => {
+  it('checks the recorded audit after losing the confirmation response without repeating the write', async () => {
+    const flow = setup()
+    const receipt = new PendingImportReceipt('progress/receipt/')
+    const check = vi
+      .spyOn(receipt, 'check')
+      .mockRejectedValueOnce(receipt)
+      .mockResolvedValueOnce({
+        ...result,
+        audit_id: 'receipt',
+        detail: 'Imported',
+        code: 'COMPLIANCE_IMPORT_RECEIPT',
+        status: 'success'
+      })
+    mocks.confirm.mockRejectedValueOnce(receipt)
+    await flow.handleUploadReq(upload())
+    await flow.confirmImport()
+    expect(flow.pendingReceipt.value).toBe(receipt)
+    expect(flow.previewNotice.value).toContain('Check its status')
+    await flow.confirmImport()
+    expect(check).toHaveBeenCalledTimes(2)
+    expect(mocks.confirm).toHaveBeenCalledOnce()
+    expect(flow.showPreviewModal.value).toBe(false)
+    expect(flow.pendingReceipt.value).toBeUndefined()
+  })
+
+  it('binds confirmation to the corrected workbook and discards its previous mapping', async () => {
+    const flow = setup()
+    await flow.handleUploadReq(upload())
+    flow.mode.value = 'manual'
+    flow.mapping.value = { Title: 'document_name' }
+    const corrected = new File(['revised'], 'revised.xlsx')
+    mocks.preview.mockResolvedValueOnce({ ...result, confirmation_token: 'revised' })
+    await flow.replaceWorkbook(corrected)
+    expect(flow.mode.value).toBe('automatic')
+    expect(mocks.confirm).not.toHaveBeenCalled()
+    await flow.confirmImport()
+    expect(mocks.confirm.mock.calls[0].slice(0, 4)).toEqual([path, corrected, 'revised', undefined])
+  })
   it('discards stale progress and previews even if the project changes back', async () => {
     const collection = ref(path)
     const flow = setup(collection)

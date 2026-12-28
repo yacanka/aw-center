@@ -73,6 +73,7 @@ class CoverPageAllocationCollectionView(ProjectComplianceMixin, APIView):
         page = paginator.paginate_queryset(unfinished.order_by("-updated_at", "id"), request)
         return paginator.get_paginated_response([{
             "id": str(item.pk), "version": item.version, "status": item.status,
+            "can_resume": item.actor_id == request.user.pk,
             "document_name": item.document_snapshot.get("document_name", ""),
             "company": item.document_snapshot.get("company", ""),
             "number": item.remote_number, "updated_at": item.updated_at,

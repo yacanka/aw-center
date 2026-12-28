@@ -26,6 +26,23 @@ beforeEach(() => {
 })
 afterEach(() => vi.useRealTimers())
 
+it('identifies the disconnected provider once and forgets it on account change', async () => {
+  http.post.mockImplementation(async (_, target) => ({
+    data: {
+      ...result(target.number).data,
+      error: target.provider === 'teamcenter' ? 'Connection required' : null
+    }
+  }))
+  const { user, monitor, session } = scope()
+  user.value = 1
+  await vi.advanceTimersByTimeAsync(0)
+  expect(monitor.disconnectedProviders.value).toEqual(['teamcenter'])
+  expect(monitor.unavailable.value).toBe(true)
+  user.value = undefined
+  expect(monitor.disconnectedProviders.value).toEqual([])
+  session.stop()
+})
+
 it('only scans signed-in eligible accounts, deduplicates covers across pages, and stops on logout', async () => {
   http.get
     .mockResolvedValueOnce(page([first], 'next', 2))

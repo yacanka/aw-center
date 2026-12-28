@@ -41,7 +41,7 @@ class ImportProgress:
     def _snapshot(self):
         return {"phase": self.phase, "percentage": self.percentage}
 
-    def __call__(self, phase, processed=None, total=None):
+    def __call__(self, phase, processed=None, total=None, *, audit_id=None):
         if self.key is None:
             return
         now = monotonic()
@@ -50,6 +50,8 @@ class ImportProgress:
         self.phase = phase
         self.percentage = max(self.percentage, self._percentage(phase, processed, total))
         snapshot = self._snapshot()
+        if audit_id and self.confirming and phase == "complete":
+            snapshot["audit_id"] = str(audit_id)
         if processed is not None:
             snapshot.update(processed=processed, total=total)
         try:

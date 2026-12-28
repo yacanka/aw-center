@@ -142,7 +142,9 @@ function closeDocument() {
 <template>
   <n-card title="Proje dokümanları">
     <template #header-extra
-      ><n-button :loading="loading" @click="revision++">Yenile</n-button></template
+      ><n-button :loading="loading" @click="revision++">{{
+        error ? 'Kaynağı yenile' : 'Yenile'
+      }}</n-button></template
     >
     <n-alert
       v-if="error"

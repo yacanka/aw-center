@@ -1,4 +1,5 @@
 import { showErrorMessage } from '@/shared/services/notify'
+import { errorText } from '@/shared/api/errorLanguage'
 import { createUuid } from '@/shared/utils/uuid'
 import { computed, onBeforeUnmount, reactive, ref, toRefs, type Ref } from 'vue'
 import { isFailedJobStatus } from '@/features/jobs/api/jobs'
@@ -59,6 +60,14 @@ export function useCompDocEditor(canEdit: Ref<boolean>, canAdd = canEdit, canInt
   const numberSource = ref<'manual' | 'numarator'>('manual')
   const allocationState = reactive<AllocationState>({ allocation: null, error: '' })
   const { allocation, error: allocationPollError } = toRefs(allocationState)
+  const checkedVersion = ref<number>()
+  const needsCheck = computed(
+    () =>
+      Boolean(allocationPollError.value) ||
+      (allocation.value?.job?.status === 'reconciliation_required' &&
+        checkedVersion.value !== allocation.value.version)
+  )
+  const canResume = computed(() => allocation.value?.can_resume !== false)
   const monitor = useAllocationMonitor({
     project: () => openedProject,
     enabled: () => isCurrentEditor(editorRevision),
@@ -116,6 +125,16 @@ export function useCompDocEditor(canEdit: Ref<boolean>, canAdd = canEdit, canInt
     if (allocationPollError.value)
       return `${allocationPollError.value} Retry to reload the allocation status.`
     if (allocation.value.status === 'completed') return 'Cover page number assigned.'
+    if (!canResume.value)
+      return errorText(
+        'Only the person who requested the number can resume.',
+        'Yalnızca numarayı talep eden kişi devam edebilir.'
+      )
+    if (allocation.value.job?.status === 'reconciliation_required')
+      return errorText(
+        'We could not verify that a number was assigned. Check the existing request before continuing.',
+        'Numaranın alındığını doğrulayamadık. Devam etmeden önce mevcut talebi kontrol edin.'
+      )
     if (allocationFailed.value) {
       return errorFeedback(
         allocation.value.error_detail ||
@@ -154,6 +173,7 @@ export function useCompDocEditor(canEdit: Ref<boolean>, canAdd = canEdit, canInt
     originalCompdoc.value = JSON.parse(JSON.stringify(draft)) as ICompDoc
     compdoc.value = { ...draft }
     allocation.value = null
+    checkedVersion.value = undefined
     allocationPollError.value = ''
     allocationSubmitting.value = false
     allocationOperationId.value = createUuid()
@@ -232,11 +252,18 @@ export function useCompDocEditor(canEdit: Ref<boolean>, canAdd = canEdit, canInt
     if (numberSource.value === 'numarator') {
       if (!canIntegrate.value) return
       if (!numberingFormat.value || !numberingFormats.value.includes(numberingFormat.value)) {
-        window.$message.error('Select a cover page number format.')
+        window.$message.error(
+          errorText('Select a cover page number format.', 'Kapak için bir numara biçimi seçin.')
+        )
         return
       }
       if (!numberingContext.valid.value) {
-        window.$message.error('Load and complete the number format fields.')
+        window.$message.error(
+          errorText(
+            'Load and complete the number format fields.',
+            'Numara biçimi alanlarını yükleyip doldurun.'
+          )
+        )
         return
       }
       await startAllocation()
@@ -326,12 +353,20 @@ export function useCompDocEditor(canEdit: Ref<boolean>, canAdd = canEdit, canInt
   }
 
   async function retryAllocation(): Promise<void> {
-    if (!allocation.value || allocationActive.value || !isCurrentEditor(editorRevision)) return
+    if (
+      !allocation.value ||
+      !canResume.value ||
+      allocationActive.value ||
+      !isCurrentEditor(editorRevision)
+    )
+      return
     const revision = editorRevision
     allocationSubmitting.value = true
     try {
-      if (allocationPollError.value) {
+      if (needsCheck.value) {
         await monitor.refresh()
+        if (isCurrentEditor(revision) && !allocationPollError.value)
+          checkedVersion.value = allocation.value?.version
         return
       }
       const resumed = await resumeCoverPageAllocation(compdocStore.getProjectName, allocation.value)
@@ -374,7 +409,12 @@ export function useCompDocEditor(canEdit: Ref<boolean>, canAdd = canEdit, canInt
     const revision = editorRevision
     const documentId = compdoc.value.id
     if (!documentId) {
-      window.$message.error('Document identifier is missing.')
+      window.$message.error(
+        errorText(
+          'The document identifier is missing. Reopen the document from the list.',
+          'Belge kimliği eksik. Belgeyi listeden tekrar açın.'
+        )
+      )
       return
     }
     try {
@@ -397,10 +437,13 @@ export function useCompDocEditor(canEdit: Ref<boolean>, canAdd = canEdit, canInt
   function showConflictDialog(documentId: string): void {
     const draft = compdoc.value
     window.$dialog.warning({
-      title: 'Document changed',
-      content: 'Reload the latest version as a comparison baseline while keeping your draft.',
-      positiveText: 'Reload and compare',
-      negativeText: 'Keep current draft',
+      title: errorText('Document changed', 'Belge değişti'),
+      content: errorText(
+        'Reload the latest version as a comparison baseline while keeping your draft.',
+        'Taslağınız korunacak. Kaydetmeden önce güncel sürümle karşılaştırın.'
+      ),
+      positiveText: errorText('Reload and compare', 'Güncel sürümle karşılaştır'),
+      negativeText: errorText('Keep current draft', 'Taslağı koru'),
       onPositiveClick: () => reloadBaseline(documentId, draft)
     })
   }
@@ -449,6 +492,8 @@ export function useCompDocEditor(canEdit: Ref<boolean>, canAdd = canEdit, canInt
     compdoc,
     conflict,
     allocationActive,
+    canResume,
+    needsCheck,
     allocationFailed,
     allocationMessage,
     formRef,

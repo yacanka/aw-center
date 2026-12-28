@@ -8,6 +8,7 @@ import type { DoorsExportPreview } from '@/features/compliance/api/compdocDoorsE
 const mocks = vi.hoisted(() => ({
   queuePreview: vi.fn(),
   queueApply: vi.fn(),
+  checkSubmission: vi.fn(),
   readPreview: vi.fn(),
   readResult: vi.fn(),
   fetchJob: vi.fn()
@@ -17,6 +18,7 @@ vi.mock('@/features/compliance/api/compdocDoorsExport', async (original) => ({
   ...(await original<typeof import('@/features/compliance/api/compdocDoorsExport')>()),
   queueDoorsExportPreview: mocks.queuePreview,
   queueDoorsExportApply: mocks.queueApply,
+  checkDoorsExportSubmission: mocks.checkSubmission,
   readDoorsExportPreview: mocks.readPreview,
   readDoorsExportResult: mocks.readResult
 }))
@@ -217,8 +219,11 @@ describe('Compliance Docs DOORS export', () => {
     }
   })
 
-  it('reuses the same key when the apply acknowledgement is lost', async () => {
+  it('checks the original preview without a second write after a lost acknowledgement', async () => {
     mocks.queueApply.mockRejectedValueOnce(new Error('Network timed out'))
+    mocks.checkSubmission
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 'apply-1', status: 'succeeded' })
     const wrapper = await openPopup()
     try {
       await click(wrapper, 'Preview export')
@@ -226,8 +231,11 @@ describe('Compliance Docs DOORS export', () => {
       await click(wrapper, 'Apply to DOORS')
       expect(findButton(wrapper, 'Create a new preview')).toBeUndefined()
       await click(wrapper, 'Check export submission')
-      expect(mocks.queueApply.mock.calls).toHaveLength(2)
-      expect(mocks.queueApply.mock.calls[0]).toEqual(mocks.queueApply.mock.calls[1])
+      expect(mocks.checkSubmission).toHaveBeenCalledWith('demo', 'preview-1')
+      expect(findButton(wrapper, 'Apply to DOORS')).toBeUndefined()
+      await click(wrapper, 'Check export submission')
+      expect(mocks.queueApply).toHaveBeenCalledOnce()
+      expect(mocks.readResult).toHaveBeenCalledWith({ id: 'apply-1', status: 'succeeded' })
     } finally {
       wrapper.unmount()
     }

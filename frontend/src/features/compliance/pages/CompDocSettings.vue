@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorText } from '@/shared/api/errorLanguage'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import type { ErrorFeedback } from '@/shared/api/apiError'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -75,7 +76,10 @@ async function load() {
     pageSize.value = Math.min(200, Math.max(1, Number(sizePreferences.value.read().size) || 8))
     saved.value = snapshot()
   } catch {
-    error.value = 'Browser storage is unavailable. Enable it and retry to manage your preferences.'
+    error.value = errorText(
+      'Browser storage is unavailable. Enable it and retry to manage your preferences.',
+      'Tercihlerinizi değiştirmek için tarayıcıda depolamaya izin verip tekrar deneyin.'
+    )
   }
 }
 function save() {
@@ -87,7 +91,12 @@ function save() {
     saved.value = snapshot()
     window.$message.success('Settings saved.')
   } catch {
-    window.$message.error('Settings could not be saved. Check browser storage and try again.')
+    window.$message.error(
+      errorText(
+        'Settings could not be saved. Check browser storage and try again.',
+        'Ayarlar kaydedilemedi. Tarayıcı depolama izinlerini kontrol edip tekrar deneyin.'
+      )
+    )
   }
 }
 function discard() {

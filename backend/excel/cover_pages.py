@@ -20,6 +20,8 @@ REQUIRED_COLUMNS = [
     "Technical Document Name", "CAT", "Requirements", "MoC",
     "Technical Document Number", "Technical Document Issue", "AS Name", "CVE Name",
 ]
+IDENTITY_COLUMNS = ("Cover Page Number", "Cover Page Issue")
+MAX_SKIPPED_DETAILS = 50
 
 
 def inspect_workbook_columns(file_source):
@@ -50,10 +52,13 @@ def execute_cover_page_creation(job):
     output_path = temporary_output(".zip")
     result_ready = False
     try:
-        rows = load_cover_rows(input_path)
+        rows, summary = load_cover_rows(input_path)
         create_cover_page_archive(job.id, rows, output_path)
         result_ready = True
-        return JobExecutionResult(output_path, "cover-pages.zip", "Cover pages created.")
+        message = "Cover pages created."
+        if summary["skipped_count"]:
+            message = f"Created {len(rows)} cover pages. Skipped {summary['skipped_count']} incomplete rows."
+        return JobExecutionResult(output_path, "cover-pages.zip", message, summary)
     except ProjectConfigurationError as error:
         raise JobExecutionFailure(
             "Private project configuration is unavailable or invalid.",
@@ -73,13 +78,26 @@ def load_cover_rows(input_path):
         frame = pd.read_excel(input_path)
     except WORKBOOK_READ_ERRORS as error:
         raise JobExecutionFailure(workbook_read_detail(error, "the cover page workbook"), "EXCEL_INVALID") from error
-    frame = canonicalize_columns(frame)
-    frame = frame.dropna(subset=["Cover Page Number", "Cover Page Issue"], how="any").fillna("")
-    if frame.empty:
+    frame = canonicalize_columns(frame).fillna("")
+    missing = frame[list(IDENTITY_COLUMNS)].apply(lambda values: values.astype(str).str.strip().eq(""))
+    incomplete = missing.any(axis=1)
+    complete = frame.loc[~incomplete]
+    if complete.empty:
         raise JobExecutionFailure("No complete cover-page rows were found.", "COVER_PAGE_ROWS_EMPTY")
-    if len(frame) > settings.COVER_PAGE_MAX_ROWS:
+    if len(complete) > settings.COVER_PAGE_MAX_ROWS:
         raise JobExecutionFailure("The workbook exceeds the cover-page row limit.", "COVER_PAGE_ROW_LIMIT")
-    return frame
+    # The original zero-based index excludes the header. Only report coordinates and known labels.
+    skipped = len(frame) - len(complete)
+    return complete, {
+        "type": "cover_pages",
+        "created_count": len(complete),
+        "skipped_count": skipped,
+        "warning_count": skipped,
+        "skipped_rows": [
+            {"row": int(index) + 2, "missing": [key for key in IDENTITY_COLUMNS if fields[key]]}
+            for index, fields in missing.loc[incomplete].head(MAX_SKIPPED_DETAILS).iterrows()
+        ],
+    }
 
 
 def canonicalize_columns(frame):

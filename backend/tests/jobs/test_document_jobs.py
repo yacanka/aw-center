@@ -49,6 +49,32 @@ class DocumentJobWorkerTests(JobTestCase):
     """Verify Excel executors produce durable artifacts."""
 
     @override_settings(COVER_PAGE_TEMPLATE_PATH="/missing/template.docx")
+    def test_partial_cover_pages_report_bounded_source_rows_without_cell_contents(self):
+        CatalogSettings.objects.create(
+            pk=1, version=1, match_text="Example", match_label="Matched", default_label="Default",
+        )
+        incomplete = [[None, "A"], ["private-cell", "  "], [None, None, "x"]] * 20
+        job, _ = create_job(
+            self.user, "excel.cover_pages", "Cover pages", {}, excel_upload(REQUIRED_COLUMNS, incomplete)
+        )
+        execute_claimed_job(claim_next_job("excel-worker"), resolve_job_executor)
+        job.refresh_from_db()
+        self.assertEqual(job.status, JobStatus.SUCCEEDED)
+        summary = job.result_summary
+        self.assertEqual(summary["created_count"], 1)
+        self.assertEqual(summary["skipped_count"], 60)
+        self.assertEqual(summary["warning_count"], 60)
+        self.assertEqual(len(summary["skipped_rows"]), 50)
+        self.assertEqual(summary["skipped_rows"][:3], [
+            {"row": 3, "missing": ["Cover Page Number"]},
+            {"row": 4, "missing": ["Cover Page Issue"]},
+            {"row": 5, "missing": ["Cover Page Number", "Cover Page Issue"]},
+        ])
+        self.assertNotIn("private-cell", str(summary))
+        with job.output_file.open("rb") as output, ZipFile(output) as archive:
+            self.assertEqual(len(archive.namelist()), 1)
+
+    @override_settings(COVER_PAGE_TEMPLATE_PATH="/missing/template.docx")
     def test_excel_executor_uses_safe_builtin_fallback(self):
         """Cover pages remain functional when no custom template is deployed."""
 
@@ -83,7 +109,7 @@ def word_upload():
     )
 
 
-def excel_upload(columns):
+def excel_upload(columns, extra_rows=()):
     """Return a decoder-valid workbook with one representative row."""
 
     buffer = BytesIO()
@@ -91,6 +117,8 @@ def excel_upload(columns):
     worksheet = workbook.active
     worksheet.append(columns)
     worksheet.append(["B30/001" if column == "Cover Page Number" else "value" for column in columns])
+    for row in extra_rows:
+        worksheet.append(row)
     workbook.save(buffer)
     return SimpleUploadedFile(
         "cover-pages.xlsx", buffer.getvalue(),

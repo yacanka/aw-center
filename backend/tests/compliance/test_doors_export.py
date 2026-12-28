@@ -123,7 +123,11 @@ class ComplianceDoorsExportTests(TestCase):
         self.assertFalse(DoorsExportBinding.objects.exists())
         self.apply.assert_not_called()
 
-        applied = self.submit("apply", {"preview_job_id": str(preview.pk)})
+        params = {"preview_job_id": str(preview.pk)}
+        self.assertIsNone(self.client.get(self.url("apply"), params).data["job"])
+        applied = self.submit("apply", params)
+        self.assertEqual(self.client.get(self.url("apply"), params).data["job"]["id"], applied.data["id"])
+        self.assertEqual(self.client.get(self.url("apply"), {"preview_job_id": str(uuid4())}).status_code, 404)
         replay = self.submit("apply", {"preview_job_id": str(preview.pk)})
         self.assertEqual(replay.status_code, 200)
         self.assertEqual(replay.data["id"], applied.data["id"])

@@ -34,7 +34,7 @@
         type="primary"
         v-if="!busy"
         :disabled="!workbook"
-        @click="uploader?.submit(selectedId)"
+        @click="selectedId ? uploader?.submit(selectedId) : replaceWorkbook(workbook)"
         >Upload and review</n-button
       >
       <ImportProgressIndicator :progress="progress" />
@@ -56,8 +56,8 @@
     class="app-modal app-modal--large"
   >
     <n-tabs v-model:value="mode" type="line" style="margin-bottom: 16px">
-      <n-tab name="automatic" :disabled="busy">Automatic linking</n-tab>
-      <n-tab name="manual" :disabled="busy">Manual linking</n-tab>
+      <n-tab name="automatic" :disabled="busy || !!pendingReceipt">Automatic linking</n-tab>
+      <n-tab name="manual" :disabled="busy || !!pendingReceipt">Manual linking</n-tab>
     </n-tabs>
     <n-alert type="info" :bordered="false">
       Header row {{ source?.header_row }} was detected. Review mappings and validation warnings
@@ -75,7 +75,7 @@
         <n-select
           :value="mapping[column] || null"
           :options="fieldOptions(column)"
-          :disabled="busy"
+          :disabled="busy || !!pendingReceipt"
           clearable
           filterable
           placeholder="Do not import"
@@ -103,14 +103,42 @@
         Missing required columns: {{ preview.missing_columns.join(', ') }}
       </n-alert>
 
-      <ImportValidationErrors :errors="preview.invalid_documents" style="margin-top: 12px" />
+      <ImportValidationErrors
+        :errors="preview.invalid_documents"
+        :total="preview.rejected_count"
+        style="margin-top: 12px"
+      />
+      <n-upload
+        v-if="!pendingReceipt && (preview.rejected_count || preview.missing_columns.length)"
+        :default-upload="false"
+        :show-file-list="false"
+        :file-list="[]"
+        :disabled="busy"
+        accept=".xlsm,.xlsx"
+        @change="onCorrection"
+      >
+        <n-button :disabled="busy">{{
+          errorText('Choose corrected file', 'Düzeltilmiş dosyayı seç')
+        }}</n-button>
+      </n-upload>
     </template>
     <template #footer>
       <n-space vertical>
         <ImportProgressIndicator v-if="progress" :progress="progress" />
         <n-space justify="end">
           <n-button :disabled="busy" @click="cancelPreview">Cancel</n-button>
-          <n-button :loading="validating" :disabled="busy" @click="validateImport"
+          <n-button
+            v-if="pendingReceipt && canViewAudits"
+            :disabled="busy"
+            @click="emit('history')"
+          >
+            {{ errorText('Open import history', 'Aktarım geçmişini aç') }}
+          </n-button>
+          <n-button
+            v-if="!pendingReceipt"
+            :loading="validating"
+            :disabled="busy"
+            @click="validateImport"
             >Validate import</n-button
           >
           <n-button
@@ -118,7 +146,11 @@
             :loading="confirmingImport"
             :disabled="!canConfirm"
             @click="confirmImport"
-            >Confirm Import</n-button
+            >{{
+              pendingReceipt
+                ? errorText('Check import status', 'Aktarım durumunu kontrol et')
+                : 'Confirm Import'
+            }}</n-button
           >
         </n-space>
       </n-space>
@@ -145,6 +177,7 @@ import {
 } from 'naive-ui'
 import type { DataTableColumns, UploadInst, UploadOnChange } from 'naive-ui'
 import { ref, watch } from 'vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import { useWorkbookSelection } from '@/shared/composables/useWorkbookSelection'
 import type { ImportMappingRow } from '@/features/compliance/api/compdocImports'
 import { useCompdocImport } from '@/features/compliance/composables/useCompdocImport'
@@ -155,7 +188,9 @@ const mappingColumns: DataTableColumns<ImportMappingRow> = [
 
 const props = defineProps<{
   uploadUrl: string
+  canViewAudits?: boolean
 }>()
+const emit = defineEmits<{ history: [] }>()
 
 const {
   mode,
@@ -173,6 +208,8 @@ const {
   progress,
   setActive,
   handleUploadReq,
+  pendingReceipt,
+  replaceWorkbook,
   confirmImport,
   cancelPreview
 } = useCompdocImport(() => props.uploadUrl)
@@ -184,8 +221,14 @@ const onSelection: UploadOnChange = (event) => {
   selectWorkbook(event)
 }
 const { workbook, fileError, selectWorkbook, resetWorkbook } = useWorkbookSelection()
+const onCorrection: UploadOnChange = (event) => {
+  if (busy.value || pendingReceipt.value) return
+  selectedId.value = undefined
+  selectWorkbook(event)
+  void replaceWorkbook(workbook.value)
+}
 watch(showModal, () => {
-  resetWorkbook()
+  if (!showModal.value) resetWorkbook()
   if (showModal.value) uploader.value?.clear()
 })
 

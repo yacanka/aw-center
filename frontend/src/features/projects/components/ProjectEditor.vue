@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
+import { errorText } from '@/shared/api/errorLanguage'
+import { getApiErrorCode } from '@/shared/api/apiError'
 import { computed, ref } from 'vue'
 import { useThemeVars, type UploadFileInfo } from 'naive-ui'
 import ProjectArtworkPicker from './ProjectArtworkPicker.vue'
@@ -7,12 +10,19 @@ import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiErro
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import {
   fetchProjectHistory,
+  fetchManagedProjects,
   saveProject,
   uploadCertificate,
   type ManagedProject,
   type ProjectChange
 } from '../api/projectManagement'
-import { fieldNames, moduleOptions, projectForm, projectError } from '../models/management'
+import {
+  describeChange,
+  fieldNames,
+  moduleOptions,
+  projectForm,
+  projectError
+} from '../models/management'
 
 const props = defineProps<{ project?: ManagedProject; projects: ManagedProject[] }>()
 const emit = defineEmits<{ close: []; saved: [message: string] }>()
@@ -26,6 +36,44 @@ if (!props.project)
     props.projects.reduce((max, p) => Math.max(max, p.order), -1) + 1
   )
 const form = ref(structuredClone(initial))
+const current = ref(props.project)
+const conflict = ref(false)
+const differences = ref<string[]>([])
+async function compareVersions() {
+  if (saving.value || !current.value) return
+  saving.value = true
+  try {
+    const latest = (await fetchManagedProjects()).find((item) => item.slug === current.value?.slug)
+    if (!latest) {
+      error.value = errorText(
+        'The project is no longer available. Reopen the catalog.',
+        'Bu proje artık kullanılamıyor. Kataloğu yeniden açın.'
+      )
+      return
+    }
+    const fresh = projectForm(latest)
+    differences.value = []
+    for (const key of Object.keys(initial) as Array<keyof typeof initial>) {
+      if (JSON.stringify(fresh[key]) === JSON.stringify(initial[key])) continue
+      if (JSON.stringify(form.value[key]) === JSON.stringify(initial[key])) {
+        Object.assign(form.value, { [key]: structuredClone(fresh[key]) })
+      } else if (JSON.stringify(fresh[key]) !== JSON.stringify(form.value[key])) {
+        differences.value.push(
+          `${fieldNames[key] || key} · ${describeChange(fresh[key])} → ${describeChange(form.value[key])}`
+        )
+      }
+    }
+    current.value = latest
+    Object.assign(initial, fresh)
+    history.value = undefined
+    conflict.value = false
+    error.value = ''
+  } catch (e) {
+    error.value = formatApiErrorFeedback(e)
+  } finally {
+    saving.value = false
+  }
+}
 const manualSlug = ref(false)
 function updateName(name: string) {
   form.value.name = name
@@ -44,7 +92,11 @@ function updateName(name: string) {
       ? ''
       : slug
 }
-const dirty = computed(() => JSON.stringify(form.value) !== JSON.stringify(initial))
+const dirty = computed(
+  () =>
+    JSON.stringify(form.value) !==
+    JSON.stringify(current.value ? projectForm(current.value) : initial)
+)
 const saving = ref(false)
 const error = ref<ErrorFeedback>('')
 const history = ref<ProjectChange[]>()
@@ -107,49 +159,61 @@ async function loadHistory(tab: string) {
 }
 
 async function save() {
-  if (saving.value || uploading.value || pendingArtwork.value) return
+  if (saving.value || uploading.value || pendingArtwork.value || conflict.value) return
   const value = form.value
   if (!value.name.trim() || !/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/.test(value.slug)) {
-    error.value = 'Proje adını ve geçerli bir proje kodunu girin.'
+    error.value = errorText(
+      'Enter the project name and a valid project code.',
+      'Proje adını ve geçerli bir proje kodunu girin.'
+    )
     return
   }
   if (!value.capabilities.length) {
-    error.value = 'Proje için en az bir modül seçin.'
+    error.value = errorText(
+      'Select at least one module for this project.',
+      'Proje için en az bir modül seçin.'
+    )
     return
   }
   if (value.group && !value.group.label.trim()) {
-    error.value = 'Grup adını girin.'
+    error.value = errorText('Enter a group name.', 'Grup adını girin.')
     return
   }
   saving.value = true
   error.value = ''
   try {
-    await saveProject(form.value, props.project?.version)
+    await saveProject(form.value, current.value?.version)
     emit('saved', props.project ? 'Proje güncellendi.' : 'Proje oluşturuldu.')
   } catch (e) {
+    conflict.value = !!current.value && getApiErrorCode(e) === 'PROJECT_CONFLICT'
     error.value = projectError(e)
   } finally {
     saving.value = false
   }
 }
 function selectPdf(files: UploadFileInfo[]) {
+  if (conflict.value || saving.value) return
   const file = files[0]?.file
   error.value = ''
   certificate.value = undefined
   if (!file) return
   if (!/\.pdf$/i.test(file.name) || !file.size || file.size > 20 * 1024 * 1024) {
-    error.value = 'En fazla 20 MiB boyutunda, boş olmayan bir PDF seçin.'
+    error.value = errorText(
+      'Choose a non-empty PDF of up to 20 MiB.',
+      'En fazla 20 MiB boyutunda, boş olmayan bir PDF seçin.'
+    )
     return
   }
   certificate.value = file
 }
 async function upload() {
-  if (!props.project || !certificate.value || dirty.value || saving.value) return
+  if (!current.value || !certificate.value || dirty.value || saving.value || conflict.value) return
   saving.value = true
   try {
-    await uploadCertificate(props.project, certificate.value)
+    await uploadCertificate(current.value, certificate.value)
     emit('saved', 'TC sertifikası yüklendi.')
   } catch (e) {
+    conflict.value = getApiErrorCode(e) === 'PROJECT_CONFLICT'
     error.value = formatApiErrorFeedback(e)
   } finally {
     saving.value = false
@@ -309,19 +373,19 @@ async function upload() {
           </n-form>
         </n-tab-pane>
         <n-tab-pane
-          v-if="project && project.capabilities.includes('compliance')"
+          v-if="current && current.capabilities.includes('compliance')"
           name="certificate"
           tab="Sertifika"
         >
           <n-space vertical>
             <n-text>{{
-              project.has_tc_certificate
+              current.has_tc_certificate
                 ? 'Kayıtlı TC sertifikası yeni PDF ile değiştirilecek.'
                 : 'Henüz TC sertifikası yüklenmemiş.'
             }}</n-text>
             <n-text v-if="dirty">Sertifika yüklemeden önce proje değişikliklerini kaydedin.</n-text>
             <n-upload
-              :disabled="dirty || saving"
+              :disabled="dirty || saving || conflict"
               accept=".pdf"
               :max="1"
               :default-upload="false"
@@ -329,7 +393,10 @@ async function upload() {
             >
               <n-button>PDF seç (en fazla 20 MiB)</n-button>
             </n-upload>
-            <n-button :disabled="!certificate || dirty" :loading="saving" @click="upload"
+            <n-button
+              :disabled="!certificate || dirty || conflict"
+              :loading="saving"
+              @click="upload"
               >Sertifikayı yükle</n-button
             >
           </n-space>
@@ -357,16 +424,33 @@ async function upload() {
       </n-tabs>
       <template #footer>
         <n-space vertical style="width: 100%">
-          <n-alert v-if="error" type="error" role="alert"
-            ><ErrorMessage :message="error"
-          /></n-alert>
+          <RecoveryAlert
+            v-if="error"
+            :message="error"
+            :busy="saving"
+            :action-label="
+              conflict ? errorText('Refresh differences', 'Farkları yenile') : undefined
+            "
+            @action="compareVersions"
+          />
+          <n-alert v-if="differences.length" type="warning">
+            {{
+              errorText(
+                'Review the latest values → your draft before saving.',
+                'Kaydetmeden önce güncel değerleri ve taslağınızı karşılaştırın.'
+              )
+            }}
+            <ul>
+              <li v-for="change in differences" :key="change">{{ change }}</li>
+            </ul>
+          </n-alert>
           <n-flex justify="end">
             <n-text v-if="pendingArtwork" type="warning"
               >Proje sekmesinde görseli yükleyin veya seçimden vazgeçin.</n-text
             >
             <n-button :disabled="saving || uploading" @click="emit('close')">Vazgeç</n-button>
             <n-button
-              :disabled="!dirty || uploading || pendingArtwork"
+              :disabled="!dirty || uploading || pendingArtwork || conflict"
               :loading="saving"
               type="primary"
               @click="save"

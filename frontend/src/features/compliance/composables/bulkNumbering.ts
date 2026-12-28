@@ -1,4 +1,5 @@
 import { showErrorMessage } from '@/shared/services/notify'
+import { errorText } from '@/shared/api/errorLanguage'
 import { createUuid } from '@/shared/utils/uuid'
 import { computed, ref, type Ref } from 'vue'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
@@ -89,7 +90,10 @@ export function useBulkNumbering(
   const actionable = computed(() =>
     selected.value.filter(
       (row) =>
-        row.allocation?.status !== 'completed' && (!isAllocationActive(row.allocation) || row.error)
+        row.allocation?.status !== 'completed' &&
+        row.allocation?.can_resume !== false &&
+        row.allocation?.job?.status !== 'reconciliation_required' &&
+        (!isAllocationActive(row.allocation) || row.error)
     )
   )
   const canSubmit = computed(
@@ -202,7 +206,12 @@ export function useBulkNumbering(
       if (modal.isDisposed() || !canEdit.value) return
       if (existing) {
         accept(row, existing)
-        if (existing.status !== 'completed' && !isAllocationActive(existing)) {
+        if (
+          existing.status !== 'completed' &&
+          existing.can_resume !== false &&
+          existing.job?.status !== 'reconciliation_required' &&
+          !isAllocationActive(existing)
+        ) {
           accept(row, await resumeCoverPageAllocation(project, existing))
         }
         return
@@ -262,6 +271,13 @@ export function useBulkNumbering(
     const allocation = row.allocation
     if (!allocation) return row.selected ? 'Ready' : 'Not selected'
     if (allocation.status === 'completed') return allocation.number
+    if (allocation.can_resume === false)
+      return errorText('Only the requester can resume.', 'Yalnızca talep sahibi devam edebilir.')
+    if (allocation.job?.status === 'reconciliation_required')
+      return errorText(
+        'Review the existing request in Unfinished number allocations.',
+        'Yarım kalan numara tahsislerinden mevcut talebi inceleyin.'
+      )
     if (isAllocationActive(allocation)) return allocation.job?.message || 'Queued'
     return errorFeedback(
       allocation.error_detail || allocation.job?.message || 'Needs attention',

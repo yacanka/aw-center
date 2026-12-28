@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorText } from '@/shared/api/errorLanguage'
 import { computed, ref, watch } from 'vue'
 import OrganizationDirectory from '../components/OrganizationDirectory.vue'
 import { fetchDirectory } from '../api/directory'
@@ -48,7 +49,12 @@ async function copyEmail(email: string) {
     await navigator.clipboard.writeText(email)
     window.$message.success('Email address copied.')
   } catch {
-    window.$message.warning('Copy unavailable. Select the address and copy it manually.')
+    window.$message.warning(
+      errorText(
+        'Copy unavailable. Select the address and copy it manually.',
+        'Adres kopyalanamadı. Adresi seçip Ctrl+C ile kopyalayın.'
+      )
+    )
   }
 }
 </script>

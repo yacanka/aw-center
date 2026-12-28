@@ -408,6 +408,11 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
 
         url = base + f"progress/{confirm_id}/"
         self.assertEqual(self.client.get(url).data["progress"]["percentage"], 100)
+        receipt = self.client.get(url, {"receipt": "1"}).data["receipt"]
+        self.assertEqual(receipt["audit_id"], confirmed.data["audit_id"])
+        self.assertEqual(receipt["created_count"], 2)
+        self.assertNotIn("source_filename", receipt)
+        self.assertNotIn("receipt", self.client.get(base + f"progress/{preview_id}/", {"receipt": "1"}).data)
         colleague = get_user_model().objects.create_user("other-import-editor")
         ProjectRoleAssignment.objects.create(
             project=self.project, domain=ProjectRoleAssignment.Domain.COMPLIANCE,
@@ -415,6 +420,7 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         )
         self.client.force_authenticate(colleague)
         self.assertIsNone(self.client.get(url).data["progress"])
+        self.assertNotIn("receipt", self.client.get(url, {"receipt": "1"}).data)
 
     def test_tracking_dashboard_previews_confirms_and_reimports_unnumbered_documents(self):
         content = workbook_bytes([

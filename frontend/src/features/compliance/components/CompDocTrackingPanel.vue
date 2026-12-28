@@ -3,6 +3,9 @@ import { ref } from 'vue'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
+import { errorText } from '@/shared/api/errorLanguage'
+import { useConnectionPrompt } from '@/features/integrations/composables/useConnectionPrompt'
+import type { IssueProvider } from '../api/issueLookup'
 import { fetchFollowing, setFollowing } from '../api/compdocFollows'
 import { useFollowMonitor } from '../composables/useFollowMonitor'
 import { useDocumentPanel } from '../composables/useDocumentPanel'
@@ -16,6 +19,17 @@ const props = defineProps<{
 
 const t = useInterfaceText()
 const monitor = useFollowMonitor()
+const connect = useConnectionPrompt()
+const connecting = ref(false)
+async function reconnect(provider: IssueProvider) {
+  if (connecting.value || !monitor || !props.show) return
+  connecting.value = true
+  try {
+    if (await connect(provider)) await monitor.refresh()
+  } finally {
+    connecting.value = false
+  }
+}
 const following = ref<boolean | null>(null)
 const error = ref<ErrorFeedback>('')
 const { busy, reload, run } = useDocumentPanel(props, {
@@ -88,6 +102,15 @@ function toggle() {
             'Some revision checks could not finish. Check your connections or try again from the document table.'
           )
         }}
+        <n-button
+          v-for="provider in monitor.disconnectedProviders?.value"
+          :key="provider"
+          :disabled="connecting"
+          @click="reconnect(provider)"
+        >
+          {{ errorText('Reconnect', 'Bağlantıyı yenile') }} ·
+          {{ provider === 'docproof' ? 'DocProof' : 'Teamcenter' }}
+        </n-button>
       </n-alert>
     </n-space>
   </section>

@@ -368,6 +368,7 @@ def allocation_payload(allocation, request=None):
         ).data
     return {
         "id": str(allocation.id),
+        "can_resume": bool(request and request.user.pk == allocation.actor_id),
         "version": allocation.version,
         "status": allocation.status,
         "number": allocation.remote_number,

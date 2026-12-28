@@ -1,4 +1,5 @@
 import { onMounted, ref, shallowRef } from 'vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
@@ -31,6 +32,11 @@ export function useRefreshAccess() {
   const catalog = useProjectCatalogStore()
   return () =>
     void catalog.refreshCatalog().catch(() => {
-      window.$message.warning('Saved. Reload to refresh your project access.')
+      window.$message.warning(
+        errorText(
+          'Saved. Reload to refresh your project access.',
+          'Kaydedildi. Proje erişiminizi güncellemek için sayfayı yenileyin.'
+        )
+      )
     })
 }

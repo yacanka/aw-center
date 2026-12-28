@@ -93,6 +93,13 @@ export async function queueDoorsExportApply(project: string, previewJob: string,
   return data
 }
 
+export async function checkDoorsExportSubmission(project: string, previewJob: string) {
+  const { data } = await apiClient.get<{ job: Job | null }>(`${exportPath(project)}apply/`, {
+    params: { preview_job_id: previewJob }
+  })
+  return data.job
+}
+
 export async function readDoorsExportPreview(job: Job): Promise<DoorsExportPreview> {
   const data = await readArtifact<DoorsExportPreview>(job, 'compliance_doors_export_preview')
   if (

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import { computed, h, ref } from 'vue'
 import { NTag, type UploadFileInfo, type DataTableColumns } from 'naive-ui'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
@@ -17,6 +18,7 @@ const preview = ref<ImportPreview>()
 const busy = ref(false)
 const error = ref<ErrorFeedback>('')
 const selected = ref<string[]>([])
+const previousSelection = ref<string[]>([])
 const status = ref<ImportRow['status'] | null>(null)
 const statuses = { new: 'Yeni', changed: 'Değişmiş', same: 'Aynı', error: 'Hatalı' }
 const types = { new: 'success', changed: 'warning', same: 'default', error: 'error' } as const
@@ -74,6 +76,8 @@ const columns: DataTableColumns<ImportRow & { id: number }> = [
 ]
 
 function choose(files: UploadFileInfo[]) {
+  if (busy.value) return
+  previousSelection.value = []
   const input = files[0]?.file
   error.value =
     input && (!input.size || !/\.json$/i.test(input.name))
@@ -93,6 +97,10 @@ async function inspect() {
   status.value = null
   try {
     preview.value = await previewProjects(file.value)
+    selected.value = preview.value.rows
+      .filter((row) => selectable(row) && previousSelection.value.includes(row.slug))
+      .map((row) => row.slug)
+    previousSelection.value = []
   } catch (e) {
     error.value = formatApiErrorFeedback(e)
   } finally {
@@ -122,6 +130,7 @@ async function confirm() {
     )
   } catch (e) {
     error.value = formatApiErrorFeedback(e)
+    previousSelection.value = selected.value
     preview.value = undefined
     selected.value = []
   } finally {
@@ -153,7 +162,13 @@ async function confirm() {
         >
           <n-button>JSON dosyası seç</n-button>
         </n-upload>
-        <n-button :disabled="!file" :loading="busy" @click="inspect">Önizle</n-button>
+        <n-button
+          v-if="!previousSelection.length"
+          :disabled="!file"
+          :loading="busy"
+          @click="inspect"
+          >Önizle</n-button
+        >
         <template v-if="preview">
           <n-flex align="center">
             <n-select
@@ -178,9 +193,13 @@ async function confirm() {
       </n-space>
       <template #footer>
         <n-space vertical style="width: 100%">
-          <n-alert v-if="error" role="alert" type="error"
-            ><ErrorMessage :message="error"
-          /></n-alert>
+          <RecoveryAlert
+            v-if="error"
+            :message="error"
+            :busy="busy"
+            :action-label="file ? errorText('Refresh differences', 'Farkları yenile') : undefined"
+            @action="inspect"
+          />
           <n-text v-if="hiddenCount" type="warning"
             >{{ hiddenCount }} seçili proje etkin filtrenin dışında.</n-text
           >

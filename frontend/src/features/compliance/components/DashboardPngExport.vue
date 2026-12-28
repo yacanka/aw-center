@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorText } from '@/shared/api/errorLanguage'
 import { computed, nextTick, onBeforeUnmount, provide, ref, shallowRef, watch } from 'vue'
 import { darkTheme, lightTheme, NConfigProvider, NRadioButton, NRadioGroup } from 'naive-ui'
 import { themeOverrides, type ThemeName } from '@/app/services/theme'
@@ -55,9 +56,15 @@ async function download() {
   if (!fitsPng(width, height, scale.value)) {
     if (scale.value === 3 && fitsPng(width, height, 2)) {
       scale.value = 2
-      error.value = 'Kart 3× çözünürlük için çok büyük. 2× çözünürlükte indirebilirsiniz.'
+      error.value = errorText(
+        'This chart is too large for 3× resolution. Download it at 2×.',
+        'Kart 3× çözünürlük için çok büyük. 2× çözünürlükte indirebilirsiniz.'
+      )
     } else {
-      error.value = 'Kart PNG için çok büyük. Daha az veri gösteren bir filtre seçin.'
+      error.value = errorText(
+        'This chart is too large for PNG. Choose a filter with fewer results.',
+        'Kart PNG için çok büyük. Daha az veri gösteren bir filtre seçin.'
+      )
     }
     return
   }
@@ -77,7 +84,11 @@ async function download() {
     saveBlobAsFile(blob, files[selected.card] + '.png')
     cancel()
   } catch {
-    if (selection.value === selected) error.value = 'PNG oluşturulamadı. Tekrar deneyin.'
+    if (selection.value === selected)
+      error.value = errorText(
+        'The PNG could not be created. Try again.',
+        'PNG oluşturulamadı. Tekrar deneyin.'
+      )
   } finally {
     if (selection.value === selected) capture.value = undefined
   }

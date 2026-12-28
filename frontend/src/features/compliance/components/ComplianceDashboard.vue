@@ -1,13 +1,18 @@
 <template>
-  <n-alert v-if="error" type="error" title="Dashboard could not be loaded" class="dashboard-alert">
+  <n-alert
+    v-if="error"
+    type="error"
+    :title="errorTitle || errorText('Dashboard could not be loaded', 'Pano yüklenemedi')"
+    class="dashboard-alert"
+  >
     <ErrorMessage :message="error" />
-    <n-button v-if="activeProject" size="small" @click="loadProject(activeProject, true)"
-      >Retry</n-button
-    >
+    <n-button v-if="activeProject" size="small" @click="loadProject(activeProject, true)">{{
+      retryLabel || errorText('Retry', 'Yeniden yükle')
+    }}</n-button>
   </n-alert>
 
   <n-spin :show="loading" content-style="container: certification-dashboard / inline-size">
-    <n-empty v-if="!summary && !loading" description="No dashboard data is available." />
+    <n-empty v-if="!summary && !loading && !error" description="No dashboard data is available." />
     <template v-else-if="summary && focusedAnalytics">
       <n-flex justify="space-between" align="center" class="summary-meta">
         <n-flex align="center">
@@ -91,6 +96,7 @@
 
 <script setup lang="ts">
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import { computed } from 'vue'
 import { ChevronRight20Regular } from '@vicons/fluent'
 import { useThemeVars } from 'naive-ui'
@@ -110,6 +116,8 @@ import DashboardCharts from './DashboardCharts.vue'
 import DashboardPngExport from './DashboardPngExport.vue'
 
 const props = defineProps<{
+  retryLabel?: string
+  errorTitle?: string
   project: string
   loadDashboard: DashboardLoader
   preferences?: DashboardPreferences

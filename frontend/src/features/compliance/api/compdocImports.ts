@@ -1,6 +1,7 @@
 import { createUuid } from '@/shared/utils/uuid'
 import { apiClient as axios } from '@/shared/api/http'
-import type { AxiosRequestConfig } from 'axios'
+import { isAxiosError, type AxiosRequestConfig } from 'axios'
+import { PendingImportReceipt } from './importReceipt'
 
 const IMPORT_TIMEOUT_MS = 10 * 60 * 1000
 const PROGRESS_POLL_MS = 750
@@ -285,6 +286,16 @@ async function postImport<T>(
     const response = await axios.post<T>(url + action, data(id), config)
     update({ phase: 'complete', percentage: 100 })
     return response.data
+  } catch (error) {
+    if (
+      action.endsWith('confirm/') &&
+      !signal?.aborted &&
+      isAxiosError(error) &&
+      (!error.response || error.response.status >= 500 || error.response.status === 408)
+    ) {
+      throw new PendingImportReceipt(`${url}progress/${id}/`)
+    }
+    throw error
   } finally {
     signal?.removeEventListener('abort', stopPolling)
     stopPolling()

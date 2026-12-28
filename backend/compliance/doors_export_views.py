@@ -18,6 +18,7 @@ from awcenter.private_files import PrivateFileIntegrityError, open_verified_priv
 from integrations.doors.api_views import doors_worker_status, worker_unavailable_response
 from jobs.api import job_creation_response
 from jobs.models import Job, JobStatus
+from jobs.serializers import JobSerializer
 from jobs.services import create_job, find_idempotent_job, require_idempotency_key
 from orgs.doors_paths import MAX_DOORS_PATH_LENGTH, validate_doors_folder_path
 
@@ -102,6 +103,20 @@ class DoorsExportPreviewView(DoorsExportWriteView):
 
 
 class DoorsExportApplyView(DoorsExportWriteView):
+    def get(self, request, project_slug):
+        """Check an uncertain submission without creating or replaying a worker job."""
+        query = ApplySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        preview = get_object_or_404(
+            Job, pk=query.validated_data["preview_job_id"], owner=request.user,
+            kind=PREVIEW_KIND, parameters__project_slug=self.project.slug,
+        )
+        job = Job.objects.filter(
+            source_job=preview, owner=request.user, kind=APPLY_KIND, parameters__project_slug=self.project.slug,
+        ).first()
+        return Response({"job": JobSerializer(job).data if job else None},
+                        headers={"Cache-Control": "private, no-store"})
+
     def post(self, request, project_slug):
         data = _parse(ApplySerializer, request)
         require_idempotency_key(request.headers.get("Idempotency-Key"))

@@ -13,26 +13,72 @@
           <summary>Required columns ({{ requiredColumns.length }})</summary>
           <n-p>{{ requiredColumns.join(', ') }}</n-p>
         </details>
-        <n-alert v-if="fileError" type="error">{{ fileError }}</n-alert>
         <n-upload
+          ref="picker"
           :max="1"
+          :file-list="[]"
+          :show-file-list="false"
           :default-upload="false"
           accept=".xlsm,.xlsx"
           :disabled="queueing || active"
           @change="selectWorkbook"
         >
           <n-upload-dragger>
-            <n-text style="font-size: 16px">Click or drag a workbook here</n-text>
+            <n-text style="font-size: 16px">{{
+              selectedFile?.name || 'Click or drag a workbook here'
+            }}</n-text>
             <n-p depth="3">Required columns are inspected without retaining this preview.</n-p>
           </n-upload-dragger>
         </n-upload>
-        <n-alert v-if="missingColumns.length" type="error">
-          Missing columns: {{ missingColumns.join(', ') }}
+        <RecoveryAlert
+          v-if="fileError || missingColumns.length"
+          :message="
+            fileError ||
+            errorText(
+              `Add these columns to the first row of the workbook: ${missingColumns.join(', ')}.`,
+              `Dosyanın ilk satırına şu başlıkları ekleyin: ${missingColumns.join(', ')}.`
+            )
+          "
+          :action-label="replaceLabel"
+          :busy="queueing || active"
+          @action="picker?.openOpenFileDialog()"
+        />
+        <n-alert v-if="partial" type="warning" role="alert">
+          {{
+            errorText(
+              `${partial.created_count} cover pages created. ${partial.skipped_count} rows skipped. The ZIP contains only completed pages.`,
+              `${partial.created_count} kapak oluşturuldu. ${partial.skipped_count} satır atlandı. ZIP yalnızca tamamlanan kapakları içeriyor.`
+            )
+          }}
+          <details v-if="partial.skipped_rows?.length">
+            <summary>
+              {{ errorText('Show rows with errors', 'Hatalı satırları göster') }} ({{
+                partial.skipped_rows.length
+              }}/{{ partial.skipped_count }})
+            </summary>
+            <ul>
+              <li v-for="item in partial.skipped_rows" :key="item.row">
+                {{ errorText(`Row ${item.row} needs`, `${item.row}. satırda eksik bilgi`) }}
+                {{ item.missing.join(', ') }}
+              </li>
+            </ul>
+          </details>
+          <n-button :disabled="queueing || active" @click="picker?.openOpenFileDialog()">
+            {{ replaceLabel }}
+          </n-button>
         </n-alert>
+        <n-button
+          v-else-if="
+            job?.status === 'failed' && job.error_code.startsWith('COVER_PAGE_') && !replaced
+          "
+          :disabled="queueing"
+          @click="picker?.openOpenFileDialog()"
+          >{{ replaceLabel }}</n-button
+        >
         <n-button
           type="primary"
           :loading="queueing"
-          :disabled="!selectedFile || missingColumns.length > 0 || queueing || active"
+          :disabled="!selectedFile || missingColumns.length > 0 || queueing || active || !!partial"
           @click="queueCoverPages"
         >
           Check, create and download
@@ -56,7 +102,10 @@
 
 <script setup lang="ts">
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import type { UploadInst } from 'naive-ui'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import PageJobStatus from '@/features/jobs/components/PageJobStatus.vue'
 import { usePageJob } from '@/features/jobs/composables/usePageJob'
 import { inspectExcelColumns } from '@/features/tools/api/excelTools'
@@ -82,6 +131,9 @@ const requiredColumns = [
   'CVE Name'
 ]
 const { workbook: selectedFile, fileError, selectWorkbook } = useWorkbookSelection()
+const picker = ref<UploadInst>()
+const replaceLabel = computed(() => errorText('Choose corrected file', 'Düzeltilmiş dosyayı seç'))
+const replaced = ref(false)
 const missingColumns = ref<string[]>([])
 const queueing = ref(false)
 let disposed = false
@@ -90,6 +142,8 @@ onBeforeUnmount(() => {
 })
 watch(selectedFile, () => {
   missingColumns.value = []
+  replaced.value = true
+  errorMessage.value = ''
 })
 const {
   active,
@@ -102,6 +156,15 @@ const {
   openJobCenter,
   setJob
 } = usePageJob('cover_page_job', { downloadOnSuccess: true })
+const partial = computed(() => {
+  const summary = job.value?.result_summary
+  return !replaced.value &&
+    job.value?.status === 'succeeded' &&
+    summary?.type === 'cover_pages' &&
+    summary.skipped_count
+    ? summary
+    : null
+})
 
 async function queueCoverPages(): Promise<void> {
   const file = selectedFile.value
@@ -113,8 +176,9 @@ async function queueCoverPages(): Promise<void> {
     if (disposed || file !== selectedFile.value) return
     const detected = new Set(columns.map((column) => column.trim().toLowerCase()))
     missingColumns.value = requiredColumns.filter((column) => !detected.has(column.toLowerCase()))
-    if (missingColumns.value.length || active.value) return
+    if (missingColumns.value.length || active.value || partial.value) return
     setJob(await createCoverPageJob(file))
+    replaced.value = false
   } catch (error) {
     if (!disposed) errorMessage.value = formatApiErrorFeedback(error)
   } finally {

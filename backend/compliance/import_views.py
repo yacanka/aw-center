@@ -73,7 +73,23 @@ class ImportProgressView(ProjectComplianceMixin, APIView):
         if not has_compliance_permission(request.user, self.project, "add"):
             require_compliance_permission(request.user, self.project, "integrate")
         progress = cache.get(progress_key(self.project, request.user, progress_id))
-        return Response({"progress": progress}, headers={"Cache-Control": "private, no-store"})
+        payload = {"progress": progress}
+        if request.query_params.get("receipt") == "1" and progress and progress.get("audit_id"):
+            # The cache contains a pointer, never the workbook, user data or the signed approval.
+            audit = ImportAudit.objects.filter(
+                project=self.project, imported_by=request.user, pk=progress["audit_id"],
+                completed_at__isnull=False,
+            ).first()
+            if audit:
+                payload["receipt"] = {
+                    "audit_id": audit.pk, "status": audit.status, "total_rows": audit.total_rows,
+                    "created_count": audit.created_count, "updated_count": audit.updated_count,
+                    "unchanged_count": audit.unchanged_count, "skipped_count": audit.skipped_count,
+                    "rejected_count": audit.rejected_count, "warning_count": audit.warning_count,
+                    "invalid_documents": audit.error_summary, "warnings": audit.warning_summary,
+                    "skipped_summary": audit.skipped_summary,
+                }
+        return Response(payload, headers={"Cache-Control": "private, no-store"})
 
 
 class TrackedImportView(ProjectComplianceMixin, APIView):
@@ -87,7 +103,7 @@ class TrackedImportView(ProjectComplianceMixin, APIView):
         except Exception:
             request.import_progress("failed")
             raise
-        request.import_progress("complete")
+        request.import_progress("complete", audit_id=response.data.get("audit_id"))
         return response
 
 

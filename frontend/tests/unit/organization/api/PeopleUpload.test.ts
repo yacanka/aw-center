@@ -37,7 +37,9 @@ describe('people workbook import', () => {
               code: isPreview ? 'PEOPLE_IMPORT_PREVIEW' : 'PEOPLE_IMPORT_COMPLETED',
               accepted_count: 1,
               rejected_count: 1,
-              rejected: [{ row: 3, errors: { email: ['Invalid email address.'] } }]
+              rejected: [
+                { row: 3, errors: { email: ['Invalid email address. sample@example.test'] } }
+              ]
             }
           }
         }
@@ -90,6 +92,17 @@ describe('people workbook import', () => {
         expect(finishRefresh).toBeUndefined()
         expect(notification).not.toHaveBeenCalled()
         expect(wrapper.text()).toContain('1 accepted')
+        expect(wrapper.get('details').text()).toContain('Row 3')
+        expect(wrapper.get('summary').text()).toContain('Show rows with errors')
+        expect(wrapper.text()).not.toContain('sample@example.test')
+        expect(wrapper.text()).toContain('Choose corrected file')
+        expect(popupStore().visible).toBe(false)
+        picker.vm.$emit('change', { fileList: [{ file: new File(['new'], 'correction.xlsx') }] })
+        await flushPromises()
+        expect(wrapper.find('details').exists()).toBe(false)
+        expect(wrapper.text()).not.toContain('Import accepted rows')
+        await wrapper.get('button').trigger('click')
+        await flushPromises()
         finish.mockClear()
         await wrapper.get('button').trigger('click')
         await flushPromises()
@@ -98,6 +111,7 @@ describe('people workbook import', () => {
         expect(popupStore().visible).toBe(true)
         expect(popupStore().text_content).toContain('3')
         expect(popupStore().text_content).toContain('Invalid email address.')
+        expect(popupStore().text_content).not.toContain('sample@example.test')
         finishRefresh()
         await flushPromises()
         if (refreshOutcome === 'success') {

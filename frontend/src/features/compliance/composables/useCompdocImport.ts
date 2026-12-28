@@ -1,4 +1,6 @@
-import { computed, onScopeDispose, ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { PendingImportReceipt } from '../api/importReceipt'
+import { errorText } from '@/shared/api/errorLanguage'
 import type { UploadCustomRequestOptions } from 'naive-ui'
 import { formatApiErrorFeedback, getApiErrorCode } from '@/shared/api/apiError'
 import { notifyError } from '@/shared/services/notify'
@@ -6,6 +8,7 @@ import {
   confirmCompdocImport,
   previewCompdocImport,
   type ImportDiagnostic,
+  type ImportResult,
   type ImportPreview,
   type ImportProgress
 } from '@/features/compliance/api/compdocImports'
@@ -29,6 +32,21 @@ export function shouldRefreshImportPreview(error: unknown) {
 /** Invalidate pending UI work even if the same project is immediately reopened. */
 export function useImportRequests(collectionPath: () => string, reset: () => void) {
   let active: AbortController | undefined
+  const pendingReceipt = shallowRef<PendingImportReceipt>()
+  async function confirm(action: () => Promise<ImportResult>, signal: AbortSignal) {
+    if (!pendingReceipt.value) {
+      try {
+        return await action()
+      } catch (error) {
+        if (signal.aborted || !(error instanceof PendingImportReceipt)) throw error
+        pendingReceipt.value = error
+      }
+    }
+    const receipt = pendingReceipt.value
+    const result = await receipt.check(signal)
+    if (!signal.aborted) pendingReceipt.value = undefined
+    return result
+  }
   const progress = ref<ImportProgress | null>(null)
   function cancel() {
     active?.abort()
@@ -46,7 +64,7 @@ export function useImportRequests(collectionPath: () => string, reset: () => voi
   }
   watch(collectionPath, reset, { flush: 'sync' })
   onScopeDispose(reset)
-  return { start, cancel, progress }
+  return { start, cancel, progress, pendingReceipt, confirm }
 }
 
 /** Coordinate the preview-confirm workflow for one CompDoc workbook import. */
@@ -99,6 +117,16 @@ export function useCompdocImport(uploadUrl: () => string) {
     await loadPreview(options.file.file)
   }
 
+  async function replaceWorkbook(file: File | null) {
+    if (busy.value || requests.pendingReceipt.value) return
+    callbacks.value?.onError()
+    resetUploadState()
+    setActive(true)
+    if (!file) return
+    pendingFile.value = file
+    await loadPreview(file)
+  }
+
   async function loadPreview(file: File, refreshed = false) {
     const { signal, report } = requests.start()
     const path = uploadUrl()
@@ -133,7 +161,7 @@ export function useCompdocImport(uploadUrl: () => string) {
   }
 
   async function validateImport() {
-    if (!pendingFile.value || busy.value) return
+    if (!pendingFile.value || busy.value || requests.pendingReceipt.value) return
     await loadPreview(pendingFile.value)
   }
 
@@ -159,18 +187,23 @@ export function useCompdocImport(uploadUrl: () => string) {
     token: string,
     { signal, report }: ReturnType<typeof requests.start>
   ) {
-    const result = await confirmCompdocImport(
-      uploadUrl(),
-      file,
-      token,
-      mode.value === 'manual' ? { ...mapping.value } : undefined,
-      report,
+    const result = await requests.confirm(
+      () =>
+        confirmCompdocImport(
+          uploadUrl(),
+          file,
+          token,
+          mode.value === 'manual' ? { ...mapping.value } : undefined,
+          report,
+          signal
+        ),
       signal
     )
     if (signal.aborted) return
     callbacks.value?.onFinish()
     notifyImportResult(result)
-    if (result.invalid_documents?.length) showInvalidDocuments(result.invalid_documents)
+    if (result.invalid_documents?.length)
+      showInvalidDocuments(result.invalid_documents, result.rejected_count)
     await Promise.allSettled([
       store.fetchCompdocs(),
       store.fetchReferencePanels(),
@@ -180,12 +213,18 @@ export function useCompdocImport(uploadUrl: () => string) {
   }
 
   async function recoverConfirmation(error: unknown) {
+    if (requests.pendingReceipt.value) {
+      previewNotice.value = requests.pendingReceipt.value.message
+      window.$loadingBar.error()
+      return
+    }
     if (pendingFile.value && shouldRefreshImportPreview(error)) {
       confirmingImport.value = false
       await loadPreview(pendingFile.value, true)
       return
     }
     callbacks.value?.onError()
+    preview.value = null
     showUploadError(error)
   }
 
@@ -197,6 +236,7 @@ export function useCompdocImport(uploadUrl: () => string) {
 
   function resetUploadState() {
     requests.cancel()
+    requests.pendingReceipt.value = undefined
     if (busy.value) window.$loadingBar.finish()
     confirmingImport.value = false
     source.value = null
@@ -212,6 +252,7 @@ export function useCompdocImport(uploadUrl: () => string) {
   }
 
   return {
+    pendingReceipt: requests.pendingReceipt,
     mode,
     mapping,
     source,
@@ -227,6 +268,7 @@ export function useCompdocImport(uploadUrl: () => string) {
     progress: requests.progress,
     setActive,
     handleUploadReq,
+    replaceWorkbook,
     confirmImport,
     cancelPreview
   }
@@ -237,18 +279,19 @@ function showUploadError(error: unknown) {
   notifyError(formatApiErrorFeedback(error), 'Error while uploading file', 0)
 }
 
-function showInvalidDocuments(documents: ImportDiagnostic[]) {
+function showInvalidDocuments(documents: ImportDiagnostic[], count: number) {
   const result = documents
     .map((document) =>
-      [
-        diagnosticSource(document),
-        diagnosticDocument(document),
-        document.code,
-        ...diagnosticDetails(document)
-      ]
+      [diagnosticSource(document), diagnosticDocument(document), ...diagnosticDetails(document)]
         .filter(Boolean)
         .join('\n')
     )
     .join('\n\n')
-  popupStore().open('Some documents cannot be imported', result)
+  popupStore().open(
+    errorText(
+      `Rejected document groups (${documents.length}/${count ?? documents.length})`,
+      `Aktarılamayan belge grupları (${documents.length}/${count ?? documents.length})`
+    ),
+    result
+  )
 }

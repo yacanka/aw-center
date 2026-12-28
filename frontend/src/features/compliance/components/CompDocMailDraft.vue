@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorText } from '@/shared/api/errorLanguage'
 import { computed, ref, watch } from 'vue'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
@@ -43,7 +44,12 @@ async function copy(text: string) {
     await navigator.clipboard.writeText(text)
     window.$message.success('Panoya kopyalandı.')
   } catch {
-    window.$message.error('Kopyalanamadı. Metni seçip Ctrl+C ile kopyalayabilirsiniz.')
+    window.$message.error(
+      errorText(
+        'Copy failed. Select the text and press Ctrl+C.',
+        'Kopyalanamadı. Metni seçip Ctrl+C ile kopyalayabilirsiniz.'
+      )
+    )
   }
 }
 </script>

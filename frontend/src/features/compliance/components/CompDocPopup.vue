@@ -117,12 +117,16 @@
           <n-space vertical>
             <span><ErrorMessage :message="allocationMessage" /></span>
             <n-button
-              v-if="allocationFailed"
+              v-if="allocationFailed && canResume"
               size="small"
               :loading="allocationActive"
               @click="retryAllocation"
             >
-              Retry
+              {{
+                needsCheck
+                  ? errorText('Check existing request', 'Mevcut talebi kontrol et')
+                  : errorText('Resume existing request', 'Mevcut talebe devam et')
+              }}
             </n-button>
           </n-space>
         </n-alert>
@@ -167,6 +171,7 @@
 
 <script setup lang="ts">
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import { formatTurkishDate } from '@/shared/utils/time'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { toRef } from 'vue'
@@ -195,6 +200,8 @@ const {
   formReadonly,
   handleVisibilityChange,
   allocationActive,
+  canResume,
+  needsCheck,
   allocationFailed,
   allocationMessage,
   loadHistory,

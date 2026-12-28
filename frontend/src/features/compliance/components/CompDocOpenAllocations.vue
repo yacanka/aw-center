@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { showErrorMessage } from '@/shared/services/notify'
+import { errorText } from '@/shared/api/errorLanguage'
 import { ref, watch } from 'vue'
 import { isActiveJobStatus } from '@/features/jobs/api/jobs'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
@@ -78,7 +79,13 @@ async function refreshConnection() {
 }
 
 async function resume(row: OpenAllocation) {
-  if (!open.value || resuming.value || isActiveJobStatus(row.job_status ?? undefined)) return
+  if (
+    !open.value ||
+    row.can_resume === false ||
+    resuming.value ||
+    isActiveJobStatus(row.job_status ?? undefined)
+  )
+    return
   resuming.value = true
   const isCurrent = actions.begin()
   const sameList = reads.capture()
@@ -130,7 +137,24 @@ defineExpose({ openModal })
               :description="formatTurkishDateTime(row.updated_at)"
             >
               {{ row.status.replaceAll('_', ' ') }} · {{ row.job_status || 'No queued job' }}
+              <p v-if="row.job_status === 'reconciliation_required'">
+                {{
+                  errorText(
+                    'Check the existing number request before continuing.',
+                    'Devam etmeden önce mevcut numara talebini kontrol edin.'
+                  )
+                }}
+              </p>
+              <p v-if="row.can_resume === false">
+                {{
+                  errorText(
+                    'Only the requester can resume.',
+                    'Yalnızca talep sahibi devam edebilir.'
+                  )
+                }}
+              </p>
               <n-button
+                v-else
                 size="small"
                 :disabled="resuming || isActiveJobStatus(row.job_status ?? undefined)"
                 @click="resume(row)"

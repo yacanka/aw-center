@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorText } from '@/shared/api/errorLanguage'
 import { useFilePreview } from '@/shared/composables/useFilePreview'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { onMounted, ref, watch } from 'vue'
@@ -45,7 +46,10 @@ function selectFile({ file }: { file: UploadFileInfo }) {
     !/\.(png|jpe?g|webp)$/i.test(file.name) ||
     file.file.size > 10 * 1024 * 1024
   ) {
-    error.value = 'En fazla 10 MiB boyutunda bir PNG, JPEG veya WebP görseli seçin.'
+    error.value = errorText(
+      'Choose a PNG, JPEG or WebP image of up to 10 MiB.',
+      'En fazla 10 MiB boyutunda bir PNG, JPEG veya WebP görseli seçin.'
+    )
     return
   }
   staged.value = file.file

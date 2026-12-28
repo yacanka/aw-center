@@ -11,6 +11,7 @@ import {
   type TransitionRequest
 } from '@/features/compliance/api/compdocLifecycle'
 import { formatApiErrorFeedback, getApiErrorCode } from '@/shared/api/apiError'
+import { errorText } from '@/shared/api/errorLanguage'
 
 const props = defineProps<{
   show: boolean
@@ -23,6 +24,7 @@ const { statuses, loading, error, load } = useCompdocStatuses(
   () => props.show
 )
 const transition = ref<TransitionRequest>(emptyTransition())
+const conflict = ref<{ project: string; id: string; status: string }>()
 const currentWorkflowStatus = computed(() =>
   props.document.status === 'delayed' ? 'to_be_issued' : props.document.status
 )
@@ -31,6 +33,7 @@ const availableStatuses = computed(() =>
 )
 const canSubmit = computed(
   () =>
+    !conflict.value &&
     !loading.value &&
     !error.value &&
     statuses.value.some((option) => option.value === transition.value.status) &&
@@ -42,16 +45,44 @@ const canSubmit = computed(
 
 const { busy: saving, run } = useDocumentPanel(props, {
   reset() {
+    if (
+      conflict.value &&
+      props.show &&
+      conflict.value.id === props.document.id &&
+      conflict.value.project === props.project
+    ) {
+      void load()
+      return
+    }
+    conflict.value = undefined
     transition.value = emptyTransition()
   },
   onError(error) {
-    if (getApiErrorCode(error) === 'VERSION_CONFLICT') {
-      transition.value = emptyTransition()
+    if (getApiErrorCode(error) === 'VERSION_CONFLICT' && props.document.id) {
+      conflict.value = {
+        project: props.project,
+        id: props.document.id,
+        status: currentWorkflowStatus.value
+      }
       emit('changed')
+      return
     }
     showErrorMessage(formatApiErrorFeedback(error))
   }
 })
+
+const awaitingLatest = computed(() => props.document.version === transition.value.version)
+function statusLabel(value: string) {
+  return statuses.value.find((option) => option.value === value)?.label || value
+}
+function compareTransition() {
+  if (awaitingLatest.value) return emit('changed')
+  if (!availableStatuses.value.some((option) => option.value === transition.value.status)) {
+    transition.value.status = ''
+  }
+  transition.value.version = props.document.version || 0
+  conflict.value = undefined
+}
 
 function emptyTransition(): TransitionRequest {
   return {
@@ -64,7 +95,12 @@ function emptyTransition(): TransitionRequest {
 
 function submitTransition() {
   if (!canSubmit.value) {
-    window.$message.error('Reload the document before recording a transition.')
+    window.$message.error(
+      errorText(
+        'Reload the document before recording a transition.',
+        'Durum değişikliğini kaydetmeden önce belgeyi yeniden yükleyin.'
+      )
+    )
     return
   }
   return run(async ({ project, documentId, isCurrent }) => {
@@ -79,7 +115,38 @@ function submitTransition() {
 
 <template>
   <section class="workspace-section">
-    <n-alert type="info" :show-icon="false">
+    <n-alert v-if="conflict" type="warning" role="alert">
+      {{
+        errorText(
+          'This document changed while you were editing. Your reason is still here.',
+          'Siz düzenlerken belge değişti. Gerekçeniz korundu.'
+        )
+      }}
+      <p v-if="!awaitingLatest">
+        {{ statusLabel(conflict.status) }} → {{ statusLabel(currentWorkflowStatus) }} ·
+        {{ errorText('Your selection', 'Seçiminiz') }} · {{ statusLabel(transition.status) }}
+      </p>
+      <p
+        v-if="
+          !awaitingLatest && !availableStatuses.some((option) => option.value === transition.status)
+        "
+      >
+        {{
+          errorText(
+            'This transition is no longer available. Select another status.',
+            'Bu geçiş artık kullanılamıyor. Başka bir durum seçin.'
+          )
+        }}
+      </p>
+      <n-button :disabled="loading || !!error" @click="compareTransition">
+        {{
+          awaitingLatest
+            ? errorText('Reload current version', 'Güncel sürümü yükle')
+            : errorText('Review my draft', 'Taslağımı incele')
+        }}
+      </n-button>
+    </n-alert>
+    <n-alert v-else type="info" :show-icon="false">
       Status changes are recorded as immutable workflow events.
     </n-alert>
     <n-form label-placement="top">

@@ -14,6 +14,7 @@ export interface NumberingOptions {
 
 export interface CoverPageAllocation {
   id: string
+  can_resume?: boolean
   version: number
   status: 'requested' | 'allocated' | 'use_pending' | 'completed' | 'reconciliation_required'
   number: string
@@ -91,7 +92,7 @@ export async function resumeCoverPageAllocation(
 
 export type OpenAllocation = Pick<
   CoverPageAllocation,
-  'id' | 'version' | 'status' | 'number' | 'updated_at'
+  'id' | 'version' | 'status' | 'number' | 'updated_at' | 'can_resume'
 > & {
   document_name: string
   company?: string

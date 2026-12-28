@@ -48,6 +48,15 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
+it('keeps another owner’s number request read only', async () => {
+  api.list.mockResolvedValue({ count: 1, results: [{ ...failed, can_resume: false }] })
+  const panel = open()
+  await flushPromises()
+  expect(panel.text()).toContain('Only the requester can resume.')
+  expect(panel.findAll('button').some((button) => button.text() === 'Resume')).toBe(false)
+  expect(api.resume).not.toHaveBeenCalled()
+})
+
 it('allows only inactive jobs to resume and reloads the open list after submitting', async () => {
   const rows = [
     'queued',

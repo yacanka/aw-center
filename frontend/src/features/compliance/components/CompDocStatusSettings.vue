@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import { ref, watch } from 'vue'
 import { useCompdocStatuses } from '../composables/statuses'
 import {
@@ -7,7 +8,7 @@ import {
   deleteCompdocStatus,
   type CompdocStatus
 } from '../api/compdocStatuses'
-import { formatApiErrorFeedback } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, getApiErrorCode } from '@/shared/api/apiError'
 
 const props = defineProps<{ project: string; canManage: boolean }>()
 const { statuses, loading, error, load } = useCompdocStatuses(() => props.project)
@@ -33,7 +34,14 @@ async function change(operation: () => Promise<unknown>) {
   } catch (failure) {
     if (project === props.project) {
       await load()
-      error.value = formatApiErrorFeedback(failure)
+      if (project !== props.project || error.value) return
+      error.value =
+        getApiErrorCode(failure) === 'COMPLIANCE_STATUS_CONFLICT'
+          ? errorText(
+              'The status list changed. Review the updated list before saving.',
+              'Durumlar değişti. Kaydetmeden önce güncel listeyi inceleyin.'
+            )
+          : formatApiErrorFeedback(failure)
     }
   } finally {
     saving.value = false
@@ -50,9 +58,13 @@ function remove(item: CompdocStatus) {
       <n-text depth="3"
         >Shared by everyone in this project. Imports add new statuses automatically.</n-text
       >
-      <n-alert v-if="error" type="error"
-        ><ErrorMessage :message="error" /> <n-button @click="load">Retry</n-button></n-alert
-      >
+      <RecoveryAlert
+        v-if="error"
+        :message="error"
+        :busy="loading || saving"
+        :action-label="errorText('Reload statuses', 'Durumları yenile')"
+        @action="load"
+      />
       <n-space v-if="canManage" align="center">
         <n-input
           v-model:value="label"

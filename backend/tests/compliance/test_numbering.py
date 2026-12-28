@@ -326,6 +326,7 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
         self.assertEqual(page.status_code, 200)
         self.assertEqual(page.data["results"][0]["id"], pending.data["id"])
         self.assertEqual(page.data["results"][0]["document_name"], "Generated document")
+        self.assertTrue(page.data["results"][0]["can_resume"])
         self.assertEqual(self.client.get(self.url, {"status": "use_pending"}).data["count"], 0)
         self.assertEqual(self.client.get(self.url, {"status": "bogus"}).status_code, 400)
         other = get_user_model().objects.create_user("another-editor")
@@ -342,6 +343,8 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
         detail_url = f'{self.url}{response.data["id"]}/'
         self.client.force_authenticate(manager)
         self.assertEqual(self.client.get(detail_url).status_code, 200)
+        self.assertFalse(self.client.get(detail_url).data["can_resume"])
+        self.assertFalse(self.client.get(self.url).data["results"][0]["can_resume"])
 
         resumed = self.client.post(f"{detail_url}resume/", {"version": 1}, format="json")
 

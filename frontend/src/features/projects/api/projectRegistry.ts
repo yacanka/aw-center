@@ -1,4 +1,5 @@
 import { apiClient as axios } from '@/shared/api/http'
+import { readWithRetry } from '@/shared/api/readWithRetry'
 import {
   PROJECT_CAPABILITIES,
   COMPLIANCE_PERMISSIONS,
@@ -8,7 +9,7 @@ import {
 
 /** Fetch all project entries for which the authenticated user has a domain role. */
 export async function fetchProjectRegistry(): Promise<ProjectRegistryItem[]> {
-  const response = await axios.get<unknown>('projects/')
+  const response = await readWithRetry((signal) => axios.get<unknown>('projects/', { signal }))
   return parseProjectRegistryItems(response.data)
 }
 

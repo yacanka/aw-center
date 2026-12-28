@@ -513,6 +513,7 @@ describe('cover page numbering in the document editor', () => {
       job: { status: 'reconciliation_required' }
     }
     mocks.create.mockResolvedValue(failed)
+    mocks.fetch.mockResolvedValueOnce(failed)
     mocks.resume.mockResolvedValue({
       status: 'completed',
       number: 'CP-0001',
@@ -521,6 +522,9 @@ describe('cover page numbering in the document editor', () => {
     await flushPromises()
     await state.save()
     expect(state.allocationFailed.value).toBe(true)
+    await state.retryAllocation()
+    expect(mocks.fetch).toHaveBeenCalledWith('ozgur', 'allocation')
+    expect(mocks.resume).not.toHaveBeenCalled()
     await state.retryAllocation()
     expect(mocks.resume).toHaveBeenCalledWith('ozgur', failed)
     expect(mocks.create).toHaveBeenCalledOnce()
