@@ -11,6 +11,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from awcenter.integration_configuration import has_doors_target
 from awcenter.job_executors import (
+    doors_worker_session,
     local_job_kinds,
     local_job_timeout,
     resolve_job_executor,
@@ -62,8 +63,9 @@ class Command(BaseCommand):
         self.stdout.write(f"Job worker started: {worker_id}")
         lock = doors_worker_lock() if include_doors else nullcontext()
         try:
-            with lock:
-                self.run_loop(worker_id, options)
+            session = doors_worker_session() if include_doors else nullcontext(nullcontext)
+            with lock, session as executor_scope:
+                self.run_loop(worker_id, options, executor_scope)
         finally:
             try:
                 remove_worker(worker_id)
@@ -71,7 +73,7 @@ class Command(BaseCommand):
                 if heartbeat_file:
                     Path(heartbeat_file).unlink(missing_ok=True)
 
-    def run_loop(self, worker_id, options):
+    def run_loop(self, worker_id, options, executor_scope=nullcontext):
         """Poll and execute jobs until shutdown is requested."""
 
         while not self.stopping.is_set():
@@ -84,18 +86,20 @@ class Command(BaseCommand):
             )
             job = claim_next_job(worker_id, kinds)
             if job:
-                execute_claimed_job(
-                    job,
-                    resolve_worker_executor if include_doors else resolve_job_executor,
-                    timeout_seconds=(
-                        worker_job_timeout(job.kind, include_doors=True)
-                        if include_doors
-                        else local_job_timeout(job.kind)
-                    ),
-                    isolate=True,
-                    stop_requested=self.stopping.is_set,
-                    prepare_executor=resolve_worker_preparation(job.kind) if include_doors else None,
-                )
+                prepare = resolve_worker_preparation(job.kind) if include_doors else None
+                with executor_scope() if prepare else nullcontext():
+                    execute_claimed_job(
+                        job,
+                        resolve_worker_executor if include_doors else resolve_job_executor,
+                        timeout_seconds=(
+                            worker_job_timeout(job.kind, include_doors=True)
+                            if include_doors
+                            else local_job_timeout(job.kind)
+                        ),
+                        isolate=True,
+                        stop_requested=self.stopping.is_set,
+                        prepare_executor=prepare,
+                    )
             if options["once"]:
                 break
             self.stopping.wait(max(0.1, options["poll_interval"]))

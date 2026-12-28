@@ -78,6 +78,11 @@ def worker_job_kinds(include_doors=False):
     return tuple(kinds)
 
 
+def doors_worker_session():
+    """Own the desktop reference only during the exclusive DOORS worker lifetime."""
+    return import_string("integrations.doors.ole_reference.worker_reference")()
+
+
 def resolve_worker_preparation(kind):
     """Prepare the DOORS desktop client in the worker before executor containment."""
     metadata = executor_metadata(kind)

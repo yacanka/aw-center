@@ -791,6 +791,27 @@ class WorkerCompositionTests(SimpleTestCase):
         self.assertTrue(execute.call_args.kwargs["isolate"])
         self.assertTrue(callable(execute.call_args.kwargs.get("prepare_executor")))
 
+    def test_only_doors_jobs_inherit_the_desktop_reference(self):
+        from contextlib import nullcontext
+        from jobs.management.commands import run_job_worker as worker
+
+        command = worker.Command()
+        command.stopping = Event()
+        scope = Mock(return_value=nullcontext())
+        with (
+            patch.object(worker, "touch_worker"),
+            patch.object(worker, "claim_next_job", side_effect=[
+                SimpleNamespace(kind="excel.cover_pages"), SimpleNamespace(kind="doors.run_dxl"),
+            ]),
+            patch.object(worker, "execute_claimed_job") as execute,
+        ):
+            options = {"once": True, "poll_interval": 1, "include_doors": True}
+            command.run_loop("doors-worker:test", options, scope)
+            scope.assert_not_called()
+            command.run_loop("doors-worker:test", options, scope)
+            scope.assert_called_once_with()
+        self.assertEqual(execute.call_count, 2)
+
     def test_settings_aware_worker_includes_doors_with_either_target(self):
         from jobs.management.commands.run_job_worker import resolve_include_doors
 

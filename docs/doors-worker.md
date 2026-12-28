@@ -48,6 +48,20 @@ bağlantıyı engellemez. Ana pencere henüz açılmadıysa giriş penceresi bek
 Tanınan bir bellek hatası penceresi işi `DOORS_STARTUP_MEMORY_ERROR` ile bitirir.
 Otomatik başlatma normal masaüstü kipini kullanır.
 
+İlk başarılı hazırlık kontrolünden sonra worker, DOORS istemcisinin COM
+referansını kendi Windows oturumunda tutar. Sonraki alt süreç standart OLE
+kaydını bulamazsa aynı işlem kimliği ve ProgID için saklanan referansı dener.
+Her işte DXL hazırlık kontrolü yeniden yapılır. İstemci kapanınca veya worker
+durunca referans bırakılır. Worker, kullanıcıya ait pencereyi kapatmaz. Bu yol
+ikinci bir istemci açmaz ve gönderilmiş bir yazma işlemini tekrarlamaz.
+
+Değişikliği sınamak için worker’ı güncel kodla başlatın. DOORS kapalıyken
+salt okunur bir modül kontrolü çalıştırın. İlk sonuç geldikten sonra pencereyi
+kapatmadan kontrolü tekrarlayın. İki işin de aynı DOORS işleminde tamamlandığını
+doğrulayın. İstemci açık olduğu halde ilk işte de OLE bağlantısı kurulamıyorsa
+henüz saklanmış bir referans yoktur. Bu durumda Windows oturumunu, açık
+iletişim kutularını ve ProgID kaydını kontrol edin.
+
 Süreç kontrolü `pywin32.win32ts` API'siyle worker'ın SessionId'sine göre yapılır;
 WMI servisi veya WMI COM type library'si gerekmez. Süreç bilgisi alınamazsa
 ikinci istemci başlatılmaz ve `DOORS_PROCESS_INSPECTION_FAILED` döner.

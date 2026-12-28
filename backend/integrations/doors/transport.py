@@ -12,6 +12,7 @@ from uuid import uuid4
 from .config import RESULT_MODE_APPLICATION, DoorsClientConfig
 from .exceptions import DoorsConnectionError, DoorsDxlError
 from .escape import dxl_quote
+from .ole_reference import desktop_environment, offer_application, retained_application
 from .startup import has_startup_dialog, registered_application, registered_executable
 
 CONNECTION_LOCK = threading.Lock()
@@ -130,7 +131,7 @@ class DoorsOleTransport:
             # IBM's GUI startup switches perform login. Never log this argv or its
             # exception: it may contain a password. Do not use batch/automation mode.
             subprocess.Popen(
-                self.start_command(), close_fds=True,
+                self.start_command(), close_fds=True, env=desktop_environment(),
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
             )
@@ -169,9 +170,13 @@ class DoorsOleTransport:
                 awaiting_ole = not has_startup_dialog(process_id)
                 if awaiting_ole:
                     application = self.get_active_application(automation)
-                    awaiting_ole = application is None
                     if application is not None and self.application_ready(application):
+                        offer_application(application, process_id, self.config.ole_program_id)
                         return application
+                    retained = retained_application(process_id, self.config.ole_program_id)
+                    awaiting_ole = application is None and retained is None
+                    if retained is not None and self.application_ready(retained):
+                        return retained
             time.sleep(0.5)
         if awaiting_ole:
             raise DoorsConnectionError(
