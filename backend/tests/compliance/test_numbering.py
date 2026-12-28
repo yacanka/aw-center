@@ -876,6 +876,16 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
         allocation = CoverPageNumberAllocation.objects.get(pk=first.data["id"])
         self.assertEqual(allocation.status, CoverPageNumberAllocation.Status.COMPLETED)
 
+    def test_numbering_sends_only_the_multiple_token_and_keeps_the_exact_methods(self):
+        payload = self.payload()
+        payload["document"]["moc_values"] = ["6", "4"]
+        payload["context_data"] = {"moc": "9"}
+        response = self.client.post(self.url, payload, format="json")
+        self.assertEqual(response.status_code, 202, response.data)
+        self.assertEqual(response.data["context_data"]["moc"], "M")
+        allocation = CoverPageNumberAllocation.objects.get(pk=response.data["id"])
+        self.assertEqual(allocation.document_snapshot["moc_values"], ["4", "6"])
+
     def test_numbering_requires_one_assigned_chapter_for_a_multi_ata_document(self):
         PanelAtaChapter.objects.create(project=self.project, panel=self.panel, ata="28-00")
         payload = self.payload()

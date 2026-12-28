@@ -509,6 +509,7 @@ class ComplianceDoorsImportTests(CatalogTestMixin, TestCase):
         document = ComplianceDocument.objects.get()
         self.assertEqual(document.document_name, "Multiple MOCs")
         self.assertEqual(document.moc, "M")
+        self.assertEqual(document.moc_values, ["1", "2", "3"])
 
     def test_iso_export_dates_survive_preview_confirmation_independently(self):
         job = self.export_job([

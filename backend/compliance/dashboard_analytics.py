@@ -6,6 +6,7 @@ from heapq import nsmallest
 import re
 
 from .dashboard_timeline import build_timeline
+from .quality import QUALITY_KEYS, UNCHECKED, document_quality, released_on
 from .risk import (
     LEVEL_KEYS,
     accumulate_assessed_risk,
@@ -22,7 +23,6 @@ PENDING_BUCKETS = {
     "to_be_re-submitted": "aw",
     "authority_review": "authority",
 }
-QUALITY_KEYS = ("missing_panel", "unknown_status", "blank_cover_page", "out_of_order_dates")
 UNASSIGNED_PANEL_NAME = "Unassigned"
 RISK_PAGE_SIZE = 25
 
@@ -255,7 +255,7 @@ def _accumulate(scopes, document, entries, today):
     current_target = document["revised_target_date"] or document["target_date"]
     status = _chart_status(document, today)
     publication = publication_status(document, today)
-    quality = document_quality(document, entries)
+    quality = document_quality(document, entries, today)
     risk = assess_document_risk(document, entries, status, today)
     pending = _pending_days(entries, today)
     # Initial planned dates can precede any workflow event in imported records.
@@ -266,12 +266,12 @@ def _accumulate(scopes, document, entries, today):
         state["statuses"][document["status"]] += 1
         state["cats"][(document["cat"] or "").strip()] += 1
         state["chart_statuses"][publication] += 1
-        if document["release_date"]:
+        if released_on(document["release_date"], today):
             state["issued_statuses"][publication] += 1
             state["actual"][document["release_date"]] += 1
         else:
             state["unissued_statuses"][publication] += 1
-            state["unissued_mocs"][(document["moc"] or "").strip()] += 1
+            state["unissued_mocs"].update(document.get("moc_values") or [(document["moc"] or "").strip()])
         if document["target_date"]:
             state["scheduled"][document["target_date"]] += 1
         if current_target:
@@ -282,20 +282,9 @@ def _accumulate(scopes, document, entries, today):
         accumulate_assessed_risk(state["risk"], risk)
 
 
-def document_quality(document, entries):
-    return {
-        "missing_panel": not document["panel_id"],
-        "blank_cover_page": not document["cover_page_no"].strip(),
-        "unknown_status": not document["status"] or document["status"] == "unknown",
-        "out_of_order_dates": sum(
-            current[1] < previous[1] for previous, current in zip(entries, entries[1:])
-        ),
-    }
-
-
 def publication_status(document, today):
     """Delivery is the publication evidence, independent of workflow status."""
-    if document["release_date"]:
+    if released_on(document["release_date"], today):
         return document["status"] or "unknown"
     target = document["revised_target_date"] or document["target_date"]
     if not target:
@@ -309,7 +298,7 @@ def _chart_status(document, today):
         document["status"] == "to_be_issued"
         and current_target
         and current_target < today
-        and not document["release_date"]
+        and not released_on(document["release_date"], today)
     ):
         return "delayed"
     return document["status"] or "unknown"
@@ -357,7 +346,7 @@ def _serialize(state, today):
             "approved": _metric(state["statuses"]["authority_approved"], total),
         },
         "risk": serialize_risk(state["risk"], total),
-        "data_quality": {"issue_count": sum(quality.values()), **quality},
+        "data_quality": {"issue_count": sum(n for key, n in quality.items() if key not in UNCHECKED), **quality},
     }
 
 

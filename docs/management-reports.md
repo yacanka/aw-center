@@ -35,6 +35,11 @@ Monday-Sunday calendar week, with the same owner, project scope and metric
 schema. The server uses the application's configured timezone to define the
 week. The view shows the actual capture dates and elapsed time.
 
+Metric schema 2 counts a document as issued only when the release date is
+today or earlier. Future releases remain eligible for delay and risk calculations.
+Saved schema 1 reports retain their original values and cannot serve as schema 2
+comparison baselines.
+
 If no matching previous-week capture exists, the comparison is unavailable.
 Saving reports each week establishes the history; no scheduled captures or
 backfilled historical reports are created by this release. An older compatible

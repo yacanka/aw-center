@@ -46,8 +46,9 @@ class CompDocRiskAssessmentTests(SimpleTestCase):
         self.assertEqual(assess(revised_target_date=date(2026, 7, 21))["score"], 80)
         self.assertEqual(assess(target_date=None, revised_target_date=TODAY)["score"], 30)
 
-    def test_any_recorded_release_disables_target_timing_points(self):
-        for release in (date(2026, 7, 1), TODAY, date(2026, 8, 1)):
+    def test_only_effective_releases_disable_timing_points(self):
+        self.assertEqual(assess(release_date=date(2026, 8, 1), target_date=TODAY)["score"], 30)
+        for release in (date(2026, 7, 1), TODAY):
             for target in (date(2026, 1, 1), TODAY):
                 with self.subTest(release=release, target=target):
                     self.assertEqual(assess(release_date=release, target_date=target)["score"], 0)

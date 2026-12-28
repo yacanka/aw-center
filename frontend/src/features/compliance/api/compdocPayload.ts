@@ -16,6 +16,7 @@ export interface CompDocWritePayload {
   responsible: string
   cat: string | null
   moc: string | null
+  moc_values?: string[]
   mom_no: string
   requirements: string[]
   target_date: string | null
@@ -78,6 +79,8 @@ function buildWritePayload(document: ICompDoc): CompDocWritePayload {
     responsible: document.responsible,
     cat: document.cat,
     moc: document.moc,
+    moc_values:
+      document.moc_values?.length || document.moc === 'M' ? document.moc_values : undefined,
     mom_no: document.mom_no,
     requirements: document.requirements,
     target_date: document.target_date || null,

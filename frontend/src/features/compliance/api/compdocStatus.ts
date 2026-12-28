@@ -19,7 +19,7 @@ export function withCompdocDisplayStatus(row: ICompDoc, today = new Date()) {
     )
   if (!target) return defaultLabel ? { ...row, status_label: 'In Design (date missing)' } : row
   const inDesign = defaultLabel ? { ...row, status_label: 'In Design' } : row
-  if (row.release_date) return inDesign
+  if (row.release_date && row.release_date <= todayInIstanbulIso(today)) return inDesign
   const targetDay = isoDay(target)
   if (targetDay === null) return inDesign
   const currentDay = Date.parse(todayInIstanbulIso(today))

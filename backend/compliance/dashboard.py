@@ -2,7 +2,7 @@
 
 from re import escape
 
-from django.db.models import Exists, F, OuterRef, Prefetch, Q
+from django.db.models import Exists, F, OuterRef, Prefetch, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -14,6 +14,7 @@ from .risk import score_document
 from .models import ComplianceDocument, DocumentAtaChapter, DocumentPanel, DocumentStatus, WorkflowEvent
 
 
+SUMMARY_BUCKETS = ("all", "approved", "issued", "remaining")
 UNISSUED_BUCKETS = ("delayed", "expected", "missing_target")
 # Match Python's str.strip() character set in both SQLite and PostgreSQL.
 CAT_PADDING = "[\x09-\x0d\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*"
@@ -43,11 +44,19 @@ def build_dashboard_risk_page(project, query):
     return paginate_dashboard_risks(_dashboard_records(documents), timezone.localdate(), query)
 
 
+def with_publication_stage(documents):
+    return documents.annotate(publication_stage=Subquery(
+        DocumentStatus.objects.filter(project_id=OuterRef("project_id"), value=OuterRef("status"))
+        .values("publication_stage")[:1]
+    ))
+
+
 def _dashboard_records(documents):
     rows = (
-        documents.select_related("panel", "cover_page")
+        with_publication_stage(documents).select_related("panel", "cover_page")
         .only(
-            "id", "project_id", "document_name", "company", "status", "cat", "moc",
+            "id", "project_id", "document_name", "company", "status", "cat", "moc", "moc_values",
+            "document_no", "document_issue", "cover_page__issue",
             "target_date", "revised_target_date", "release_date",
             "panel__id", "panel__name", "panel__ata", "panel__project_id", "cover_page__number", "cover_page__project_id",
         )
@@ -80,6 +89,11 @@ def _dashboard_record(document):
         "status": document.status,
         "cat": document.cat,
         "moc": document.moc,
+        "moc_values": document.moc_values,
+        "publication_stage": document.publication_stage,
+        "document_no": document.document_no,
+        "document_issue": document.document_issue,
+        "cover_page_issue": document.cover_page.issue if document.cover_page.project_id == document.project_id else "",
         "panel_id": legacy_panel.pk if legacy_panel else None,
         "panel": legacy_panel.name if legacy_panel else None,
         "ata": legacy_panel.ata if legacy_panel else None,
@@ -117,7 +131,7 @@ def filter_dashboard_slice(queryset, *, delivery=None, cat=None, panel=None, pan
         queryset = queryset.filter(category)
     if risk or quality:
         today = timezone.localdate()
-        rows = _with_memberships(queryset.select_related("panel", "cover_page"))
+        rows = _with_memberships(with_publication_stage(queryset).select_related("panel", "cover_page"))
         if quality == "out_of_order_dates":
             rows = rows.prefetch_related(Prefetch(
                 "workflow_events", queryset=WorkflowEvent.objects.only(
@@ -129,7 +143,7 @@ def filter_dashboard_slice(queryset, *, delivery=None, cat=None, panel=None, pan
             values, entries = _dashboard_record(doc)
             if risk and score_document(values, today)[1] != risk:
                 continue
-            if quality and not document_quality(values, entries)[quality]:
+            if quality and not document_quality(values, entries, today)[quality]:
                 continue
             ids.append(doc.pk)
         queryset = queryset.filter(pk__in=ids)
@@ -173,14 +187,23 @@ def _filter_panel_scope(queryset, name, panel_id, ata):
 
 
 def _filter_delivery_slice(queryset, delivery):
+    today = timezone.localdate()
+    if delivery == "all":
+        return queryset
+    if delivery == "approved":
+        return queryset.filter(status="authority_approved")
+    if delivery == "issued":
+        return queryset.filter(release_date__lte=today)
     if delivery.startswith("issued:"):
         status = delivery.removeprefix("issued:")
         statuses = ("unknown", "") if status == "unknown" else (status,)
-        return queryset.filter(release_date__isnull=False, status__in=statuses)
-    unissued = queryset.filter(release_date__isnull=True).alias(
+        return queryset.filter(release_date__lte=today, status__in=statuses)
+    unissued = queryset.filter(Q(release_date__isnull=True) | Q(release_date__gt=today)).alias(
         dashboard_target=Coalesce("revised_target_date", "target_date"),
     )
+    if delivery == "remaining":
+        return unissued
     if delivery == "missing_target":
         return unissued.filter(dashboard_target__isnull=True)
     lookup = "dashboard_target__lt" if delivery == "delayed" else "dashboard_target__gte"
-    return unissued.filter(**{lookup: timezone.localdate()})
+    return unissued.filter(**{lookup: today})

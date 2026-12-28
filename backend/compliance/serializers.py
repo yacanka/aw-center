@@ -126,6 +126,9 @@ def validate_document_identity(project, attributes, instance=None, identity_ids=
 
 class ComplianceDocumentSerializer(serializers.ModelSerializer):
     status_label = serializers.SerializerMethodField()
+    moc_values = serializers.ListField(
+        child=serializers.ChoiceField(choices=tuple("0123456789")), max_length=10, required=False,
+    )
 
     def get_status_label(self, document):
         if not hasattr(self, "_status_labels"):
@@ -181,6 +184,7 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
             "responsible",
             "cat",
             "moc",
+            "moc_values",
             "mom_no",
             "requirements",
             "status",
@@ -249,10 +253,35 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
             }] if panel or name else []
             attributes.update(validate_panel_data(project, panels, []))
 
+    def _normalize_moc(self, attributes):
+        """Keep the numbering token and exact methods in sync, including scalar-only clients."""
+        if "moc" not in attributes and "moc_values" not in attributes:
+            return
+        token = (attributes.get("moc") or "").upper()
+        if token and token not in tuple("0123456789M"):
+            raise serializers.ValidationError({"moc": "Use a digit from 0 to 9 or M."})
+        if "moc_values" not in attributes:
+            if token == "M" and (not self.instance or self.instance.moc == "M"):
+                # Omit unknown details from legacy numbering drafts to preserve the target's list.
+                attributes["moc"] = "M"
+                return
+            attributes["moc_values"] = [token] if token and token != "M" else []
+        methods = sorted(set(attributes["moc_values"]))
+        if methods:
+            expected = methods[0] if len(methods) == 1 else "M"
+            if "moc" in attributes and token != expected:
+                raise serializers.ValidationError({"moc": "The MoC token conflicts with the selected methods."})
+            token = expected
+        elif token and token != "M":
+            raise serializers.ValidationError({"moc_values": "Include the selected method."})
+        attributes["moc"] = token or None
+        attributes["moc_values"] = methods
+
     def validate(self, attributes):
         project = self.context.get("project")
         if project is None:
             raise serializers.ValidationError("Project context is required.")
+        self._normalize_moc(attributes)
         self._validate_panels(attributes, project)
         old_number = self.instance.cover_page.number if self.instance else ""
         if "cover_page" in attributes:

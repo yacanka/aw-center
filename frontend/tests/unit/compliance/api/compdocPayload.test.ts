@@ -1,10 +1,26 @@
 import { expect, it } from 'vitest'
 import { createEmptyCompdoc } from '@/features/compliance/api/compdocCatalog'
 import { normalizeCompdoc } from '@/features/compliance/api/compdocContract'
+import { methodLabel, selectedMethods, setMethods } from '@/features/compliance/models/moc'
 import {
   buildCompdocCreatePayload,
   buildCompdocUpdatePayload
 } from '@/features/compliance/api/compdocPayload'
+
+it('preserves exact methods, the numbering token and legacy methods without details', () => {
+  const document = normalizeCompdoc({ moc: 'M', moc_values: ['4', '6'] })
+  expect(methodLabel(document)).toBe('4, 6')
+  expect(buildCompdocUpdatePayload(document)).toMatchObject({ moc: 'M', moc_values: ['4', '6'] })
+  setMethods(document, ['0'])
+  expect(buildCompdocCreatePayload(document)).toMatchObject({ moc: '0', moc_values: ['0'] })
+  setMethods(document, null)
+  expect(buildCompdocUpdatePayload(document).moc).toBeNull()
+  expect(selectedMethods(normalizeCompdoc({ moc: '2' }))).toEqual(['2'])
+  const legacy = normalizeCompdoc({ moc: 'M' })
+  expect(selectedMethods(legacy)).toEqual(['M'])
+  expect(methodLabel(legacy)).toMatch(/^M · /)
+  expect(buildCompdocUpdatePayload(legacy)).toMatchObject({ moc: 'M', moc_values: [] })
+})
 
 it('round-trips Company without sending its internal key and supports clearing it', () => {
   expect(createEmptyCompdoc().company).toBe('')

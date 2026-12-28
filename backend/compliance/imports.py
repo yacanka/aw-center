@@ -85,6 +85,7 @@ MODEL_FIELDS = {
     "responsible",
     "cat",
     "moc",
+    "moc_values",
     "mom_no",
     "document_no",
     "document_issue",
@@ -405,7 +406,7 @@ def _merge_fields(parts, target, *, editable=False):
             elif field in {"effective_date", "target_date", "revised_target_date", "release_date"}:
                 column.append(_parse_import_date(value, field))
             elif field == "moc":
-                column.append(_normalize_import_moc(value))
+                column.extend(_import_moc_tokens(value))
             else:
                 column.append(str(number_text(value)))
     merged = {}
@@ -421,8 +422,12 @@ def _merge_fields(parts, target, *, editable=False):
         if not unique:
             merged[field] = None
             continue
-        if field == "moc" and len(unique) > 1:
-            merged[field] = "M"
+        if field == "moc":
+            if "M" in unique and len(unique) > 1:
+                raise ValidationError({"moc": "Use M alone or provide individual methods."})
+            merged[field] = unique[0] if len(unique) == 1 else "M"
+            if unique != ["M"]:
+                merged["moc_values"] = unique
             continue
         if field in {"document_no", "document_name", "company", "cover_page_no"}:
             keys = {identity_value(entry) for entry in unique}
@@ -706,8 +711,8 @@ def _document_payload(values, *, editable=False):
     }
 
 
-def _normalize_import_moc(value):
-    """Keep a single MOC or collapse separator-delimited digits to ``M``.
+def _import_moc_tokens(value):
+    """Parse individual methods before merging all rows of the same document.
 
     Excel may return an integral float for a numeric cell in a sparse column.
     Text decimals and adjacent digits are not lists of compliance methods.
@@ -716,10 +721,9 @@ def _normalize_import_moc(value):
         value = int(value)
     text = str(value).strip()
     if text.upper() == "M":
-        return "M"
+        return ["M"]
     if re.fullmatch(r"[0-9](?:[\s,;/|\-]+[0-9])*", text):
-        methods = set(re.findall(r"[0-9]", text))
-        return next(iter(methods)) if len(methods) == 1 else "M"
+        return re.findall(r"[0-9]", text)
     raise ValidationError({
         "moc": "Use a digit from 0 to 9, M, or separator-delimited single digits.",
     })

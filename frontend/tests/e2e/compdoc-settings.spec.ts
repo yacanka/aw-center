@@ -7,8 +7,24 @@ for (const theme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: theme })
       let complianceRole = 'manager'
       let statuses = [
-        { id: 'unknown', value: 'unknown', label: 'Unknown', usage_count: 0, can_delete: false },
-        { id: 'used', value: 'in_review', label: 'In Review', usage_count: 2, can_delete: false }
+        {
+          id: 'unknown',
+          value: 'unknown',
+          label: 'Unknown',
+          usage_count: 0,
+          can_delete: false,
+          publication_stage: 'unknown',
+          stage_locked: true
+        },
+        {
+          id: 'used',
+          value: 'in_review',
+          label: 'In Review',
+          usage_count: 2,
+          can_delete: false,
+          publication_stage: 'unknown',
+          stage_locked: false
+        }
       ]
       await page.route('**/api/**', async (route) => {
         const path = new URL(route.request().url()).pathname
@@ -43,12 +59,22 @@ for (const theme of ['light', 'dark'] as const) {
               value: 'custom_review',
               label,
               usage_count: 0,
+              publication_stage: 'unknown',
+              stage_locked: false,
               can_delete: true
             }
             statuses.push(item)
             return route.fulfill({ status: 201, json: item })
           }
           body = statuses
+        } else if (path.endsWith('/compliance-documents/statuses/used/')) {
+          expect(route.request().method()).toBe('PATCH')
+          expect(route.request().postDataJSON()).toEqual({
+            previous_stage: 'unknown',
+            publication_stage: 'post'
+          })
+          statuses[1].publication_stage = 'post'
+          body = statuses[1]
         } else if (path.endsWith('/compliance-documents/statuses/custom/')) {
           statuses = statuses.filter((item) => item.id !== 'custom')
           return route.fulfill({ status: 204 })
@@ -96,6 +122,11 @@ for (const theme of ['light', 'dark'] as const) {
         .locator('.n-card')
         .filter({ has: page.getByText('Statuses', { exact: true }) })
       await expect(statusCard.getByText('In Review', { exact: true })).toBeVisible()
+      await expect(statusCard.getByLabel('Publication stage · Unknown')).toHaveCount(0)
+      const stage = statusCard.getByLabel('Publication stage · In Review')
+      await stage.click()
+      await page.locator('.n-base-select-menu').getByText('Published', { exact: true }).click()
+      await expect(stage).toContainText('Published')
       await expect(
         statusCard.getByRole('button', { name: 'Delete', exact: true }).first()
       ).toBeDisabled()
@@ -175,6 +206,8 @@ for (const theme of ['light', 'dark'] as const) {
       complianceRole = 'viewer'
       await page.reload()
       await expect(statusCard.getByText('In Review', { exact: true })).toBeVisible()
+      await expect(stage).toHaveCount(0)
+      await expect(statusCard.getByText('Published', { exact: true })).toBeVisible()
       await expect(statusCard.getByRole('button', { name: 'Add status', exact: true })).toHaveCount(
         0
       )

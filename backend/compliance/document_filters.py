@@ -4,7 +4,7 @@ from django.db.models import Case, Exists, F, Min, OuterRef, Q, When
 from django.db.models.functions import Coalesce
 from rest_framework import serializers
 
-from .dashboard import UNISSUED_BUCKETS, filter_dashboard_slice
+from .dashboard import SUMMARY_BUCKETS, UNISSUED_BUCKETS, filter_dashboard_slice
 from .dashboard_analytics import QUALITY_KEYS
 from .risk import LEVEL_KEYS
 from .models import ComplianceDocument, DocumentAtaChapter, DocumentPanel
@@ -20,12 +20,12 @@ TEXT_FILTER_FIELDS = frozenset(
         "document_no",
         "document_issue",
         "responsible",
-        "moc",
         "cat",
         "mom_no",
     }
 )
-SELECT_FILTER_FIELDS = frozenset({"panel", "panel_name", "ata", "status"})
+SELECT_FILTER_FIELDS = frozenset({"panel", "panel_name", "ata", "status", "moc"})
+MOC_CHOICES = tuple("0123456789M")
 DATE_FILTER_FIELDS = frozenset(
     {"target_date", "revised_target_date", "release_date", "created_at", "updated_at"}
 )
@@ -98,6 +98,15 @@ def _filter_selection(queryset, field, values):
         else serializers.CharField(max_length=255 if field == "panel_name" else 128)
     )
     validated = [validator.run_validation(value) for value in values]
+    if field == "moc":
+        selected = {value.upper() for value in validated}
+        if selected.difference(MOC_CHOICES):
+            raise serializers.ValidationError({"moc": "Select a digit from 0 to 9 or M."})
+        matches = Q(moc__in=selected)
+        # JSON arrays store only digit strings. Match whole quoted tokens on SQLite and PostgreSQL.
+        for method in selected - {"M"}:
+            matches |= Q(moc_values__icontains=f'"{method}"')
+        return queryset.filter(matches)
     if field == "ata":
         links = DocumentAtaChapter.objects.filter(document_id=OuterRef("pk"), ata__in=validated)
         return queryset.filter(Q(Exists(links)) | Q(panel_snapshot={}, panel__ata__in=validated))
@@ -143,7 +152,7 @@ def _apply_dashboard_slice(queryset, query_params):
         return queryset
     if delivery is not None:
         issued_status = delivery.removeprefix("issued:")
-        if delivery not in UNISSUED_BUCKETS and not (
+        if delivery not in (*UNISSUED_BUCKETS, *SUMMARY_BUCKETS) and not (
             delivery.startswith("issued:") and 0 < len(issued_status) <= 128
         ):
             raise serializers.ValidationError({"dashboard_delivery": "Invalid delivery bucket."})
@@ -206,6 +215,8 @@ def field_capabilities(field, statuses=()):
     option_source = {"panel": "panels", "ata": "atas"}.get(field)
     if field == "status":
         choices = [{"value": item["value"], "label": item["label"]} for item in statuses]
+    elif field == "moc":
+        choices = [{"value": method, "label": method} for method in MOC_CHOICES]
     return {
         "filter_kind": filter_kind,
         "sortable": public_field in ORDERING_FIELDS,

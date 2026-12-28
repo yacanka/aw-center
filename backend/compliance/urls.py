@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .follow_views import FollowView
+from .quality_views import QualityView
 from .mail_draft import DocumentMailDraftView
 from .doors_export_views import DoorsExportApplyView, DoorsExportAvailabilityView, DoorsExportPreviewView
 from .api import (
@@ -47,6 +48,8 @@ urlpatterns = [
     path("", DocumentCollectionView.as_view(), name="compliance-document-list"),
     path("fields/", DocumentFieldsView.as_view(), name="compliance-document-fields"),
     path("options/", ReferenceOptionCollectionView.as_view(), name="compliance-document-options"),
+    path("quality/check/", QualityView.as_view(), name="compliance-quality-check"),
+    path("quality/export/", QualityView.as_view(export=True), name="compliance-quality-export"),
     path("dashboard/", DashboardView.as_view(), name="compliance-dashboard"),
     path("dashboard/risks/", DashboardRiskPageView.as_view(), name="compliance-dashboard-risks"),
     path("dashboard/executable/", DashboardExecutableView.as_view(), name="compliance-dashboard-executable"),

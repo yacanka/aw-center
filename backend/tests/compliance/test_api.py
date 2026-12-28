@@ -119,6 +119,43 @@ class ComplianceApiTests(CatalogTestMixin, TestCase):
         self.assertEqual(accepted.data["panel"], self.panel.pk)
         self.assertEqual(accepted.data["panel_name"], self.panel.name)
 
+    def test_multiple_moc_round_trip_filter_history_and_legacy_update(self):
+        self.client.force_authenticate(self.editor)
+        created = self.client.post(self.collection_url, {
+            "document_name": "Combined methods", "moc_values": ["6", "4", "4"],
+        }, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertEqual(created.data["moc"], "M")
+        self.assertEqual(created.data["moc_values"], ["4", "6"])
+        document = ComplianceDocument.objects.get(pk=created.data["id"])
+        self.assertEqual(document.history.first().moc_values, ["4", "6"])
+        for values, count in ((["6"], 1), (["4", "6"], 1), (["4", "7"], 1), (["2"], 0), (["M"], 1)):
+            result = self.client.get(self.collection_url, {"moc": values})
+            self.assertEqual(result.data["count"], count, values)
+        url = f"{self.collection_url}{document.pk}/"
+        legacy = self.client.patch(url, {"version": 1, "moc": "M"}, format="json")
+        self.assertEqual(legacy.data["moc_values"], ["4", "6"])
+        self.assertEqual(legacy.data["version"], 1)
+        single = self.client.patch(url, {"version": 1, "moc_values": ["0"]}, format="json")
+        self.assertEqual(single.data["moc"], "0")
+        self.assertEqual(single.data["version"], 2)
+        self.assertEqual(self.client.get(self.collection_url, {"moc": "4"}).data["count"], 0)
+        cleared = self.client.patch(url, {"version": 2, "moc_values": []}, format="json")
+        self.assertIsNone(cleared.data["moc"])
+        self.assertEqual(cleared.data["moc_values"], [])
+
+    def test_invalid_moc_values_or_conflicting_scalar_are_rejected(self):
+        self.client.force_authenticate(self.editor)
+        for fields in (
+            {"moc_values": ["1", "M"]}, {"moc_values": ["12"]}, {"moc_values": [False]},
+            {"moc_values": "4,6"}, {"moc": "4", "moc_values": ["4", "6"]}, {"moc": "X"},
+        ):
+            response = self.client.post(self.collection_url, {
+                "document_name": "Invalid methods", **fields,
+            }, format="json")
+            self.assertEqual(response.status_code, 400, fields)
+        self.assertFalse(ComplianceDocument.objects.exists())
+
     def test_cat_accepts_free_text_and_preserves_optional_values(self):
         document = self.create_document()
         self.client.force_authenticate(self.editor)
@@ -282,6 +319,9 @@ class ComplianceApiTests(CatalogTestMixin, TestCase):
         self.assertTrue(fields["status"]["choices"])
         self.assertEqual(fields["cat"]["filter_kind"], "text")
         self.assertEqual(fields["cat"]["choices"], [])
+        self.assertEqual(fields["moc"]["filter_kind"], "select")
+        self.assertEqual([item["value"] for item in fields["moc"]["choices"]], list("0123456789M"))
+        self.assertNotIn("moc_values", fields)
         self.assertEqual(fields["revised_target_date"]["filter_kind"], "date")
         self.assertTrue(fields["revised_target_date"]["sortable"])
         self.assertFalse(fields["revised_target_date"]["read_only"])

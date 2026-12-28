@@ -38,6 +38,7 @@ class DocumentStatus(models.Model):
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="compliance_statuses")
     value = models.CharField(max_length=128)
     label = models.CharField(max_length=128)
+    publication_stage = models.CharField(max_length=12, blank=True, default="")
     created_at = models.DateTimeField(default=timezone.now, editable=False)
 
     class Meta:
@@ -214,6 +215,7 @@ class ComplianceDocument(models.Model):
     responsible = models.CharField(max_length=64, null=True, blank=True)
     cat = models.CharField(max_length=12, null=True, blank=True)
     moc = models.CharField(max_length=1, null=True, blank=True)
+    moc_values = models.JSONField(default=list, blank=True)
     mom_no = models.CharField(max_length=128, null=True, blank=True)
     requirements = models.JSONField(default=list, blank=True)
     status = models.CharField(
@@ -259,6 +261,11 @@ class ComplianceDocument(models.Model):
     def current_target_date(self):
         """Use the revised target for due calculations when one is recorded."""
         return self.revised_target_date or self.target_date
+
+    @property
+    def moc_text(self):
+        """Lossless workbook and DOORS value, with a fallback for legacy M."""
+        return ", ".join(self.moc_values) or self.moc
 
     def clean(self):
         super().clean()

@@ -13,6 +13,7 @@ from orgs.mail_templates import default_mail_config, render_mail_text, validate_
 from orgs.models import ProjectMailSettings, ResponsibleAssignment
 
 from .panel_assignments import document_panel_data
+from .quality import released_on
 from .project_scope import ProjectComplianceMixin
 
 
@@ -89,7 +90,8 @@ def prepare_mail_draft(document):
     config = ProjectMailSettings.objects.filter(project=document.project).values_list("config", flat=True).first()
     config = validate_mail_config(config) if config else default_mail_config()
     target = document.current_target_date
-    overdue = document.release_date is None and target is not None and target < timezone.localdate()
+    today = timezone.localdate()
+    overdue = not released_on(document.release_date, today) and target is not None and target < today
     template = config["overdue" if overdue else "normal"]
     fields = {
         "project": document.project.name,

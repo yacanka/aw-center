@@ -187,7 +187,7 @@ class ManagementReportTests(CatalogTestMixin, TestCase):
         self.assertEqual(explicit.data["comparison"]["baseline"]["id"], too_old)
         self.assertEqual(explicit.data["comparison"]["deltas"]["document_count"], 0)
         self.assertEqual(self.client.get(f"/api/management-reports/reports/{previous}/", {"baseline": current_id}).status_code, 400)
-        ReportSnapshot.objects.filter(pk=too_old).update(schema_version=2)
+        ReportSnapshot.objects.filter(pk=too_old).update(schema_version=1)
         self.assertEqual(self.client.get(f"/api/management-reports/reports/{current_id}/", {"baseline": too_old}).status_code, 400)
         self.assertEqual(self.client.get(f"/api/management-reports/reports/{current_id}/", {"baseline": "invalid"}).status_code, 400)
 

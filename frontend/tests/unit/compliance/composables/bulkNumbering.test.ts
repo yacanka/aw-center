@@ -90,6 +90,17 @@ describe('bulk cover page numbering', () => {
     await state.submit()
     expect(mocks.create).toHaveBeenCalledTimes(1)
   })
+  it('keeps exact methods on the document while sending M for bulk numbering', async () => {
+    mocks.format.mockResolvedValue({
+      fields: [{ key: 'moc', required: true, default: null, max_length: 1 }]
+    })
+    const state = await setup()
+    state.rows.value[1].selected = false
+    Object.assign(state.rows.value[0].document, { moc: 'M', moc_values: ['4', '6'] })
+    await state.submit()
+    expect(mocks.create.mock.calls[0][2]).toMatchObject({ moc: 'M', moc_values: ['4', '6'] })
+    expect(mocks.create.mock.calls[0][5]).toEqual({ moc: 'M' })
+  })
   it('sends each selected document’s own ATA and MOC values', async () => {
     mocks.format.mockResolvedValue({
       fields: ['ata', 'moc'].map((key) => ({ key, required: true, default: null, max_length: 5 }))

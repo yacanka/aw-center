@@ -401,12 +401,13 @@ class DashboardTests(CatalogTestMixin, TestCase):
             events=[("to_be_issued", date(2026, 8, 1))],
         )
         summary = build_dashboard(self.project, today=TODAY)
-        self.assertEqual(summary["chart_status_counts"], {"to_be_issued": 1})
+        self.assertEqual(summary["chart_status_counts"], {"expected": 1})
+        self.assertEqual(summary["data_quality"]["future_release"], 1)
         self.assertEqual(summary["pending_days"]["ubm"], 0)
         self.assertEqual(summary["data_quality"]["out_of_order_dates"], 0)
         self.assertIsNone(summary["timeline"]["last_actual"])
         self.assertEqual(summary["timeline"]["actual"], [{"x": "22.07.2026", "y": 1}])
-        self.assertEqual(summary["performance"]["actual"]["filled"], 1)
+        self.assertEqual(summary["performance"]["actual"]["filled"], 0)
 
     def test_revised_target_controls_delay_and_scheduled_timeline(self):
         self.document(
@@ -443,11 +444,11 @@ class DashboardTests(CatalogTestMixin, TestCase):
         with self.assertNumQueries(DASHBOARD_QUERIES):
             summary = build_dashboard(self.project, today=TODAY)
         self.assertEqual(summary["publication"], {
-            "issued": {"total": 2, "status_counts": {"custom_review": 1, "to_be_issued": 1}},
-            "not_issued": {"total": 4, "status_counts": {"delayed": 1, "expected": 2, "missing_target": 1}},
+            "issued": {"total": 1, "status_counts": {"custom_review": 1}},
+            "not_issued": {"total": 5, "status_counts": {"delayed": 1, "expected": 2, "missing_target": 2}},
         })
-        self.assertEqual(summary["unissued_moc_counts"], {"1": 2, "2": 1, "": 1})
-        self.assertEqual(summary["performance"]["actual"]["filled"], 2)
+        self.assertEqual(summary["unissued_moc_counts"], {"1": 2, "2": 1, "": 2})
+        self.assertEqual(summary["performance"]["actual"]["filled"], 1)
         self.assertEqual(summary["performance"]["scheduled"]["filled"], 2)
         self.assertEqual(summary["panels"][0]["analytics"]["publication"], summary["publication"])
         self.assertEqual(summary["panel_groups"][0]["analytics"]["unissued_moc_counts"], summary["unissued_moc_counts"])

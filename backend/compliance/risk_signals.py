@@ -3,6 +3,8 @@
 from calendar import monthrange
 from datetime import timedelta
 
+from .quality import released_on
+
 
 def build_risk_signals(document, today):
     """Score canonical fields; workflow history remains informational only."""
@@ -30,7 +32,7 @@ def _months_after(day, months):
 
 
 def _target_signal(target, release, today):
-    if not target or release:
+    if not target or released_on(release, today):
         return None
     if target < today:
         severe_after = _months_after(target, 3)
@@ -53,7 +55,7 @@ def _target_signal(target, release, today):
 
 
 def _review_signal(status, release, today):
-    if not release or release > today:
+    if not released_on(release, today):
         return None
     if status == "authority_review":
         thresholds = [(_months_after(release, 2), 30),

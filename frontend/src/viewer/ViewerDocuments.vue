@@ -110,7 +110,7 @@ const columns: DataTableColumns<ViewerDocument> = [
   { title: 'Panel', key: 'panel' },
   { title: 'ATA', key: 'ata' },
   { title: 'CAT', key: 'cat' },
-  { title: 'MoC', key: 'moc' }
+  { title: 'MoC', key: 'moc', render: (row) => displayField(row, 'moc') }
 ]
 const fields: Array<[keyof ViewerDocument, string]> = [
   ['document_no', 'Doküman no'],
@@ -128,8 +128,9 @@ const fields: Array<[keyof ViewerDocument, string]> = [
 function displayField(row: ViewerDocument, key: keyof ViewerDocument) {
   const value = row[key]
   if (key.endsWith('_date') && typeof value === 'string') return formatTurkishDate(value)
+  if (key === 'moc' && row.moc === 'M') return 'M · Detay bilinmiyor'
   if (key === 'status') return humanizeCompdocStatus(row.status)
-  return row[key] || '—'
+  return typeof value === 'string' && value ? value : '—'
 }
 function openDocument(id: string) {
   void router.push({ query: { ...route.query, document: id } })

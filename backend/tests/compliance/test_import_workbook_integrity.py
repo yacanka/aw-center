@@ -145,6 +145,21 @@ class WorkbookIntegrityTests(CatalogTestMixin, TestCase):
         self.assertEqual(doc.requirements, ["Rule; appendix", "Clause, detail"])
         self.assertEqual((doc.version, result["unchanged_count"]), (1, 1))
 
+    def test_multiple_methods_survive_export_edit_and_reimport(self):
+        doc = self.document("001", "Methods", moc="M", moc_values=["4", "6"])
+        content = self.client.get(self.base + "export/").content
+        book = load_workbook(BytesIO(content))
+        sheet = book.active
+        columns = {cell.value: cell.column for cell in sheet[1]}
+        self.assertEqual(sheet.cell(2, columns["MOC"]).value, "4, 6")
+        self.assertEqual(self.run_import(content)["unchanged_count"], 1)
+        sheet.cell(2, columns["MOC"]).value = "6 / 7"
+        edited = BytesIO()
+        book.save(edited)
+        self.assertEqual(self.run_import(edited.getvalue())["updated_count"], 1)
+        doc.refresh_from_db()
+        self.assertEqual((doc.moc, doc.moc_values), ("M", ["6", "7"]))
+
     def test_editable_export_contains_literal_lists_and_clears_an_empty_optional_cell(self):
         doc = self.document("001", "Handbook", notes="before", requirements=["Clause; detail", "Other, detail"])
         book = load_workbook(BytesIO(self.client.get(self.base + "export/").content))

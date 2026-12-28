@@ -20,9 +20,22 @@ The exact, case-sensitive keywords `ata` and `moc` use the document's values.
 Choose an assigned ATA when a document has multiple chapters. A single chapter
 is selected automatically. The format receives the chapter without hyphens
 while preserving leading zeros (`05-10` becomes `0510`).
-`moc` uses the document's MOC value, including `0`. Missing required values or values longer
-than the format allows prevent submission; correct the document first. Other
-keyword names, including `ATA` and `ata_chapter`, remain manual.
+`moc` sends the selected digit (including `0`) or `M` for multiple methods. The
+allocation snapshot retains the individual digits for the document. Missing
+required values or values longer than the format allows prevent submission.
+Other keyword names, including `ATA` and `ata_chapter`, remain manual.
+
+Select individual methods together in **MoC**. A row showing `4, 6` matches
+either digit in the table filter and exports as `4, 6` to Excel and DOORS.
+The filter option `M` includes both known combinations and old records with
+unknown details. Clear a legacy `M` before selecting its individual methods.
+
+The document API returns the numbering token in `moc` and the sorted, distinct
+digits in `moc_values` (for example, `["4", "6"]`). Sending only `moc_values`
+derives the token. An empty list clears the methods. Sending both `"moc": "M"`
+and `"moc_values": []` records unknown details. A scalar-only `M` from a legacy
+client or workbook preserves any existing combination. Repeating the query
+parameter (`?moc=4&moc=6`) selects documents matching any listed method.
 
 Requests are submitted sequentially through the existing document allocation API.
 Each document retains its own operation ID and versioned snapshot for retries.

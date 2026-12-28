@@ -140,8 +140,8 @@ timestamp. HTTP 409 indicates a stale version. Reload and reapply the edit.
 ## Metric definitions
 
 - The status chart derives **Delayed** from an unissued document whose current target
-  is before today and which has no delivery date. This does not change stored
-  workflow status or the existing `status_counts` contract.
+  is before today and whose release date is missing or in the future. This leaves stored
+  workflow status and the existing `status_counts` contract unchanged.
 - Burndown lines count remaining documents against current target dates and actual
   release dates. Future delivery dates do not count as actual deliveries.
   Documents with no delivery evidence remain outstanding, including unknown status.
@@ -158,8 +158,8 @@ timestamp. HTTP 409 indicates a stale version. Reload and reapply the edit.
 ## Risk policy v2 (issue #127)
 
 The effective target is the revised target when present, otherwise the original.
-A recorded release date suppresses overdue and approaching-target points,
-including when the release date is in the future.
+A release date on or before today in Europe/Istanbul suppresses overdue and
+approaching-target points. Future dates remain open and trigger a quality finding.
 
 | Signal | Points |
 | --- | --- |
@@ -197,8 +197,8 @@ descending, then name and document ID. Signal severity remains independently
 `high`, `medium` or `low`. Policy metadata exposes version 2, `very_high_score=90`,
 `high_score=70`, `medium_score=30`, `max_score=100` and `priority_limit=25`.
 The removed `none`, `long_wait_days` and `authority_aging_days` fields are not
-part of v2. Backend and frontend must be deployed together; no schema migration
-is required. Opening a priority uses its document ID. Private document bodies,
+part of v2. Deploy the backend and frontend together. Apply migration
+`compliance.0006_moc_values_publication_stage` for method details and quality checks. Opening a priority uses its document ID. Private document bodies,
 paths, recipients and actor details are not included.
 
 The **Risky documents** card loads 25 rows at a time from the project-scoped

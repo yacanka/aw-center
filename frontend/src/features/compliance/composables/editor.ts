@@ -459,8 +459,13 @@ export function useCompDocEditor(canEdit: Ref<boolean>, canAdd = canEdit, canInt
       opened: comparedFields(baseline),
       attempted: comparedFields(draft)
     }
+    // Method details and their numbering token are a single edit across a CAS retry.
+    const methodsChanged =
+      draft.moc !== baseline.moc ||
+      JSON.stringify(draft.moc_values) !== JSON.stringify(baseline.moc_values)
     // Refresh fields the user left alone, preserving intentional edits across the CAS retry.
     for (const key of Object.keys(latest) as Array<keyof ICompDoc>) {
+      if (methodsChanged && (key === 'moc' || key === 'moc_values')) continue
       if (JSON.stringify(draft[key]) === JSON.stringify(baseline[key])) {
         Object.assign(draft, { [key]: latest[key] })
       }

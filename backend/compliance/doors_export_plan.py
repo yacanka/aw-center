@@ -113,6 +113,7 @@ def read_source(project, row_limit):
             "effective_date": document.export_effective_date,
             "status": workbook_status_label(document.status, labels),
             "panel_assignments": _panel_text(document),
+            "moc": document.moc_text,
             "requirements": "\n".join(document.requirements),
             "signature_panel": "\n".join(document.signature_panel),
         }

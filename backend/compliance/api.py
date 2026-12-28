@@ -12,7 +12,7 @@ from awcenter.pagination import StandardResultsSetPagination
 from orgs.access_policy import require_compliance_permission, require_project_role
 from orgs.models import PanelAtaChapter, ProjectRoleAssignment
 
-from .status_catalog import create_status, delete_status, status_options, status_payload
+from .status_catalog import create_status, delete_status, status_options, status_payload, update_publication_stage
 from .export_workbook import ExportCellLimitError, ExportPanelLimitError, create_compliance_workbook
 from .project_scope import ProjectComplianceMixin
 from .models import ComplianceDocument, DocumentAtaChapter, WorkflowEvent
@@ -36,6 +36,9 @@ class StatusCollectionView(ProjectComplianceMixin, APIView):
 
 class StatusDetailView(ProjectComplianceMixin, APIView):
     minimum_role = ProjectRoleAssignment.Role.MANAGER
+
+    def patch(self, request, project_slug, status_id):
+        return Response(update_publication_stage(self.project, status_id, request.data))
 
     def delete(self, request, project_slug, status_id):
         delete_status(self.project, status_id)
@@ -142,7 +145,10 @@ class DocumentHistoryView(ProjectComplianceMixin, APIView):
 class DocumentFieldsView(ProjectComplianceMixin, APIView):
     def get(self, request, project_slug):
         options = status_options(self.project)
-        excluded = {"project", "history", "version", "document_name_key", "document_no_key", "company_key", "panel_snapshot"}
+        excluded = {
+            "project", "history", "version", "document_name_key", "document_no_key",
+            "company_key", "panel_snapshot", "moc_values",
+        }
         fields = [
             {
                 "key": field.name,

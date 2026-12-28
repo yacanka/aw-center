@@ -6,9 +6,11 @@ from django.db import transaction
 from django.db.models import Count, F
 from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import APIException, ValidationError
+from rest_framework.serializers import ChoiceField
 
 from orgs.models import Project
 from .models import ComplianceDocument, DocumentStatus
+from .quality import fixed_stage
 
 
 DEFAULT_STATUS_LABELS = {"to_be_issued": "In Design", "airworthiness_review": "Aw Review"}
@@ -69,7 +71,30 @@ def status_options(project):
 
 def status_payload(item, count=0):
     return {"id": str(item.pk), "value": item.value, "label": display_status_label(item.value, item.label),
+            "publication_stage": fixed_stage(item.value) or item.publication_stage or "unknown",
+            "stage_locked": fixed_stage(item.value) is not None,
             "usage_count": count, "can_delete": item.value != "unknown" and count == 0}
+
+
+def update_publication_stage(project, status_id, data):
+    """Only custom statuses are editable. Check the observed value under the catalog lock."""
+    if not isinstance(data, dict):
+        raise ValidationError({"detail": "Expected an object."})
+    field = ChoiceField(
+        choices=("pre", "post", "unknown")
+    )
+    previous = field.run_validation(data.get("previous_stage"))
+    requested = field.run_validation(data.get("publication_stage"))
+    with lock_status_project(project):
+        item = get_object_or_404(DocumentStatus, project=project, pk=status_id)
+        if fixed_stage(item.value) is not None:
+            raise ValidationError({"publication_stage": "This stage is fixed."})
+        if (item.publication_stage or "unknown") != previous:
+            raise StatusConflict("The publication stage changed. Reload and try again.")
+        item.publication_stage = requested
+        item.save(update_fields=["publication_stage"])
+        count = ComplianceDocument.objects.filter(project=project, status=item.value).count()
+        return status_payload(item, count)
 
 
 def create_status(project, label):

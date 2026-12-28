@@ -13,9 +13,12 @@ from .models import RevisionCheck
 
 def compliance_attention_items(user, item_factory, visible):
     follows = active_follows(user)
-    late = follows.filter(document__release_date__isnull=True).alias(
+    today = timezone.localdate()
+    late = follows.filter(
+        Q(document__release_date__isnull=True) | Q(document__release_date__gt=today)
+    ).alias(
         target=Coalesce("document__revised_target_date", "document__target_date"),
-    ).filter(target__lt=timezone.localdate()).order_by("target", "pk")
+    ).filter(target__lt=today).order_by("target", "pk")
     # Do not turn an AW Center edit into a vendor alert. Evidence is only valid
     # while the identity and registered issue still match the checked snapshot.
     revisions = RevisionCheck.objects.filter(
@@ -51,7 +54,7 @@ def _overdue_item(factory, follow):
         kind="compliance_overdue",
         severity="warning",
         title=f"Delivery overdue: {document.document_name}",
-        detail=f"No delivery has been recorded for the {target:%d.%m.%Y} target.",
+        detail=f"No delivery has occurred by today for the {target:%d.%m.%Y} target.",
         guidance="Consider emailing the responsible people about the overdue delivery.",
         mail_target={"project": document.project.slug, "document_id": str(document.pk)},
         action_label="Open document",

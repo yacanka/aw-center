@@ -1,3 +1,5 @@
+import { qualityRules } from '../models/qualityRules.ts'
+
 export const DASHBOARD_FILTER_KEYS = [
   'dashboard_delivery',
   'dashboard_cat',
@@ -25,17 +27,14 @@ function readDashboardSlice({
   const slice: Record<string, string> = {}
   if (
     typeof delivery === 'string' &&
-    (/^(delayed|expected|missing_target)$/.test(delivery) ||
+    (/^(all|issued|remaining|approved|delayed|expected|missing_target)$/.test(delivery) ||
       /^issued:[\s\S]{1,128}$/u.test(delivery))
   )
     slice.dashboard_delivery = delivery
   if (isBoundedText(cat, 12, true)) slice.dashboard_cat = cat
   if (typeof risk === 'string' && ['very_high', 'high', 'medium', 'low'].includes(risk))
     slice.dashboard_risk = risk
-  if (
-    typeof quality === 'string' &&
-    ['missing_panel', 'blank_cover_page', 'unknown_status', 'out_of_order_dates'].includes(quality)
-  )
+  if (typeof quality === 'string' && qualityRules.some((rule) => rule.key === quality))
     slice.dashboard_quality = quality
   return slice
 }

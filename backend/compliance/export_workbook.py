@@ -297,7 +297,7 @@ def _export_document_row(document, reference, labels):
         "document_issue": document.document_issue,
         "responsible": document.responsible,
         "cat": document.cat,
-        "moc": document.moc,
+        "moc": document.moc_text,
         "mom_no": document.mom_no,
         "requirements": "\n".join(document.requirements or ()),
         "status": workbook_status_label(document.status, labels),

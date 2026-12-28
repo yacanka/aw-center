@@ -44,6 +44,7 @@ const EMPTY_COMPDOC: ICompDoc = {
   responsible: '',
   cat: null,
   moc: null,
+  moc_values: [],
   mom_no: '',
   requirements: [],
   status_flow: [],
@@ -61,6 +62,7 @@ const EMPTY_COMPDOC: ICompDoc = {
 export function createEmptyCompdoc(): ICompDoc {
   return {
     ...EMPTY_COMPDOC,
+    moc_values: [],
     signature_panel: [],
     requirements: [],
     status_flow: [],

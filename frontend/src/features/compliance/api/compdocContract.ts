@@ -82,6 +82,7 @@ export function normalizeCompdoc(value: unknown): ICompDoc {
     responsible: stringValue(value.responsible),
     cat: nullableString(value.cat),
     moc: nullableString(value.moc),
+    moc_values: stringArray(value.moc_values),
     mom_no: stringValue(value.mom_no),
     requirements: stringArray(value.requirements),
     status_flow: [],

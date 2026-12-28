@@ -27,6 +27,7 @@ export interface ICompDoc {
   responsible: string
   cat: string | null
   moc: string | null
+  moc_values?: string[]
   mom_no: string
   requirements: string[]
   status_flow: IStatusFlow[]
@@ -87,6 +88,7 @@ export interface ICompDocFieldsContractResponse {
 }
 
 export interface IColumnSetting {
+  underName?: boolean
   key: string
   width: number
   sorter: boolean

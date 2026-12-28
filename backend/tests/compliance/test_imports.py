@@ -632,8 +632,11 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         self.assertEqual(len(summary["panel_groups"]), 1)
         self.assertEqual(len(summary["panels"]), 1)
         expected = {
-            "issue_count": 2, "missing_panel": 0, "unknown_status": 1,
-            "blank_cover_page": 1, "out_of_order_dates": 0,
+            "issue_count": 3, "unknown_status": 1, "blank_cover_page": 1, "missing_target": 1,
+            "missing_panel": 0, "missing_ata": 0, "out_of_order_dates": 0,
+            "missing_document_no": 0, "missing_document_issue": 0, "missing_release": 0,
+            "missing_cover_issue": 0, "unexpected_release": 0, "future_release": 0,
+            "moc_mismatch": 0, "cam_single": 0, "unchecked_moc": 0, "unchecked_stage": 1,
         }
         for scope, analytics in (
             ("project", summary),
@@ -1074,6 +1077,7 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         self.assertEqual(self.confirm(initial, preview.data["confirmation_token"]).status_code, 201)
         document = ComplianceDocument.objects.get()
         self.assertEqual(document.moc, "2")
+        self.assertEqual(document.moc_values, ["2"])
 
         multiple = self.workbook(moc="1,2\n3")
         preview = self.preview(multiple)
@@ -1081,6 +1085,7 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         self.assertEqual(self.confirm(multiple, preview.data["confirmation_token"]).status_code, 201)
         document.refresh_from_db()
         self.assertEqual(document.moc, "M")
+        self.assertEqual(document.moc_values, ["1", "2", "3"])
         version = document.version
         history_count = document.history.count()
 
@@ -1091,8 +1096,17 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
                 self.assertEqual(self.confirm(content, preview.data["confirmation_token"]).status_code, 201)
                 document.refresh_from_db()
                 self.assertEqual(document.moc, "M")
+                self.assertEqual(document.moc_values, ["1", "2", "3"])
                 self.assertEqual(document.version, version)
                 self.assertEqual(document.history.count(), history_count)
+
+        changed = self.workbook(moc="6,4,6")
+        preview = self.preview(changed)
+        self.assertEqual(preview.data["updated_count"], 1, preview.data)
+        self.assertEqual(self.confirm(changed, preview.data["confirmation_token"]).status_code, 201)
+        document.refresh_from_db()
+        self.assertEqual((document.moc, document.moc_values), ("M", ["4", "6"]))
+        self.assertEqual(document.version, version + 1)
 
     def test_excel_lowercase_moc_is_saved_as_uppercase(self):
         content = self.workbook(moc=" m ")

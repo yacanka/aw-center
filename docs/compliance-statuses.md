@@ -22,8 +22,9 @@ Any current use prevents deletion. Historical use alone does not prevent deletio
 
 Under `/api/projects/<slug>/compliance-documents/`:
 
-- `GET statuses/` returns `{id, value, label, usage_count, can_delete}` entries.
+- `GET statuses/` returns `{id, value, label, usage_count, can_delete, publication_stage, stage_locked}` entries.
 - `POST statuses/` accepts `{label}` and returns the created entry; equivalent existing codes return 409.
+- `PATCH statuses/<uuid>/` accepts `{previous_stage, publication_stage}` for a manager editing a custom status. Stages are `pre`, `post` and `unknown`. A stale previous stage returns 409. Fixed stages reject changes.
 - `DELETE statuses/<uuid>/` returns 204, or 409 for protected/in-use options.
 
 Document responses add `status_label`; the existing `status` string is unchanged. Field metadata and dashboard vocabulary are project-specific. Session authentication, CSRF, project roles, document versions and signed import confirmation remain enforced.
@@ -35,7 +36,11 @@ import preserves custom statuses and document history.
 This baseline does not upgrade earlier development databases; see the
 [local reset runbook](local-database-reset.md).
 
-Known status codes retain existing delay, approval and risk calculations. Custom codes appear in counts/charts under their own label but acquire no implicit workflow semantics.
+Publication stage controls the quality checks for expected release evidence.
+A pre-publication status with a release date and a post-publication status
+without a release date both generate findings. Custom statuses start unclassified.
+Changing their stage leaves workflow history, delivery counts and approval rules
+unchanged. Delivery requires a release date on or before today in Europe/Istanbul.
 
 ## Document field contract (issue #139)
 

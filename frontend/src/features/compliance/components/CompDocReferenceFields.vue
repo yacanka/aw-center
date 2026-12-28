@@ -28,16 +28,18 @@
           @keydown.enter.prevent
         />
       </n-form-item-gi>
-      <n-form-item-gi span="0:12 700:2" path="moc" label="MoC">
+      <n-form-item-gi span="0:12 700:4" path="moc" label="MoC">
         <n-select
-          v-model:value="compdoc.moc"
-          :options="mocOptions"
+          :value="methods"
+          :options="methodOptions"
+          multiple
           clearable
           :disabled="readonly"
-          :status="changed('moc')"
+          :status="methods.join() === selectedMethods(original).join() ? '' : 'warning'"
+          @update:value="setMethods(compdoc, $event)"
         />
       </n-form-item-gi>
-      <n-form-item-gi span="0:12 700:8" path="mom_no" label="MoM No">
+      <n-form-item-gi span="0:12 700:6" path="mom_no" label="MoM No">
         <n-input
           v-model:value="compdoc.mom_no"
           maxlength="128"
@@ -64,14 +66,25 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
 import { mocOptions } from '@/features/compliance/api/compdocCatalog'
+import { selectedMethods, setMethods, unknownMethodsLabel } from '../models/moc'
 
 const props = defineProps<{
   compdoc: ICompDoc
   original: ICompDoc
   readonly: boolean
 }>()
+
+const methods = computed(() => selectedMethods(props.compdoc))
+const methodOptions = computed(() =>
+  mocOptions.map(({ value, label }) => ({
+    value,
+    label: value === 'M' ? unknownMethodsLabel() : label,
+    disabled: methods.value.length > 0 && (value === 'M') !== methods.value.includes('M')
+  }))
+)
 
 function changed(field: keyof ICompDoc): '' | 'warning' {
   return props.original[field] === props.compdoc[field] ? '' : 'warning'

@@ -14,7 +14,7 @@ from compliance.dashboard import build_dashboard
 from compliance.models import ComplianceDocument, WorkflowEvent
 from management_reports.models import ReportSnapshot
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 METRIC_KEYS = (
     "document_count",
     "issued_count",
