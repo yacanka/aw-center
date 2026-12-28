@@ -89,7 +89,18 @@ function move(key: string, offset: number) {
           >
         </n-space>
       </div>
-      <div class="column-controls">
+      <n-checkbox
+        v-if="
+          setting.key === 'document_no' && settings.some((item) => item.key === 'document_name')
+        "
+        v-model:checked="setting.underName"
+        class="number-placement"
+        >Show number under document name</n-checkbox
+      >
+      <div
+        v-if="!setting.underName || !settings.some((item) => item.key === 'document_name')"
+        class="column-controls"
+      >
         <div>
           <n-text depth="3">Width (px)</n-text
           ><n-input-number

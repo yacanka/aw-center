@@ -90,11 +90,13 @@ test('builds safe operator-facing compliance document labels', () => {
   assert.equal(joinCompdocValues([]), 'Not assigned')
 })
 
-test('opens row workspaces without restoring an actions column', () => {
+test('opens workspaces from the name, keyboard, double-click and row menu', () => {
   assert.match(tableSource, /:row-props="rowProps"/)
   assert.match(workspaceController, /onDblclick: \(\) => openWorkspace\(document\)/)
   assert.doesNotMatch(workspaceController, /onClick: \(\) => openWorkspace\(document\)/)
   assert.match(tableSource, /Select a document name/)
+  assert.match(tableSource, /key: 'actions'.*render: renderActions/)
+  assert.match(tableSource, /key === 'open'\) workspace\.openWorkspace\(row\)/)
   assert.match(overridesSource, /RouterLink/)
   assert.match(workspaceController, /event\.key === 'Enter'/)
   assert.match(tableSource, /<CompDocWorkspace/)
@@ -108,7 +110,7 @@ test('opens row workspaces without restoring an actions column', () => {
 })
 
 test('keeps the CompDoc filter header mounted for empty results', () => {
-  assert.match(tableSource, /max-height="max\(320px, calc\(100vh - 300px\)\)"/)
+  assert.match(tableSource, /max-height="max\(320px, calc\(100dvh - 425px\)\)"/)
   assert.match(tableSource, /:filter-icon-popover-props="table\.filterIconPopover"/)
 })
 
@@ -316,8 +318,16 @@ test('personal follows use the canonical scoped resource without user or documen
 })
 
 test('explains the bounded register export and cleans download resources', async () => {
-  const downloader = await readFile(
-    new URL('../../src/features/compliance/components/Downloader.vue', import.meta.url),
+  const toolbar = await readFile(
+    new URL('../../src/features/compliance/components/CompDocTableToolbar.vue', import.meta.url),
+    'utf8'
+  )
+  const table = await readFile(
+    new URL('../../src/features/compliance/pages/CompDocTable.vue', import.meta.url),
+    'utf8'
+  )
+  const overview = await readFile(
+    new URL('../../src/features/compliance/components/CompDocOverview.vue', import.meta.url),
     'utf8'
   )
 
@@ -329,9 +339,11 @@ test('explains the bounded register export and cleans download resources', async
     new URL('../../src/shared/services/download.ts', import.meta.url),
     'utf8'
   )
-  assert.match(downloader, /all active documents/)
-  assert.match(downloader, /store\.downloadExcel/)
-  assert.doesNotMatch(downloader, /n-modal|setTimeout/)
+  assert.match(toolbar, /all active documents/)
+  assert.match(toolbar, /emit\('exportExcel'\)/)
+  assert.match(table, /@export-excel="store\.downloadExcel"/)
+  assert.doesNotMatch(overview, /Downloader|downloadExcel/)
+  assert.doesNotMatch(toolbar, /n-modal|setTimeout/)
   assert.match(controller, /exportCompdocWorkbook\(project, request.signal\)/)
   assert.match(controller, /saveBlobAsFile\(file/)
   assert.match(download, /URL\.revokeObjectURL\(url\)/)

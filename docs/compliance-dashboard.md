@@ -10,8 +10,8 @@ sequence-ordered `WorkflowEvent` records. Table pagination does not limit analyt
 Assign the built-in **Dashboard User** role from the Users screen to open a
 dedicated Certification Dashboard workspace at sign-in. Assign each user's
 Compliance project roles separately to control which projects and actions they
-can access. The workspace includes the project dashboard, Compliance Documents,
-and the Cover Page Creator tool linked from the project picker.
+can access. The project picker opens the project dashboard or Compliance
+Documents. The document row menu offers single-document cover generation.
 The server enforces this scope even when the account has other AW Center roles.
 For DOORS imports, a Dashboard User with Compliance edit access can use modules
 already mapped to their projects. DocProof lookups use document numbers from
@@ -40,6 +40,17 @@ resolve to `12-34`, and `Chapter 12 general` resolves to `12-00`. Enter multiple
 chapters on separate lines. A document can have several panels. When the
 catalog and workbook evidence leave more than one possible panel, the
 import stores the chapter on the document and reports an assignment warning.
+
+## Document actions
+
+Use **Export → Export Excel** for the complete active project register, including
+documents outside the current table filters. It uses the same export as the
+former Overview shortcut.
+
+Right-click a row or use its actions menu to edit a document with edit access
+or create its DOCX cover page. Save a cover number and issue first. The cover
+uses saved values, the configured template and the project name when no cover
+label rule is configured. AS and CVE names require Organization read access.
 
 ## Permanent deletion
 

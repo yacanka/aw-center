@@ -2,9 +2,24 @@
 import { errorText } from '@/shared/api/errorLanguage'
 import { viewPreferences } from '@/shared/utils/viewPreferences'
 import { showErrorMessage } from '@/shared/services/notify'
+import { saveBlobAsFile } from '@/shared/services/download'
+import { downloadCoverPage } from '../api/compdocFiles'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
-import { computed, ref, watch, nextTick, shallowRef, onBeforeUnmount } from 'vue'
-import { useThemeVars } from 'naive-ui'
+import { computed, h, ref, watch, nextTick, shallowRef, onBeforeUnmount } from 'vue'
+import {
+  NButton,
+  NCheckbox,
+  NDropdown as RowDropdown,
+  NIcon,
+  useThemeVars,
+  type DataTableColumns,
+  type PaginationInfo
+} from 'naive-ui'
+import { Keyboard20Regular, MoreHorizontal20Regular } from '@vicons/fluent'
+import CompDocPageSize from '../components/CompDocPageSize.vue'
+import CompDocTableOptions from '../components/CompDocTableOptions.vue'
+import CompDocQuality from '../components/CompDocQuality.vue'
+import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { useRoute, useRouter } from 'vue-router'
 import UpdateForm from '@/features/compliance/components/CompDocPopup.vue'
 import CompDocWorkspace from '@/features/compliance/components/CompDocWorkspace.vue'
@@ -42,6 +57,7 @@ import { getDoorsExportAvailability, type DoorsExportAvailability } from '../api
 import './CompDocTable.css'
 
 const theme = useThemeVars()
+const t = useInterfaceText()
 const route = useRoute()
 const router = useRouter()
 const store = provideCompdocController()
@@ -140,13 +156,51 @@ async function openSummary() {
   }
 }
 const followMonitor = useFollowMonitor()
+const qualityOpen = ref(false)
+const qualitySelection = ref(new Set<string>())
 const workspace = useCompdocWorkspace(store, (id) => {
+  qualitySelection.value.delete(id)
   void followMonitor?.refresh()
   if (route.query.document === id) clearLinkedDocument()
 })
 const { activeDocument, closeWorkspace, confirmDocumentDeletion, workspaceVisible } = workspace
-const mailMenu = ref<{ x: number; y: number; target: MailTarget }>()
+const rowMenu = shallowRef<{ x: number; y: number; row: ICompDoc }>()
 const mailTarget = ref<MailTarget>()
+const coverRequest = shallowRef<AbortController>()
+const rowActions = computed(() => [
+  { key: 'open', label: t('Open workspace') },
+  ...(canChange.value ? [{ key: 'edit', label: t('Edit') }] : []),
+  {
+    key: 'cover',
+    label: coverRequest.value ? t('Creating cover page…') : t('Create cover page'),
+    disabled: Boolean(coverRequest.value)
+  },
+  { key: 'mail', label: 'E-posta hazırla' }
+])
+
+async function createCoverPage(id: string) {
+  if (coverRequest.value) return
+  const request = new AbortController()
+  coverRequest.value = request
+  try {
+    const file = await downloadCoverPage(project.value, id, request.signal)
+    if (!request.signal.aborted) saveBlobAsFile(file, `cover-${id}.docx`)
+  } catch (error) {
+    if (!request.signal.aborted) showErrorMessage(formatApiErrorFeedback(error))
+  } finally {
+    if (coverRequest.value === request) coverRequest.value = undefined
+  }
+}
+
+function selectRowAction(key: string, row = rowMenu.value?.row) {
+  rowMenu.value = undefined
+  if (!row?.id || !canView.value) return
+  if (key === 'open') workspace.openWorkspace(row)
+  if (key === 'edit' && canChange.value) popup.value?.openModal(row, 'update')
+  if (key === 'cover') void createCoverPage(row.id)
+  if (key === 'mail') mailTarget.value = { project: project.value, document_id: row.id }
+}
+
 function rowProps(document: ICompDoc) {
   const base = workspace.rowProps(document)
   const openMenu = (event: MouseEvent | KeyboardEvent) => {
@@ -154,10 +208,10 @@ function rowProps(document: ICompDoc) {
     event.preventDefault()
     const row = event.currentTarget.getBoundingClientRect()
     const pointer = event instanceof MouseEvent && (event.clientX || event.clientY)
-    mailMenu.value = {
+    rowMenu.value = {
       x: pointer ? event.clientX : Math.max(row.left, 0) + 16,
       y: pointer ? event.clientY : row.bottom,
-      target: { project: project.value, document_id: document.id }
+      row: document
     }
   }
   return {
@@ -170,7 +224,7 @@ function rowProps(document: ICompDoc) {
         (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
       ) {
         openMenu(event)
-      } else if (!mailMenu.value) base.onKeydown(event)
+      } else if (!rowMenu.value) base.onKeydown(event)
     }
   }
 }
@@ -222,7 +276,83 @@ const table = useCompdocRemoteTable({
   dashboardFilters,
   store
 })
-const displayColumns = computed(() => table.columns.value)
+const tableOptions = ref<InstanceType<typeof CompDocTableOptions>>()
+const pagination = computed(() => ({
+  ...table.pagination.value,
+  pageSlot: 6,
+  prefix: (info: PaginationInfo) => h(CompDocPageSize, { info, onChange: table.handlePageSize })
+}))
+const displayColumns = computed<DataTableColumns<ICompDoc>>(() => {
+  const combined = table.settings.state.list.some(
+    (item) => item.key === 'document_no' && item.underName
+  )
+  const columns = table.columns.value
+    .filter((column) => !combined || !('key' in column) || column.key !== 'document_no')
+    .map((column) => {
+      if (!('key' in column) || 'children' in column) return column
+      if (column.key === 'document_name')
+        return {
+          ...column,
+          title: combined ? 'Document' : column.title,
+          ellipsis: false,
+          render: overrides.documentRenderer(combined, Boolean(column.ellipsis))
+        }
+      if (column.key === 'document_issue') return { ...column, title: 'Issue' }
+      if (column.key === 'target_date') return { ...column, title: 'Target date' }
+      return column
+    })
+  if (!columns.length) return []
+  return [
+    ...columns,
+    { key: 'actions', title: '', width: 80, align: 'center', render: renderActions }
+  ]
+})
+function renderActions(row: ICompDoc) {
+  if (!row.id) return null
+  const documentId = row.id
+  const label = t('Select for quality check') + ' · ' + row.document_name
+  const selected = qualitySelection.value.has(documentId)
+  return h(
+    'div',
+    { class: 'register-row-actions', onDblclick: (event: MouseEvent) => event.stopPropagation() },
+    [
+      h(NCheckbox, {
+        'aria-label': label,
+        title: label,
+        checked: selected,
+        disabled: !selected && qualitySelection.value.size >= 10000,
+        onUpdateChecked: (checked: boolean) => {
+          if (checked) qualitySelection.value.add(documentId)
+          else qualitySelection.value.delete(documentId)
+        }
+      }),
+      renderRowMenu(row)
+    ]
+  )
+}
+function renderRowMenu(row: ICompDoc) {
+  return h(
+    RowDropdown,
+    {
+      trigger: 'click',
+      placement: 'bottom-end',
+      options: rowActions.value,
+      onSelect: (key: string) => selectRowAction(key, row)
+    },
+    () =>
+      h(
+        NButton,
+        {
+          quaternary: true,
+          size: 'small',
+          'aria-label': 'Actions · ' + row.document_name,
+          'aria-haspopup': 'menu',
+          onDblclick: (event: MouseEvent) => event.stopPropagation()
+        },
+        { icon: () => h(NIcon, { component: MoreHorizontal20Regular, size: 21 }) }
+      )
+  )
+}
 const tableScrollX = computed(() =>
   displayColumns.value.reduce((total, column) => {
     const width = 'width' in column ? Number(column.width) : 0
@@ -233,7 +363,11 @@ const tableScrollX = computed(() =>
 let linkedDocumentRequest = 0
 function resetWorkspace() {
   linkedDocumentRequest++
-  mailMenu.value = undefined
+  qualityOpen.value = false
+  qualitySelection.value.clear()
+  rowMenu.value = undefined
+  coverRequest.value?.abort()
+  coverRequest.value = undefined
   mailTarget.value = undefined
   loadingSummary.value = false
   issueChecks.reset()
@@ -335,105 +469,135 @@ void projectCatalog.load().catch(() => undefined)
   </n-alert>
 
   <template v-if="catalogReady && canView" :key="store.scopeVersion">
-    <CompDocTableToolbar
-      ref="toolbar"
-      :key="project"
-      :project="project"
-      :can-import="canAdd"
-      :can-import-doors="canImportDoors"
-      :can-integrate="canIntegrate"
-      :can-edit="canChange"
-      :can-number-existing="canNumberExisting"
-      :can-export-doors="doorsAvailability?.allowed"
-      :exporting-excel="store.exporting"
-      :can-create="canAdd"
-      :can-open-allocations="canImportDoors"
-      :numbering-disabled="store.isLoading"
-      :can-view-audits="canViewAudits"
-      :count="store.pagination.count"
-      :page-size="table.pageSize.value"
-      :search-value="table.search.value"
-      :checking="issueChecks.checking.value || issueChecks.connecting.value"
-      :missing-providers="issueChecks.missingProviders.value"
-      @connect="issueChecks.connect"
-      :allow-teamcenter="allowTeamcenter"
-      :progress="issueChecks.progress.value"
-      @import="upload.setActive(true)"
-      @import-doors="doorsImport.setActive(true)"
-      @export-excel="store.downloadExcel"
-      @export-doors="doorsExport?.setActive(true)"
-      @check-export-availability="exportAvailabilityRefresh++"
-      @create="createDocument"
-      @number-missing="bulkNumbering?.open()"
-      :loading-summary="loadingSummary"
-      @summary="openSummary"
-      @check="issueChecks.checkAll"
-      @settings="router.push({ name: 'compdocsSettings', query: { project } })"
-      @page-size="table.handlePageSize"
-      @search="table.updateCustomFilter('search', $event)"
-    >
-      <template #saved-views>
-        <router-link
-          :to="{ name: 'compdocsHome', query: { view: 'documents', picker: '1' } }"
-          custom
-          v-slot="{ href, navigate }"
-        >
-          <n-button tag="a" :href="href" @click="navigate" size="small">Select project</n-button>
-        </router-link>
-        <CompDocSavedViews :project="project" :table="table" />
-        <n-button
-          v-if="table.hasFilters.value"
-          size="small"
-          @click="table.applyView({ filters: {}, ordering: null })"
-          >Clear filters and sort</n-button
-        >
-      </template>
-    </CompDocTableToolbar>
-    <n-flex v-if="dashboardFilterLabel" align="center">
-      <n-tag type="info">{{ dashboardFilterLabel }}</n-tag>
-      <n-button text size="small" @click="clearDashboardFilter">Clear dashboard filter</n-button>
-    </n-flex>
-
-    <n-data-table
+    <section
+      class="compdoc-register"
       :style="{
-        '--compdoc-focus': theme.primaryColor,
-        '--compdoc-selected': theme.primaryColorSuppl
+        '--register-ink': theme.textColor1,
+        '--register-muted': theme.textColor3,
+        '--register-border': theme.borderColor,
+        '--register-surface': theme.cardColor,
+        '--register-head': theme.tableHeaderColor,
+        '--register-code': theme.fontFamilyMono,
+        '--compdoc-focus': theme.primaryColor
       }"
-      :loading="store.isLoading"
-      striped
-      remote
-      size="medium"
-      max-height="max(320px, calc(100vh - 300px))"
-      :columns="displayColumns"
-      :data="store.getCompdocs"
-      :scroll-x="tableScrollX"
-      :pagination="table.pagination.value"
-      :row-key="table.rowKey"
-      :row-props="rowProps"
-      :filter-icon-popover-props="table.filterIconPopover"
-      @update:filters="table.handleFilters"
-      @update:sorter="table.handleSorter"
-      @update:page="table.handlePage"
-      @update:page-size="table.handlePageSize"
-    />
-    <n-dropdown
-      v-if="mailMenu"
-      trigger="manual"
-      placement="bottom-start"
-      show
-      :x="mailMenu.x"
-      :y="mailMenu.y"
-      :options="[{ label: 'E-posta hazırla', key: 'mail' }]"
-      :on-clickoutside="() => (mailMenu = undefined)"
-      @update:show="!$event && (mailMenu = undefined)"
-      @select="mailTarget = mailMenu?.target"
-    />
-    <CompDocMailDraft v-if="mailTarget" :target="mailTarget" @close="mailTarget = undefined" />
-    <n-text depth="3" class="compdoc-table-hint">
-      Select a document name to open its workspace. Press Enter or Space when a row is focused.
-      Right-click or press Shift+F10 to prepare an email.
-    </n-text>
+    >
+      <CompDocTableToolbar
+        ref="toolbar"
+        :key="project"
+        :project="project"
+        :can-import="canAdd"
+        :can-import-doors="canImportDoors"
+        :can-integrate="canIntegrate"
+        :can-edit="canChange"
+        :can-number-existing="canNumberExisting"
+        :can-export-doors="doorsAvailability?.allowed"
+        :exporting-excel="store.exporting"
+        :can-create="canAdd"
+        :can-open-allocations="canImportDoors"
+        :numbering-disabled="store.isLoading"
+        :can-view-audits="canViewAudits"
+        :count="store.pagination.count"
+        :project-label="projectCatalog.projects.find((p) => p.slug === project)?.name || project"
+        :search-value="table.search.value"
+        :checking="issueChecks.checking.value || issueChecks.connecting.value"
+        :missing-providers="issueChecks.missingProviders.value"
+        @connect="issueChecks.connect"
+        :allow-teamcenter="allowTeamcenter"
+        :progress="issueChecks.progress.value"
+        @import="upload.setActive(true)"
+        @import-doors="doorsImport.setActive(true)"
+        @export-excel="store.downloadExcel"
+        @export-doors="doorsExport?.setActive(true)"
+        @check-export-availability="exportAvailabilityRefresh++"
+        @create="createDocument"
+        @number-missing="bulkNumbering?.open()"
+        :loading-summary="loadingSummary"
+        @summary="openSummary"
+        @check="issueChecks.checkAll"
+        @quality="qualityOpen = true"
+        @settings="router.push({ name: 'compdocsSettings', query: { project } })"
+        @filters="tableOptions?.open('filters')"
+        @columns="tableOptions?.open('columns')"
+        @search="table.updateCustomFilter('search', $event)"
+      >
+        <template #saved-views>
+          <CompDocSavedViews :project="project" :table="table" />
+          <n-button
+            v-if="table.hasFilters.value"
+            size="small"
+            @click="table.applyView({ filters: {}, ordering: null })"
+            >Clear filters and sort</n-button
+          >
+        </template>
+      </CompDocTableToolbar>
+      <div class="compdoc-grid">
+        <n-flex
+          v-if="dashboardFilterLabel || qualitySelection.size"
+          class="register-scope"
+          align="center"
+        >
+          <n-tag v-if="dashboardFilterLabel" type="info">{{ dashboardFilterLabel }}</n-tag>
+          <n-button v-if="dashboardFilterLabel" text size="small" @click="clearDashboardFilter"
+            >Clear dashboard filter</n-button
+          >
+          <template v-if="qualitySelection.size">
+            <n-tag>{{ t('Selected documents') }} · {{ qualitySelection.size }}</n-tag>
+            <n-button text size="small" @click="qualitySelection.clear()">{{
+              t('Clear selection')
+            }}</n-button>
+          </template>
+        </n-flex>
 
+        <n-data-table
+          :bordered="false"
+          :theme-overrides="{
+            tdColorHover: 'color-mix(in srgb, var(--compdoc-focus) 9%, var(--register-surface))'
+          }"
+          :loading="store.isLoading"
+          remote
+          size="medium"
+          max-height="max(320px, calc(100dvh - 425px))"
+          :columns="displayColumns"
+          :data="store.getCompdocs"
+          :scroll-x="tableScrollX"
+          :pagination="pagination"
+          :row-key="table.rowKey"
+          :row-props="rowProps"
+          :filter-icon-popover-props="table.filterIconPopover"
+          @update:filters="table.handleFilters"
+          @update:sorter="table.handleSorter"
+          @update:page="table.handlePage"
+          @update:page-size="table.handlePageSize"
+        />
+      </div>
+      <CompDocTableOptions ref="tableOptions" :table="table" :fields="store.fields" />
+      <n-dropdown
+        v-if="rowMenu"
+        trigger="manual"
+        placement="bottom-start"
+        show
+        :x="rowMenu.x"
+        :y="rowMenu.y"
+        :options="rowActions"
+        :on-clickoutside="() => (rowMenu = undefined)"
+        @update:show="!$event && (rowMenu = undefined)"
+        @select="selectRowAction($event)"
+      />
+      <CompDocMailDraft v-if="mailTarget" :target="mailTarget" @close="mailTarget = undefined" />
+      <n-text depth="2" class="compdoc-table-hint">
+        <n-icon :size="20"><Keyboard20Regular /></n-icon> Select a document name or press Enter or
+        Space to open <span>·</span> Right-click or Shift + F10 for document actions
+      </n-text>
+    </section>
+
+    <CompDocQuality
+      v-if="qualityOpen"
+      :project="project"
+      :query="store.lastQuery"
+      :selection="[...qualitySelection]"
+      @close="qualityOpen = false"
+      @open="router.push({ query: { ...route.query, document: $event, workspace: undefined } })"
+    />
     <UpdateForm ref="popup" :can-edit="canChange" :can-add="canAdd" :can-integrate="canIntegrate" />
     <CompDocBulkNumbering
       v-if="canNumberExisting"

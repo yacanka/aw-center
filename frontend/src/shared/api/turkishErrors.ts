@@ -145,6 +145,10 @@ const codes: Record<string, Copy> = {
     'Açık numara talepleri var.',
     'Bağlantıyı değiştirmeden önce açık talepleri kontrol edin.'
   ],
+  COVER_PAGE_INCOMPLETE: [
+    'Kapak numarası veya revizyonu eksik.',
+    'Kapak sayfası oluşturmadan önce iki alanı da doldurup belgeyi kaydedin.'
+  ],
   COVER_PAGE_ROWS_EMPTY: [
     'Kapak oluşturulabilecek satır yok.',
     'Belge numarası ve revizyon alanlarını kontrol edip düzeltilmiş dosyayı seçin.'

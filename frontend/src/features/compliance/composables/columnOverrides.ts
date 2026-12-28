@@ -1,10 +1,12 @@
 import { formatTurkishDate, formatTurkishDateTime } from '@/shared/utils/time'
 import { RouterLink } from 'vue-router'
 import { h, ref } from 'vue'
-import { NTag, useThemeVars, type DataTableColumns } from 'naive-ui'
+import { Document20Regular } from '@vicons/fluent'
+import { NIcon, NEllipsis, NTag, useThemeVars, type DataTableColumns } from 'naive-ui'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
 import { chapterLabel, documentPanels } from '../models/documentPanels'
-import { statusTagColors } from '@/features/compliance/api/compdocStatusColors'
+import { methodLabel } from '../models/moc'
+import { accessibleTagColors, statusTagColors } from '@/features/compliance/api/compdocStatusColors'
 import { humanizeCompdocStatus } from '@/features/compliance/api/compdocWorkspace'
 import { useCompdocIssueColumns } from '@/features/compliance/composables/issueColumns'
 import type { IssueChecks } from './issueChecks'
@@ -19,23 +21,6 @@ export function useCompdocColumnOverrides(
   const themeVars = useThemeVars()
   const columns = ref<DataTableColumns<ICompDoc>>([
     ...useCompdocIssueColumns(checks),
-    {
-      key: 'document_name',
-      render: (row) =>
-        row.id
-          ? h(
-              RouterLink,
-              {
-                to: {
-                  name: 'compdocs',
-                  params: { project: store.getProjectName },
-                  query: { ...routeFilters(), document: row.id }
-                }
-              },
-              () => row.document_name
-            )
-          : row.document_name
-    },
     ...(['target_date', 'revised_target_date', 'release_date'] as const).map((key) => ({
       key,
       render: (row: ICompDoc) => (row[key] ? formatTurkishDate(row[key]) : '—')
@@ -54,25 +39,60 @@ export function useCompdocColumnOverrides(
         store.getPanels.find((panel) => panel.id === row.panel)?.name ||
         '—'
     },
-    { key: 'ata', render: (row) => chapterLabel(row) || '—' },
+    { key: 'ata', align: 'center', render: (row) => chapterLabel(row) || '—' },
+    { key: 'moc', render: methodLabel },
     { key: 'company', render: (row) => row.company || '—' },
-    { key: 'status', render: (row) => renderStatus(row, themeVars.value.cardColor) }
+    { key: 'status', render: (row) => renderStatus(row, themeVars.value) }
   ])
-  return { columns }
+
+  function documentRenderer(underName: boolean, truncate: boolean) {
+    return (row: ICompDoc) => {
+      const line = (value: string) => (truncate ? h(NEllipsis, null, () => value) : value)
+      const content = () => [
+        h(NIcon, { component: Document20Regular, size: 20, 'aria-hidden': true }),
+        h('span', { class: 'compdoc-identity' }, [
+          h('strong', [line(row.document_name)]),
+          underName && row.document_no
+            ? h('span', { class: 'compdoc-number' }, [line(row.document_no)])
+            : null
+        ])
+      ]
+      if (!row.id) return h('span', { class: 'compdoc-document' }, content())
+      return h(
+        RouterLink,
+        {
+          class: 'compdoc-document',
+          to: {
+            name: 'compdocs',
+            params: { project: store.getProjectName },
+            query: { ...routeFilters(), document: row.id }
+          }
+        },
+        content
+      )
+    }
+  }
+  return { columns, documentRenderer }
 }
 
-function renderStatus(row: ICompDoc, surface: string) {
-  const status = String(row.status || 'unknown')
-  const colors = statusTagColors(
-    row.status_label === 'In Design (date missing)' ? 'missing_target' : status,
-    surface
-  )
-  return h(
-    NTag,
-    {
-      color: colors,
-      bordered: false
-    },
-    () => row.status_label || humanizeCompdocStatus(status)
-  )
+function renderStatus(row: ICompDoc, theme: ReturnType<typeof useThemeVars>['value']) {
+  const status =
+    row.status_label === 'In Design (date missing)' ? 'missing_target' : row.status || 'unknown'
+  const accents: Record<string, string> = {
+    to_be_issued: theme.infoColor,
+    airworthiness_review: theme.warningColor,
+    authority_approved: theme.successColor,
+    delayed: theme.errorColor
+  }
+  const accent = accents[status]
+  const color = accent
+    ? accessibleTagColors(accent, theme.cardColor)
+    : statusTagColors(status, theme.cardColor)
+  return h(NTag, { color, bordered: false, class: 'compdoc-status' }, () => [
+    h('span', {
+      class: 'compdoc-status-dot',
+      style: { backgroundColor: accent || 'currentColor' }
+    }),
+    row.status_label || humanizeCompdocStatus(status)
+  ])
 }

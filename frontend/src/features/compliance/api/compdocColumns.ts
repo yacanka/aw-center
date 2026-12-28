@@ -62,9 +62,37 @@ export function clearCompdocColumnSettings(project: string) {
   localStorage.removeItem(storageKey(project))
 }
 
-/** Create the server-recommended initial column layout. */
+const registerWidths = new Map([
+  ['document_name', 322],
+  ['document_no', 160],
+  ['panel', 150],
+  ['ata', 110],
+  // Keep both DocProof and Teamcenter comparisons readable alongside the issue.
+  ['document_issue', 160],
+  ['status', 196],
+  ['target_date', 156]
+])
+
+/** Prioritize the register fields, filling gaps in smaller schemas with available defaults. */
 export function createDefaultColumnSettings(fields: ICompDocFieldMetadata[]) {
-  return fields.filter((field) => field.default_visible).map(createSetting)
+  const available = fields.filter((field) => field.default_visible)
+  const order = [
+    ...registerWidths.keys(),
+    ...available.filter((field) => !registerWidths.has(field.key)).map((field) => field.key)
+  ]
+  const settings = order
+    .flatMap((key) => {
+      const field = available.find((item) => item.key === key)
+      return field
+        ? [{ ...createSetting(field), width: registerWidths.get(key) ?? field.width }]
+        : []
+    })
+    .slice(0, registerWidths.size)
+  return settings.map((item) =>
+    item.key === 'document_no' && settings[0].key === 'document_name'
+      ? { ...item, underName: true }
+      : item
+  )
 }
 
 /** Create a layout containing every server field. */
@@ -76,11 +104,20 @@ export function createAllColumnSettings(fields: ICompDocFieldMetadata[]) {
 export function reconcileColumnSettings(settings: unknown, fields: ICompDocFieldMetadata[]) {
   const fieldsByKey = new Map(fields.map((field) => [field.key, field]))
   const seen = new Set<string>()
-  const reconciled = validSettings(settings).flatMap((setting) => {
+  const saved = validSettings(settings)
+  const reconciled = saved.flatMap((setting) => {
     const field = fieldsByKey.get(setting.key)
     if (!field || seen.has(setting.key)) return []
     seen.add(setting.key)
-    return [sanitizeSetting(setting, field)]
+    const column: IColumnSetting = sanitizeSetting(setting, field)
+    if (
+      column.key === 'document_no' &&
+      setting.underName === true &&
+      fieldsByKey.has('document_name') &&
+      saved.some((item) => item.key === 'document_name')
+    )
+      column.underName = true
+    return [column]
   })
   // A missing field may have been deliberately hidden by the user.
   return reconciled.length ? reconciled : createDefaultColumnSettings(fields)

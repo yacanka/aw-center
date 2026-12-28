@@ -1,6 +1,10 @@
 <template>
   <ParticleBackground v-if="useSessionStore().getPreferences.has_particles" />
-  <n-layout has-sider class="transparent protected-shell">
+  <n-layout
+    has-sider
+    class="transparent protected-shell"
+    :class="{ 'register-shell': route.name === 'compdocs' }"
+  >
     <n-layout-sider
       bordered
       collapse-mode="width"
@@ -11,6 +15,9 @@
       class="transparent protected-sider"
       @update:collapsed="handleCollapsedUpdate"
     >
+      <div v-if="route.name === 'compdocs' && !collapsed" class="register-brand">
+        <n-icon :size="36"><Send24Filled /></n-icon> AW Center
+      </div>
       <MainNavigation :options="menuOptions" :collapsed="collapsed" />
       <Profile :collapsed="collapsed" />
     </n-layout-sider>
@@ -58,7 +65,7 @@
 
 <script setup lang="ts">
 import { ref, computed, provide, watch, defineAsyncComponent } from 'vue'
-import { Sparkle24Regular } from '@vicons/fluent'
+import { Send24Filled, Sparkle24Regular } from '@vicons/fluent'
 import { useThemeVars } from 'naive-ui'
 import { RouterView, useRoute } from 'vue-router'
 import MainNavigation from '@/app/components/navigation/MainNavigation.vue'
@@ -187,6 +194,34 @@ async function loadProjectRegistry() {
   overflow: hidden;
 }
 
+.register-brand {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 18px;
+  font-size: 24px;
+  font-weight: 750;
+  letter-spacing: -0.04em;
+  color: v-bind('themeVars.textColor1');
+}
+.register-brand .n-icon {
+  color: v-bind('themeVars.primaryColor');
+  transform: rotate(-26deg);
+}
+.register-shell .protected-main {
+  background: color-mix(
+    in srgb,
+    v-bind('themeVars.infoColor') 3%,
+    v-bind('themeVars.tableHeaderColor')
+  );
+}
+.register-shell .protected-content :deep(.protected-scroll) {
+  padding-block: 10px;
+}
+.register-shell .protected-footer {
+  background: transparent;
+  border-top: 0;
+}
 .protected-sider {
   height: 100%;
 }

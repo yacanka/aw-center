@@ -98,3 +98,36 @@ it('migrates visible column order and widths from version 4 to version 5', () =>
   )
   expect(localStorage.getItem('compdocs>column_settings>other')).toContain('"schema_version":4')
 })
+
+it('groups the number under the name in the recommended register and preserves a standalone number', () => {
+  const { fields } = normalizeCompdocFields({
+    schema_version: 5,
+    fields: [
+      'panel',
+      'ata',
+      'company',
+      'cover_page',
+      'document_no',
+      'document_issue',
+      'document_name',
+      'target_date',
+      'status',
+      'release_date'
+    ].map((key) => ({ key, label: key, required: false, read_only: false }))
+  })
+  const layout = readCompdocColumnSettings('register', fields, 5)
+  expect(layout.map((column) => column.key)).toEqual([
+    'document_name',
+    'document_no',
+    'panel',
+    'ata',
+    'document_issue',
+    'status',
+    'target_date'
+  ])
+  expect(layout[1].underName).toBe(true)
+  saveCompdocColumnSettings('register', 5, layout)
+  expect(readCompdocColumnSettings('register', fields, 5)).toEqual(layout)
+  saveCompdocColumnSettings('register', 5, [layout[1]])
+  expect(readCompdocColumnSettings('register', fields, 5)[0].underName).toBeFalsy()
+})

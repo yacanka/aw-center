@@ -1077,7 +1077,7 @@ test('leaving an unsaved compliance draft requires confirmation', async ({ page 
   await page.getByRole('link', { name: 'Project charts' }).click()
   await expect(page).toHaveURL(/aesa\/dashboard$/)
   await page.goBack()
-  await page.getByRole('button', { name: 'New', exact: true }).click()
+  await page.getByRole('button', { name: 'New document', exact: true }).click()
   const name = page.getByRole('textbox', { name: 'Document Name', exact: true })
   await name.fill('Draft for AESA')
   await page.keyboard.press('Escape')

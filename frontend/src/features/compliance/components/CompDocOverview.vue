@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { errorText } from '@/shared/api/errorLanguage'
-import Downloader from './Downloader.vue'
 import { useRouter } from 'vue-router'
 import { Edit24Regular, Eye24Regular } from '@vicons/fluent'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
@@ -50,7 +49,6 @@ async function copyLink() {
         Edit
       </n-button>
       <n-button @click="copyLink">Copy document link</n-button>
-      <Downloader />
     </n-flex>
   </section>
   <section class="workspace-section">

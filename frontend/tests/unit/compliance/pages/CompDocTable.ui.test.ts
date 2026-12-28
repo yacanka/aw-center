@@ -10,6 +10,7 @@ import CompDocTableToolbar from '@/features/compliance/components/CompDocTableTo
 import DoorsImportPopup from '@/features/compliance/components/DoorsImportPopup.vue'
 import UploadPopup from '@/features/compliance/components/UploadPopup.vue'
 import type { CompliancePermission } from '@/features/projects/models/projectRegistry'
+import { saveBlobAsFile } from '@/shared/services/download'
 
 const project = vi.hoisted(() => ({
   slug: 'hys',
@@ -19,6 +20,7 @@ const project = vi.hoisted(() => ({
 }))
 const { get, notifyError } = vi.hoisted(() => ({ get: vi.fn(), notifyError: vi.fn() }))
 vi.mock('@/shared/api/http', () => ({ apiClient: { get }, isAuthenticationFailure: () => false }))
+vi.mock('@/shared/services/download', () => ({ saveBlobAsFile: vi.fn() }))
 vi.mock('@/shared/services/notify', () => ({ notifyError, notifySuccess: vi.fn() }))
 vi.mock('@/features/projects/stores/projectCatalog', () => ({
   useProjectCatalogStore: () => ({
@@ -80,7 +82,7 @@ async function mountTable(
       plugins: [createPinia(), router],
       stubs: {
         NDataTable: table,
-        NDropdown: true,
+        NDropdown: { name: 'NDropdown', props: ['options'], template: '<n-dropdown-stub />' },
         NText: true,
         NFlex: true,
         NButton: true,
@@ -129,11 +131,42 @@ it.each([
       })
       await wrapper.get('button').trigger('contextmenu')
       expect(wrapper.find('n-dropdown-stub').exists()).toBe(true)
+      const options = wrapper.getComponent({ name: 'NDropdown' }).props('options')
+      expect(options.map(({ key }: { key: string }) => key)).toEqual([
+        'open',
+        ...(edit ? ['edit'] : []),
+        'cover',
+        'mail'
+      ])
     } finally {
       wrapper.unmount()
     }
   }
 )
+
+it('downloads only the selected document cover and cancels pending downloads on exit', async () => {
+  const { wrapper } = await mountTable({}, undefined, ['read'])
+  const file = new Blob(['cover'])
+  vi.mocked(saveBlobAsFile).mockClear()
+  await wrapper.get('button').trigger('keydown', { key: 'F10', shiftKey: true })
+  get.mockResolvedValueOnce({ data: file })
+  wrapper.getComponent({ name: 'NDropdown' }).vm.$emit('select', 'cover')
+  await flushPromises()
+  expect(get).toHaveBeenLastCalledWith('projects/hys/compliance-documents/b/cover-page/', {
+    responseType: 'blob',
+    signal: expect.any(AbortSignal)
+  })
+  expect(saveBlobAsFile).toHaveBeenCalledWith(file, expect.stringMatching(/\.docx$/))
+  expect(wrapper.find('n-dropdown-stub').exists()).toBe(false)
+  await wrapper.get('button').trigger('contextmenu')
+  get.mockResolvedValueOnce({ data: file })
+  wrapper.getComponent({ name: 'NDropdown' }).vm.$emit('select', 'cover')
+  const signal = get.mock.lastCall?.[1].signal
+  wrapper.unmount()
+  await flushPromises()
+  expect(signal.aborted).toBe(true)
+  expect(saveBlobAsFile).toHaveBeenCalledTimes(1)
+})
 
 it('keeps the document table and email action unavailable without read permission', async () => {
   const { wrapper } = await mountTable({}, undefined, ['integrate', 'add', 'edit', 'delete'])

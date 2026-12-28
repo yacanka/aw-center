@@ -1,5 +1,13 @@
 import { apiClient } from '@/shared/api/http'
-import { compdocCollectionPath } from '@/shared/api/apiPaths'
+import { compdocCollectionPath, compdocDocumentPath } from '@/shared/api/apiPaths'
+
+export async function downloadCoverPage(project: string, id: string, signal: AbortSignal) {
+  const { data } = await apiClient.get<Blob>(`${compdocDocumentPath(project, id)}/cover-page/`, {
+    signal,
+    responseType: 'blob'
+  })
+  return data
+}
 
 /** Export the complete current compliance-document register for one project. */
 export async function exportCompdocWorkbook(project: string, signal?: AbortSignal): Promise<Blob> {

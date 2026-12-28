@@ -175,7 +175,7 @@ for (const theme of ['light', 'dark'] as const) {
       expect(queries.at(-1)?.get('company')).toBe('Acme')
       await page.getByRole('button', { name: 'Clear filters and sort' }).click()
       await expect.poll(() => queries.at(-1)?.has('company')).toBe(false)
-      await page.getByRole('button', { name: 'New', exact: true }).click()
+      await page.getByRole('button', { name: 'New document', exact: true }).click()
       const dialog = page.getByRole('dialog')
       await expect(dialog).toBeVisible()
       const references = dialog.locator('.n-card').filter({

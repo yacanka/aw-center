@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Bookmark20Regular, ChevronDown20Regular } from '@vicons/fluent'
 import { errorText } from '@/shared/api/errorLanguage'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -96,7 +97,10 @@ async function apply() {
 </script>
 
 <template>
-  <n-button v-if="storageKey" size="small" @click="open = true">Saved views</n-button>
+  <n-button v-if="storageKey" aria-haspopup="dialog" @click="open = true"
+    ><template #icon><Bookmark20Regular /></template>Saved views
+    <n-icon style="margin-left: 6px"><ChevronDown20Regular /></n-icon
+  ></n-button>
   <n-modal
     v-model:show="open"
     preset="card"

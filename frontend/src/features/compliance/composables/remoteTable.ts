@@ -61,6 +61,12 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
   }
   const onFilter = (key: string, value: unknown) => updateCustomFilter(key, value)
   const onClean = (key: string) => updateCustomFilter(key, null)
+  const optionSources = () => ({
+    panels: [...new Set(store.getPanels.map((panel) => panel.name))]
+      .sort((left, right) => left.localeCompare(right))
+      .map((name) => ({ label: name, value: name })),
+    atas: store.getAtaOptions
+  })
   const settings = useCompdocColumnSettings({
     project: computed(() =>
       dependencies.userId
@@ -73,12 +79,7 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
     currentColumns: columns,
     ordering,
     filterValue: filters,
-    optionSources: () => ({
-      panels: [...new Set(store.getPanels.map((panel) => panel.name))]
-        .sort((left, right) => left.localeCompare(right))
-        .map((name) => ({ label: name, value: name })),
-      atas: store.getAtaOptions
-    }),
+    optionSources,
     onFilter,
     onClean
   })
@@ -137,7 +138,11 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
 
   function handleFilters(updated: Record<string, unknown>) {
     store.fields
-      .filter((field) => ['select', 'boolean'].includes(field.filter_kind))
+      .filter(
+        (field) =>
+          ['select', 'boolean'].includes(field.filter_kind) &&
+          settings.state.list.some((column) => column.key === field.key && column.filter)
+      )
       .forEach((field) => delete filters.value[field.key])
     Object.entries(updated).forEach(([key, value]) => {
       if (value !== null && value !== undefined) filters.value[key] = value
@@ -193,6 +198,15 @@ export function useCompdocRemoteTable(dependencies: RemoteTableDependencies) {
           Array.isArray(value) ? value.length : value != null && value !== ''
         )
     ),
+    // Live text filters are intentionally excluded from persisted views.
+    filterDraft: () => ({ filters: { ...filters.value }, ordering: ordering.value }),
+    optionSources,
+    applyFilters: (values: Record<string, unknown>, order: string | null) => {
+      filters.value = { ...values, search: filters.value.search }
+      ordering.value = order
+      settings.refresh()
+      void fetchRows()
+    },
     snapshotView: () => ({
       filters: validatedView({ filters: filters.value }).filters,
       ordering: ordering.value

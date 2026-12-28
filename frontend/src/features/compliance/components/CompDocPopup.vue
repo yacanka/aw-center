@@ -142,7 +142,6 @@
           :readonly="formReadonly"
           :show-change-reason="popupMode === 'update'"
         />
-        <CompDocHistory :history="compdoc.history" @open="loadHistory" />
       </n-flex>
     </n-form>
     <template #action>
@@ -178,7 +177,6 @@ import { toRef } from 'vue'
 import type { FormInst } from 'naive-ui'
 import { Edit24Regular } from '@vicons/fluent'
 import NumberingContextFields from './NumberingContextFields.vue'
-import CompDocHistory from '@/features/compliance/components/CompDocHistory.vue'
 import CompDocIdentityFields from '@/features/compliance/components/CompDocIdentityFields.vue'
 import CompDocNotesFields from '@/features/compliance/components/CompDocNotesFields.vue'
 import CompDocReferenceFields from '@/features/compliance/components/CompDocReferenceFields.vue'
@@ -204,7 +202,6 @@ const {
   needsCheck,
   allocationFailed,
   allocationMessage,
-  loadHistory,
   loadNumberingOptions,
   openModal,
   originalCompdoc,
