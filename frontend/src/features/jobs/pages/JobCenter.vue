@@ -20,6 +20,21 @@
       </n-flex>
     </n-card>
 
+    <n-card v-if="systemStatus" :title="t('My work')" size="small">
+      <n-grid cols="1 480:3" responsive="self" :x-gap="8" :y-gap="8">
+        <n-grid-item v-for="metric in metrics" :key="metric.status">
+          <n-button
+            block
+            secondary
+            :type="filterStatus === metric.status ? 'primary' : 'default'"
+            @click="showWork(metric.status)"
+          >
+            {{ t(metric.label) }} · {{ metric.value }}
+          </n-button>
+        </n-grid-item>
+      </n-grid>
+    </n-card>
+
     <n-card :title="errorText('Filter jobs', 'İşleri filtrele')">
       <n-flex>
         <n-select
@@ -135,6 +150,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { errorText } from '@/shared/api/errorLanguage'
 import { jobAccessLost, jobStatusLabel } from '@/features/jobs/jobFeedback'
+import { buildWorkMetrics } from '@/features/jobs/jobMetrics'
+import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { useSessionStore } from '@/features/session/stores/session'
 import { viewPreferences } from '@/shared/utils/viewPreferences'
 import { useDebouncedSearch } from '@/shared/composables/useDebouncedSearch'
@@ -156,6 +173,7 @@ import {
   type JobSystemStatus
 } from '@/features/jobs/api/jobs'
 
+const t = useInterfaceText()
 const jobs = ref<Job[]>([])
 const route = useRoute()
 const router = useRouter()
@@ -213,6 +231,11 @@ function clearFilters() {
   filterKind.value = filterReference.value = ''
 }
 
+function showWork(status: string) {
+  clearFilters()
+  filterStatus.value = status
+}
+
 const cancelSearch = useDebouncedSearch([filterKind, filterReference], applyFilters)
 watch([filterStatus, dateFrom, dateTo], applyFilters)
 function applyFilters() {
@@ -237,6 +260,7 @@ const autoRefresh = ref(true)
 const errorMessage = ref<ErrorFeedback>('')
 const activeJobId = ref('')
 const systemStatus = ref<JobSystemStatus | null>(null)
+const metrics = computed(() => buildWorkMetrics(systemStatus.value))
 const currentPage = ref(1)
 const pageSize = 20
 const totalJobs = ref(0)
@@ -305,6 +329,7 @@ async function loadJobs(): Promise<void> {
     if (jobAccessLost(error)) {
       jobs.value = []
       totalJobs.value = 0
+      systemStatus.value = null
       detailsVisible.value = false
     }
     errorMessage.value = formatApiErrorFeedback(error)

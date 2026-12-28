@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import {
-  buildWorkMetrics,
   integrationExceptions,
   recentSuccessfulJobs
 } from '../../src/app/services/homeDashboard.ts'
+import { buildWorkMetrics } from '../../src/features/jobs/jobMetrics.ts'
 
 test('summarizes only active owner-scoped work states', () => {
   const metrics = buildWorkMetrics({
@@ -15,11 +15,11 @@ test('summarizes only active owner-scoped work states', () => {
   })
 
   assert.deepEqual(
-    metrics.map(({ label, value }) => [label, value]),
+    metrics.map(({ label, value, status }) => [label, value, status]),
     [
-      ['Waiting for review', 2],
-      ['Queued', 3],
-      ['In progress', 5]
+      ['Waiting for review', 2, 'awaiting_confirmation'],
+      ['Queued', 3, 'queued'],
+      ['In progress', 5, 'running,cancel_requested']
     ]
   )
 })
@@ -51,8 +51,8 @@ test('keeps only configuration and live-health integration exceptions', () => {
   )
 })
 
-test('application home composes attention, work, quick access, and integration exceptions', async () => {
-  const [home, mainView, commandPalette, jobs, integrations] = await Promise.all([
+test('home retains attention and opens recent activity on demand, with work counts in My Jobs', async () => {
+  const [home, mainView, commandPalette, jobs, jobCenter] = await Promise.all([
     readFile(new URL('../../src/app/pages/Home.vue', import.meta.url), 'utf8'),
     readFile(new URL('../../src/app/layouts/ProtectedLayout.vue', import.meta.url), 'utf8'),
     readFile(
@@ -60,15 +60,15 @@ test('application home composes attention, work, quick access, and integration e
       'utf8'
     ),
     readFile(new URL('../../src/app/components/home/JobOverview.vue', import.meta.url), 'utf8'),
-    readFile(
-      new URL('../../src/app/components/home/IntegrationExceptions.vue', import.meta.url),
-      'utf8'
-    )
+    readFile(new URL('../../src/features/jobs/pages/JobCenter.vue', import.meta.url), 'utf8')
   ])
 
-  assert.match(home, /ActionCenter[\s\S]*JobOverview[\s\S]*QuickAccess[\s\S]*IntegrationExceptions/)
+  assert.match(home, /<ActionCenter/)
+  assert.doesNotMatch(home, /QuickAccess|IntegrationExceptions|Work overview/)
+  assert.match(home, /<n-drawer[^>]*placement="right"[\s\S]*<JobOverview/)
   assert.match(mainView, /provide\(MAIN_MENU_OPTIONS_KEY, menuOptions\)/)
   assert.match(commandPalette, /watch\(\s*\(\) => menuKey\(route\),\s*rememberVisitedCommand/)
   assert.match(jobs, /fetchJobs\(1, 4, \{ status: 'succeeded', ordering: '-completed_at' \}\)/)
-  assert.match(integrations, /fetchIntegrationCatalog\(true\)/)
+  assert.doesNotMatch(jobs, /fetchJobSystemStatus/)
+  assert.match(jobCenter, /buildWorkMetrics\(systemStatus\.value\)/)
 })

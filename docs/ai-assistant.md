@@ -181,8 +181,11 @@ Ana sayfa ve yan panel, asistan yanıtlarındaki Markdown başlıklarını, vurg
 listeleri, tabloları ve kod bloklarını biçimlendirir. Kullanıcı mesajları düz
 metin olarak görünür. Konuşma geçmişi özgün metni korur. Asistanın önerdiği uygulama
 kartları tıklanınca açılır. Ortak kabuktaki `Assistant` düğmesi aynı konuşmayı
-yan panelde açar. Ana sayfadaki `İş özeti` düğmesi bildirimlere, son sonuçlara
-ve kısayollara götürür. Asistan kullanım rehberlerinden yararlanır. Canlı belge
+yan panelde açar. Ana sayfadaki `Son etkinlikler` düğmesi sağda son ziyaret edilen
+sayfaları ve başarıyla tamamlanan işleri listeler. Bir sayfayı veya işin ayrıntılarını
+açmak için adını seçin. Onay bekleyen, sıradaki ve devam eden işlerin sayılarını
+`My Jobs` ekranında görebilir ve sayılara tıklayarak listeyi filtreleyebilirsiniz.
+Asistan kullanım rehberlerinden yararlanır. Canlı belge
 ve iş kayıtlarını okumaz, dosya yüklemez ve JIRA veya DOORS işlemi başlatmaz.
 
 `GET /api/integrations/assistant/catalog/` yetkili uygulamaları ve

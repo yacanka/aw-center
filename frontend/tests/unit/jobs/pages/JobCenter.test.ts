@@ -10,6 +10,8 @@ import {
   NDatePicker,
   NEmpty,
   NFlex,
+  NGrid,
+  NGridItem,
   NH2,
   NInput,
   NList,
@@ -28,7 +30,7 @@ import type { Job } from '@/features/jobs/api/jobs'
 
 const route = reactive({ query: {} as { job?: string; status?: string } })
 vi.mock('@/features/session/stores/session', () => ({
-  useSessionStore: () => ({ getUser: { id: 71 } })
+  useSessionStore: () => ({ getUser: { id: 71 }, getPreferences: { language: 'en' } })
 }))
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ replace: vi.fn() }) }))
 vi.mock('@/features/jobs/api/jobs', async (importOriginal) => ({
@@ -50,6 +52,8 @@ const naive = create({
     NDatePicker,
     NEmpty,
     NFlex,
+    NGrid,
+    NGridItem,
     NH2,
     NInput,
     NList,
@@ -131,6 +135,24 @@ afterEach(() => {
 })
 
 describe('Job Center polling lifecycle', () => {
+  it('filters My work counts using all in-progress statuses', async () => {
+    vi.mocked(api.fetchJobSystemStatus).mockResolvedValueOnce({
+      available: true,
+      active_workers: 1,
+      counts: { running: 2, cancel_requested: 1 }
+    })
+    const wrapper = center()
+    await flushPromises()
+    const button = wrapper.findAll('button').find((item) => item.text().includes('In progress · 3'))
+    expect(button).toBeDefined()
+    await button!.trigger('click')
+    await flushPromises()
+    expect(api.fetchJobs).toHaveBeenLastCalledWith(
+      1,
+      20,
+      expect.objectContaining({ status: 'running,cancel_requested' })
+    )
+  })
   it('identifies a partial cover generation without hiding the available output', async () => {
     vi.mocked(api.fetchJobs).mockResolvedValueOnce({
       ...page('cover'),

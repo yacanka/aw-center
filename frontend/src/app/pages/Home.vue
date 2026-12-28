@@ -9,58 +9,81 @@
       @click="$router.push(single.action_path)"
       >{{ single.action_label }}</n-button
     >
-    <n-button v-else-if="recent" round secondary @click="$router.push(recent.path)">
-      {{ t('Recent') }} · {{ recent.label }}
-    </n-button>
-    <n-button round quaternary aria-controls="work-overview" @click="jumpTo(overview)">
-      <template #icon><n-icon :component="Board24Regular" /></template>
-      {{ t('Work overview') }}
-      <n-tag
-        v-if="summary?.total"
-        round
-        size="small"
-        :type="summary.critical ? 'error' : 'warning'"
-      >
+    <n-button
+      v-else-if="summary?.total"
+      round
+      quaternary
+      aria-controls="attention"
+      @click="jumpTo(attention)"
+    >
+      {{ t('Needs attention') }}
+      <n-tag round size="small" :type="summary.critical ? 'error' : 'warning'">
         {{ summary.total }}
       </n-tag>
     </n-button>
+    <n-button
+      round
+      secondary
+      aria-haspopup="dialog"
+      :aria-expanded="showRecent"
+      @click="showRecent = true"
+    >
+      <template #icon><n-icon :component="History24Regular" /></template>
+      {{ t('Recent') }}
+    </n-button>
   </HomeAssistant>
-  <section id="work-overview" ref="overview" tabindex="-1" :aria-label="t('Work overview')">
-    <n-button round quaternary @click="jumpTo(overview?.previousElementSibling)">
+
+  <section id="attention" ref="attention" tabindex="-1" :aria-label="t('Needs attention')">
+    <n-button round quaternary @click="jumpTo(attention?.previousElementSibling)">
       <template #icon><n-icon :component="ArrowUp24Regular" /></template>
       {{ t('Back to assistant') }}
     </n-button>
     <ActionCenter @summary="summary = $event" @single="single = $event" />
-    <JobOverview />
-    <n-grid cols="1 l:2" responsive="screen" :x-gap="16" :y-gap="16">
-      <n-grid-item>
-        <QuickAccess :options="menuOptions" :user-id="userStore.getUser.id" />
-      </n-grid-item>
-      <n-grid-item>
-        <IntegrationExceptions />
-      </n-grid-item>
-    </n-grid>
   </section>
+
+  <n-drawer
+    v-model:show="showRecent"
+    placement="right"
+    width="min(440px, calc(100vw - 8px))"
+    :aria-label="t('Recent activity')"
+  >
+    <n-drawer-content :title="t('Recent activity')" closable>
+      <n-space vertical size="large">
+        <n-space v-if="recent.length" vertical>
+          <n-text depth="3">{{ t('Recently visited') }}</n-text>
+          <n-button
+            v-for="command in recent"
+            :key="command.path"
+            block
+            secondary
+            @click="$router.push(command.path)"
+          >
+            {{ command.label }}
+          </n-button>
+        </n-space>
+        <JobOverview :key="userStore.getUser.id" />
+      </n-space>
+    </n-drawer-content>
+  </n-drawer>
 </template>
 
 <script setup lang="ts">
 import { computed, inject, ref } from 'vue'
-import { ArrowUp24Regular, Board24Regular } from '@vicons/fluent'
+import { ArrowUp24Regular, History24Regular } from '@vicons/fluent'
 import HomeAssistant from '@/app/components/home/HomeAssistant.vue'
 import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
-import { buildNavigationCommands } from '@/app/services/commandSearch'
+import { buildNavigationCommands, prioritizeRecentCommands } from '@/app/services/commandSearch'
 import { quickCommandStorageKey, readJson } from '@/shared/services/storage'
 import type { AttentionItem, AttentionSummary } from '@/features/attention/api/actionCenter'
 import ActionCenter from '@/features/attention/components/ActionCenter.vue'
-import IntegrationExceptions from '@/app/components/home/IntegrationExceptions.vue'
 import JobOverview from '@/app/components/home/JobOverview.vue'
-import QuickAccess from '@/app/components/home/QuickAccess.vue'
 import { MAIN_MENU_OPTIONS_KEY, type ProjectMenuOption } from '@/app/services/mainMenu'
 import { useSessionStore } from '@/features/session/stores/session'
 
-const overview = ref<HTMLElement>()
+const attention = ref<HTMLElement>()
 const single = ref<AttentionItem>()
 const summary = ref<AttentionSummary>()
+const showRecent = ref(false)
 const t = useInterfaceText()
 const userStore = useSessionStore()
 const menuOptions = inject(
@@ -69,17 +92,18 @@ const menuOptions = inject(
 )
 
 const recent = computed(() => {
-  const tools = buildNavigationCommands(menuOptions.value)
   const id = userStore.getUser.id
-  if (!id) return
+  if (!showRecent.value || !id) return []
   try {
     const paths = readJson<unknown>(quickCommandStorageKey(id), [])
-    if (Array.isArray(paths))
-      return paths
-        .map((path) => tools.find((tool) => tool.path === path && path !== '/home'))
-        .find(Boolean)
+    if (!Array.isArray(paths)) return []
+    const tools = buildNavigationCommands(menuOptions.value).filter(
+      (tool) => tool.path !== '/home' && paths.includes(tool.path)
+    )
+    return prioritizeRecentCommands(tools, paths)
   } catch {
-    // Storage is optional. Access still comes from the current menu.
+    // Recent pages are optional when browser storage is unavailable.
+    return []
   }
 })
 function jumpTo(target?: Element | null) {
@@ -90,11 +114,10 @@ function jumpTo(target?: Element | null) {
 </script>
 
 <style scoped>
-#work-overview {
-  min-height: 100%;
+#attention {
   padding-top: var(--app-gutter);
 }
-#work-overview > .n-button {
+#attention > .n-button {
   margin-bottom: 12px;
 }
 .n-tag {

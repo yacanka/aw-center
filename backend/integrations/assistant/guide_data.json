@@ -3,7 +3,7 @@
     "id": "home",
     "title": "AW Center",
     "path": "/home",
-    "purpose": "Find applications locally, ask the assistant for guidance, or view your work overview.",
+    "purpose": "Find applications locally, ask the assistant for guidance, or review recent activity and alerts.",
     "inputs": [
       "A task description or an example question"
     ],
@@ -14,7 +14,8 @@
       "Type a task or select an example to fill the message box. Clear the text to see examples again.",
       "Select a suggested application to open it directly, or press Enter to send your message to the assistant. Shift+Enter adds a line.",
       "Continue the conversation on the same page or choose New chat to start over.",
-      "Open Work overview for alerts, recent results and shortcuts."
+      "Choose Recent to open the right panel. Select a recently visited page or a completed job to open it.",
+      "Review alerts under Needs attention below the assistant."
     ],
     "limitations": [
       "Typing stays local. Chat requires a configured AI connection. Do not send sensitive information.",
@@ -88,7 +89,8 @@
       "Progress, terminal state and retained downloads"
     ],
     "steps": [
-      "Open your job; cancel active work or download completed output when available."
+      "Open My Jobs and choose a count under My work to filter jobs waiting for review, queued or in progress.",
+      "Open your job to cancel active work or download completed output when available."
     ],
     "limitations": [
       "Only authorized jobs and retained artifacts are available."
