@@ -1,4 +1,5 @@
-"""Expose actionable Django gate failures without forwarding settings or tracebacks."""
+"""Expose actionable build and Django failures without forwarding subprocess output."""
+import json
 from pathlib import Path
 import re
 
@@ -47,6 +48,49 @@ _MIGRATION_ERRORS = {
     'database or disk is full': 'SQLite yazamadı. Boş disk alanını ve kullanıcı kotasını kontrol edin.',
     'disk I/O error': 'SQLite disk erişim hatası verdi. Yerel sürücüyü ve klasör izinlerini kontrol edin.',
 }
+
+
+def _locked_import(frontend, output):
+    """Only display a package name if the project lock confirms it."""
+    match = re.search(r"(?:failed to resolve import|cannot find (?:package|module)) ['\"]"
+                      r"((?:@[\w.-]{1,212}/)?[\w.-]{1,214})['\"]", output, re.I | re.ASCII)
+    if not match or len(match[1]) > 214:
+        return ''
+    try:
+        lock = json.loads((frontend / 'package-lock.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        # An unreadable lock must not obscure the original build failure.
+        return ''
+    packages = lock.get('packages') if isinstance(lock, dict) else None
+    if isinstance(packages, dict) and f'node_modules/{match[1]}' in packages:
+        return match[1]
+    return ''
+
+
+def _build_reason(frontend, output):
+    if code := re.search(r'\b(EPERM|EACCES|EBUSY)\b', output):
+        return (f'{code[1]} hatası. Dosya kilitlerini ve klasör izinlerini kontrol edin. '
+                'Kurumsal cihazda uygulama çalıştırma izinlerini BT ile doğrulayın.')
+    if 'ENOSPC' in output:
+        return 'Diskte yeterli alan yok. Boş alanı ve kullanıcı kotasını kontrol edin.'
+    if 'heap out of memory' in output.lower():
+        return 'Node.js bellek sınırına ulaştı. Kullanılabilir belleği ve 64 bit Node.js kurulumunu kontrol edin.'
+    if 'Cannot find native binding' in output or 'ERR_DLOPEN_FAILED' in output:
+        return ('Windows için yerel Node.js modülü yüklenemedi. Kaynaklar → Paketleri kur ile kurulumu '
+                'yenileyin. Sorun sürerse modülün çalıştırma iznini BT ile kontrol edin.')
+    if package := _locked_import(frontend, output):
+        return (f'{package} paketi çözümlenemedi. Kaynaklar → Eksik paketleri listele ile kontrol edin. '
+                'Eksik veya farklı sürüm varsa seçili kaynaktan Paketleri kur işlemini çalıştırın.')
+    if re.search(r'cannot find (package|module)|failed to resolve import|MODULE_NOT_FOUND|'
+                 r"['\"]vite['\"] is not recognized", output, re.I):
+        return ('Bir modül veya kaynak dosyası bulunamadı. Kaynaklar → Eksik paketleri listele ile '
+                'kontrol edin. Paketler tamamsa kaynak dosyalarının aynı sürümden geldiğini doğrulayın.')
+    return 'Neden belirlenemedi. Kaynaklar → Eksik paketleri listele ile paketleri ve Node.js kurulumunu kontrol edin.'
+
+
+def frontend_build_failure(frontend, outcome):
+    reason = _build_reason(frontend, f'{outcome.stderr}\n{outcome.stdout}')
+    return f'{reason} Çıkış kodu: {outcome.returncode}.'
 
 
 def migration_failure(outcome, settings):

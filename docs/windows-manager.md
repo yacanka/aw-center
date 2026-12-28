@@ -124,6 +124,8 @@ Hedef Windows x64 bilgisayarda aynı proje sürümü, CPython 3.11.x ve uyumlu N
 
 Prod ilk açılışta derlenmiş arayüz eksikse arayüzü derler ve statik dosyaları yayımlar. Kaynak değişikliklerinden sonra **Frontend’i derle** ile yeniden derleyebilirsiniz. **Dağıtım → Başlangıç kontrolleri** altında Django dağıtım kontrolü, bekleyen migration kontrolü, statik dosyaları toplama ve frontend çıktısını doğrulama ayrı ayrı seçilebilir. Dördü de ilk kullanımda kapalıdır. Seçtiğiniz adım başarısız olursa başlatma durur ve hata ekranda gösterilir.
 
+**Frontend’i derle** paket kurmaz. **Frontend derleniyor** aşamasında hata alırsanız **Hata ayrıntıları** bölümünde çıkış kodunu ve önerilen kontrolü inceleyin. Manager ham npm çıktısını göstermez. **Kaynaklar → Eksik paketleri listele** ile kurulu sürümleri kontrol edin. Eksik veya farklı sürüm varsa iki profili durdurun, kurumsal ağda **Kurumsal** seçeneğini ve kurumun paket depolarını doğrulayın. **Paketleri kur** tamamlandıktan sonra **Dağıtım → Frontend’i derle** işlemini tekrarlayın.
+
 Bildirim worker’ı parola sıfırlama ve JIRA hatırlatma kuyruklarına erişince açılış için hazır sayılır. Bekleyen bildirimler ve SMTP gönderimleri worker’da arka planda işlenir.
 
 **Durdur** yalnız ilgili profildeki işlemi ve ona bağlı süreçleri kapatır. Manager penceresini kapatırsanız iki profilin de işlemleri durdurulur ve süreçlerin kapanması beklenir. Terminalde kullanılan `launcher.py prod` kendi dağıtım kontrollerini çalıştırmaya devam eder.

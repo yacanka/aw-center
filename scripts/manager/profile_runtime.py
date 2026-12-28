@@ -415,12 +415,14 @@ def _migrate_existing_database(project, profile, database, settings, notify, ask
 
 
 def _build_frontend(project, notify):
+    from .profile_diagnostics import frontend_build_failure
     from .profile_resources import node_environment
 
     notify('phase', 'Frontend derleniyor.')
     with process.frontend_environment(True), process_environment(node_environment()):
         _command([*process.npm_command(), 'run', 'build'], project.frontend, {},
-                 'Frontend derlemesi başarısız.', timeout=1800)
+                 'Frontend derlemesi başarısız.', timeout=1800,
+                 failure=lambda outcome: frontend_build_failure(project.frontend, outcome))
 
 
 def _gates(project, values, settings, notify):

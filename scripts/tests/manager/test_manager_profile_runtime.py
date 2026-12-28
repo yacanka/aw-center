@@ -431,6 +431,44 @@ class ProfileRuntimeTests(unittest.TestCase):
             generate.assert_not_called()
         self.ask.assert_not_called()
 
+    def test_frontend_build_failure_identifies_only_locked_imports_and_safe_remedies(self):
+        lock = self.project.frontend / 'package-lock.json'
+        lock.write_text(json.dumps({'packages': {'node_modules/pptxgenjs': {'version': '4.0.1'}}}))
+        cases = [
+            ('Rolldown failed to resolve import "pptxgenjs" from "private-value"', 'pptxgenjs.*Paketleri kur'),
+            ("Cannot find package 'private-value' imported from file:///secret", 'Eksik paketleri listele'),
+            ('Error: EPERM: operation not permitted', 'EPERM.*izin'),
+            ('Error: ENOSPC: no space left on device', 'Diskte'),
+            ('Error: Cannot find native binding', 'Windows.*Paketleri kur'),
+            ('FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory', 'bellek'),
+            ('unrecognized error', 'belirlenemedi'),
+        ]
+        with patch('scripts.manager.profile_resources.node_environment', return_value={}), \
+             patch.object(runner.process, 'npm_command', return_value=['npm']), \
+             patch.object(runner.process, 'controlled_run') as run:
+            for error, expected in cases:
+                with self.subTest(error=error):
+                    run.return_value = subprocess.CompletedProcess([], 1, 'token=private-value',
+                                                                  error + '\nhttps://secret.invalid')
+                    with self.assertRaisesRegex(LauncherError, expected) as failure:
+                        runner._build_frontend(self.project, self.notify)
+                    message = str(failure.exception)
+                    self.assertIn('Çıkış kodu: 1', message)
+                    self.assertNotIn('private-value', message)
+                    self.assertNotIn('secret', message)
+        self.assertEqual(run.call_count, len(cases))
+
+    def test_build_diagnostics_preserve_failure_when_lock_is_unreadable(self):
+        from scripts.manager.profile_diagnostics import frontend_build_failure
+
+        lock = self.project.frontend / 'package-lock.json'
+        lock.write_text('{')
+        result = subprocess.CompletedProcess([], 2, "Cannot find module 'private-value'", '')
+        message = frontend_build_failure(self.project.frontend, result)
+        self.assertIn('Eksik paketleri listele', message)
+        self.assertIn('Çıkış kodu: 2', message)
+        self.assertNotIn('private-value', message)
+
     def test_failed_gates_report_only_actionable_safe_fields(self):
         with patch.object(runner.process, 'controlled_run') as run:
             run.side_effect = [subprocess.CompletedProcess([], 1, '', ''),
