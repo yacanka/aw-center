@@ -1,6 +1,7 @@
 """Job failures shared by the attention summary, history filter and live updates."""
 
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -42,8 +43,8 @@ class AttentionJobTests(CatalogTestMixin, TestCase):
         return self.client.get("/api/jobs/", {"attention": "true", **filters}).json()
 
     def test_initial_baseline_and_delayed_first_read_do_not_replay_history(self):
-        previous = self.failure()
-        previous.events.update(created_at=timezone.now() - timedelta(hours=1))
+        with patch.object(timezone, "now", return_value=timezone.now() - timedelta(hours=1)):
+            previous = self.failure()
         start = timezone.now().isoformat()
         current = self.failure(JobStatus.RECONCILIATION_REQUIRED)
         baseline = self.changes()

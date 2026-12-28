@@ -11,7 +11,7 @@
         "kind": "compliance_overdue",
         "severity": "warning",
         "title": "Delivery overdue: Document 1",
-        "detail": "No delivery has been recorded for the 23.11.2026 target.",
+        "detail": "No delivery has occurred by today for the 23.11.2026 target.",
         "guidance": "Consider emailing the responsible people about the overdue delivery.",
         "mail_target": { "project": "hys", "document_id": "00000000-0000-0000-0000-000000000001" },
         "action_label": "Open document",
