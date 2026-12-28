@@ -177,7 +177,9 @@ Uygulama önerisine tıklamak mesajı göndermeden ilgili sayfayı açar. Metni
 silince örnekler geri gelir. Yapay zekâ bağlantısı olmadan da bu arama çalışır.
 
 Enter veya gönder düğmesi mesajı asistana iletir. Shift+Enter yeni satır açar.
-Yanıt aynı sayfada düz metin olarak görünür. Asistanın önerdiği uygulama
+Ana sayfa ve yan panel, asistan yanıtlarındaki Markdown başlıklarını, vurguları,
+listeleri, tabloları ve kod bloklarını biçimlendirir. Kullanıcı mesajları düz
+metin olarak görünür. Konuşma geçmişi özgün metni korur. Asistanın önerdiği uygulama
 kartları tıklanınca açılır. Ortak kabuktaki `Assistant` düğmesi aynı konuşmayı
 yan panelde açar. Ana sayfadaki `İş özeti` düğmesi bildirimlere, son sonuçlara
 ve kısayollara götürür. Asistan kullanım rehberlerinden yararlanır. Canlı belge
@@ -194,7 +196,8 @@ profil, query, fragment ve browser credential'ı prompt'a eklenmez.
 
 Model URL veya HTML/Markdown bağlantısı navigation yetkisi değildir. Backend
 kimlikleri o request'in yetkili rehberlerinden çözer; frontend yalnız exact
-registered internal route hedeflerini kabul eder. Yanıt HTML olarak işlenmez.
+registered internal route hedeflerini kabul eder. Modelin yazdığı HTML ve
+bağlantılar metin olarak kalır. Markdown görselleri yüklenmez.
 Servis kurulmamışsa panel generated answer yerine durum ve yetkili uygulama
 bağlantıları sunar. Hatalarda güvenli detail gösterilir; `Try again` kullanıcının
 aynı request'i yeniden göndermesidir ve user mesajını çoğaltmaz.

@@ -78,9 +78,10 @@ for (const theme of ['light', 'dark']) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
       await shell(page, theme, 'tr')
       const posts: unknown[] = []
+      const answer = ['**Başlık**', reply.answer, '```', 'x'.repeat(256), '```'].join('\n')
       await page.route('**/api/integrations/assistant/chat/', async (route) => {
         posts.push(route.request().postDataJSON())
-        await route.fulfill({ json: reply })
+        await route.fulfill({ json: { ...reply, answer } })
       })
       await page.goto('/app/home')
       const home = page.getByRole('region', { name: 'AW Center', exact: true })
@@ -124,6 +125,9 @@ for (const theme of ['light', 'dark']) {
       await input.press('Enter')
       const log = home.getByRole('log')
       await expect(log).toContainText(reply.answer)
+      await expect(log.locator('p strong')).toHaveText('Başlık')
+      await expect(log.locator('pre code')).toHaveText('x'.repeat(256))
+      expect(await log.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
       await expect(panel(page)).toHaveCount(0)
       await expect(page).toHaveURL(/\/app\/home$/)
       expect(posts).toEqual([{ message: question, history: [], current_path: '/home' }])
@@ -137,7 +141,7 @@ for (const theme of ['light', 'dark']) {
         message: 'Peki ya Excel?',
         history: [
           { role: 'user', content: question },
-          { role: 'assistant', content: reply.answer }
+          { role: 'assistant', content: answer }
         ],
         current_path: '/home'
       })
@@ -187,7 +191,7 @@ test('home fits three prompts and three matching applications in one desktop row
   await page.screenshot({ path: info.outputPath('applications.png') })
 })
 
-test('home keeps app links and work overview accessible with chat disconnected', async ({
+test('home keeps app links, recent activity and alerts accessible with chat disconnected', async ({
   page
 }) => {
   await shell(page)
@@ -200,7 +204,14 @@ test('home keeps app links and work overview accessible with chat disconnected',
   await input.fill('PDF split')
   await expect(page.getByRole('button', { name: 'Send to assistant' })).toBeDisabled()
   await expect(page.getByRole('group', { name: 'Suggested applications' })).toContainText('Split')
-  await page.getByRole('button', { name: 'Work overview' }).click()
+  const recent = page.getByRole('button', { name: 'Recent', exact: true })
+  await recent.click()
+  const activity = page.getByRole('dialog', { name: 'Recent activity' })
+  await expect(activity.getByText('No recent completed work.')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(activity).toBeHidden()
+  await expect(recent).toBeFocused()
+  await page.getByText('Needs attention').scrollIntoViewIfNeeded()
   await expect(page.getByText('Needs attention')).toBeInViewport()
   await page.getByRole('button', { name: 'Back to assistant' }).click()
   await expect(input).toBeInViewport()
@@ -226,6 +237,92 @@ test('home keeps app links and work overview accessible with chat disconnected',
   await expect(input).toHaveValue('PDF split')
   await expect(page.getByRole('button', { name: 'Send to assistant' })).toBeEnabled()
 })
+
+test('Recent can retry failed job history without leaving the home page', async ({ page }) => {
+  await shell(page, 'dark', 'tr')
+  let attempts = 0
+  await page.route('**/api/jobs/?*', (route) => {
+    attempts++
+    if (attempts === 1) return route.fulfill({ status: 503, json: { detail: 'Unavailable' } })
+    return route.fulfill({ json: { count: 0, results: [] } })
+  })
+  await page.goto('/app/home')
+  await page.getByRole('button', { name: 'Son etkinlikler' }).click()
+  const drawer = page.getByRole('dialog', { name: 'Son etkinlikler' })
+  await drawer.getByRole('button', { name: 'Tekrar dene' }).click()
+  await expect(drawer.getByText('Yakın zamanda tamamlanan iş yok.')).toBeVisible()
+  await expect(page).toHaveURL(/\/app\/home$/)
+  expect(attempts).toBe(2)
+})
+
+for (const [theme, width] of [
+  ['light', 1440],
+  ['dark', 390]
+] as const) {
+  test(`Recent opens visited pages and completed jobs in ${theme} at ${width}px`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await shell(page, theme)
+    await page.addInitScript(() => {
+      localStorage.setItem('quick_commands:7', JSON.stringify(['/home', '/users', '/pdf/split']))
+    })
+    const job = {
+      id: '00000000-0000-4000-8000-000000000182',
+      title: 'Conversion result',
+      kind: 'media.convert',
+      status: 'succeeded',
+      result_summary: {},
+      output_name: 'converted.png',
+      completed_at: '2026-12-25T21:06:00Z',
+      attempt: 1,
+      max_attempts: 2
+    }
+    const calls: string[] = []
+    await page.route('**/api/jobs/**', (route) => {
+      const { pathname, searchParams } = new URL(route.request().url())
+      calls.push(pathname)
+      if (pathname === '/api/jobs/system/')
+        return route.fulfill({
+          json: {
+            available: true,
+            active_workers: 1,
+            counts: { queued: 3, running: 2, cancel_requested: 1 }
+          }
+        })
+      if (pathname === '/api/jobs/' + job.id + '/') return route.fulfill({ json: job })
+      const results = searchParams.get('status') === 'succeeded' ? [job] : []
+      return route.fulfill({ json: { count: results.length, results } })
+    })
+    await page.goto('/app/home')
+    const recent = page.getByRole('button', { name: 'Recent', exact: true })
+    await expect(recent).toBeVisible()
+    await expect(
+      page.getByText(/Work overview|Integration exceptions|Quick access|My work/)
+    ).toHaveCount(0)
+    expect(calls).toEqual([])
+    await recent.click()
+    await expect(page).toHaveURL(/\/app\/home$/)
+    const drawer = page.getByRole('dialog', { name: 'Recent activity' })
+    await expect(drawer).toContainText('26.12.2026 00:06')
+    await expect(drawer.getByText(/Users|Home/)).toHaveCount(0)
+    await drawer.getByRole('button', { name: /Split/i }).click()
+    await expect(page).toHaveURL(/\/app\/pdf\/split$/)
+    await page.goBack()
+    await recent.click()
+    await drawer.getByRole('button', { name: job.title }).click()
+    await expect(page).toHaveURL('/app/jobs?job=' + job.id)
+    await expect(page.getByRole('dialog')).toContainText(job.id)
+    await page.keyboard.press('Escape')
+    await expect(page.getByText('My work', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Queued · 3' })).toBeVisible()
+    const request = page.waitForRequest(
+      (r) => new URL(r.url()).searchParams.get('status') === 'running,cancel_requested'
+    )
+    await page.getByRole('button', { name: 'In progress · 3' }).click()
+    await request
+  })
+}
 
 test('home shows only safe assistant tool cards and retains the conversation across navigation', async ({
   page

@@ -13,7 +13,10 @@
     <strong class="message-role">{{
       catalog ? 'Available applications' : message.role === 'user' ? t('You') : t('Assistant')
     }}</strong>
-    <p v-if="!catalog" class="message-content">{{ message.content }}</p>
+    <template v-if="!catalog">
+      <div v-if="message.role === 'assistant'" class="message-content markdown" v-html="answer" />
+      <p v-else class="message-content">{{ message.content }}</p>
+    </template>
     <div v-if="applications.length" class="message-links" aria-label="Suggested applications">
       <n-button
         v-for="application in applications"
@@ -38,12 +41,14 @@ import { useRouter } from 'vue-router'
 import { useThemeVars } from 'naive-ui'
 import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import type { AssistantMessage } from '@/features/assistant/stores/assistant'
+import { renderAssistantMarkdown } from '@/features/assistant/models/markdown'
 import { resolveAssistantPath } from '@/features/assistant/models/navigation'
 
 const props = defineProps<{ message: AssistantMessage; catalog?: boolean }>()
 const router = useRouter()
 const t = useInterfaceText()
 const themeVars = useThemeVars()
+const answer = computed(() => renderAssistantMarkdown(props.message.content))
 const applications = computed(() =>
   (props.message.applications || []).filter((item) => resolveAssistantPath(item.path, router))
 )
@@ -70,9 +75,45 @@ function navigate(path: string): void {
 }
 .message-content {
   margin: 8px 0 0;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.6;
+}
+.user-message .message-content {
+  white-space: pre-wrap;
+}
+.markdown :deep(:is(h1, h2, h3, h4, h5, h6)) {
+  font-size: 1.1em;
+}
+.markdown :deep(:is(p, ul, ol, h1, h2, h3, h4, h5, h6, pre, blockquote)) {
+  margin: 0.5em 0;
+}
+.markdown :deep(:is(ul, ol)) {
+  padding-inline-start: 1.5em;
+}
+.markdown :deep(blockquote) {
+  border-inline-start: 3px solid v-bind('themeVars.borderColor');
+  padding-inline-start: 0.75em;
+}
+.markdown :deep(:is(pre, code)) {
+  background: v-bind('themeVars.actionColor');
+  border-radius: v-bind('themeVars.borderRadius');
+  font-family: v-bind('themeVars.fontFamilyMono');
+}
+.markdown :deep(pre) {
+  overflow-x: auto;
+  padding: 0.75em;
+}
+.markdown :deep(pre code) {
+  background: inherit;
+}
+.markdown :deep(table) {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+.markdown :deep(:is(th, td)) {
+  border: 1px solid v-bind('themeVars.borderColor');
+  padding: 0.25em 0.5em;
 }
 .message-links {
   display: grid;

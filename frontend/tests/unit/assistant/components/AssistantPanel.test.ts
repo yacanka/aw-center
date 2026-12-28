@@ -88,7 +88,7 @@ describe('assistant panel interactions', () => {
     document.body.innerHTML = ''
   })
 
-  it('discloses AI service use and renders answers as literal text with only resolved cards', async () => {
+  it('discloses AI service use and keeps HTML and links literal with only resolved cards', async () => {
     const { store, router } = await panel()
     expect(document.body.textContent).toContain('Messages are sent to the configured AI service.')
     await store.send('Help', '/home')
@@ -104,6 +104,40 @@ describe('assistant panel interactions', () => {
     button('Open Compare').click()
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/compare')
+  })
+
+  it('formats assistant Markdown only, keeping untrusted markup inert and history intact', async () => {
+    const answer = [
+      '## Adımlar',
+      '',
+      '- **Başlık** ve *açıklama*',
+      '- `alan`',
+      '',
+      '| Sıra |',
+      '| --- |',
+      '| 1 |',
+      '',
+      '```html',
+      '<script>ignored()</script>',
+      '```',
+      '',
+      '![tracking](https://example.invalid/image) <https://example.invalid> [open](/compare)'
+    ].join('\n')
+    vi.mocked(api.sendAssistantMessage).mockResolvedValueOnce({ ...reply, answer })
+    const { store } = await panel()
+    await store.send('**My question**', '/home')
+    await flushPromises()
+    const user = document.querySelector('[aria-label="Your message"] .message-content')!
+    expect(user.textContent).toBe('**My question**')
+    const response = document.querySelector('[aria-label="Assistant response"] .message-content')!
+    expect(response.querySelector('h2')?.textContent).toBe('Adımlar')
+    expect(response.querySelector('li strong')?.textContent).toBe('Başlık')
+    expect(response.querySelector('li em')?.textContent).toBe('açıklama')
+    expect(response.querySelector('li code')?.textContent).toBe('alan')
+    expect(response.querySelector('td')?.textContent).toBe('1')
+    expect(response.querySelector('pre code')?.textContent).toContain('<script>ignored()</script>')
+    expect(response.querySelector('img, a, script')).toBeNull()
+    expect(store.messages[1].content).toBe(answer)
   })
 
   it('sends Enter with only route.path and preserves Shift+Enter and IME composition', async () => {
