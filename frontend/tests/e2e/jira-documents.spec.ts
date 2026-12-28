@@ -280,6 +280,35 @@ test('template library survives reload and opens directly', async ({ page }) => 
   await expect(page).toHaveURL(/jira_tab=documents/)
 })
 
+test('document lookup accepts a JIRA board link and the publisher can paste a browse URL', async ({
+  page
+}) => {
+  await shell(page, 'light', true)
+  const references: string[] = []
+  await page.route(resolvePath, (route) => {
+    references.push(route.request().postDataJSON().issue)
+    const issue = references.length === 1 ? 'ABC-1' : 'ABC-2'
+    return route.fulfill({ json: { ...template, issue, fields, templates: [] } })
+  })
+  await page.goto(documentsUrl)
+  await lookup(
+    page,
+    'https://jira.test/context/secure/RapidBoard.jspa?rapidView=4&selectedIssue=ABC-1'
+  )
+  await page.getByRole('button', { name: 'New template' }).click()
+  const example = page.getByRole('textbox', { name: 'Example JIRA issue' })
+  await expect(example).toHaveValue('ABC-1')
+  await example.evaluate((node: HTMLInputElement) => {
+    node.value = 'https://jira.test/context/browse/ABC-2/?view=all#history'
+    node.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }))
+  })
+  await expect(example).toHaveValue('ABC-2')
+  expect(references).toEqual([
+    'https://jira.test/context/browse/ABC-1',
+    'https://jira.test/context/browse/ABC-2'
+  ])
+})
+
 test('a publisher can create a matching template from the resolved issue', async ({ page }) => {
   await shell(page, 'dark', true)
   await page.goto(documentsUrl)

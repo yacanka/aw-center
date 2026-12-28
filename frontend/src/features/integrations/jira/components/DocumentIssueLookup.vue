@@ -3,7 +3,7 @@ import { useJiraConnectionNavigation } from '../composables/useJiraConnectionNav
 import type { ErrorFeedback } from '@/shared/api/apiError'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { ref, onBeforeUnmount } from 'vue'
-import { issueReference } from '../models/issueReference'
+import { documentIssueReference } from '../models/issueReference'
 import {
   resolveDocumentIssue,
   documentError,
@@ -33,15 +33,17 @@ function change(value: string) {
 
 function pasted(event: Event) {
   if ((event as InputEvent).inputType !== 'insertFromPaste') return
-  const reference = issueReference(input.value)
-  if (reference) {
-    input.value = reference
-    void resolve()
-  }
+  void resolve()
 }
 
 async function resolve() {
   if (!input.value.trim() || props.disabled || loading.value) return
+  const reference = documentIssueReference(input.value)
+  if (!reference) {
+    error.value = 'Enter a JIRA issue key, issue URL or board URL with one selected issue.'
+    return
+  }
+  input.value = reference
   request?.abort()
   const current = new AbortController()
   request = current
@@ -49,9 +51,11 @@ async function resolve() {
   loading.value = true
   emit('resolved', null)
   try {
-    const read = () => resolveDocumentIssue(input.value.trim(), current.signal)
+    const read = () => resolveDocumentIssue(reference, current.signal)
     const issue = await readJira(read, () => !current.signal.aborted)
-    if (!current.signal.aborted) emit('resolved', issue)
+    if (current.signal.aborted) return
+    input.value = issue.issue
+    emit('resolved', issue)
   } catch (failure) {
     if (!current.signal.aborted) error.value = documentError(failure)
   } finally {

@@ -44,6 +44,8 @@ Toplantı görevi yayımlamak için Meeting Minutes iznine ek olarak `integratio
 
 Şablon tablosunu `integrations/0001_baseline_20261225` migration'ı oluşturur. Tablo hazır ve katalog boşsa **No published templates** görünür. Kütüphane veritabanı güncellemesi istiyorsa, yöneticinin çalışan profilin veritabanındaki bekleyen migration'ları uygulaması gerekir.
 
+Her iki sekmede de kayıt anahtarı (`ABC-14`), JIRA kayıt bağlantısı (`/browse/ABC-14` veya `/projects/ABC/issues/ABC-14` ile biten tam adres) ya da `selectedIssue=ABC-14` içeren pano bağlantısı kullanabilirsiniz. Yapıştırdığınızda arama otomatik başlar. Elle yazarsanız Enter'a basın veya **Look up issue** düğmesini seçin. Sunucu yalnız yapılandırılmış JIRA adresine ait bağlantıları kabul eder.
+
 **Template library** sekmesinde bir DOCX ve örnek issue seçin. Örneğin, başlıkta ve üst bilgide kullanılan `{{Belge adı}}` alanını JIRA Summary alanına bir kez bağlayabilirsiniz. Eşleştirmediğiniz `{{Hazırlayan notu}}` için belge üretilirken tek bir isteğe bağlı metin kutusu açılır. Alan adları büyük/küçük harfe duyarlıdır. Kaynak DOCX ortak katalogda kullanılacağı için içerdiği sabit metin ve görselleri yayımlamadan önce kontrol edin.
 
 **Generate document** sekmesinde hedef task veya subtask linkini girin. Ekran aynı JIRA projesi ve issue türü için yayımlanmış şablonları gösterir. Üretim anındaki JIRA değerleri kullanılır. Bağlı bir alan boşsa dosyada boş kalır. Artık okunamayan alanlar için publisher eşleştirmeyi güncelleyebilir. Sonucu ekrandan veya Job Center üzerinden indirebilirsiniz.
