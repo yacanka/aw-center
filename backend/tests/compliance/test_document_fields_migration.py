@@ -7,7 +7,7 @@ from django.core.management import call_command, CommandError
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 
-from orgs.models import Project
+from orgs.models import Panel, Project
 
 from compliance.models import ComplianceDocument, CoverPage
 
@@ -46,6 +46,21 @@ class ComplianceDocumentFieldsMigrationTests(CatalogTestMixin, TestCase):
             ComplianceDocument.objects.bulk_create([document("A", number), document("B", number)])
             with self.assertRaises(IntegrityError), transaction.atomic():
                 document(" a ", number).save()
+        call_command("check_compliance_identity", stdout=StringIO())
+
+    def test_panel_keys_cover_bulk_creation_partial_updates_and_database_constraints(self):
+        first, second = [Panel.objects.create(project=self.project, name=name) for name in ("A", "B")]
+        for number in ("01", None):
+            documents = ComplianceDocument.objects.bulk_create([
+                ComplianceDocument(project=self.project, cover_page=self.cover, document_name="Same",
+                                   document_no=number, panel=panel) for panel in (first, second, None)
+            ])
+            documents[0].panel = second
+            with self.assertRaises(IntegrityError), transaction.atomic():
+                documents[0].save(update_fields=["panel"])
+            documents[1].panel_id = None
+            with self.assertRaises(IntegrityError), transaction.atomic():
+                documents[1].save(update_fields=["panel_id"])
         call_command("check_compliance_identity", stdout=StringIO())
 
     def test_identity_check_reports_conflicts_even_when_stored_keys_are_stale(self):

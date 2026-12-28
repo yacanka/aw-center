@@ -133,10 +133,6 @@ personal follows and their comparison results. Document history, the deletion
 audit, cover pages and completed number allocations remain. The Windows viewer
 is read-only and reflects deletions when refreshed from an updated source.
 
-Migration `compliance.0002_remove_document_archive` keeps all documents.
-Previously archived rows rejoin the register and its totals. Historical snapshots
-retain the earlier archive metadata.
-
 ## Dashboard response
 
 The response includes `project`, `total` and canonical
@@ -274,8 +270,8 @@ descending, then name and document ID. Signal severity remains independently
 `high`, `medium` or `low`. Policy metadata exposes version 2, `very_high_score=90`,
 `high_score=70`, `medium_score=30`, `max_score=100` and `priority_limit=25`.
 The removed `none`, `long_wait_days` and `authority_aging_days` fields are not
-part of v2. Deploy the backend and frontend together. Apply migration
-`compliance.0006_moc_values_publication_stage` for method details and quality checks. Opening a priority uses its document ID. Private document bodies,
+part of v2. Deploy the backend and frontend together. The initial schema includes
+method details and publication stages for quality checks. Opening a priority uses its document ID. Private document bodies,
 paths, recipients and actor details are not included.
 
 The **Risky documents** card loads 25 rows at a time from the project-scoped

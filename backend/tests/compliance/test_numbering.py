@@ -94,7 +94,7 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
     def test_duplicate_draft_identity_is_rejected_before_allocating_a_number(self):
         cover = CoverPage.objects.create(project=self.project, number="NUMARATOR-PENDING")
         ComplianceDocument.objects.create(
-            project=self.project, cover_page=cover, document_name="Generated document",
+            project=self.project, cover_page=cover, document_name="Generated document", panel=self.panel,
         )
         response = self.client.post(self.url, self.payload(), format="json")
         self.assertEqual(response.status_code, 400, response.data)
@@ -107,7 +107,7 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
     def test_company_scopes_drafts_and_distinguishes_open_allocations(self):
         cover = CoverPage.objects.create(project=self.project, number="CP-1")
         ComplianceDocument.objects.create(
-            project=self.project, cover_page=cover, document_name="Generated document", company="First",
+            project=self.project, cover_page=cover, document_name="Generated document", company="First", panel=self.panel,
         )
         payload = self.payload()
         payload["document"]["company"] = " FIRST "

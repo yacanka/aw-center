@@ -56,9 +56,9 @@ and `cover_page_no`. Path headers and retired secondary reference headers are
 excluded from automatic mapping. Preview the import again if its confirmation
 token was issued before the upgrade.
 
-The initial schema in `compliance/0001_baseline_20261225` creates the current document and
-history columns and enforces project-scoped document identity. Use an empty database
-for the first installation. See the [deployment runbook](deployment.md).
+Use an empty database for the first installation. The initial schema in
+`compliance/0001_baseline_20261228` enforces document uniqueness within each
+project, company and panel set. See the [deployment runbook](deployment.md).
 
 ## Status presentation (issue #124)
 

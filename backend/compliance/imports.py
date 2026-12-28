@@ -36,7 +36,7 @@ from .cover_changes import cover_changed
 from .identity import identity_key, identity_value
 from .import_groups import UNREADABLE_CELL, document_groups, expand, load_targets, normalize_number_label, number_text, provenance
 from .import_covers import plan_covers
-from .import_panels import ImportPanels, SourcePanels, apply_panel_changes
+from .import_panels import ImportPanels, SourcePanels, apply_panel_changes, panel_names
 from .import_progress import report_import_progress
 from .import_workbook import read_editable_workbook
 from .models import ComplianceDocument, DocumentStatus, ImportAudit, WorkflowEvent
@@ -482,11 +482,12 @@ def _prepare_candidates(parts, project, request, errors, *, lock_existing, edita
     if labels is not None:
         for code in labels:
             statuses_by_label[workbook_status_label(code, labels).casefold()].append(code)
-    identities = defaultdict(set)
+    identities, scopes = {}, {}
     for doc in documents:
-        identities[identity_key(doc.document_name, doc.document_no, doc.company)].add(doc.pk)
+        names = scopes[str(doc.pk)] = _state_panels(document_panel_data(doc))
+        identities[identity_key(doc.document_name, doc.document_no, doc.company, names)] = doc.pk
     planned = []
-    groups = document_groups(parts, documents)
+    groups = document_groups(parts, documents, scopes)
     for index, (group, target) in enumerate(groups):
         report_import_progress(request, "validating", index, len(groups))
         location = provenance(group)
@@ -524,7 +525,7 @@ def _prepare_candidates(parts, project, request, errors, *, lock_existing, edita
             revises_cover = _resolve_cover(cover, target, covers, group)
             serializer = ComplianceDocumentSerializer(
                 target, data=payload, partial=target is not None,
-                context={"request": request, "project": project, "import_identity_ids": identities},
+                context={"request": request, "project": project, "import_preview": True},
             )
             serializer.is_valid(raise_exception=True)
             workflow = _pending_workflow_events(target, row)
@@ -546,10 +547,15 @@ def _prepare_candidates(parts, project, request, errors, *, lock_existing, edita
         except ValidationError as error:
             errors.append({**_row_error(location["row"], error), **location})
     report_import_progress(request, "validating", len(groups), len(groups))
-    return sorted(planned, key=lambda item: _payload_identity(item[0].payload))
+    planned.sort(key=lambda item: _payload_identity(item[0].payload, panel_names(item[1].names or ())))
+    return planned, identities
 
 
-def _plan_panel_states(panels, candidates, errors):
+def _state_panels(state):
+    return panel_names(item["name"] for item in state["panel_assignments"]) if state else ()
+
+
+def _plan_panel_states(panels, candidates, errors, identities):
     prior = {row.target.pk: document_panel_data(row.target) for row, _ in candidates if row.target is not None}
     while candidates:
         choices = panels.resolve_all([
@@ -557,10 +563,21 @@ def _plan_panel_states(panels, candidates, errors):
             for row, selection in candidates
         ])
         rows, warnings, accepted = [], [], []
-        for (row, selection), (old, state, unresolved) in zip(candidates, choices):
+        # ATA-only inputs can acquire panels during resolution. Check the final set
+        # against both persisted documents and other groups before confirmation.
+        keys = [_payload_identity(row.payload, _state_panels(state or old))
+                for (row, _), (old, state, _) in zip(candidates, choices)]
+        claims = Counter(keys)
+        for (row, selection), (old, state, unresolved), key in zip(candidates, choices, keys):
             changed = state is not None and state != old
             error = None
-            if changed and row.source_version is not None and row.source_version != row.target.version:
+            owner = identities.get(key)
+            if claims[key] > 1 or (owner is not None and (row.target is None or row.target.pk != owner)):
+                error = ImportRowProblem("IMPORT_IDENTITY_CONFLICT", {
+                    "document_no" if key[0] == "number" else "document_name":
+                        "Another document has the same identity for this company and panel selection.",
+                }).at(row.row_number)
+            elif changed and row.source_version is not None and row.source_version != row.target.version:
                 error = _stale_document(row.source_version, row.target).at(row.row_number)
             if error:
                 errors.append({**error,
@@ -606,12 +623,12 @@ def _permission_skips(rows, *, can_add, can_edit):
     return skipped
 
 
-def _plan_authorized_rows(candidates, project, panels, errors, *, lock_existing, can_add, can_edit):
+def _plan_authorized_rows(candidates, project, panels, errors, identities, *, lock_existing, can_add, can_edit):
     """Remove invalid groups first. Rebuild shared cover and ATA evidence after each exclusion."""
     skipped = []
     while True:
         panel_errors = []
-        rows, panel_warnings = _plan_panel_states(panels, candidates, panel_errors)
+        rows, panel_warnings = _plan_panel_states(panels, candidates, panel_errors, identities)
         planned, cover_errors, cover_warnings, snapshot = plan_covers(rows, project, lock_existing=lock_existing)
         if cover_errors:
             errors.extend(cover_errors)
@@ -650,13 +667,15 @@ def prepare_tabular_plan(
             cover_sources[cover].add(number)
             label = str(expanded[0].values["cover_page_no"]).strip()
             cover_labels[cover] = min(label, cover_labels.get(cover, label))
-    candidates = _prepare_candidates(parts, project, request, errors, lock_existing=lock_existing, editable=editable)
+    candidates, identities = _prepare_candidates(
+        parts, project, request, errors, lock_existing=lock_existing, editable=editable,
+    )
     report_import_progress(request, "checking")
     if lock_existing:
         require_compliance_permission(request.user, project, "read")
         require_compliance_permission(request.user, project, "integrate" if doors else "add")
     planned, warnings, snapshot, skipped = _plan_authorized_rows(
-        candidates, project, panels, errors, lock_existing=lock_existing,
+        candidates, project, panels, errors, identities, lock_existing=lock_existing,
         can_add=has_compliance_permission(request.user, project, "add"),
         can_edit=has_compliance_permission(request.user, project, "edit"),
     )
@@ -778,8 +797,8 @@ def _read_editable_list(value):
     return [line.strip() for line in re.split(r"\r\n|[\r\n]", str(value)) if line.strip()]
 
 
-def _payload_identity(payload):
-    return identity_key(payload["document_name"], payload.get("document_no"), payload.get("company"))
+def _payload_identity(payload, panels):
+    return identity_key(payload["document_name"], payload.get("document_no"), payload.get("company"), panels)
 
 
 def _pending_workflow_events(target, normalized_row):
@@ -830,7 +849,7 @@ def plan_fingerprint(plan: ImportPlan) -> str:
             "action": row.action,
             "target": str(row.target.pk) if row.target else None,
             "version": row.target.version if row.target else None,
-            "identity": _payload_identity(row.payload),
+            "identity": _payload_identity(row.payload, _state_panels(row.panel_state)),
             "payload": row.payload,
             "status_value": row.status_value,
             "status_label": row.status_label,

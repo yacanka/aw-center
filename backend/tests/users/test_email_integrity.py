@@ -88,7 +88,7 @@ class EmailGuardMigrationTests(TransactionTestCase):
 
         executor = MigrationExecutor(connection)
         latest = executor.loader.graph.leaf_nodes()
-        executor.migrate([('users', '0001_baseline_20261225')])
+        executor.migrate([('users', '0001_baseline_20261228')])
         try:
             first = User.objects.create_user('u92001', email='Legacy@example.invalid')
             second = User.objects.create_user('u92002', email='legacy@example.invalid')

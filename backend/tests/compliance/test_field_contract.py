@@ -111,7 +111,7 @@ class CanonicalDocumentApiTests(TestCase):
         } <= fields.keys())
         self.assertFalse({
             "name", "number", "issue", "path", "document_name_key", "cover_page_no_key",
-            "document_no_key", "company_key", "panel_snapshot",
+            "document_no_key", "company_key", "panel_key", "panel_snapshot",
             "tech_doc_no", "tech_doc_issue", "ubm_target_date", "ubm_revised_target_date",
             "ubm_delivery_date", "tech_doc_no_2", "tech_doc_issue_2",
             "delivered_tech_doc_issue", "delivered_tech_doc_issue_2",

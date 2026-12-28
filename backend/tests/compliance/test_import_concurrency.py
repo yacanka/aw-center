@@ -78,6 +78,14 @@ class ImportConcurrencyTests(TransactionTestCase):
         self.assertEqual((document.document_no, document.company_key), ("M1", "example"))
         self.assertEqual(document.company, winner["Company"].strip())
 
+    def test_competing_imports_cannot_duplicate_a_number_in_the_same_panel_set(self):
+        project, _ = self.confirm_competing_rows([
+            {"Document Name": "Manual", "Document No": "M1", "Panel": panels}
+            for panels in ("Systems\nElectrical", " ELECTRICAL\nsystems ")
+        ])
+        document = ComplianceDocument.objects.get(project=project)
+        self.assertCountEqual(document.panel_links.values_list("panel__name_key", flat=True), ["electrical", "systems"])
+
     def test_competing_confirmations_do_not_overwrite_a_new_panel(self):
         project, winner = self.confirm_competing_rows([
             {"Document Name": name, "Cover Page Number": "CP-P", "Panel": name, "ATA Chapter": "29"}

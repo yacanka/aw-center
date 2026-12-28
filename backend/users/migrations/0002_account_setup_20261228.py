@@ -71,7 +71,7 @@ def install_guard(apps, schema_editor):
     if vendor not in {'sqlite', 'postgresql'}:
         raise RuntimeError('Email identity guard requires SQLite or PostgreSQL.')
     if vendor == 'postgresql':
-        # Exclude writers between the backfill and trigger installation.
+        # Protect accounts created between auth installation and trigger setup.
         schema_editor.execute('LOCK TABLE auth_user IN SHARE ROW EXCLUSIVE MODE')
     schema_editor.execute("""
         INSERT INTO users_email_identity(email, owner_count)
@@ -107,7 +107,7 @@ def seed_dashboard_user(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [('users', '0001_baseline_20261225')]
+    dependencies = [('users', '0001_baseline_20261228')]
     operations = [
         migrations.RunPython(install_guard, uninstall_guard),
         migrations.RunPython(seed_dashboard_user, migrations.RunPython.noop),

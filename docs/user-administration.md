@@ -47,7 +47,7 @@ and bulk ORM writes. Blank emails remain allowed. SQLite LOWER folds ASCII only;
 PostgreSQL LOWER follows the database collation. Validation and password-recovery
 lookup use the same database expression, rather than Python Unicode casefold.
 
-The `users.0002_account_setup` migration creates the Dashboard User group, installs email identity triggers and counts existing owners in
+The `users.0002_account_setup_20261228` migration creates the Dashboard User group, installs email identity triggers and counts existing owners in
 `users_email_identity`; it does not change or delete accounts or their email values.
 Existing duplicate identities can keep their address and edit unrelated fields,
 but cannot acquire another owner. Recovery for an ambiguous identity remains neutral

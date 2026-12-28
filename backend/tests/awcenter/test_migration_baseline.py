@@ -14,10 +14,35 @@ from orgs.models import Project
 
 
 class FreshMigrationBaselineTests(TestCase):
+    def test_project_apps_start_with_the_current_schema(self):
+        loader = MigrationLoader(connection)
+        for label in (
+            "attention", "automations", "compliance", "ddf", "integrations", "jobs",
+            "management_reports", "orgs", "pptxgallery", "releases", "users",
+        ):
+            with self.subTest(app=label):
+                root = (label, "0001_baseline_20261228")
+                self.assertEqual(loader.graph.root_nodes(label), [root])
+                self.assertTrue(loader.disk_migrations[root].initial)
+                self.assertFalse(loader.disk_migrations[root].replaces)
+
+    def test_initial_register_and_organization_need_no_follow_up_schema_changes(self):
+        initial = MigrationLoader(connection).project_state([("compliance", "0001_baseline_20261228")]).apps
+        document = initial.get_model("compliance", "ComplianceDocument")
+        self.assertTrue({"company_key", "panel_key", "moc_values"} <= {field.name for field in document._meta.fields})
+        self.assertEqual(document._meta.get_field("responsible").max_length, 1024)
+        for name in ("ComplianceDocument", "HistoricalComplianceDocument"):
+            model = initial.get_model("compliance", name)
+            self.assertFalse({"is_archived", "archived_at", "archived_by", "archive_reason"} &
+                             {field.name for field in model._meta.fields})
+        role = initial.get_model("orgs", "ProjectRoleAssignment")
+        self.assertTrue({"can_read", "can_edit", "can_add", "can_delete", "can_integrate"} <=
+                        {field.name for field in role._meta.fields})
+
     def test_fresh_schema_never_installs_retired_automation_models(self):
         loader = MigrationLoader(connection)
         self.assertFalse(any(label == "word" for label, _ in loader.graph.nodes))
-        initial = loader.project_state([("jobs", "0001_baseline_20261225")]).apps
+        initial = loader.project_state([("jobs", "0001_baseline_20261228")]).apps
         job = initial.get_model("jobs", "Job")
         self.assertFalse({"workflow_step", "workflow_run"} & {field.name for field in job._meta.fields})
         self.assertFalse({"workflowrun", "workflowrunevent"} & set(initial.all_models["jobs"]))
@@ -54,6 +79,17 @@ class FreshMigrationBaselineTests(TestCase):
             columns = connection.introspection.get_table_description(cursor, WorkflowEvent._meta.db_table)
         self.assertNotIn("next_action_due_date", {column.name for column in columns})
 
+    def test_fresh_install_scopes_both_document_identities_to_the_panel_set(self):
+        with connection.cursor() as cursor:
+            constraints = connection.introspection.get_constraints(cursor, ComplianceDocument._meta.db_table)
+        for name, field in (
+            ("compliance_unique_doc_number", "document_no_key"),
+            ("compliance_uniq_unnumbered_name", "document_name_key"),
+        ):
+            with self.subTest(constraint=name):
+                self.assertTrue(constraints[name]["unique"])
+                self.assertCountEqual(constraints[name]["columns"], ["project_id", "company_key", field, "panel_key"])
+
     def test_current_document_columns_exist_in_live_and_history_tables(self):
         for model in (ComplianceDocument, ComplianceDocument.history.model):
             with self.subTest(model=model._meta.label):
@@ -66,6 +102,7 @@ class FreshMigrationBaselineTests(TestCase):
                     "target_date", "revised_target_date", "release_date",
                 } <= columns)
                 self.assertFalse({
+                    "is_archived", "archive_reason", "archived_at", "archived_by_id",
                     "name", "number", "issue", "path", "owner_id", "owner_group_id", "next_action_due_date",
                     "tech_doc_no", "tech_doc_issue", "ubm_target_date", "ubm_revised_target_date",
                     "ubm_delivery_date", "tech_doc_no_2", "tech_doc_issue_2",

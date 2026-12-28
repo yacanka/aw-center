@@ -46,7 +46,7 @@ Bu işlem eski kullanıcılar, projeler ve kayıtlar yerine boş katalog ve yeni
 
 **Veritabanını denetle ve onar**, bekleyen güncelleme varsa özel dosyaları da denetler. Aynı veritabanı ve aynı plana ait son hazırlık hatasını veya doğrulanmış geri almayı işlem çıktısında gösterir. Önceki Manager sürümlerinin kaydetmediği nedenler sonradan belirlenemez. Geçmişteki hazırlık hatası tek başına asıl veritabanına güncelleme uygulama yetkisi vermez.
 
-Şema veya migration geçmişi seçili sürümle uyumsuzsa **Veritabanını sıfırla** seçeneğini kullanmayın. Önce veritabanı yolunu, kaynak sürümünü ve eksik migration dosyalarını kontrol edin. 25.12.2026 öncesindeki geliştirme şemaları için doğrudan yükseltme yolu yoktur. Bu durumda asıl veriyi koruyun ve aktarımı bir kopya üzerinde planlayın.
+Şema veya migration geçmişi seçili sürümle uyumsuzsa **Veritabanını sıfırla** seçeneğini kullanmayın. Önce veritabanı yolunu, kaynak sürümünü ve eksik migration dosyalarını kontrol edin. 28.12.2026 öncesindeki geliştirme şemaları için doğrudan yükseltme yolu yoktur. Bu durumda asıl veriyi koruyun ve aktarımı bir kopya üzerinde planlayın.
 
 ### Migration hatasında geri yükleme
 
@@ -65,7 +65,7 @@ Asıl migration veya hemen ardından yapılan veritabanı kontrolü hata verirse
 | Benzersizlik, zorunlu alan veya ilişki ihlali | Yedek kopyada ilgili veriyi inceleyin. Düzeltmeyi yeni bir migration ile sınayın. |
 | SQLite kilitli veya disk dolu | Açık bağlantıları kapatın. Profil ve yedek sürücülerinde prova ile hata kopyası için boş alanı kontrol edin. |
 
-25.12.2026 öncesi geliştirme şeması için otomatik yükseltme yolu yoktur. Veri korunacaksa eski sürümden dışa aktarım ve yeni şemaya doğrulanmış aktarım planlayın. Şema hatasında sıfırlama veya `--fake` ile ilerlemeyin.
+28.12.2026 öncesi geliştirme şeması için otomatik yükseltme yolu yoktur. Veri korunacaksa eski sürümden dışa aktarım ve yeni şemaya doğrulanmış aktarım planlayın. Şema hatasında sıfırlama veya `--fake` ile ilerlemeyin.
 
 ### Yedekler ve kurtarma
 

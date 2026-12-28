@@ -9,13 +9,14 @@ from django.db.models import OuterRef, Subquery
 from rest_framework.exceptions import ValidationError
 
 from .identity import identity_value
+from .import_panels import SourcePanels, panel_names
 from .models import ComplianceDocument, CoverPage, WorkflowEvent
-from .panel_assignments import with_document_panels
+from .panel_assignments import document_panel_data, with_document_panels
 
 
 # A mapped Excel error or formula with no cached result. A genuine blank is None.
 UNREADABLE_CELL = object()
-CompanyValue = tuple[str, str]
+ScopedValue = tuple[str, tuple[str, ...], str]
 
 
 @dataclass
@@ -26,6 +27,7 @@ class Fragment:
     problem: dict | None
     error_code: str = "IMPORT_ROW_INVALID"
     removed_lines: dict | None = None
+    panels: tuple[str, ...] = ()
 
     def reject_identity(self, field, message, code="IMPORT_IDENTITY_CONFLICT"):
         self.problem = {**(self.problem or {}), field: message}
@@ -34,10 +36,10 @@ class Fragment:
     def key(self, field):
         return identity_value(self.values.get(field))
 
-    def scoped_key(self, field) -> CompanyValue | None:
+    def scoped_key(self, field) -> ScopedValue | None:
         """Missing names/numbers stay absent even when a company is specified."""
         value = self.key(field)
-        return (self.key("company"), value) if value else None
+        return (self.key("company"), self.panels, value) if value else None
 
 
 def provenance(parts):
@@ -232,6 +234,53 @@ def load_targets(parts, project, lock):
     return documents, covers
 
 
+def _parse_panel_selection(part):
+    try:
+        selection = SourcePanels.parse(part.values)
+    except ValidationError as error:
+        part.problem = {**(part.problem or {}), **error.detail}
+        return None
+    part.values["panel_assignments"] = selection
+    return selection
+
+
+def _resolve_panel_scopes(parts, documents, by_id):
+    """Use exact memberships when supplied. Never guess between panels when omitted."""
+    by_number, by_name, drafts = defaultdict(set), defaultdict(set), defaultdict(set)
+    for doc in documents:
+        scope = by_id[str(doc.pk)]
+        by_name[doc.company_key, doc.document_name_key].add(scope)
+        if doc.document_no_key:
+            by_number[doc.company_key, doc.document_no_key].add(scope)
+        else:
+            drafts[doc.company_key, doc.document_name_key].add(scope)
+    requested = defaultdict(set)
+    for part in parts:
+        selection = _parse_panel_selection(part)
+        if selection is None:
+            continue
+        uid = part.key("id")
+        if selection.names is not None:
+            part.panels = panel_names(selection.names)
+            if uid in by_id:
+                requested[uid].update(part.panels)
+            continue
+        if uid in by_id:
+            part.panels = by_id[uid]
+            continue
+        company, number = part.key("company"), part.key("document_no")
+        names = drafts if number else by_name
+        scopes = by_number.get((company, number)) or names.get((company, part.key("document_name")), ())
+        if len(scopes) > 1:
+            part.reject_identity("panel", "Multiple panel selections match. Provide panels or a document UUID.")
+        elif scopes:
+            part.panels = next(iter(scopes))
+    # Multiple fragments with an explicit UUID describe a single membership set.
+    combined = {uid: tuple(sorted(names)) for uid, names in requested.items()}
+    for part in parts:
+        part.panels = combined.get(part.key("id"), part.panels)
+
+
 def _valid_references(parts, by_id):
     references = []
     for part in parts:
@@ -248,8 +297,8 @@ def _valid_references(parts, by_id):
 
 @dataclass
 class _NumberMatches:
-    targets: dict[CompanyValue, ComplianceDocument]
-    invalid_numbers: set[CompanyValue]
+    targets: dict[ScopedValue, ComplianceDocument]
+    invalid_numbers: set[ScopedValue]
     invalid_targets: set[UUID]
 
 
@@ -306,16 +355,16 @@ def _number_targets(references, by_id, by_number, unnumbered):
 
 @dataclass
 class _NameMatches:
-    candidates: dict[CompanyValue, set[tuple]]
-    drafts: dict[CompanyValue, set[UUID]]
+    candidates: dict[ScopedValue, set[tuple]]
+    drafts: dict[ScopedValue, set[UUID]]
     competing_drafts: set[UUID]
-    proposed_numbers: dict[UUID, set[CompanyValue]]
+    proposed_numbers: dict[UUID, set[ScopedValue]]
 
 
-def _name_matches(references, by_id, unnumbered, numbers):
+def _name_matches(references, by_id, unnumbered, numbers, scopes):
     name_candidates = defaultdict(set)
     for doc in by_id.values():
-        name_candidates[doc.company_key, doc.document_name_key].add(("id", doc.pk))
+        name_candidates[doc.company_key, scopes[str(doc.pk)], doc.document_name_key].add(("id", doc.pk))
     proposed_numbers = defaultdict(set)
     draft_names = defaultdict(set)
     for part in references:
@@ -387,13 +436,14 @@ def _group_key(part, by_id, numbers, names, ambiguous_names):
     return _sparse_key(part, names, ambiguous_names)
 
 
-def _check_target(group, target, numbers, names, ambiguous_names):
+def _check_target(group, target, numbers, names, ambiguous_names, panels):
+    old_name = (target.company_key, panels, target.document_name_key)
     if len({part.key("company") for part in group}) > 1:
         group[0].reject_identity("company", "Conflicting companies would update the same document.")
     elif target.pk in names.competing_drafts:
         group[0].reject_identity("document", "Multiple unnumbered documents would have the same name.")
-    elif (target.company_key, target.document_name_key) in ambiguous_names and any(
-        part.key("document_name") and part.scoped_key("document_name") != (target.company_key, target.document_name_key)
+    elif old_name in ambiguous_names and any(
+        part.key("document_name") and part.scoped_key("document_name") != old_name
         for part in group
     ):
         # Moving this candidate away could make a rejected sparse fragment
@@ -403,18 +453,26 @@ def _check_target(group, target, numbers, names, ambiguous_names):
         group[0].reject_identity("document", "Conflicting document numbers or UUIDs would update this record.")
 
 
-def _candidate_indexes(parts, documents):
+def _candidate_indexes(parts, documents, scopes):
     by_id = {str(doc.pk): doc for doc in documents}
-    by_number = {(doc.company_key, doc.document_no_key): doc for doc in documents if doc.document_no_key}
-    unnumbered = {(doc.company_key, doc.document_name_key): doc for doc in documents if not doc.document_no_key}
     references = _valid_references(parts, by_id)
+    _resolve_panel_scopes(parts, documents, scopes)
+    by_number, unnumbered = {}, {}
+    for uid, doc in by_id.items():
+        if doc.document_no_key:
+            by_number[doc.company_key, scopes[uid], doc.document_no_key] = doc
+        else:
+            unnumbered[doc.company_key, scopes[uid], doc.document_name_key] = doc
     numbers = _number_targets(references, by_id, by_number, unnumbered)
-    return by_id, numbers, _name_matches(references, by_id, unnumbered, numbers)
+    return by_id, numbers, _name_matches(references, by_id, unnumbered, numbers, scopes)
 
 
-def document_groups(parts, documents):
+def document_groups(parts, documents, scopes=None):
     """Match the entire source, so promotions and sparse rows never depend on order."""
-    by_id, numbers, names = _candidate_indexes(parts, documents)
+    if scopes is None:
+        scopes = {str(doc.pk): panel_names(item["name"] for item in document_panel_data(doc)["panel_assignments"])
+                  for doc in documents}
+    by_id, numbers, names = _candidate_indexes(parts, documents, scopes)
     ambiguous_names = set()
     groups = defaultdict(list)
     for part in parts:
@@ -425,6 +483,6 @@ def document_groups(parts, documents):
     for key, group in groups.items():
         target = by_id[str(key[1])] if key[0] == "id" else None
         if target:
-            _check_target(group, target, numbers, names, ambiguous_names)
+            _check_target(group, target, numbers, names, ambiguous_names, scopes[str(target.pk)])
         result.append((group, target))
     return result

@@ -58,7 +58,10 @@ class ImportPanelGroupTests(CatalogTestMixin, TestCase):
             self.assertEqual(doc.ata_links.get(ata="24-00").panel_chapter.panel.name, "Electrical")
 
     def test_group_uses_row_evidence_unless_another_row_contradicts_the_assignment(self):
-        common = {"document_name": "Safety", "document_no": "S"}
+        cover = CoverPage.objects.create(project=self.project, number="C")
+        doc = ComplianceDocument.objects.create(project=self.project, cover_page=cover, document_name="Safety",
+                                                document_no="S")
+        common = {"document_name": "Safety", "document_no": "S", "id": str(doc.pk)}
         rows = [
             {**common, "panel": "Systems", "ata": "27"},
             {**common, "panel": "", "ata": "27"},
@@ -88,7 +91,7 @@ class ImportPanelGroupTests(CatalogTestMixin, TestCase):
                                           document_no="S", panel=panel)
         row = {"document_name": "Safety", "document_no": "S"}
         self.assertEqual(self.plan([row]).counts["unchanged_count"], 1)
-        plan = self.plan([{**row, "panel_assignments": None}])
+        plan = self.plan([{**row, "id": str(ComplianceDocument.objects.get().pk), "panel_assignments": None}])
         self.assertEqual(plan.counts["updated_count"], 1)
         self.assertEqual(plan.rows[0].panel_state, {"panel_assignments": [], "unassigned_ata_chapters": []})
 

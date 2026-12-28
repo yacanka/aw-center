@@ -148,6 +148,16 @@ class FollowTests(CatalogTestMixin, TestCase):
         self.assertCountEqual(RevisionCheck.objects.filter(follow_id=follow_id).values_list("target", flat=True), ["cover"])
         self.assertCountEqual(RevisionCheck.objects.filter(follow=other).values_list("target", flat=True), ["cover", "document"])
 
+    def test_panel_change_retires_only_technical_evidence(self):
+        follow_id = self.follow()
+        self.assertEqual(self.check(follow_id).status_code, 200)
+        self.assertEqual(self.check(follow_id, target="cover", number="C-1").status_code, 200)
+        response = self.client.patch(self.url, {
+            "version": 1, "panel_assignments": [{"name": "Systems"}],
+        }, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertCountEqual(RevisionCheck.objects.filter(follow_id=follow_id).values_list("target", flat=True), ["cover"])
+
     def test_shared_cover_is_checked_once_and_recorded_for_each_follow(self):
         follow_id = self.follow()
         sibling = ComplianceDocument.objects.create(

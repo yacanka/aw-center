@@ -1,10 +1,11 @@
 # Bulk cover page numbering
 
-**Name** is required for manual creation and Excel/DOORS imports. Within a project
-and company, each technical document number is unique. Unnumbered documents use
+**Name** is required for manual creation and Excel/DOORS imports. Technical document
+numbers are unique within each project, company and exact set of panels. Panel order
+and ATA chapters do not affect matching. Unnumbered documents use
 their name instead. A blank company matches only a blank company. A cover may be
 shared across companies. In an exported workbook, keep the UUID and version to
-edit the same document, including its company.
+edit the same document, including its company or panels.
 
 Single-document Numarator creation assigns a number before persisting the document.
 Unnumbered records have their own cover record and remain eligible for ordinary

@@ -147,7 +147,7 @@ class DocumentFieldsView(ProjectComplianceMixin, APIView):
         options = status_options(self.project)
         excluded = {
             "project", "history", "version", "document_name_key", "document_no_key",
-            "company_key", "panel_snapshot", "moc_values",
+            "company_key", "panel_key", "panel_snapshot", "moc_values",
         }
         fields = [
             {

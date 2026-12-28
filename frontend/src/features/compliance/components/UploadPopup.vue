@@ -62,9 +62,10 @@
     <n-alert type="info" :bordered="false">
       Header row {{ source?.header_row }} was detected. Review mappings and validation warnings
       before saving. This preview is protected against concurrent database changes. Use one company
-      per row. Company distinguishes documents matched by name or number. For exported rows with a
-      record ID, omit the Company column to keep the current value or leave a mapped cell blank to
-      clear it.
+      per row. Matching uses the company, full set of panels and document number, or the name if
+      there is no number. List all panels for one document in the same cell. Keep the exported
+      record ID and version to change panels. Omit the Company column to keep its value on exported
+      rows or leave a mapped cell blank to clear it.
     </n-alert>
     <n-alert v-if="previewNotice" type="warning" style="margin-top: 12px">
       {{ previewNotice }}

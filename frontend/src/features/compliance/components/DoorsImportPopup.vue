@@ -13,7 +13,9 @@
       <n-alert type="info" :bordered="false">
         The module is read by the Windows DOORS worker. Data is validated with the same identity,
         required-field, project, version, and concurrency checks as Excel imports. Use one company
-        per object. All documents in that object share the same company.
+        per object. All documents in that object share the same company. List all panels for one
+        document in the same field. Different panel sets distinguish documents that share a number
+        or, for unnumbered documents, a name.
       </n-alert>
 
       <n-form-item label="DOORS module path">

@@ -11,7 +11,7 @@ from simple_history.models import HistoricalRecords
 
 from orgs.models import Panel, Project
 
-from .identity import identity_value
+from .identity import identity_value, stored_panel_key
 
 
 class CertificationTargetRevision(models.Model):
@@ -168,21 +168,6 @@ class ComplianceDocumentQuerySet(models.QuerySet):
         return super().bulk_create(documents, *args, **kwargs)
 
 
-class HistoricalArchiveFields(models.Model):
-    """Keep pre-deletion-policy metadata exclusively on immutable history rows."""
-
-    is_archived = models.BooleanField(default=False, db_index=True)
-    archived_at = models.DateTimeField(null=True, blank=True)
-    archived_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, blank=True, null=True, db_constraint=False,
-        on_delete=models.DO_NOTHING, related_name="+",
-    )
-    archive_reason = models.CharField(max_length=255, blank=True)
-
-    class Meta:
-        abstract = True
-
-
 class ComplianceDocument(models.Model):
     """Project-scoped compliance register document with optimistic versioning."""
 
@@ -232,8 +217,9 @@ class ComplianceDocument(models.Model):
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
     panel_snapshot = models.JSONField(default=dict, blank=True, editable=False)
+    panel_key = models.CharField(max_length=64, blank=True, default="", editable=False)
     history = HistoricalRecords(
-        bases=[HistoricalArchiveFields], excluded_fields=["document_name_key", "document_no_key", "company_key"],
+        excluded_fields=["document_name_key", "document_no_key", "company_key", "panel_key"],
     )
     objects = ComplianceDocumentQuerySet.as_manager()
 
@@ -242,12 +228,12 @@ class ComplianceDocument(models.Model):
         permissions = [("export_to_doors", "Can export compliance documents to DOORS")]
         constraints = [
             models.UniqueConstraint(
-                fields=["project", "company_key", "document_no_key"],
+                fields=["project", "company_key", "document_no_key", "panel_key"],
                 condition=~Q(document_no_key=""),
                 name="compliance_unique_doc_number",
             ),
             models.UniqueConstraint(
-                fields=["project", "company_key", "document_name_key"],
+                fields=["project", "company_key", "document_name_key", "panel_key"],
                 condition=Q(document_no_key=""),
                 name="compliance_uniq_unnumbered_name",
             ),
@@ -278,6 +264,7 @@ class ComplianceDocument(models.Model):
         self._set_identity_keys()
 
     def _set_identity_keys(self):
+        self.panel_key = stored_panel_key(self.panel_snapshot, self.panel_id)
         self.company_key = identity_value(self.company)
         self.document_name_key = identity_value(self.document_name)
         self.document_no_key = identity_value(self.document_no)
@@ -288,6 +275,9 @@ class ComplianceDocument(models.Model):
             self._set_identity_keys()
         else:
             fields = set(update_fields)
+            if fields & {"panel", "panel_id", "panel_snapshot"}:
+                self.panel_key = stored_panel_key(self.panel_snapshot, self.panel_id)
+                fields.add("panel_key")
             if "company" in fields:
                 self.company_key = identity_value(self.company)
                 fields.add("company_key")

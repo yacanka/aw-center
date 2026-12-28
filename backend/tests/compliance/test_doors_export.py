@@ -22,7 +22,7 @@ from integrations.doors.compliance_export import ApplyResult, TargetRow, TargetS
 from integrations.doors.exceptions import DoorsOperationError
 from jobs.models import Job, JobStatus
 from jobs.worker import claim_specific_job, execute_claimed_job
-from orgs.models import DoorsExportTarget, Project, ProjectCapability, ProjectRoleAssignment
+from orgs.models import DoorsExportTarget, Panel, Project, ProjectCapability, ProjectRoleAssignment
 from users.dashboard_role import DASHBOARD_USER_GROUP
 
 
@@ -198,6 +198,23 @@ class ComplianceDoorsExportTests(TestCase):
         _, repeated = self.preview()
         self.assertEqual(repeated["counts"]["unchanged"], 2)
         self.assertFalse(repeated["can_apply"])
+
+    def test_unbound_matches_use_panel_names_without_ata_chapters(self):
+        panel = Panel.objects.create(project=self.project, name="Systems")
+        other = ComplianceDocument.objects.create(
+            project=self.project, cover_page=self.document.cover_page, document_name=self.document.document_name,
+            document_no=self.document.document_no, panel=panel,
+        )
+        self.existing(self.target_row(10, panel_assignments=" SYSTEMS: 27-00"),
+                      self.target_row(20), self.target_row(30, panel_assignments="Other"))
+        preview, data = self.preview()
+        self.assertEqual(data["counts"]["update"], 2)
+        self.assertEqual(data["counts"]["protected"], 1)
+        applied = self.run_job(self.submit("apply", {"preview_job_id": str(preview.pk)}), APPLY_KIND)
+        self.assertEqual(applied.status, JobStatus.SUCCEEDED, applied.message)
+        self.assertEqual(dict(DoorsExportBinding.objects.values_list("document_id", "object_number")), {
+            self.document.pk: 20, other.pk: 10,
+        })
 
     def test_missing_company_attribute_does_not_adopt_an_unbound_object_from_another_company(self):
         self.document.company = "North"

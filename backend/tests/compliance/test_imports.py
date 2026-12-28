@@ -236,6 +236,7 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         panel=None,
         ata=None,
         moc=None,
+        record_id=None,
     ):
         output = BytesIO()
         row = {
@@ -243,6 +244,8 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
             "Cover Page Number": cover,
             "Technical Document No": tech,
         }
+        if record_id is not None:
+            row["Record ID"] = str(record_id)
         if status is not None:
             row["Status"] = status
         if effective_date is not None:
@@ -289,8 +292,10 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         initial = [[f"Document {n}", f"D-{n}", f"CP-{n}", "same", "", ""] for n in range(15)]
         seed = workbook_bytes([("Data", [header, *initial])])
         self.assertEqual(self.confirm(seed, self.preview(seed).data["confirmation_token"]).data["created_count"], 15)
+        header.append("Record ID")
+        ids = dict(ComplianceDocument.objects.values_list("document_no", "id"))
         for row in initial[:5]:
-            row[3:] = ["updated", "Skipped panel", "Skipped status"]
+            row[3:] = ["updated", "Skipped panel", "Skipped status", str(ids[row[1]])]
         rows = initial + [[f"New {n}", f"N-{n}", f"NEW-{n}", "new", "", ""] for n in range(20)]
         content = workbook_bytes([("Data", [header, *rows])])
         grants = ProjectRoleAssignment.objects.filter(project=self.project, user=self.user)
@@ -514,7 +519,7 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         content = workbook_bytes([("Docs", [
             ["Document Name", "Document No", "Issue", "Panel", "Status"],
             ["Shared", "D1\nD2", "1", "Invalid panel", "Invalid status"],
-            ["Shared", "D1", "1", "Also invalid", "Invalid status"],
+            ["Shared", "D1", "1", " INVALID PANEL ", "Invalid status"],
             ["Valid", "D3", "2", "Accepted", "Issued"],
         ])])
         preview = self.preview(content)
@@ -603,7 +608,8 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         self.confirm(initial, self.preview(initial).data["confirmation_token"])
         keep = workbook_bytes([("Docs", [header[:2], ["Report", "D1"]])])
         self.assertEqual(self.preview(keep).data["unchanged_count"], 1)
-        clear = workbook_bytes([("Docs", [header, ["Renamed", "D1", "", "01- New", "", ""]])])
+        record_id = str(ComplianceDocument.objects.get().pk)
+        clear = workbook_bytes([("Docs", [header + ["Record ID"], ["Renamed", "D1", "", "01- New", "", "", record_id]])])
         self.confirm(clear, self.preview(clear).data["confirmation_token"])
         doc = ComplianceDocument.objects.get()
         self.assertEqual((doc.document_name, doc.document_issue, doc.cover_page.number), ("Renamed", None, ""))
@@ -630,11 +636,15 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         cover = CoverPage.objects.create(project=self.project, number="")
         numbered = ComplianceDocument.objects.create(project=self.project, cover_page=cover, document_name="A", document_no="D1")
         header = ["Document Name", "Document No", "Record ID", "Panel"]
-        records = [["A", "D9", str(numbered.pk), "Systems"], ["A", "", "", "Hydraulics"]]
+        records = [["A", "D9", str(numbered.pk), "Systems\nHydraulics"], ["A", "", "", "Hydraulics\nSystems"]]
         content = workbook_bytes([("Docs", [header, *records])])
         preview = self.preview(content)
         self.assertEqual((preview.data["updated_count"], preview.data["rejected_count"]), (1, 0))
-        draft = ComplianceDocument.objects.create(project=self.project, cover_page=cover, document_name="A")
+        created = self.client.post("/api/projects/hys/compliance-documents/", {
+            "document_name": "A", "panel_assignments": [{"name": "Systems"}, {"name": "Hydraulics"}],
+        }, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        draft = ComplianceDocument.objects.get(pk=created.data["id"])
         records[1][1] = "D9"
         content = workbook_bytes([("Docs", [header, *reversed(records)])])
         confirmed = self.confirm(content, self.preview(content).data["confirmation_token"])
@@ -1360,6 +1370,7 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         pd.DataFrame([{
             "Document Name": document.document_name, "Cover Page Number": cover.number,
             "Panel": None, "ATA Chapter": None, "Cover Page Issue": None,
+            "Record ID": str(document.pk),
         }]).to_excel(output, index=False)
         content = output.getvalue()
 
@@ -1717,7 +1728,7 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         version = document.version
         self.panel.discipline = "Preserved"
         self.panel.save()
-        content = self.workbook(panel="Renamed", ata=27)
+        content = self.workbook(panel="Renamed", ata=27, record_id=document.pk)
         preview = self.preview(content)
         self.assertEqual(preview.data["updated_count"], 1)
         self.assertEqual(preview.data["warning_count"], 1)
@@ -1734,7 +1745,7 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         content = self.workbook()
         preview = self.preview(content)
         self.confirm(content, preview.data["confirmation_token"])
-        content = self.workbook(panel="New", ata=29)
+        content = self.workbook(panel="New", ata=29, record_id=ComplianceDocument.objects.get().pk)
         preview = self.preview(content)
         self.assertEqual(preview.data["updated_count"], 1)
         self.assertEqual(self.confirm(content, preview.data["confirmation_token"]).status_code, 201)
@@ -1805,12 +1816,12 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         self.confirm(content, preview.data["confirmation_token"])
         document = ComplianceDocument.objects.get()
         follow = DocumentFollow.objects.create(user=self.user, document=document)
-        content = self.workbook(panel="Renamed", ata=27)
+        content = self.workbook(panel="Renamed", ata=27, record_id=document.pk)
         preview = self.preview(content)
         self.assertEqual(self.confirm(content, preview.data["confirmation_token"]).status_code, 201)
         assignment.refresh_from_db()
         self.assertEqual(assignment.panel_id, self.panel.pk)
-        content = self.workbook(panel="New", ata=29)
+        content = self.workbook(panel="New", ata=29, record_id=document.pk)
         preview = self.preview(content)
         self.assertEqual(preview.data["rejected_count"], 0)
         self.assertEqual(self.confirm(content, preview.data["confirmation_token"]).status_code, 201)

@@ -13,7 +13,7 @@ from .cover_changes import (
     decide_cover_change,
     version_shared_documents,
 )
-from .identity import identity_key, identity_value
+from .identity import identity_key, identity_value, panel_key
 from .panel_assignments import (
     MAX_DOCUMENT_ATA_CHAPTERS, MAX_DOCUMENT_PANELS,
     document_panel_data, materialize_panel_data, store_panel_data, validate_panel_data,
@@ -107,25 +107,30 @@ class DocumentPanelInput(serializers.Serializer):
     )
 
 
-def validate_document_identity(project, attributes, instance=None, identity_ids=None):
+def validate_document_identity(project, attributes, instance=None):
     name = attributes.get("document_name", instance.document_name if instance else "")
     number = attributes.get("document_no", instance.document_no if instance else None)
     company = attributes.get("company", instance.company if instance else "")
-    key = identity_key(name, number, company)
+    scope = instance.panel_key if instance else ""
+    if "panel_assignments" in attributes:
+        ids = [item["panel"] for item in attributes["panel_assignments"]]
+        if None in ids:
+            # A new panel cannot match an existing set. Recheck after materialization.
+            return
+        scope = panel_key(ids)
+    kind, value, company_key, scope = identity_key(name, number, company, scope)
     own_id = instance.pk if instance else None
-    if identity_ids is None:
-        candidates = ComplianceDocument.objects.filter(project=project, company_key=key[2]).exclude(pk=own_id)
-        if key[0] == "number":
-            duplicate = candidates.exclude(document_no_key="").filter(document_no_key=key[1]).exists()
-        else:
-            duplicate = candidates.filter(document_no_key="", document_name_key=key[1]).exists()
-    else:
-        duplicate = bool(identity_ids.get(key, set()) - {own_id})
-    if duplicate:
-        if key[0] == "number":
-            raise serializers.ValidationError({"document_no": "This number already exists for this company in the project."})
+    candidates = ComplianceDocument.objects.filter(
+        project=project, company_key=company_key, panel_key=scope,
+    ).exclude(pk=own_id)
+    if kind == "number":
+        if candidates.filter(document_no_key=value).exists():
+            raise serializers.ValidationError({
+                "document_no": "This company already uses this number for the selected panels.",
+            })
+    elif candidates.filter(document_no_key="", document_name_key=value).exists():
         raise serializers.ValidationError({
-            "document_name": "An unnumbered document with this name already exists for this company in the project.",
+            "document_name": "This company already has an unnumbered document with this name for the selected panels.",
         })
 
 
@@ -296,8 +301,8 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
                 if cover_page is not None else {"number": ""}
             )
         # Numbering resolves the target document and idempotent replays after validating the form.
-        if not self.context.get("numbering_draft"):
-            validate_document_identity(project, attributes, self.instance, self.context.get("import_identity_ids"))
+        if not self.context.get("numbering_draft") and not self.context.get("import_preview"):
+            validate_document_identity(project, attributes, self.instance)
         attributes.pop("change_reason", None)
         self._normalize_lists(attributes)
         self._reject_control_characters(attributes)
@@ -400,8 +405,8 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
         with lock_status_project(self.context["project"]):
             ensure_status(self.context["project"], "unknown", "Unknown")
             cover_data = validated_data.pop("cover_page", {})
-            validate_document_identity(self.context["project"], validated_data)
             state = self._take_panels(validated_data)
+            validate_document_identity(self.context["project"], {**validated_data, **(state or {})})
             cover_page = self._resolve_cover_page(cover_data)
             document = ComplianceDocument(
                 **validated_data,
@@ -417,11 +422,11 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
 
     @transaction.atomic
     def update(self, instance, validated_data):
-        technical_identity = (instance.document_no, instance.document_issue, instance.company_key)
+        technical_identity = (instance.document_no, instance.document_issue, instance.company_key, instance.panel_key)
         cover_id = instance.cover_page_id
         cover_page_data = validated_data.pop("cover_page", None)
-        validate_document_identity(self.context["project"], validated_data, instance)
         state = self._take_panels(validated_data, instance)
+        validate_document_identity(self.context["project"], {**validated_data, **(state or {})}, instance)
         if cover_page_data is not None:
             instance.cover_page = self._resolve_cover_page(cover_page_data)
         for field, value in validated_data.items():
@@ -431,7 +436,7 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
         instance._change_reason = str(self.initial_data.get("change_reason", "")).strip()[:100]
         instance.save()
         # Retire evidence on identity changes, even if a subsequent edit restores the old label.
-        if technical_identity != (instance.document_no, instance.document_issue, instance.company_key):
+        if technical_identity != (instance.document_no, instance.document_issue, instance.company_key, instance.panel_key):
             RevisionCheck.objects.filter(follow__document=instance, target=RevisionCheck.Target.DOCUMENT).delete()
         if cover_id != instance.cover_page_id:
             RevisionCheck.objects.filter(follow__document=instance, target=RevisionCheck.Target.COVER).delete()

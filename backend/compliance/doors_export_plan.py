@@ -11,7 +11,7 @@ from django.db.models import OuterRef, Subquery
 from integrations.doors.compliance_export import ExportField, TargetUpdate
 from jobs.contracts import JobExecutionFailure
 
-from .identity import identity_key
+from .identity import identity_key, identity_value
 from .models import (
     ComplianceDocument, DocumentPurgeAudit, DocumentStatus, DoorsExportBinding, DoorsImportMapping, WorkflowEvent,
 )
@@ -49,6 +49,7 @@ class SourceDocument:
     id: str
     version: int
     values: dict[str, str]
+    panels: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -94,8 +95,7 @@ def target_fields(snapshot, fields):
     return fields
 
 
-def _panel_text(document):
-    state = document_panel_data(document)
+def _panel_text(state):
     lines = [
         f'{item["name"]}: {", ".join(item["ata_chapters"])}' if item["ata_chapters"] else item["name"]
         for item in state["panel_assignments"]
@@ -116,12 +116,13 @@ def read_source(project, row_limit):
     result = []
     source_bytes = 0
     for document in documents.iterator(chunk_size=100):
+        state = document_panel_data(document)
         values = {
             "cover_page_no": document.cover_page.number,
             "cover_page_issue": document.cover_page.issue,
             "effective_date": document.export_effective_date,
             "status": workbook_status_label(document.status, labels),
-            "panel_assignments": _panel_text(document),
+            "panel_assignments": _panel_text(state),
             "moc": document.moc_text,
             "requirements": "\n".join(document.requirements),
             "signature_panel": "\n".join(document.signature_panel),
@@ -132,7 +133,8 @@ def read_source(project, row_limit):
             if "\x00" in values[field.key]:
                 raise JobExecutionFailure("A compliance field contains a character DOORS cannot store.",
                                           "COMPDOC_DOORS_INVALID_VALUE")
-        source = SourceDocument(str(document.pk), document.version, values)
+        panels = tuple(identity_value(item["name"]) for item in state["panel_assignments"])
+        source = SourceDocument(str(document.pk), document.version, values, panels)
         source_bytes += len(as_json(asdict(source)))
         if len(result) >= row_limit or source_bytes > settings.DOORS_MAX_RESULT_BYTES:
             raise JobExecutionFailure("The project exceeds the DOORS export safety limit.", "COMPDOC_DOORS_LIMIT")
@@ -140,14 +142,35 @@ def read_source(project, row_limit):
     return tuple(result)
 
 
-def _identity(values):
-    return identity_key(values.get("document_name"), values.get("document_no"), values.get("company"))
+def _identity(values, panels):
+    return identity_key(values.get("document_name"), values.get("document_no"), values.get("company"), panels)
+
+
+def _target_panels(values, known, max_length):
+    """Match exported 'Panel: ATA' lines without guessing between ambiguous labels."""
+    names = set()
+    for line in (values.get("panel_assignments") or "").splitlines():
+        text = identity_value(line)
+        if not text:
+            continue
+        matches = {text} & known
+        prefix = text[:max_length + 1]
+        matches.update(prefix[:i] for i, char in enumerate(prefix) if char == ":" and prefix[:i] in known)
+        if text.startswith("unassigned ata:"):
+            if matches:
+                return None
+            continue
+        if len(matches) != 1:
+            return None
+        names.update(matches)
+    return tuple(sorted(names))
 
 
 def _label(values, object_number=None):
     label = values.get("document_no") or values.get("document_name") or f"Object {object_number}"
     company = (values.get("company") or "").strip()
-    return f"{label} · {company}" if company else label
+    panels = (values.get("panel_assignments") or "").splitlines()
+    return " · ".join(part for part in (label, company, " / ".join(panels)) if part)
 
 
 def _incompatible_fields(snapshot, fields):
@@ -161,10 +184,14 @@ def _pair_sources(source, target_rows, bindings, choices):
     """Prefer existing bindings, then match unique unclaimed rows by document identity."""
     claimed = set(bindings.values())
     target_by_number = {row.absolute_number: row for row in target_rows}
+    known = {name for document in source for name in document.panels}
+    max_length = max(map(len, known), default=0)
     candidates_by_identity = defaultdict(list)
     for row in target_rows:
         if row.absolute_number not in claimed:
-            candidates_by_identity[_identity(row.values)].append(row)
+            panels = _target_panels(row.values, known, max_length)
+            if panels is not None:
+                candidates_by_identity[_identity(row.values, panels)].append(row)
     if choices.keys() - {document.id for document in source}:
         raise JobExecutionFailure("A selected DOORS match is no longer valid.", "COMPDOC_DOORS_MATCH_INVALID")
     for document in source:
@@ -173,7 +200,7 @@ def _pair_sources(source, target_rows, bindings, choices):
                 raise JobExecutionFailure("A selected DOORS match is already bound.", "COMPDOC_DOORS_MATCH_INVALID")
             yield document, target_by_number.get(bindings[document.id]), None
             continue
-        candidates = candidates_by_identity[_identity(document.values)]
+        candidates = candidates_by_identity[_identity(document.values, document.panels)]
         selected = choices.get(document.id)
         if selected is not None:
             candidate = next((row for row in candidates if row.absolute_number == selected), None)

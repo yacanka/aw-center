@@ -8,6 +8,10 @@
 
 Standart Excel veya DOORS aktarımında her satır ya da obje tek şirket belirtir. Bu değer o satırdaki tüm belgelere uygulanır. Sütun veya değer yoksa, adı ya da numarası aynı olan yalnızca şirketi boş belgeler eşleşir. Farklı şirketlere ait belgeleri ayrı satırlara yazın.
 
+**Panel** eşleştirmesinde belgenin tüm panelleri birlikte değerlendirilir. Aynı şirketin aynı numaralı belgesi A panelinde ve A+B panellerinde ayrı kaydedilebilir. A+B ile B+A aynı seçimdir. ATA kodları kimliği değiştirmez. Numarasız belgelerde aynı kural belge adına uygulanır.
+
+Bir belgeyi birden fazla panele bağlamak için panel adlarını aynı hücreye alt alta yazın. Kayıt kimliği yoksa farklı panel kümelerine ait satırlar ayrı belgeler oluşturur. Eşlenen boş panel hücresi panelsiz bir belgeyi belirtir. Panel sütunu yoksa tek anlamlı eşleşmenin panelleri korunur. Birden fazla olası panel kümesi varsa önizleme satırı reddeder. Mevcut belgeyi başka bir panele taşırken dışa aktarılan kayıt kimliğini ve sürümünü koruyun.
+
 Numara hücresinde alt alta yalnızca `TBD` varsa belge adları kullanılır. Örneğin numara satırları sırasıyla `D-1`, `TBD` ve `D-3` ise ikinci belge adıyla, diğer ikisi numarasıyla eşleşir. Arada boş satır bırakmayın.
 
 ## Excel dosyasını düzenleme
@@ -41,9 +45,9 @@ klasöre yazma yetkisi vermez.
 
 **Export → DOORS** menüsünde `/Proje/Sertifikasyon/Tam Modül Adı` gibi mutlak modül yolunu girin. Önizleme, aynı kalan, değişecek, eklenecek, silinecek ve korunacak objeleri gösterir. Eksik attribute’lar adları ve türleriyle birlikte listelenir. Mevcut modül için son başarılı DOORS importunda kaydedilen uygun alan adları kullanılır. Aynı adlı fakat uyumsuz türdeki attribute önce DOORS’ta düzeltilmelidir.
 
-İlk aktarımda aynı şirket içinde belge numarası, numara yoksa belge adı üzerinden eşleşmeler önerilir. **Company** alanı eksikse önizleme oluşturulacak alanı gösterir. Şirketi boş ve bağlantısı olmayan bir obje, şirketi dolu bir belgeye bağlanmaz. Birden fazla aday varsa önizlemede doğru objeyi seçin ve yeni önizleme alın.
+İlk aktarımda aynı şirket ve panel kümesinde belge numarası, numara yoksa belge adı üzerinden eşleşmeler önerilir. **Company** alanı eksikse önizleme oluşturulacak alanı gösterir. Şirketi boş ve bağlantısı olmayan bir obje, şirketi dolu bir belgeye bağlanmaz. Birden fazla aday varsa önizlemede doğru objeyi seçin ve yeni önizleme alın.
 
-Onaylanan bağ sonraki aktarımlarda şirket, belge adı veya numarası değişse de korunur. Elle eklenmiş ve bağlanmamış objeler korunur. Sadece AW Center’da silinmiş bağlı belgelerin objeleri geri alınabilir silmeye aday olur. DOORS bağlantıları veya alt objeleri silmeyi etkiliyorsa önizleme çakışma gösterir.
+Onaylanan bağ sonraki aktarımlarda şirket, panel, belge adı veya numarası değişse de korunur. Elle eklenmiş ve bağlanmamış objeler korunur. Sadece AW Center’da silinmiş bağlı belgelerin objeleri geri alınabilir silmeye aday olur. DOORS bağlantıları veya alt objeleri silmeyi etkiliyorsa önizleme çakışma gösterir.
 
 Önizleme 20 dakika geçerlidir. Hedef veya kaynak değişirse yeni önizleme alın. İş sonucu belirsiz görünürse önce DOORS modülünü inceleyin. Yeni önizleme mevcut uzak durumu gösterir. Kaydedilmiş değişiklikleri ve önerilen eşleşmeleri kontrol ettikten sonra yeni bir onay verin.
 

@@ -5,7 +5,7 @@ SQLite dosyası da dahil olmak üzere shared, staging veya production state üze
 kullanmayın. Production'da [deployment.md](deployment.md) backup ve forward-fix
 prosedürü uygulanır.
 
-25.12.2026 migration baseline’ı fresh database contract’ıdır; önceki local schema'yı dönüştüren bir geçiş hattı yoktur. Korunması gereken yerel veri varsa reset yerine export/backup ihtiyacını ayrıca değerlendirin.
+28.12.2026 migration baseline’ı fresh database contract’ıdır; önceki local schema'yı dönüştüren bir geçiş hattı yoktur. Korunması gereken yerel veri varsa reset yerine export/backup ihtiyacını ayrıca değerlendirin.
 
 ## Reset öncesi kontrol
 

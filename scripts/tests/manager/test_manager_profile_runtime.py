@@ -513,10 +513,10 @@ class ProfileRuntimeTests(unittest.TestCase):
 
     def test_migration_error_reports_only_the_last_step_and_exit_code(self):
         output = ('  Applying auth.0001_initial... OK\nprivate-value\n'
-                  '  Applying users.0002_account_setup...')
+                  '  Applying users.0002_account_setup_20261228...')
         with patch.object(runner.process, 'controlled_run') as run:
             run.return_value = subprocess.CompletedProcess([], 17, output, 'RuntimeError: private-value')
-            with self.assertRaisesRegex(LauncherError, 'users.0002_account_setup') as failure:
+            with self.assertRaisesRegex(LauncherError, 'users.0002_account_setup_20261228') as failure:
                 runner._django(self.project, {}, ['migrate', '--noinput'])
             message = str(failure.exception)
             self.assertIn('17', message)
@@ -997,7 +997,7 @@ class ProfileFirstStartIntegrationTests(unittest.TestCase):
             directory, = (home / 'backups' / 'dev').iterdir()
             self.assertEqual(json.loads((directory / 'receipt.json').read_text())['status'], 'verified')
             self.assertEqual((directory / 'private_media' / artifact.name).read_bytes(), b'fixture')
-            query = "SELECT count(*) FROM django_migrations WHERE app = 'users' AND name = '0002_account_setup'"
+            query = "SELECT count(*) FROM django_migrations WHERE app = 'users' AND name = '0002_account_setup_20261228'"
             with closing(sqlite3.connect(database)) as updated, closing(sqlite3.connect(directory / 'database.sqlite3')) as backup:
                 self.assertEqual(updated.execute(query).fetchone()[0], 1)
                 self.assertEqual(backup.execute(query).fetchone()[0], 0)

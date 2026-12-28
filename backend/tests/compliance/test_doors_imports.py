@@ -188,6 +188,27 @@ class ComplianceDoorsImportTests(CatalogTestMixin, TestCase):
         replay = self.client.post(self.preview_url(), values, format="json")
         self.assertEqual(replay.data["unchanged_count"], 6, replay.data["invalid_documents"])
 
+    def test_different_panel_sets_keep_the_same_number_separate_on_import_and_replay(self):
+        job = self.export_job([
+            {"Title": "Report", "No": "D1", "Panel": panels, "Issue": issue}
+            for panels, issue in (("A", "1"), ("B", "2"), ("A\nB", "3"), ("b\na", "3"), ("", "4"))
+        ])
+        values = {"job_id": job.pk, "mapping": {
+            "Title": "document_name", "No": "document_no", "Panel": "panel", "Issue": "document_issue",
+        }}
+        preview = self.client.post(self.preview_url(), values, format="json")
+        self.assertEqual(preview.data["created_count"], 4, preview.data)
+        confirmed = self.client.post(self.confirm_url(), {
+            **values, "confirmation_token": preview.data["confirmation_token"],
+        }, format="json")
+        self.assertEqual(confirmed.status_code, 201, confirmed.data)
+        documents = ComplianceDocument.objects.filter(project=self.project, document_no="D1")
+        self.assertEqual({
+            doc.document_issue: set(doc.panel_links.values_list("panel__name_key", flat=True)) for doc in documents
+        }, {"1": {"a"}, "2": {"b"}, "3": {"a", "b"}, "4": set()})
+        replay = self.client.post(self.preview_url(), values, format="json")
+        self.assertEqual(replay.data["unchanged_count"], 4, replay.data)
+
     def test_company_mapping_requires_exact_header_and_one_publisher_per_source_row(self):
         job = self.export_job([{"Title": "Alpha", "Company 2": "North"}])
         self.assertEqual(self.client.get(self.source_url(job)).data["default_mapping"], {"Title": "document_name"})
@@ -285,10 +306,12 @@ class ComplianceDoorsImportTests(CatalogTestMixin, TestCase):
         self.assertEqual(list(ComplianceDocument.objects.values_list("document_no", flat=True)), ["D2"])
 
     def test_excel_and_doors_expand_and_merge_the_same_documents(self):
+        Panel.objects.create(project=self.project, name="Hydraulics", ata="27-00")
+        Panel.objects.create(project=self.project, name="Electrical", ata="29-00")
         columns = ["Document Name", "Document No", "Issue", "Panel", "ATA", "MoC", "Cover Page No", "Responsible"]
         records = [
-            ["Report", "001\n002", "", "06-Hydraulics", "27", "1", "CP-1", "Team A\nTeam B\nTeam C"],
-            ["", "001", "Issue 2", "10- Electrical", "29", "2", "CP-1", "Team A; Team B; Team C"],
+            ["Report", "001\n002", "", "06-Hydraulics\nElectrical", "27", "1", "CP-1", "Team A\nTeam B\nTeam C"],
+            ["", "001", "Issue 2", "10- Electrical\nHydraulics", "29", "2", "CP-1", "Team A; Team B; Team C"],
             ["A\nB", "", "3\n4", "Systems", "Hardware\nSoftware", "", "", ""],
         ]
         workbook = Workbook()
@@ -333,12 +356,27 @@ class ComplianceDoorsImportTests(CatalogTestMixin, TestCase):
         first.refresh_from_db()
         self.assertEqual(first.version, 1)
 
+    @staticmethod
+    def mixed_assignments(owner, chapters):
+        # Each fragment carries the full document identity, plus its own ATA evidence.
+        names = ["Avionics", "Flight Controls", "Electronics"]
+        if owner not in names:
+            return None
+        return json.dumps({
+            "panel_assignments": [
+                {"name": name, "ata_chapters": chapters.splitlines() if name == owner else []}
+                for name in names
+            ],
+            "unassigned_ata_chapters": [],
+        })
+
     def test_excel_mixed_ata_assignments_and_ambiguity_on_one_document(self):
         def submit(rows):
             book = Workbook()
-            book.active.append(["Document Name", "Document No", "Panel", "ATA"])
+            book.active.append(["Document Name", "Document No", "Panel", "ATA", "Panel ATA Assignments"])
             for panels, chapters in rows:
-                book.active.append(["System report", "MIX-1", panels, chapters])
+                book.active.append(["System report", "MIX-1", "Avionics\nFlight Controls\nElectronics", chapters,
+                                    self.mixed_assignments(panels, chapters)])
             content = BytesIO()
             book.save(content)
             book.close()
@@ -356,10 +394,12 @@ class ComplianceDoorsImportTests(CatalogTestMixin, TestCase):
     def test_doors_mixed_ata_assignments_and_ambiguity_on_one_document(self):
         def submit(rows):
             job = self.export_job([
-                {"Title": "System report", "No": "MIX-1", "Panel": panel, "ATA": ata}
+                {"Title": "System report", "No": "MIX-1", "Panel": "Avionics\nFlight Controls\nElectronics",
+                 "ATA": ata, "Assignments": self.mixed_assignments(panel, ata)}
                 for panel, ata in reversed(rows)
             ])
-            mapping = {"Title": "document_name", "No": "document_no", "Panel": "panel", "ATA": "ata"}
+            mapping = {"Title": "document_name", "No": "document_no", "Panel": "panel", "ATA": "ata",
+                       "Assignments": "panel_assignments"}
 
             def post(stage, **extra):
                 url = f"/api/projects/hys/compliance-documents/imports/doors/{stage}/"
@@ -411,13 +451,13 @@ class ComplianceDoorsImportTests(CatalogTestMixin, TestCase):
         # reattach it to Electronics because the catalog already has that pair.
         electronics = Panel.objects.create(project=self.project, name="Electronics", ata="24-00")
         job = self.export_job([
-            {"Title": "System report", "No": "MIX-1", "Panel": panel, "ATA": ata}
+            {"Title": "System report", "No": "MIX-1", "Assignments": self.mixed_assignments(panel, ata)}
             for panel, ata in [
                 ("Flight Controls", "27"), ("Electronics", "Hardware\n24"), ("Avionics", "Software\n24"),
             ]
         ])
         source = {"job_id": job.pk, "mapping": {
-            "Title": "document_name", "No": "document_no", "Panel": "panel", "ATA": "ata",
+            "Title": "document_name", "No": "document_no", "Assignments": "panel_assignments",
         }}
         preview = self.client.post(self.preview_url(), source, format="json")
         self.assertEqual(preview.status_code, 200, preview.data)

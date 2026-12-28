@@ -26,7 +26,7 @@ Referans: https://developer.atlassian.com/server/jira/platform/jira-rest-api-exa
 
 ## Uygulama izinleri
 
-`integrations/0001_baseline_20261225` migration’ı sonrasında Superuser, **Administration → Users → Manage → JIRA applications** bölümünde kullanıcıya izin verir ve **Save changes** ile kaydeder. Mevcut proje rolleri otomatik olarak uygulama iznine dönüştürülmez. Bağlantı kuran herkes sekmeleri görür. İzin değiştiğinde açık sayfayı yenileyin. **Via role** işaretli erişimi kaldırmak için ilgili ortak rolü veya üyeliği de düzenleyin.
+`integrations/0001_baseline_20261228` migration’ı sonrasında Superuser, **Administration → Users → Manage → JIRA applications** bölümünde kullanıcıya izin verir ve **Save changes** ile kaydeder. Mevcut proje rolleri otomatik olarak uygulama iznine dönüştürülmez. Bağlantı kuran herkes sekmeleri görür. İzin değiştiğinde açık sayfayı yenileyin. **Via role** işaretli erişimi kaldırmak için ilgili ortak rolü veya üyeliği de düzenleyin.
 
 | Araç | Django izni |
 | --- | --- |
@@ -42,7 +42,7 @@ Toplantı görevi yayımlamak için Meeting Minutes iznine ek olarak `integratio
 
 **JIRA → Documents** sekmesi `/app/jira?jira_tab=documents` adresindedir. JIRA hesabınızı **Integration Hub** üzerinden bağladıktan sonra sekme açılır. Şablon yayımlayacak kullanıcıya veya gruba Documents iznine ek olarak `integrations.manage_jira_document_templates` iznini verin. Belge üretmek için bağlı hesabın ilgili JIRA kaydını okuyabilmesi gerekir.
 
-Şablon tablosunu `integrations/0001_baseline_20261225` migration'ı oluşturur. Tablo hazır ve katalog boşsa **No published templates** görünür. Kütüphane veritabanı güncellemesi istiyorsa, yöneticinin çalışan profilin veritabanındaki bekleyen migration'ları uygulaması gerekir.
+Şablon tablosunu `integrations/0001_baseline_20261228` migration'ı oluşturur. Tablo hazır ve katalog boşsa **No published templates** görünür. Kütüphane veritabanı güncellemesi istiyorsa, yöneticinin çalışan profilin veritabanındaki bekleyen migration'ları uygulaması gerekir.
 
 Her iki sekmede de kayıt anahtarı (`ABC-14`), JIRA kayıt bağlantısı (`/browse/ABC-14` veya `/projects/ABC/issues/ABC-14` ile biten tam adres) ya da `selectedIssue=ABC-14` içeren pano bağlantısı kullanabilirsiniz. Yapıştırdığınızda arama otomatik başlar. Elle yazarsanız Enter'a basın veya **Look up issue** düğmesini seçin. Sunucu yalnız yapılandırılmış JIRA adresine ait bağlantıları kabul eder.
 

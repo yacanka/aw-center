@@ -12,7 +12,7 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from orgs.models import Project, ProjectRoleAssignment
+from orgs.models import Panel, Project, ProjectRoleAssignment
 from compliance.import_groups import Fragment, document_groups
 from compliance.models import ComplianceDocument, CoverPage
 
@@ -61,6 +61,70 @@ class DocumentIdentityTests(CatalogTestMixin, TestCase):
             self.assertEqual({row["company"] for row in result.data["results"]}, {"Ağaç"})
         for company in ("One\nTwo", "x" * 129):
             self.assertEqual(self.create(name="Invalid", company=company).status_code, 400)
+
+    def test_panels_scope_numbers_and_drafts_and_reject_conflicting_moves(self):
+        for number in (None, "D-01"):
+            for name in ("Systems", "Electrical", ""):
+                panels = [{"name": name}] if name else []
+                response = self.create(company="One", document_no=number, panel_assignments=panels)
+                self.assertEqual(response.status_code, 201, response.data)
+                self.assertNotIn("panel_key", response.data)
+            duplicate = self.create(company="one", document_no=number, panel_assignments=[{"name": " SYSTEMS "}])
+            self.assertEqual(duplicate.status_code, 400)
+            self.assertIn("document_no" if number else "document_name", duplicate.data["errors"])
+            url = self.base + response.data["id"] + "/"
+            rejected = self.client.patch(url, {
+                "version": 1, "panel_assignments": [{"name": "Electrical"}],
+            }, format="json")
+            self.assertEqual(rejected.status_code, 400, rejected.data)
+            self.assertEqual(self.client.get(url).data["version"], 1)
+
+    def test_full_panel_set_is_order_independent_and_stable_across_renames_and_ata_changes(self):
+        systems = Panel.objects.create(project=self.project, name="Systems", ata="27-00")
+        electrical = Panel.objects.create(project=self.project, name="Electrical")
+        first = self.create(panel=electrical.pk)
+        self.assertEqual(first.status_code, 201, first.data)
+        both = self.create(panel_assignments=[{"panel": systems.pk}, {"panel": electrical.pk}])
+        self.assertEqual(both.status_code, 201, both.data)
+        systems.name = "Avionics"
+        systems.save()
+        duplicate = self.create(panel_assignments=[
+            {"name": "electrical"}, {"name": "Avionics", "ata_chapters": ["27-00"]},
+        ])
+        self.assertEqual(duplicate.status_code, 400, duplicate.data)
+        result = self.client.patch(self.base + both.data["id"] + "/", {
+            "version": 1, "notes": "Keep memberships",
+        }, format="json")
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(len(result.data["panel_assignments"]), 2)
+
+    def test_import_matches_panel_before_number_and_draft_promotion(self):
+        rows = [{"Document Name": "Shared", "Company": "One", "Panel": panel}
+                for panel in ("Systems", "Electrical")]
+        preview = self.preview(rows)
+        self.assertEqual(preview.data["created_count"], 2, preview.data)
+        self.assertEqual(self.confirm(preview).status_code, 201)
+        for row in rows:
+            row["Document No"] = "01"
+            row["Notes"] = row["Panel"]
+        preview = self.preview(rows[::-1])
+        self.assertEqual(preview.data["updated_count"], 2, preview.data)
+        self.assertEqual(self.confirm(preview).status_code, 201)
+        self.assertEqual(self.preview(rows).data["unchanged_count"], 2)
+        self.assertCountEqual(ComplianceDocument.objects.values_list("panel__name", "notes"), [
+            ("Systems", "Systems"), ("Electrical", "Electrical"),
+        ])
+        missing = self.preview([{"Document Name": "Shared", "Company": "One", "Document No": "01"}])
+        self.assertEqual(missing.data["rejected_count"], 1, missing.data)
+        systems = ComplianceDocument.objects.get(panel__name="Systems")
+        collision = self.preview([{**rows[1], "Record ID": str(systems.pk)}])
+        self.assertEqual(collision.data["rejected_count"], 1, collision.data)
+        self.assertEqual(collision.data["updated_count"], 0)
+        new_panel = self.preview([{**rows[0], "Panel": "Structures"}])
+        self.assertEqual(new_panel.data["created_count"], 1)
+        self.assertEqual(self.confirm(new_panel).status_code, 201)
+        systems.refresh_from_db()
+        self.assertEqual(systems.panel.name, "Systems")
 
     def test_company_changes_preserve_identity_and_reject_collisions(self):
         first = self.create(company="One", document_no="01").data

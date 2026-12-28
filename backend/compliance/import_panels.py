@@ -47,6 +47,10 @@ def _parts(value):
     return (value,)
 
 
+def panel_names(names):
+    return tuple(sorted({normalize_panel_name(name) for name in names}))
+
+
 def _import_panel_name(value, original_names):
     # Existing catalog names can contain the numeric prefix stripped from new input.
     name = str(value).strip()
@@ -321,8 +325,10 @@ class ImportPanels:
             explicitly_unassigned.update(selection.unassigned)
             if selection.names:
                 keys = {normalize_panel_name(name) for name in selection.names}
+                explicit = {code: {normalize_panel_name(name)} for name, codes in selection.exact for code in codes}
                 for code in unresolved:
-                    allowed[code] = allowed[code] & keys if code in allowed else keys
+                    candidates = explicit.get(code, keys)
+                    allowed[code] = allowed[code] & candidates if code in allowed else candidates
             unassigned.update(state["unassigned_ata_chapters"])
             for item in state["panel_assignments"]:
                 key = normalize_panel_name(item["name"])
