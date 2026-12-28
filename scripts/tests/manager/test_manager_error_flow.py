@@ -9,6 +9,16 @@ from scripts.tests.manager import test_manager_view as fixtures
 
 
 class ErrorFieldStateTests(unittest.TestCase):
+    def test_empty_or_invalid_error_fields_always_explain_the_next_safe_step(self):
+        state = ManagerState()
+        for blank in ("   ", None, {}, "\r\n"):
+            with self.subTest(blank=blank):
+                state.handle_event({"type": "error", "message": blank, "remedy": blank})
+                self.assertEqual(state.error_message, "İşlem tamamlanamadı.")
+                self.assertIn("yöneticinizden", state.error_remedy)
+        state.handle_event({"type": "error", "field": "backend_port", "remedy": ""})
+        self.assertIn("alanı düzelt", state.error_remedy)
+
     def test_selected_ca_failure_identifies_the_editable_ca_field(self):
         from scripts.launcher import certificates
         from scripts.manager import operations

@@ -252,10 +252,10 @@ class ManagerState:
         elif kind == "error":
             field = event.get('field')
             self.error_field = field if isinstance(field, str) and field in DEFAULT_VALUES else ''
-            self.error_message = safe_text(event.get("message", "İşlem tamamlanamadı."))
+            self.error_message = safe_text(event.get("message")).strip() or "İşlem tamamlanamadı."
             fallback = ("Aşağıdaki alanı düzeltip yeniden deneyin." if self.error_field else
                         "Sistem yöneticinizden yardım isteyin. Destek bilgisini kopyala düğmesiyle hata kodunu paylaşabilirsiniz.")
-            self.error_remedy = safe_text(event.get("remedy", fallback))
+            self.error_remedy = safe_text(event.get("remedy")).strip() or fallback
             self.error_code = safe_text(event.get("code", ""), limit=100)
             self.status = "İşlem tamamlanamadı. Aşağıdaki çözüm adımını uygulayın."
             if self.error_code == "bundle_waiting_for_files":
