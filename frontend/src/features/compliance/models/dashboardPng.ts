@@ -1,15 +1,3 @@
-import type { InjectionKey } from 'vue'
-
-export type DashboardCard = 'status' | 'cat' | 'burndown' | 'release'
-export interface CardCapture {
-  card: DashboardCard
-  height: number
-  scale: 2 | 3
-}
-export const openPngDialog: InjectionKey<
-  (card: DashboardCard | 'all', title: string, element: HTMLElement) => void
-> = Symbol('dashboardPng')
-
 export function fitsPng(width: number, height: number, scale: number) {
   const w = Math.ceil(width * scale)
   const h = Math.ceil(height * scale)
@@ -59,6 +47,7 @@ const visualStyles = [
   'align-self',
   'justify-content',
   'grid-template-columns',
+  'grid-template-rows',
   'grid-column',
   'transform',
   'transform-origin',
@@ -112,16 +101,11 @@ function visualCopy(node: Element): Element {
   return copy
 }
 
-/** Render the measured, isolated card including its HTML, inline SVG and high-DPI chart. */
-export async function cardPng(
-  card: HTMLElement,
-  scale: number,
-  transparent: boolean
-): Promise<Blob> {
-  const { width, height } = card.getBoundingClientRect()
+/** Rasterize all four cards in their measured two-column layout, including the high-DPI charts. */
+export async function dashboardPng(grid: HTMLElement, scale: number): Promise<Blob> {
+  const { width, height } = grid.getBoundingClientRect()
   if (!fitsPng(width, height, scale)) throw new Error('Invalid PNG dimensions')
-  const copy = visualCopy(card) as HTMLElement
-  if (transparent) copy.style.background = 'transparent'
+  const copy = visualCopy(grid)
   const w = Math.ceil(width * scale)
   const h = Math.ceil(height * scale)
   const body = new XMLSerializer().serializeToString(copy)

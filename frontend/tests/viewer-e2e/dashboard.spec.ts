@@ -93,6 +93,7 @@ for (const [width, theme] of [
     summary.total = 100
     summary.publication.not_issued = {
       total: 100,
+      cat_counts: { A: 60, B: 28, C: 5, D: 3, E: 2, F: 1, G: 1 },
       status_counts: { delayed: 94, expected: 5, missing_target: 1 }
     }
     summary.cat_counts = { A: 60, B: 28, C: 5, D: 3, E: 2, F: 1, G: 1 }
@@ -401,10 +402,13 @@ for (const [width, theme] of [
     ).toBeVisible()
     await expect(page.getByRole('button', { name: /^Tip sertifikasını önizle/ })).toHaveCount(0)
     await expect(preview).toBeHidden()
-    await expect(page.getByText('Active documents', { exact: true })).toBeVisible()
+    await expect(page.getByText('Toplam doküman', { exact: true })).toBeVisible()
     await page.getByText('Yönetici özeti', { exact: true }).click()
-    await expect(page.locator('.executive .metric')).toHaveCount(5)
+    await expect(page.locator('.metrics .metric')).toHaveCount(5)
     await expect(page.locator('.executive')).toContainText('Panel durumu')
+    await expect(page.locator('.dashboard-grid')).toHaveCount(0)
+    await expect(page.locator('.risk-card')).toBeVisible()
+    await expect(page.locator('.quality-link')).toHaveCount(1)
     expect(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth)).toBe(true)
     if (width === 1440 && theme === 'light') {
       await page.getByRole('button', { name: 'Sunum oluştur' }).click()
@@ -512,6 +516,7 @@ for (const [width, theme] of [
     await firstDocument.click()
     const detail = page.getByRole('dialog')
     await expect(detail).toContainText('25.11.2026')
+    await expect(detail).toContainText('Tasarım')
     await expect(detail).toContainText('DOC-01')
     await expect(detail).toContainText('Controls · 34')
     await expect(detail).toContainText('Systems · 27')
@@ -556,18 +561,23 @@ for (const [width, theme] of [
     await expect(page.getByRole('button', { name: 'Other ATA' })).toBeVisible()
     await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
     await page.getByRole('row', { name: 'Focus Systems · 27, 28', exact: true }).press('Enter')
+    await page.locator('.category-tabs').getByRole('tab', { name: 'Not issued' }).click()
     await page.getByRole('link', { name: 'A', exact: true }).click()
+    await expect(page).toHaveURL(/dashboard_delivery=remaining/)
     await expect(firstDocument).toBeVisible()
     await expect(page.getByRole('button', { name: 'Other ATA' })).toHaveCount(0)
     await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
+    await page.getByText('Yönetici özeti', { exact: true }).click()
     await page.getByRole('link', { name: '1 Kapak numarası eksik' }).click()
     await expect(page.getByRole('button', { name: 'Other ATA' })).toBeVisible()
     await expect(firstDocument).toHaveCount(0)
     await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
+    await page.getByText('Yönetici özeti', { exact: true }).click()
     await page.locator('.risk-summary a').filter({ hasText: /^High/ }).click()
     await expect(firstDocument).toBeVisible()
     await expect(page.getByRole('button', { name: 'Other ATA' })).toHaveCount(0)
     await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
+    await page.getByText('Yönetici özeti', { exact: true }).click()
     const riskCard = page.locator('.risk-card')
     await expect(riskCard.getByText('Showing 1–1 of 2')).toBeVisible()
     await riskCard.getByRole('button', { name: 'Next page' }).click()
@@ -585,6 +595,8 @@ for (const [width, theme] of [
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
     ).toBe(true)
     await page.getByRole('link', { name: 'Proje seçimi' }).click()
+    await expect(page.getByRole('button', { name: 'Özgür', exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: /Son proje/ })).toHaveCount(0)
     await page.getByRole('button', { name: 'Özgür', exact: true }).click()
     await page
       .getByRole('dialog', { name: 'Özgür' })

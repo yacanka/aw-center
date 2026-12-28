@@ -59,7 +59,7 @@
                 <n-text depth="3">
                   <template v-if="priority.company">{{ priority.company }} · </template>
                   {{ priority.panel }} · ATA {{ priority.ata || '—' }} ·
-                  {{ statusLabel(priority.status) }}
+                  {{ statusLabel(priority.status) }} · {{ workflowHolder(priority.status) }}
                 </n-text>
               </div>
               <n-tag
@@ -159,6 +159,7 @@ import type {
   DashboardRiskSeverity,
   DashboardRiskSummary
 } from '@/features/compliance/models/compdocDashboard'
+import { workflowHolder } from '../api/compdocStatus'
 import { STATUS_PRESENTATION } from '@/features/compliance/api/compdocChartData'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 

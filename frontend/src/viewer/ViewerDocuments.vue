@@ -3,7 +3,11 @@ import { computed, h, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NButton, NInput, NModal, type DataTableColumns } from 'naive-ui'
 import { compdocDashboardFilters } from '@/features/compliance/api/compdocQuickFilters'
-import { humanizeCompdocStatus } from '@/features/compliance/api/compdocWorkspace'
+import { workflowHolder } from '@/features/compliance/api/compdocStatus'
+import {
+  deliveryFilterLabel,
+  humanizeCompdocStatus
+} from '@/features/compliance/api/compdocWorkspace'
 import { formatApiError } from '@/shared/api/apiError'
 import { formatTurkishDate } from '@/shared/utils/time'
 import type { ViewerDocument } from './api'
@@ -78,8 +82,7 @@ const scopeLabels = computed(() => {
   return [
     f.dashboard_risk && `Risk · ${humanizeCompdocStatus(f.dashboard_risk)}`,
     f.dashboard_quality && humanizeCompdocStatus(f.dashboard_quality),
-    f.dashboard_delivery &&
-      humanizeCompdocStatus(f.dashboard_delivery.replace(/^issued:/, 'Issued · ')),
+    f.dashboard_delivery && deliveryFilterLabel(f.dashboard_delivery),
     f.dashboard_cat !== undefined && `CAT · ${f.dashboard_cat || 'Unspecified'}`,
     f.dashboard_cover_page_no && `Cover Page · ${f.dashboard_cover_page_no}`,
     f.dashboard_panel && `Panel · ${f.dashboard_panel}`,
@@ -107,6 +110,12 @@ const columns: DataTableColumns<ViewerDocument> = [
   { title: 'Doküman no', key: 'document_no' },
   { title: 'Şirket', key: 'company', minWidth: 140, render: (row) => row.company || '—' },
   { title: 'Durum', key: 'status', render: (row) => humanizeCompdocStatus(row.status) },
+  {
+    title: 'Doküman kimde',
+    key: 'holder',
+    minWidth: 130,
+    render: (row) => workflowHolder(row.status || 'unknown')
+  },
   { title: 'Panel', key: 'panel' },
   { title: 'ATA', key: 'ata' },
   { title: 'CAT', key: 'cat' },
@@ -179,7 +188,7 @@ function closeDocument() {
       :columns="columns"
       :loading="loading"
       :row-key="(row: ViewerDocument) => row.id"
-      :scroll-x="980"
+      :scroll-x="1110"
       :pagination="{ pageSize: 25 }"
       size="small"
       striped
@@ -197,6 +206,8 @@ function closeDocument() {
       "
     >
       <dl v-if="selected">
+        <dt>Doküman kimde</dt>
+        <dd>{{ workflowHolder(selected.status || 'unknown') }}</dd>
         <dt>Panel · ATA</dt>
         <dd>
           <div v-for="member in selected.panel_memberships" :key="member.id">

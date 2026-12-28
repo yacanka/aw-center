@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { viewPreferences } from '@/shared/utils/viewPreferences'
-import { computed, watch } from 'vue'
+import { computed } from 'vue'
 import CertificationProjectHeading from '../components/CertificationProjectHeading.vue'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import ComplianceDashboard from '../components/ComplianceDashboard.vue'
@@ -22,13 +22,6 @@ const selected = computed(() =>
   catalog.complianceProjects.find((item) => item.slug === props.project)
 )
 
-watch(
-  selected,
-  (item) => {
-    if (item) viewPreferences(session.getUser.id, 'certification').save({ recent: item.slug })
-  },
-  { immediate: true }
-)
 const settings = useDashboardSettings(
   () => (selected.value ? `${session.getUser.id}>${selected.value.slug}` : undefined),
   browserDashboardSettings

@@ -36,7 +36,7 @@ function overview(
         : t(documents + ' behind schedule', 'Planın ' + count + ' belge gerisinde')
   const items = [
     [t('Total', 'Toplam'), scope.total],
-    [t('Issued', 'Yayınlanan'), scope.publication.issued.total],
+    [t('Actual', 'Gerçekleşen'), scope.publication.issued.total],
     [t('Approved', 'Onaylanan'), scope.performance.approved.filled],
     [t('Remaining', 'Kalan'), scope.publication.not_issued.total],
     [t('Delayed', 'Geciken'), delayedCount(scope)]
@@ -63,7 +63,7 @@ function overview(
     const y = 4.57 + i * 0.91
     label(
       slide,
-      i ? t('Issued', 'Yayınlanan') : t('Scheduled', 'Planlanan'),
+      i ? t('Actual', 'Gerçekleşen') : t('Planned', 'Planlanan'),
       0.56,
       y,
       2.14,
@@ -106,7 +106,7 @@ function projectTables(
       [
         'Panel',
         t('Total', 'Toplam'),
-        t('Issued', 'Yayın'),
+        t('Actual', 'Gerçekleşen'),
         t('Open', 'Kalan'),
         t('Delayed', 'Geciken'),
         '%',

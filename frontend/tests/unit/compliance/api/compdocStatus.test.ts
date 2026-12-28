@@ -1,7 +1,41 @@
 import { expect, it } from 'vitest'
 import { createEmptyCompdoc, statusColors } from '@/features/compliance/api/compdocCatalog'
-import { withCompdocDisplayStatus } from '@/features/compliance/api/compdocStatus'
+import { workflowHolder, withCompdocDisplayStatus } from '@/features/compliance/api/compdocStatus'
+import { deliveryFilterLabel } from '@/features/compliance/api/compdocWorkspace'
 import { createStatusChartRows } from '@/features/compliance/api/compdocChartData'
+
+it.each([
+  ['to_be_issued', 'Design'],
+  ['expected', 'Design'],
+  ['missing_target', 'Airworthiness'],
+  ['delayed', 'Design'],
+  ['to_be_updated', 'Design'],
+  ['airworthiness_review', 'Airworthiness'],
+  ['to_be_re-submitted', 'Design'],
+  ['authority_review', 'Authority'],
+  ['authority_approved', 'None'],
+  ['unknown', 'Airworthiness'],
+  ['custom_review', '—'],
+  ['constructor', '—']
+])('identifies the current holder of %s without assigning custom stages', (status, holder) => {
+  expect(workflowHolder(status)).toBe(holder)
+})
+
+it('uses the same label for expected in charts, the register and active filters', () => {
+  for (const [label, display] of [
+    ['Expected', 'In design'],
+    ['In Design', 'In design'],
+    ['Project gate', 'Project gate']
+  ]) {
+    const row = { ...createEmptyCompdoc(), status: 'expected', status_label: label }
+    expect(withCompdocDisplayStatus(row).status_label).toBe(display)
+    expect(createStatusChartRows({ expected: 1 }, [{ value: 'expected', label }])[0].label).toBe(
+      display
+    )
+    expect(deliveryFilterLabel('issued:expected', label)).toBe('Actual · ' + display)
+  }
+  expect(deliveryFilterLabel('expected')).toBe('Not issued · In design')
+})
 
 it('changes to delayed at Istanbul midnight without caching the current day', () => {
   const row = { ...createEmptyCompdoc(), status: 'to_be_issued', target_date: '2026-12-12' }
@@ -49,7 +83,7 @@ it('uses the requested default labels and colors consistently in tables and char
     },
     [{ value: 'airworthiness_review', label: 'Airworthiness Review' }]
   )
-  expect(rows.find((row) => row.value === 'expected')?.label).toBe('In Design')
+  expect(rows.find((row) => row.value === 'expected')?.label).toBe('In design')
   expect(rows.find((row) => row.value === 'missing_target')?.label).toBe('In Design (date missing)')
   expect(rows.find((row) => row.value === 'airworthiness_review')?.label).toBe('Aw Review')
   expect(statusColors.airworthiness_review.color).toBe('#c2410c')

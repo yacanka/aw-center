@@ -26,100 +26,80 @@
           :load-presentation="loadPresentation"
         />
       </n-flex>
-      <n-flex justify="space-between" align="center" class="summary-meta">
-        <n-flex align="center">
-          <n-tag v-if="selectedPanel" closable type="info" @close="clearPanel">
-            {{ selectedPanel.panel
-            }}<template v-if="selectedPanel.ata"> · {{ selectedPanel.ata }}</template>
-          </n-tag>
-          <n-text v-else>{{ breakdownMode !== 'ata' ? 'All panels' : 'All documents' }}</n-text>
-          <n-text depth="3" class="scope-caption"
-            >Charts and risk priorities share this scope.</n-text
-          >
-        </n-flex>
-        <n-text depth="3" class="scope-caption">Updated {{ formattedGeneratedAt }}</n-text>
-      </n-flex>
-      <ExecutiveSummary
-        v-if="view === 'executive'"
+      <DashboardSummary
         :scope="focusedAnalytics"
-        :summary="summary"
+        :panels="summary.panel_groups"
         :atas="breakdowns.ata"
         :selected="selectedPanel"
+        :updated="formattedGeneratedAt"
         :slice-route="sliceRoute"
-        @focus="focusExecutive"
+        @focus="focusScope"
       />
-      <n-grid v-else cols="1 s:2" responsive="screen" :x-gap="12" :y-gap="12" class="metrics">
-        <n-gi>
-          <n-statistic label="Active documents" :value="focusedAnalytics.total" />
-        </n-gi>
-        <n-gi>
-          <n-statistic
-            label="Documents with risk signals"
-            :value="focusedAnalytics.risk.at_risk_count"
-          />
-        </n-gi>
-      </n-grid>
-      <n-alert
-        v-if="qualityRows.length"
-        :type="focusedAnalytics.data_quality.issue_count ? 'warning' : 'info'"
-        :title="
-          focusedAnalytics.data_quality.issue_count
-            ? errorText('Data quality needs attention', 'Veri kalitesi kontrolü gerekiyor')
-            : errorText('Unable to check', 'Kontrol edilemedi')
-        "
-        class="dashboard-alert"
-      >
-        <n-flex :size="8">
-          <router-link
-            v-for="row in qualityRows"
-            :key="row.key"
-            class="quality-link"
-            :to="sliceRoute({ dashboard_quality: row.key })"
-          >
-            {{ row.count }} {{ row.label }}
-            <ChevronRight20Regular aria-hidden="true" />
-          </router-link>
-        </n-flex>
-      </n-alert>
-      <n-alert v-else-if="view === 'executive'" type="success" class="dashboard-alert">{{
-        errorText('No data quality findings', 'Veri kalitesi sorunu bulunmadı')
-      }}</n-alert>
-      <DashboardPngExport
-        :theme-name="themeName"
-        :scope="focusedAnalytics"
-        v-slot="{ theme, capture }"
-      >
-        <DashboardCharts
-          :theme-name="theme"
-          :capture="capture"
-          :focused-analytics="focusedAnalytics"
-          :summary="summary"
-          :show-slice-labels="showSliceLabels"
-          :timeline-display="timelineDisplay"
-          :delivery-slice-route="deliverySliceRoute"
-          :cat-slice-route="catSliceRoute"
+      <template v-if="view === 'executive'">
+        <n-alert
+          v-if="qualityRows.length"
+          :type="focusedAnalytics.data_quality.issue_count ? 'warning' : 'info'"
+          :title="
+            focusedAnalytics.data_quality.issue_count
+              ? errorText('Data quality needs attention', 'Veri kalitesi kontrolü gerekiyor')
+              : errorText('Unable to check', 'Kontrol edilemedi')
+          "
+          class="dashboard-alert"
+        >
+          <n-flex :size="8">
+            <router-link
+              v-for="row in qualityRows"
+              :key="row.key"
+              class="quality-link"
+              :to="sliceRoute({ dashboard_quality: row.key })"
+            >
+              {{ row.count }} {{ row.label }}
+              <ChevronRight20Regular aria-hidden="true" />
+            </router-link>
+          </n-flex>
+        </n-alert>
+        <n-alert v-else type="success" class="dashboard-alert">{{
+          errorText('No data quality findings', 'Veri kalitesi sorunu bulunmadı')
+        }}</n-alert>
+        <ExecutiveSummary :summary="summary" :selected="selectedPanel" @focus="focusScope" />
+        <CompDocRiskDashboard
+          :project="activeProject"
+          :risk="focusedAnalytics.risk"
+          :scope="riskScope"
+          :load-risks="loadRisks"
+          :level-route="(level) => sliceRoute({ dashboard_risk: level })"
         />
-      </DashboardPngExport>
-      <CompDocPanelDashboard
-        v-if="view === 'detailed'"
-        v-model:mode="breakdownMode"
-        :has-ata="breakdowns.ata.length > 0"
-        :has-cover="breakdowns.cover.length > 0"
-        :statuses="summary.statuses"
-        class="panel-breakdown"
-        :loading="loading"
-        :panels="displayedPanels"
-        :selected-panel="selectedPanel?.id"
-        @select="togglePanel"
-      />
-      <CompDocRiskDashboard
-        v-if="view === 'detailed'"
-        :project="activeProject"
-        :risk="focusedAnalytics.risk"
-        :scope="riskScope"
-        :load-risks="loadRisks"
-        :level-route="(level) => sliceRoute({ dashboard_risk: level })"
-      />
+      </template>
+      <template v-else>
+        <DashboardPngExport
+          :theme-name="themeName"
+          :scope="focusedAnalytics"
+          v-slot="{ theme, capture }"
+        >
+          <DashboardCharts
+            v-model:category-filter="categoryFilter"
+            :theme-name="theme"
+            :capture="capture"
+            :focused-analytics="focusedAnalytics"
+            :summary="summary"
+            :show-slice-labels="showSliceLabels"
+            :timeline-display="timelineDisplay"
+            :delivery-slice-route="deliverySliceRoute"
+            :cat-slice-route="catSliceRoute"
+          />
+        </DashboardPngExport>
+        <CompDocPanelDashboard
+          v-model:mode="breakdownMode"
+          :has-ata="breakdowns.ata.length > 0"
+          :has-cover="breakdowns.cover.length > 0"
+          :statuses="summary.statuses"
+          class="panel-breakdown"
+          :loading="loading"
+          :panels="displayedPanels"
+          :selected-panel="selectedPanel?.id"
+          @select="togglePanel"
+        />
+      </template>
     </template>
   </n-spin>
 </template>
@@ -129,6 +109,7 @@ import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { errorText } from '@/shared/api/errorLanguage'
 import { computed, ref } from 'vue'
 import GeneratePresentation from './GeneratePresentation.vue'
+import DashboardSummary from './DashboardSummary.vue'
 import ExecutiveSummary from './ExecutiveSummary.vue'
 import { qualityRules } from '../models/qualityRules'
 import { ChevronRight20Regular } from '@vicons/fluent'
@@ -137,6 +118,7 @@ import type { RouteLocationRaw } from 'vue-router'
 import type { TimelineDisplay } from '../composables/dashboardSettings'
 import type { ThemeName } from '@/app/services/theme'
 import type {
+  DashboardCategoryFilter,
   DashboardRiskLoader,
   DashboardRiskScope,
   PresentationLoader,
@@ -184,7 +166,8 @@ const {
   () => props.preferences
 )
 const view = ref<'executive' | 'detailed'>('detailed')
-function focusExecutive(row: DashboardPanel | null, mode: 'panel' | 'ata') {
+const categoryFilter = ref<DashboardCategoryFilter>('all')
+function focusScope(row: DashboardPanel | null, mode: 'panel' | 'ata') {
   if (!row) {
     clearPanel()
     return
@@ -220,7 +203,10 @@ function deliverySliceRoute(value: string, group?: 'issued' | 'not_issued') {
 }
 
 function catSliceRoute(value: string) {
-  return sliceRoute({ dashboard_cat: value })
+  return sliceRoute({
+    dashboard_cat: value,
+    ...(categoryFilter.value !== 'all' && { dashboard_delivery: categoryFilter.value })
+  })
 }
 
 function sliceRoute(query: Record<string, string>): RouteLocationRaw {
@@ -240,14 +226,6 @@ function sliceRoute(query: Record<string, string>): RouteLocationRaw {
 .view-tabs {
   width: min(100%, 420px);
 }
-.summary-meta {
-  margin: 8px 0 16px;
-}
-
-.scope-caption {
-  font-size: 12px;
-}
-
 .dashboard-alert,
 .panel-breakdown {
   margin-bottom: 16px;
@@ -278,18 +256,5 @@ function sliceRoute(query: Record<string, string>): RouteLocationRaw {
 .quality-link:focus-visible {
   outline: 2px solid v-bind('themeVars.primaryColor');
   outline-offset: 2px;
-}
-
-.metrics {
-  margin: 4px 0 16px;
-}
-
-.metrics :deep(.n-statistic) {
-  height: 100%;
-  padding: clamp(12px, 2vw, 18px);
-  border: 1px solid v-bind('themeVars.borderColor');
-  border-radius: 10px;
-  background: v-bind('themeVars.cardColor');
-  font-variant-numeric: tabular-nums;
 }
 </style>

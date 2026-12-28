@@ -1,134 +1,99 @@
 <script setup lang="ts">
 import { errorText } from '@/shared/api/errorLanguage'
-import { computed, nextTick, onBeforeUnmount, provide, ref, shallowRef, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { darkTheme, lightTheme, NConfigProvider, NRadioButton, NRadioGroup } from 'naive-ui'
 import { themeOverrides, type ThemeName } from '@/app/services/theme'
 import { saveBlobAsFile } from '@/shared/services/download'
-import {
-  cardPng,
-  fitsPng,
-  openPngDialog,
-  type CardCapture,
-  type DashboardCard
-} from '../models/dashboardPng'
+import { dashboardPng, fitsPng } from '../models/dashboardPng'
+import DashboardPngButton from './DashboardPngButton.vue'
 import type { DashboardAnalytics } from '../models/compdocDashboard'
 
 const props = defineProps<{ themeName: ThemeName; scope: DashboardAnalytics }>()
-type Selection = { card: DashboardCard | 'all'; title: string; element: HTMLElement }
-const selection = shallowRef<Selection>()
-const captureWidth = ref(0)
+const trigger = shallowRef<HTMLElement>()
 const theme = ref<ThemeName>('light')
 const transparent = ref(true)
 const scale = ref<2 | 3>(3)
-const capture = shallowRef<CardCapture>()
+const busy = ref(false)
 const surface = ref<HTMLElement>()
 const error = ref('')
-const busy = computed(() => Boolean(capture.value))
-const files = {
-  status: 'document-status',
-  cat: 'document-cat',
-  burndown: 'schedule-and-delivery-burndown',
-  release: 'document-release-status'
-}
+let generation = 0
 
 function cancel() {
-  const trigger = selection.value?.element.querySelector<HTMLButtonElement>(
-    selection.value.card === 'all' ? '.png-all' : '.png-download'
-  )
-  selection.value = undefined
-  capture.value = undefined
-  if (trigger) void nextTick(() => trigger.focus({ preventScroll: true }))
+  generation++
+  const button = trigger.value
+  trigger.value = undefined
+  busy.value = false
+  if (button) void nextTick(() => button.focus({ preventScroll: true }))
 }
 watch(() => props.scope, cancel)
 onBeforeUnmount(cancel)
 
-provide(openPngDialog, (card, title, element) => {
+function open(event: MouseEvent) {
   if (busy.value) return
   theme.value = props.themeName
   transparent.value = true
   scale.value = 3
   error.value = ''
-  selection.value = { card, title, element }
-})
+  trigger.value = event.currentTarget as HTMLElement
+}
 
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 
 async function download() {
-  const selected = selection.value
-  if (!selected || busy.value) return
-  const cards = selected.card === 'all' ? (Object.keys(files) as DashboardCard[]) : [selected.card]
-  const sizes = cards.map((card) => {
-    const element =
-      selected.card === 'all'
-        ? selected.element.querySelector(`[data-chart="${card}"]`)?.closest('.n-card')
-        : selected.element
-    const { width, height } = element?.getBoundingClientRect() ?? { width: 0, height: 0 }
-    return { card, width, height }
-  })
-  const fits = (ratio: number) => sizes.every(({ width, height }) => fitsPng(width, height, ratio))
-  if (!fits(scale.value)) {
-    if (scale.value === 3 && fits(2)) {
-      scale.value = 2
-      error.value = errorText(
-        'This chart is too large for 3× resolution. Download it at 2×.',
-        'Kart 3× çözünürlük için çok büyük. 2× çözünürlükte indirebilirsiniz.'
-      )
-    } else {
-      error.value = errorText(
-        'This chart is too large for PNG. Choose a filter with fewer results.',
-        'Kart PNG için çok büyük. Daha az veri gösteren bir filtre seçin.'
-      )
-    }
-    return
-  }
+  if (!trigger.value || busy.value) return
+  const request = ++generation
+  busy.value = true
   error.value = ''
   try {
-    // Render one high-resolution canvas at a time. A scope change cancels the whole download.
-    const images = new Map<string, Blob>()
-    for (const { card, width, height } of sizes) {
-      captureWidth.value = width
-      capture.value = { card, height, scale: scale.value }
-      await nextTick()
-      await document.fonts.ready
-      await frame()
-      await frame()
-      if (selection.value !== selected) return
-      const element = surface.value?.querySelector<HTMLElement>('.n-card')
-      if (!element) throw new Error('Missing export card')
-      images.set(files[card] + '.png', await cardPng(element, scale.value, transparent.value))
-      if (selection.value !== selected) return
+    // Give Chart.js and the SVG labels time to settle at the export width.
+    await nextTick()
+    await document.fonts.ready
+    await frame()
+    await frame()
+    if (request !== generation) return
+    const grid = surface.value?.querySelector<HTMLElement>('.dashboard-grid')
+    if (!grid) throw new Error('Missing dashboard')
+    const { width, height } = grid.getBoundingClientRect()
+    if (!fitsPng(width, height, scale.value)) {
+      if (scale.value === 3 && fitsPng(width, height, 2)) {
+        scale.value = 2
+        error.value = errorText(
+          'This image is too large for 3× resolution. Download it at 2×.',
+          'Görsel 3× çözünürlük için çok büyük. 2× çözünürlükte indirebilirsiniz.'
+        )
+      } else {
+        error.value = errorText(
+          'This image is too large for PNG. Choose a filter with fewer results.',
+          'Görsel PNG için çok büyük. Daha az veri gösteren bir filtre seçin.'
+        )
+      }
+      return
     }
-    if (selected.card === 'all') {
-      const { default: JSZip } = await import('jszip')
-      const zip = new JSZip()
-      for (const [name, image] of images) zip.file(name, image)
-      const archive = await zip.generateAsync({ type: 'blob' })
-      if (selection.value !== selected) return
-      saveBlobAsFile(archive, 'dashboard-charts.zip')
-    } else {
-      for (const [name, image] of images) saveBlobAsFile(image, name)
-    }
+    const image = await dashboardPng(grid, scale.value)
+    if (request !== generation) return
+    saveBlobAsFile(image, 'dashboard-charts.png')
     cancel()
   } catch {
-    if (selection.value === selected)
+    if (request === generation)
       error.value = errorText(
         'The PNG could not be created. Try again.',
         'PNG oluşturulamadı. Tekrar deneyin.'
       )
   } finally {
-    if (selection.value === selected) capture.value = undefined
+    if (request === generation) busy.value = false
   }
 }
 </script>
 
 <template>
+  <DashboardPngButton @open="open" />
   <slot :theme="themeName" :capture="undefined" />
   <n-modal
-    v-if="selection"
+    v-if="trigger"
     :show="true"
     preset="card"
     class="app-modal app-modal--small"
-    :title="selection.title + (selection.card === 'all' ? ' · ZIP indir' : ' · PNG indir')"
+    :title="errorText('All charts · PNG', 'Tüm grafikler · PNG indir')"
     @update:show="cancel"
   >
     <n-flex vertical :size="18">
@@ -147,26 +112,19 @@ async function download() {
       <n-flex justify="end">
         <n-button @click="cancel">İptal</n-button>
         <n-button type="primary" :loading="busy" @click="download"
-          >{{ selection.card === 'all' ? 'ZIP' : 'PNG' }} indir · {{ scale }}×</n-button
+          >PNG indir · {{ scale }}×</n-button
         >
       </n-flex>
     </n-flex>
   </n-modal>
-  <Teleport v-if="selection && capture" to="body">
+  <Teleport v-if="busy" to="body">
     <NConfigProvider
       :theme="theme === 'dark' ? darkTheme : lightTheme"
       :theme-overrides="themeOverrides"
       abstract
     >
-      <div
-        :key="capture.card"
-        ref="surface"
-        class="png-surface"
-        aria-hidden="true"
-        inert
-        :style="{ width: captureWidth + 'px' }"
-      >
-        <slot :theme="theme" :capture="capture" />
+      <div ref="surface" class="png-surface" aria-hidden="true" inert :class="{ transparent }">
+        <slot :theme="theme" :capture="scale" />
       </div>
     </NConfigProvider>
   </Teleport>
@@ -178,6 +136,14 @@ async function download() {
   top: 0;
   right: 100%;
   pointer-events: none;
+  width: 1240px;
+  container: certification-dashboard / inline-size;
+}
+.png-surface.transparent :deep(.n-card) {
+  background: transparent;
+}
+.chart-actions {
+  margin-bottom: 8px;
 }
 .png-surface :deep(*) {
   transition: none !important;

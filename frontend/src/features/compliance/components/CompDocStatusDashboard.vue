@@ -1,17 +1,12 @@
 <template>
   <n-card class="dashboard-card" :bordered="false">
-    <template #header-extra v-if="card">
-      <DashboardPngButton :card="card" :title="title" />
-    </template>
     <template #header>
       <n-flex align="center" justify="space-between">
         <div>
           <div class="card-title">{{ title }}</div>
           <n-text depth="3" class="card-subtitle">{{ subtitle }}</n-text>
         </div>
-        <n-tag v-if="selectedPanel" closable size="small" @close="$emit('clear-panel')">
-          {{ selectedPanel }}
-        </n-tag>
+        <slot name="filter" />
       </n-flex>
     </template>
     <div class="status-layout">
@@ -88,6 +83,9 @@
             <span v-else class="status-label">{{ item.label }}</span>
             <strong>{{ item.count }}</strong>
             <n-text depth="3">{{ item.percentage }}%</n-text>
+            <n-text v-if="groups" class="status-holder" depth="3">{{
+              workflowHolder(item.value)
+            }}</n-text>
             <span class="status-rail">
               <span
                 class="status-fill"
@@ -104,8 +102,8 @@
 </template>
 
 <script setup lang="ts">
+import { workflowHolder } from '../api/compdocStatus'
 import { ChevronRight20Regular } from '@vicons/fluent'
-import DashboardPngButton from './DashboardPngButton.vue'
 import { useThemeVars } from 'naive-ui'
 import type { CompdocOption } from '@/features/compliance/api/compdocCatalog'
 import { computed, shallowRef } from 'vue'
@@ -128,12 +126,10 @@ import {
 const props = withDefaults(
   defineProps<{
     themeName: ThemeName
-    card?: 'status' | 'cat'
     scale?: number
     showSliceLabels?: boolean
     counts: Record<string, number>
     statuses?: CompdocOption[]
-    selectedPanel?: string
     rows?: StatusChartRow[]
     groups?: Array<{
       key?: 'issued' | 'not_issued'
@@ -152,7 +148,6 @@ const props = withDefaults(
     emptyDescription: 'No status data'
   }
 )
-defineEmits<{ 'clear-panel': [] }>()
 
 ensureCompdocChartsRegistered()
 const router = useRouter()
@@ -361,6 +356,12 @@ const chartOptions = computed<ChartOptions<'doughnut'>>(() => {
   outline-offset: 2px;
 }
 
+.status-holder {
+  grid-column: 2 / 5;
+  font-size: 12px;
+  margin-top: -8px;
+}
+
 .status-rail {
   grid-column: 2 / 5;
   height: 3px;
@@ -377,7 +378,7 @@ const chartOptions = computed<ChartOptions<'doughnut'>>(() => {
   transition: width 300ms ease;
 }
 
-@media (max-width: 720px) {
+@container certification-dashboard (max-width: 720px) {
   .status-layout {
     grid-template-columns: 1fr;
   }

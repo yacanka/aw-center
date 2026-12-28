@@ -32,7 +32,12 @@
       </n-tab-pane>
       <n-tab-pane name="timeline" tab="Burndown" display-directive="if">
         <div class="chart-surface">
-          <Line v-if="hasTimeline" :data="timelineData" :options="timelineOptions" />
+          <Line
+            v-if="hasTimeline"
+            :data="timelineData"
+            :options="timelineOptions"
+            update-mode="none"
+          />
           <n-empty v-else description="No schedule or delivery events" />
         </div>
       </n-tab-pane>
@@ -90,7 +95,7 @@ const pendingData = computed(() => createPendingChartData(summary.value.pendingD
 const pendingOptions = computed(() => createPendingChartOptions(theme.value))
 const timelineData = computed(() =>
   createTimelineChartData(summary.value.timeline, documents.value.length, {
-    scheduled: themeVars.value.textColor3,
+    planned: themeVars.value.textColor3,
     actual: themeVars.value.infoColor,
     revised: themeVars.value.warningColor
   })

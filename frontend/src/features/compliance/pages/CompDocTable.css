@@ -75,6 +75,11 @@
   vertical-align: bottom;
   max-width: 100%;
 }
+.compdoc-grid .status-with-holder {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+}
 .compdoc-grid .compdoc-status {
   border-radius: 7px;
   font-weight: 600;

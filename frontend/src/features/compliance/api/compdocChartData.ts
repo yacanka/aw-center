@@ -1,3 +1,4 @@
+import { humanizeCompdocStatus } from './compdocWorkspace'
 import { statusColors } from './compdocCatalog'
 import type { CompdocOption } from './compdocCatalog'
 import type { ChartData } from 'chart.js'
@@ -8,7 +9,11 @@ import type {
 
 export const STATUS_PRESENTATION = [
   { value: 'to_be_issued', label: 'In Design', color: statusColors['to_be_issued'].color },
-  { value: 'expected', label: 'In Design', color: statusColors['expected'].color },
+  {
+    value: 'expected',
+    label: humanizeCompdocStatus('expected'),
+    color: statusColors['expected'].color
+  },
   {
     value: 'missing_target',
     label: 'In Design (date missing)',
@@ -96,13 +101,12 @@ export function createStatusChartRows(
       const defaultLabels: Record<string, string[]> = {
         to_be_issued: ['to be issued', 'in design'],
         airworthiness_review: ['airworthiness review', 'aw review'],
-        expected: ['expected', 'in design'],
         missing_target: ['target date missing', 'in design (date missing)']
       }
       const displayLabel =
         Object.hasOwn(defaultLabels, value) && defaultLabels[value].includes(label.toLowerCase())
           ? STATUS_PRESENTATION.find((item) => item.value === value)!.label
-          : label
+          : humanizeCompdocStatus(value, label)
       const status = { value, label: displayLabel, color }
       const count = safeNumber(counts[status.value])
       return { ...status, count, percentage: total ? Math.round((count / total) * 100) : 0 }
@@ -131,22 +135,21 @@ export function createStatusChartData(rows: StatusChartRow[]): ChartData<'doughn
 export function createTimelineChartData(
   timeline: DashboardTimeline,
   total: number,
-  colors = { scheduled: '#64748b', actual: '#2563eb', revised: '#8b5cf6' }
+  colors = { planned: '#64748b', actual: '#2563eb', revised: '#8b5cf6' }
 ): ChartData<'line'> {
   const source = [timeline.scheduled, timeline.actual]
   if (timeline.revised_scheduled?.length) source.push(timeline.revised_scheduled)
   const series = dailySeries(source, timeline.today, total)
   const today = timeline.today.flatMap(normalizePoint)[0]?.x
   const datasets = [
-    timelineDataset('Scheduled', series[0], colors.scheduled, [7, 5]),
+    timelineDataset('Planned', series[0], colors.planned, [7, 5]),
     timelineDataset(
       'Actual',
       series[1].filter((point) => today !== undefined && point.x <= today),
       colors.actual
     )
   ]
-  if (series[2])
-    datasets.push(timelineDataset('Revised scheduled', series[2], colors.revised, [2, 4]))
+  if (series[2]) datasets.push(timelineDataset('Revised plan', series[2], colors.revised, [2, 4]))
   return { datasets }
 }
 
@@ -161,7 +164,7 @@ export function remainingToday(timeline: DashboardTimeline, total: number) {
       return day && day <= date
     })?.y ?? total
   return {
-    scheduled: planned(timeline.scheduled),
+    planned: planned(timeline.scheduled),
     revised: timeline.revised_scheduled?.length ? planned(timeline.revised_scheduled) : null,
     actual: today.y
   }
@@ -272,7 +275,12 @@ function dailySeries(source: DashboardPoint[][], today: DashboardPoint[], total:
 
 function normalizePoint(point: DashboardPoint) {
   const x = toIsoDate(point.x)
-  return x ? [{ x: new Date(`${x}T00:00:00`).getTime(), y: Math.max(0, safeNumber(point.y)) }] : []
+  return x ? [{ x: chartDay(x), y: Math.max(0, safeNumber(point.y)) }] : []
+}
+
+/** Chart.js date-fns uses local calendar midnights. Keep points and annotations on the same axis. */
+export function chartDay(isoDate: string) {
+  return new Date(`${isoDate}T00:00:00`).getTime()
 }
 
 export function toIsoDate(value: string) {

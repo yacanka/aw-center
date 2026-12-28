@@ -13,8 +13,8 @@ export function dashboardAnalytics(total = 3, pending = 20): DashboardAnalytics 
     chart_status_counts: { delayed: total },
     cat_counts: { A: total },
     publication: {
-      issued: { total: 0, status_counts: {} },
-      not_issued: { total, status_counts: { delayed: total } }
+      issued: { total: 0, status_counts: {}, cat_counts: {} },
+      not_issued: { total, status_counts: { delayed: total }, cat_counts: { A: total } }
     },
     unissued_moc_counts: { '': total },
     pending_days: { authority: 0, ubm: pending, aw: 0 },

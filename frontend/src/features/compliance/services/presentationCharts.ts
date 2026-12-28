@@ -49,9 +49,9 @@ export function burndown(
     stc: milestone(targets?.stc_date, '#' + print.accent)
   })
   const labels = [
-    t('Scheduled', 'Planlanan'),
+    t('Planned', 'Planlanan'),
     t('Actual', 'Gerçekleşen'),
-    t('Revised scheduled', 'Revize plan')
+    t('Revised plan', 'Revize plan')
   ]
   data.datasets.forEach((set, index) => {
     set.label = labels[index]
@@ -93,6 +93,7 @@ export function burndown(
 const colors = [print.accent, '0D9488', 'D97706', '7C3AED', 'EA580C', '0284C7', '475569', '059669']
 const turkishLabels = new Map([
   ['In Design', 'Tasarımda'],
+  ['In design', 'Tasarımda'],
   ['In Design (date missing)', 'Tasarımda (tarih eksik)'],
   ['Delayed', 'Gecikmiş'],
   ['To be Updated', 'Güncellenecek'],

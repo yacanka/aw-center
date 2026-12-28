@@ -13,7 +13,6 @@ const props = withDefaults(
     cards: CertificationCard[]
     routeName: string
     title?: string
-    recentProject?: unknown
     newTab?: boolean
     loadArtwork: (project: string, signal: AbortSignal) => Promise<Blob>
     loadCertificate: (project: string, signal: AbortSignal) => Promise<Blob>
@@ -39,12 +38,6 @@ const pickerColors = computed(() => ({
 }))
 const openFamily = ref('')
 const previewProject = ref<string>()
-const recent = computed(() => {
-  const projects = props.cards.flatMap((card) => card.members)
-  return projects.length > 1
-    ? projects.find((item) => item.slug === props.recentProject)
-    : undefined
-})
 const selected = computed(() => props.cards.find((card) => card.key === openFamily.value))
 const certifiedCards = computed(
   () =>
@@ -79,19 +72,6 @@ function cardDescription(card: CertificationCard) {
     </n-alert>
     <n-empty v-else-if="!cards.length" class="empty" :description="emptyDescription" />
     <template v-else>
-      <router-link v-if="recent" custom :to="destination(recent.slug)" v-slot="{ href, navigate }">
-        <n-button
-          tag="a"
-          tertiary
-          :href="href"
-          :target="newTab ? '_blank' : undefined"
-          :rel="newTab ? 'noopener' : undefined"
-          @click="navigate"
-          style="margin-bottom: 12px"
-        >
-          Son proje · {{ recent.name }}
-        </n-button>
-      </router-link>
       <div class="project-grid">
         <div
           v-for="card in cards"

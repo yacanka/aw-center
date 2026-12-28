@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   warning: vi.fn()
 }))
 vi.mock('naive-ui', () => ({
+  NTable: { template: '<table><slot /></table>' },
   useMessage: () => ({ warning: mocks.warning }),
   useThemeVars: () => ({
     value: { textColor3: '#888', cardColor: '#fff', errorColor: '#d03050', successColor: '#18a058' }
@@ -125,6 +126,63 @@ describe('compliance dashboard scope', () => {
     return wrapper
   }
 
+  async function switchView(wrapper: ReturnType<typeof mount>, view: 'executive' | 'detailed') {
+    wrapper.findComponent(stubs.NTabs).vm.$emit('update:value', view)
+    await flushPromises()
+  }
+
+  it('shares compact metrics and scope, loading risks and quality only in the executive view', async () => {
+    const wrapper = await dashboard()
+    expect(wrapper.findAll('.metrics .metric')).toHaveLength(5)
+    expect(wrapper.find('.metrics').text()).toContain('Total documents')
+    expect(wrapper.find('.risk-card').exists()).toBe(false)
+    expect(wrapper.find('.quality-link').exists()).toBe(false)
+    expect(mocks.risks).not.toHaveBeenCalled()
+    wrapper.findComponent(stubs.NSelect).vm.$emit('update:value', 'panel-1')
+    await flushPromises()
+    expect(wrapper.findComponent(CompDocTimelineDashboard).props('documentCount')).toBe(1)
+    await switchView(wrapper, 'executive')
+    expect(wrapper.find('.dashboard-grid').exists()).toBe(false)
+    expect(wrapper.find('.panel-breakdown').exists()).toBe(false)
+    expect(wrapper.find('.metrics .metric').text()).toContain('1')
+    expect(wrapper.find('.risk-card').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('Top 10 risk priorities')
+    expect(mocks.risks.mock.lastCall![1]).toMatchObject({ panel_id: 'panel-1' })
+    await switchView(wrapper, 'detailed')
+    expect(wrapper.findComponent(CompDocTimelineDashboard).props('documentCount')).toBe(1)
+  })
+
+  it('filters CAT arcs and underlying links by publication with blank categories and panel scope', async () => {
+    const summary = dashboardSummary()
+    const scope = summary.panels[0].analytics
+    scope.cat_counts = { A: 1, '': 2 }
+    scope.publication.issued.cat_counts = { A: 1 }
+    scope.publication.not_issued.cat_counts = { '': 2 }
+    mocks.fetch.mockResolvedValueOnce(summary)
+    const wrapper = await dashboard()
+    await wrapper.find('tr').trigger('dblclick')
+    for (const [filter, category, count] of [
+      ['issued', 'A', 1],
+      ['remaining', '', 2]
+    ] as const) {
+      wrapper.findAllComponents(stubs.NTabs)[1].vm.$emit('update:value', filter)
+      await flushPromises()
+      const cat = wrapper.findAllComponents({ name: 'DoughnutChart' })[1]
+      expect(cat.props('data').datasets[0].data).toEqual([count])
+      expect(wrapper.find('.moc-distribution').exists()).toBe(filter === 'remaining')
+      cat.props('options').onClick({}, [{ datasetIndex: 0, index: 0 }])
+      expect(mocks.push).toHaveBeenLastCalledWith({
+        name: 'compdocs',
+        params: { project: 'ozgur' },
+        query: {
+          dashboard_cat: category,
+          dashboard_delivery: filter,
+          dashboard_panel_id: 'panel-1'
+        }
+      })
+    }
+  })
+
   it('keeps panel scope for cover counts and clears focus on project change', async () => {
     const summary = dashboardSummary()
     summary.cover_page_groups = [{ cover_page_no: 'CP.+1', analytics: summary.panels[0].analytics }]
@@ -136,7 +194,6 @@ describe('compliance dashboard scope', () => {
     expect(breakdown.props('hasCover')).toBe(true)
     await wrapper.find('tr').trigger('dblclick')
     await flushPromises()
-    expect(mocks.risks.mock.lastCall![1]).toMatchObject({ page: 1, panel: 'Systems' })
     expect(wrapper.findComponent(CompDocTimelineDashboard).props('documentCount')).toBe(3)
     const cat = wrapper.findAllComponents({ name: 'DoughnutChart' })[1]
     cat.props('options').onClick({}, [{ datasetIndex: 0, index: 0 }])
@@ -145,6 +202,9 @@ describe('compliance dashboard scope', () => {
       params: { project: 'ozgur' },
       query: { dashboard_cat: 'A', dashboard_panel: 'Systems' }
     })
+    await switchView(wrapper, 'executive')
+    expect(mocks.risks.mock.lastCall![1]).toMatchObject({ page: 1, panel: 'Systems' })
+    await switchView(wrapper, 'detailed')
     await wrapper.setProps({ project: 'aesa' })
     await flushPromises()
     const next = wrapper.findComponent(CompDocPanelDashboard)
@@ -163,6 +223,7 @@ describe('compliance dashboard scope', () => {
     expect(wrapper.find('tr').text()).toContain('99-00')
     await wrapper.find('tr').trigger('dblclick')
     await flushPromises()
+    await switchView(wrapper, 'executive')
     expect(mocks.risks.mock.lastCall![1]).toMatchObject({ panel_id: 'unassigned', ata: '99-00' })
   })
 
@@ -171,6 +232,7 @@ describe('compliance dashboard scope', () => {
     summary.panels[0].panel_id = '21'
     summary.panels[0].analytics.publication.issued = {
       total: 1,
+      cat_counts: { A: 1 },
       status_counts: { constructor: 1 }
     }
     mocks.fetch.mockResolvedValueOnce(summary)
@@ -234,6 +296,7 @@ describe('compliance dashboard scope', () => {
     const summary = dashboardSummary()
     summary.publication.issued = {
       total: 6,
+      cat_counts: { A: 6 },
       status_counts: {
         authority_approved: 1,
         authority_review: 1,
@@ -289,8 +352,8 @@ describe('compliance dashboard scope', () => {
     expect(timeline.text()).toContain('10.07.2026')
     expect(chart.props('options').plugins.annotation.annotations.revisedScheduleGap).toMatchObject({
       type: 'line',
-      xMin: '2026-07-10',
-      xMax: '2026-07-22',
+      xMin: new Date(2026, 6, 10).getTime(),
+      xMax: new Date(2026, 6, 22).getTime(),
       yMin: 1,
       yMax: 1
     })
@@ -299,8 +362,8 @@ describe('compliance dashboard scope', () => {
     expect(timeline.text()).toContain('5 days ahead')
     expect(timeline.text()).toContain('27.07.2026')
     expect(chart.props('options').plugins.annotation.annotations.revisedScheduleGap).toMatchObject({
-      xMin: '2026-07-22',
-      xMax: '2026-07-27',
+      xMin: new Date(2026, 6, 22).getTime(),
+      xMax: new Date(2026, 6, 27).getTime(),
       yMin: 0,
       yMax: 0
     })
@@ -324,7 +387,9 @@ describe('compliance dashboard scope', () => {
     expect(
       wrapper.findComponent(CompDocTimelineDashboard).props('performance').scheduled.filled
     ).toBe(3)
+    await switchView(wrapper, 'executive')
     expect(wrapper.findComponent(CompDocRiskDashboard).props('risk').at_risk_count).toBe(3)
+    await switchView(wrapper, 'detailed')
     expect(wrapper.findAll('tr')[0].attributes('aria-selected')).toBe('true')
     expect(mocks.fetch).toHaveBeenCalledTimes(1)
     wrapper.findComponent(CompDocPanelDashboard).vm.$emit('update:mode', 'ata')
@@ -346,9 +411,9 @@ describe('compliance dashboard scope', () => {
     const wrapper = await dashboard()
     const groups = wrapper.findAll('.publication-group')
     expect(groups).toHaveLength(2)
-    expect(groups[0].text()).toContain('Issued')
+    expect(groups[0].text()).toContain('Actual')
     expect(groups[0].text()).toContain('Authority Review')
-    expect(groups[1].text()).toContain('In Design')
+    expect(groups[1].text()).toContain('In design')
     expect(groups[1].text()).toContain('In Design (date missing)')
     const moc = wrapper.find('.moc-distribution')
     expect(moc.text()).toContain('Not issued by MoC')
@@ -361,7 +426,7 @@ describe('compliance dashboard scope', () => {
     expect(moc.findAll('.moc-row').map((row) => row.text())).toEqual(['Unspecified1100%'])
   })
 
-  it('shows CAT counts below status and puts the panel breakdown before risks', async () => {
+  it('shows CAT counts below status and the breakdown below the charts', async () => {
     const summary = dashboardSummary()
     Reflect.set(summary, 'cat_counts', { A: 2, B: 1 })
     Reflect.set(summary.panels[0].analytics, 'cat_counts', { A: 1 })
@@ -371,7 +436,7 @@ describe('compliance dashboard scope', () => {
     expect(cards).toHaveLength(2)
     expect(cards[1].text()).toContain('Document CAT')
     expect(cards[1].findAll('.status-row').map((row) => row.text())).toEqual(['A267%', 'B133%'])
-    expect(wrapper.find('.dashboard-grid + .panel-breakdown + .risk-card').exists()).toBe(true)
+    expect(wrapper.find('.dashboard-grid + .panel-breakdown').exists()).toBe(true)
     await wrapper.findAll('tr')[0].trigger('dblclick')
     expect(
       wrapper.findAllComponents({ name: 'DoughnutChart' })[1].props('data').datasets[0].data
@@ -392,7 +457,9 @@ describe('compliance dashboard scope', () => {
     expect(
       wrapper.findComponent(CompDocTimelineDashboard).props('performance').scheduled.filled
     ).toBe(1)
+    await switchView(wrapper, 'executive')
     expect(wrapper.findComponent(CompDocRiskDashboard).props('risk').at_risk_count).toBe(1)
+    await switchView(wrapper, 'detailed')
     expect(mocks.fetch).toHaveBeenCalledTimes(1)
 
     await wrapper.findAll('tr')[0].trigger('dblclick')
@@ -403,7 +470,9 @@ describe('compliance dashboard scope', () => {
     expect(
       Object.values(wrapper.findComponent(CompDocTimelineDashboard).props('pendingDays'))
     ).toEqual([0, 20, 0])
+    await switchView(wrapper, 'executive')
     expect(wrapper.findComponent(CompDocRiskDashboard).props('risk').at_risk_count).toBe(3)
+    await switchView(wrapper, 'detailed')
   })
 
   it('distinguishes equal panel names and supports keyboard selection and clear', async () => {
@@ -412,10 +481,8 @@ describe('compliance dashboard scope', () => {
     await wrapper.findAll('tr')[1].trigger('keydown', { key: 'Enter' })
     expect(wrapper.findAll('tr')[1].attributes('aria-selected')).toBe('true')
     expect(wrapper.findComponent(CompDocTimelineDashboard).props('documentCount')).toBe(2)
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Clear scope')!
-      .trigger('click')
+    wrapper.findComponent(stubs.NSelect).vm.$emit('update:value', null)
+    await flushPromises()
     expect(wrapper.findComponent(CompDocTimelineDashboard).props('documentCount')).toBe(3)
   })
 
@@ -528,6 +595,7 @@ describe('compliance dashboard scope', () => {
       dashboardRiskPage([...rows, medium], query)
     )
     const wrapper = await dashboard()
+    await switchView(wrapper, 'executive')
     const risk = wrapper.findComponent(CompDocRiskDashboard)
     expect(risk.text()).toContain('Showing 1–25 of 27')
     const pager = risk.findComponent(stubs.NPagination)
@@ -548,13 +616,14 @@ describe('compliance dashboard scope', () => {
     expect(risk.text()).toContain('Showing 1–1 of 1')
     expect(risk.find('.priority-header').text()).toContain('Medium document')
     expect(mocks.risks.mock.lastCall![1]).toEqual({ page: 1, level: 'medium' })
-    await wrapper.findAll('tr')[0].trigger('dblclick')
+    wrapper.findComponent(stubs.NSelect).vm.$emit('update:value', 'panel-1')
     await flushPromises()
     expect(mocks.risks.mock.lastCall![1]).toEqual({ page: 1, level: 'medium', panel_id: 'panel-1' })
   })
 
   it('opens the exact risk document by identifier', async () => {
     const wrapper = await dashboard()
+    await switchView(wrapper, 'executive')
     await wrapper
       .findAll('button')
       .find((button) => button.text() === 'Review document')!
@@ -584,6 +653,7 @@ describe('compliance dashboard scope', () => {
     expect(wrapper.findComponent(CompDocTimelineDashboard).props('documentCount')).toBe(3)
     resolveOld(dashboardSummary('aesa'))
     await flushPromises()
+    await switchView(wrapper, 'executive')
     expect(wrapper.findComponent(CompDocRiskDashboard).props('project')).toBe('ozgur')
   })
 

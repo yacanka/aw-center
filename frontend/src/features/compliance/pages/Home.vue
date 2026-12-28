@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useSessionStore } from '@/features/session/stores/session'
-import { viewPreferences } from '@/shared/utils/viewPreferences'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import { downloadArtwork, downloadTcCertificate } from '../api/compdocFiles'
 import { certificationCards, onlyCertificationProject } from '../models/certificationProjects'
@@ -10,7 +8,6 @@ import CertificationProjectPicker from '../components/CertificationProjectPicker
 
 const route = useRoute()
 const router = useRouter()
-const recentProject = viewPreferences(useSessionStore().getUser.id, 'certification').read().recent
 const documents = computed(() => route.query.view === 'documents')
 const catalog = useProjectCatalogStore()
 const cards = computed(() => certificationCards(catalog.complianceProjects))
@@ -35,7 +32,6 @@ watch(
 <template>
   <CertificationProjectPicker
     :cards="cards"
-    :recent-project="recentProject"
     :load-artwork="downloadArtwork"
     :load-certificate="downloadTcCertificate"
     :route-name="documents ? 'compdocs' : 'certificationProject'"

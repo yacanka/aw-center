@@ -49,7 +49,6 @@ const project = computed(() =>
 )
 const cards = computed(() => certificationCards(source.value?.projects ?? []))
 const selectingProject = computed(() => route.name === 'projects')
-const recentProject = ref<string>()
 const views = new Map<string, Record<string, unknown>>()
 function dashboardPreferences(slug: string) {
   return {
@@ -59,9 +58,6 @@ function dashboardPreferences(slug: string) {
     }
   }
 }
-watch(project, (next) => {
-  if (next) recentProject.value = next.slug
-})
 const viewingDocuments = computed(() => route.name === 'compdocs')
 const settings = useDashboardSettings(
   () => (route.name === 'dashboard' ? project.value?.slug : undefined),
@@ -132,7 +128,7 @@ onBeforeUnmount(() => sourceRequest?.abort())
 </script>
 
 <template>
-  <main class="viewer">
+  <main class="viewer" :class="{ documents: viewingDocuments }">
     <CertificationProjectHeading
       :settings="settings"
       v-if="!selectingProject"
@@ -169,7 +165,6 @@ onBeforeUnmount(() => sourceRequest?.abort())
     <CertificationProjectPicker
       v-if="selectingProject"
       :cards="cards"
-      :recent-project="recentProject"
       :load-artwork="readArtwork"
       :load-certificate="readTcCertificate"
       :route-name="route.query.view === 'documents' ? 'compdocs' : 'dashboard'"
@@ -219,6 +214,10 @@ onBeforeUnmount(() => sourceRequest?.abort())
   margin: 0 auto;
   max-width: var(--app-content-max-width);
   padding: var(--app-gutter);
+}
+.viewer.documents {
+  max-width: none;
+  padding-inline: min(12px, var(--app-gutter));
 }
 .viewer > .n-alert {
   margin-bottom: 16px;

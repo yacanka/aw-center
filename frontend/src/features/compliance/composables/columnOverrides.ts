@@ -7,6 +7,7 @@ import type { ICompDoc } from '@/features/compliance/models/compdocs'
 import { chapterLabel, documentPanels } from '../models/documentPanels'
 import { methodLabel } from '../models/moc'
 import { accessibleTagColors, statusTagColors } from '@/features/compliance/api/compdocStatusColors'
+import { workflowHolder } from '../api/compdocStatus'
 import { humanizeCompdocStatus } from '@/features/compliance/api/compdocWorkspace'
 import { useCompdocIssueColumns } from '@/features/compliance/composables/issueColumns'
 import type { IssueChecks } from './issueChecks'
@@ -88,11 +89,15 @@ function renderStatus(row: ICompDoc, theme: ReturnType<typeof useThemeVars>['val
   const color = accent
     ? accessibleTagColors(accent, theme.cardColor)
     : statusTagColors(status, theme.cardColor)
-  return h(NTag, { color, bordered: false, class: 'compdoc-status' }, () => [
+  const tag = h(NTag, { color, bordered: false, class: 'compdoc-status' }, () => [
     h('span', {
       class: 'compdoc-status-dot',
       style: { backgroundColor: accent || 'currentColor' }
     }),
     row.status_label || humanizeCompdocStatus(status)
+  ])
+  return h('div', { class: 'status-with-holder' }, [
+    tag,
+    h('small', { style: { color: theme.textColor2 } }, workflowHolder(row.status || 'unknown'))
   ])
 }

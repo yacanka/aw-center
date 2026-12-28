@@ -111,6 +111,17 @@ for (const theme of ['light', 'dark']) {
         await expect(number).toHaveText('ATL-027-001')
         await expect(page.getByRole('heading', { name: 'Compliance Docs 128' })).toBeVisible()
         await expect(page.locator('.page-range')).toContainText('1–8 of 128')
+        const holders = page.locator('.status-with-holder small')
+        await expect(holders.first()).toHaveText('Airworthiness')
+        await expect(holders.nth(1)).toHaveText('Design')
+        await expect(holders.nth(3)).toHaveText('None')
+        if (width === 1440) {
+          await page.setViewportSize({ width: 2200, height: 900 })
+          await expect
+            .poll(() => page.locator('.compdoc-grid').evaluate((el) => el.clientWidth))
+            .toBeGreaterThan(1800)
+          await page.setViewportSize({ width, height: 900 })
+        }
         await expect(page.locator('th')).toHaveText([
           'Document',
           'Panel',

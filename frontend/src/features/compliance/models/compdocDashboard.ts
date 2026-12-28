@@ -25,6 +25,8 @@ export interface DashboardMetric {
   percentage: number
 }
 
+export type DashboardCategoryFilter = 'all' | 'issued' | 'remaining'
+
 export type DashboardBreakdownMode = 'panel' | 'ata' | 'cover'
 
 export interface DashboardPanel {
@@ -126,6 +128,7 @@ export type DashboardRiskLoader = (
 
 export interface DashboardPublicationGroup {
   total: number
+  cat_counts: Record<string, number>
   status_counts: Record<string, number>
 }
 

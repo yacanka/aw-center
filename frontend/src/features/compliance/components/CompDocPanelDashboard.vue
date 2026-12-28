@@ -83,7 +83,12 @@ const emit = defineEmits<{ select: [panel: DashboardPanel] }>()
 const mode = defineModel<DashboardBreakdownMode>('mode', { default: 'panel' })
 
 const columns = computed<DataTableColumns<DashboardPanel>>(() => {
-  const statuses = new Map((props.statuses || []).map((item) => [item.value, item.label]))
+  const statuses = new Map(
+    (props.statuses || []).map((item) => [
+      item.value,
+      humanizeCompdocStatus(item.value, item.label)
+    ])
+  )
   props.panels.forEach((panel) =>
     Object.keys(counts(panel)).forEach((value) => {
       if (!statuses.has(value)) statuses.set(value, humanizeCompdocStatus(value))

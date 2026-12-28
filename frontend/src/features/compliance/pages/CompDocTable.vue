@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { errorText } from '@/shared/api/errorLanguage'
-import { viewPreferences } from '@/shared/utils/viewPreferences'
 import { showErrorMessage } from '@/shared/services/notify'
 import { saveBlobAsFile } from '@/shared/services/download'
 import { downloadCoverPage } from '../api/compdocFiles'
@@ -41,7 +40,7 @@ import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalo
 import { useSessionStore } from '@/features/session/stores/session'
 import { panelChapters } from '../api/compdocOptions'
 import { createEmptyCompdoc } from '@/features/compliance/api/compdocCatalog'
-import { createStatusChartRows } from '@/features/compliance/api/compdocChartData'
+import { deliveryFilterLabel } from '@/features/compliance/api/compdocWorkspace'
 import {
   DASHBOARD_FILTER_KEYS,
   compdocDashboardFilters
@@ -104,11 +103,7 @@ const dashboardFilterLabel = computed(() => {
           .find((field) => field.key === 'status')
           ?.choices.find((item) => item.value === status)
       : undefined
-    const rows = createStatusChartRows(
-      { [status]: 1 },
-      choice ? [{ value: status, label: choice.label }] : []
-    )
-    labels.push(`${issued ? 'Issued' : 'Not issued'} · ${rows[0].label}`)
+    labels.push(deliveryFilterLabel(delivery, choice?.label))
   }
   if (cat !== undefined) labels.push(cat ? `CAT ${cat}` : 'CAT unspecified')
   if (cover) labels.push(`Cover Page · ${cover}`)
@@ -247,13 +242,6 @@ watch(
     } catch {
       if (!controller.signal.aborted) doorsAvailability.value = undefined
     }
-  },
-  { immediate: true }
-)
-watch(
-  [project, canView],
-  ([slug, allowed]) => {
-    if (slug && allowed) viewPreferences(session.getUser.id, 'certification').save({ recent: slug })
   },
   { immediate: true }
 )

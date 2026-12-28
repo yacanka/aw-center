@@ -1,19 +1,8 @@
 <template>
   <div class="dashboard-grid" :class="{ capturing: capture }">
-    <n-flex v-if="!capture && open" class="chart-actions" justify="end">
-      <n-button size="small" class="png-all" @click="downloadAll">
-        <template #icon><ArrowDownload20Regular aria-hidden="true" /></template>
-        {{ errorText('Download all charts (ZIP)', 'Tüm grafikleri indir (ZIP)') }}
-      </n-button>
-    </n-flex>
-    <div
-      v-if="!capture || capture.card === 'status' || capture.card === 'cat'"
-      class="dashboard-column"
-    >
+    <div class="dashboard-column">
       <CompDocStatusDashboard
-        v-if="!capture || capture.card === 'status'"
-        card="status"
-        :scale="capture?.scale"
+        :scale="capture"
         :show-slice-labels="showSliceLabels"
         :theme-name="themeName"
         :statuses="summary.statuses"
@@ -23,19 +12,39 @@
         subtitle="Delivery status · percentages of all documents"
       />
       <CompDocStatusDashboard
-        v-if="!capture || capture.card === 'cat'"
-        card="cat"
-        :scale="capture?.scale"
         :show-slice-labels="showSliceLabels"
         :theme-name="themeName"
         title="Document CAT"
-        subtitle="Category distribution"
+        :scale="capture"
+        :subtitle="capture ? categoryLabel : 'Category distribution'"
         empty-description="No CAT data"
-        :counts="focusedAnalytics.cat_counts"
+        :counts="categoryCounts"
         :rows="catRows"
         :slice-route="catSliceRoute"
       >
-        <template #distribution-extra>
+        <template v-if="!capture" #filter>
+          <n-tabs
+            v-model:value="categoryFilter"
+            class="category-tabs"
+            size="small"
+            type="segment"
+            role="tablist"
+            aria-label="Document CAT"
+          >
+            <n-tab
+              v-for="item in categoryOptions"
+              :key="item.value"
+              :name="item.value"
+              role="tab"
+              :aria-selected="categoryFilter === item.value"
+              tabindex="0"
+              @keydown.enter.prevent="categoryFilter = item.value"
+              @keydown.space.prevent="categoryFilter = item.value"
+              >{{ item.label }}</n-tab
+            >
+          </n-tabs>
+        </template>
+        <template v-if="categoryFilter !== 'issued'" #distribution-extra>
           <section class="moc-distribution">
             <h3 class="distribution-heading">Not issued by MoC</h3>
             <n-text v-if="mocRows.length" depth="3">{{
@@ -55,7 +64,6 @@
       </CompDocStatusDashboard>
     </div>
     <CompDocTimelineDashboard
-      v-if="!capture || capture.card === 'burndown' || capture.card === 'release'"
       :capture="capture"
       :display="timelineDisplay"
       :targets="summary.certification_targets"
@@ -68,19 +76,22 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, inject } from 'vue'
-import { ArrowDownload20Regular } from '@vicons/fluent'
+import { computed } from 'vue'
 import { errorText } from '@/shared/api/errorLanguage'
 import { useThemeVars } from 'naive-ui'
 import type { RouteLocationRaw } from 'vue-router'
 import type { ThemeName } from '@/app/services/theme'
-import type { DashboardAnalytics, CompDocDashboardSummary } from '../models/compdocDashboard'
+import type {
+  DashboardAnalytics,
+  DashboardCategoryFilter,
+  CompDocDashboardSummary
+} from '../models/compdocDashboard'
 import type { TimelineDisplay } from '../composables/dashboardSettings'
-import { openPngDialog, type CardCapture } from '../models/dashboardPng'
 import {
   createCatChartRows,
   createStatusChartRows
 } from '@/features/compliance/api/compdocChartData'
+import { humanizeCompdocStatus } from '../api/compdocWorkspace'
 import CompDocStatusDashboard from './CompDocStatusDashboard.vue'
 import CompDocTimelineDashboard from './CompDocTimelineDashboard.vue'
 
@@ -95,7 +106,7 @@ const excelStatusFills = new Map([
 
 const props = defineProps<{
   themeName: ThemeName
-  capture?: CardCapture
+  capture?: number
   focusedAnalytics: DashboardAnalytics
   summary: CompDocDashboardSummary
   showSliceLabels?: boolean
@@ -104,15 +115,25 @@ const props = defineProps<{
   catSliceRoute: (value: string) => RouteLocationRaw
 }>()
 const themeVars = useThemeVars()
-const open = inject(openPngDialog, null)
-function downloadAll(event: MouseEvent) {
-  const grid = (event.currentTarget as HTMLElement).closest<HTMLElement>('.dashboard-grid')
-  if (grid) open?.('all', errorText('All charts', 'Tüm grafikler'), grid)
-}
+const categoryFilter = defineModel<DashboardCategoryFilter>('categoryFilter', { default: 'all' })
+const categoryOptions = [
+  { value: 'all', label: 'All' },
+  { value: 'issued', label: 'Actual' },
+  { value: 'remaining', label: 'Not issued' }
+] as const
+const categoryLabel = computed(
+  () => categoryOptions.find((item) => item.value === categoryFilter.value)?.label
+)
+const categoryCounts = computed(() => {
+  const scope = props.focusedAnalytics
+  if (categoryFilter.value === 'all') return scope.cat_counts
+  const group = categoryFilter.value === 'issued' ? 'issued' : 'not_issued'
+  return scope.publication[group].cat_counts
+})
 const catRows = computed(() => {
   const colors = themeVars.value
   return createCatChartRows(
-    props.focusedAnalytics.cat_counts ?? {},
+    categoryCounts.value,
     [
       colors.primaryColor,
       colors.infoColor,
@@ -132,12 +153,12 @@ const publicationGroups = computed(() => {
         ? props.summary.statuses
         : [
             { value: 'delayed', label: 'Delayed' },
-            { value: 'expected', label: 'Expected' },
+            { value: 'expected', label: humanizeCompdocStatus('expected') },
             { value: 'missing_target', label: 'Target date missing' }
           ]
     return {
       key,
-      label: key === 'issued' ? 'Issued' : 'Not issued',
+      label: key === 'issued' ? 'Actual' : 'Not issued',
       total: group.total,
       rows: createStatusChartRows(group.status_counts, options, themeVars.value.textColor3).map(
         (row) => ({
@@ -196,8 +217,8 @@ const mocRows = computed(() =>
   margin-bottom: 16px;
 }
 
-.chart-actions {
-  grid-column: 1 / -1;
+.category-tabs {
+  width: min(100%, 238px);
 }
 
 .dashboard-column {
@@ -213,7 +234,6 @@ const mocRows = computed(() =>
 }
 
 .dashboard-grid.capturing {
-  display: block;
   margin: 0;
 }
 

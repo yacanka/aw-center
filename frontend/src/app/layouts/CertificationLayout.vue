@@ -53,7 +53,9 @@ async function logout(): Promise<void> {
         <n-button tertiary :disabled="session.loading" @click="logout">Çıkış yap</n-button>
       </div>
     </header>
-    <main class="certification-content"><RouterView v-if="route.meta.certification" /></main>
+    <main class="certification-content" :class="{ documents: route.name === 'compdocs' }">
+      <RouterView v-if="route.meta.certification" />
+    </main>
   </div>
   <Popup />
 </template>
@@ -86,6 +88,11 @@ async function logout(): Promise<void> {
   min-width: 0;
   margin-inline: auto;
   padding: var(--app-gutter);
+}
+
+.certification-content.documents {
+  max-width: none;
+  padding-inline: min(12px, var(--app-gutter));
 }
 
 @media (max-width: 640px) {

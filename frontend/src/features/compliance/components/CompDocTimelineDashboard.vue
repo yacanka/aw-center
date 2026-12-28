@@ -1,14 +1,6 @@
 <template>
   <div class="timeline-stack">
-    <n-card
-      v-if="!capture || capture.card === 'burndown'"
-      class="chart-card burndown-card"
-      :bordered="false"
-      :style="capture ? { height: capture.height + 'px' } : undefined"
-    >
-      <template #header-extra>
-        <DashboardPngButton card="burndown" title="Schedule and delivery burndown" />
-      </template>
+    <n-card class="chart-card burndown-card" :bordered="false">
       <template #header>
         <n-flex align="center" justify="space-between" :size="[12, 8]">
           <div class="burndown-heading">
@@ -19,7 +11,7 @@
             <n-text depth="3">Remaining today</n-text>
             <n-flex align="center" :size="[14, 4]">
               <span
-                >Initial <strong>{{ remaining.scheduled }}</strong></span
+                >Planned <strong>{{ remaining.planned }}</strong></span
               >
               <span v-if="remaining.revised !== null"
                 >Revised <strong>{{ remaining.revised }}</strong></span
@@ -50,20 +42,13 @@
         <n-tag v-if="stc" size="small" type="info">STC · {{ formatTurkishDate(stc.date) }}</n-tag>
       </n-flex>
       <div class="timeline-surface">
-        <Line v-if="hasTimeline" :data="chartData" :options="chartOptions" />
+        <!-- Panel changes can replace a horizontal annotation with Today at the same index. -->
+        <Line v-if="hasTimeline" :data="chartData" :options="chartOptions" update-mode="none" />
         <n-empty v-else description="No schedule or delivery events" size="small" />
       </div>
     </n-card>
 
-    <n-card
-      v-if="!capture || capture.card === 'release'"
-      class="metric-card"
-      title="Document release status"
-      :bordered="false"
-    >
-      <template #header-extra>
-        <DashboardPngButton card="release" title="Document release status" />
-      </template>
+    <n-card class="metric-card" title="Document release status" :bordered="false">
       <div v-for="item in metrics" :key="item.key" class="metric">
         <n-flex justify="space-between" align="center">
           <span>{{ item.label }}</span>
@@ -80,7 +65,7 @@
         />
         <n-text depth="3" class="metric-caption">
           {{ item.value.filled }} of {{ documentCount }} documents
-          <template v-if="item.key === 'scheduled'"> · Current target due by today</template>
+          <template v-if="item.key === 'planned'"> · Current target due by today</template>
           <template v-else-if="item.key === 'actual'"> · Delivery date recorded</template>
         </n-text>
       </div>
@@ -102,8 +87,6 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import DashboardPngButton from './DashboardPngButton.vue'
-import type { CardCapture } from '../models/dashboardPng'
 import { useThemeVars } from 'naive-ui'
 import { Bar, Line } from 'vue-chartjs'
 import type {
@@ -130,7 +113,7 @@ import { formatTurkishDate } from '@/shared/utils/time'
 const SHOW_PENDING_DAYS = false
 
 const props = defineProps<{
-  capture?: CardCapture
+  capture?: number
   themeName: ThemeName
   display?: TimelineDisplay
   targets?: CertificationTargets
@@ -175,7 +158,7 @@ const hasTimeline = computed(
 )
 const chartData = computed(() =>
   createTimelineChartData(props.timeline, props.documentCount, {
-    scheduled: themeVars.value.textColor3,
+    planned: themeVars.value.textColor3,
     actual: themeVars.value.infoColor,
     revised: themeVars.value.warningColor
   })
@@ -211,7 +194,7 @@ const chartOptions = computed(() => {
     { tc: tc.value, stc: stc.value, monthInterval: props.display?.monthInterval }
   )
   if (props.capture) {
-    options.devicePixelRatio = props.capture.scale
+    options.devicePixelRatio = props.capture
     options.animation = false
     options.events = []
   }
@@ -221,14 +204,14 @@ const pendingChartData = computed(() => createPendingChartData(props.pendingDays
 const pendingChartOptions = computed(() => createPendingChartOptions(props.themeName))
 const metrics = computed(() => [
   {
-    key: 'scheduled',
-    label: 'Scheduled',
+    key: 'planned',
+    label: 'Planned',
     value: props.performance.scheduled,
     color: themeVars.value.textColor3
   },
   {
     key: 'actual',
-    label: 'Issued',
+    label: 'Actual',
     value: props.performance.actual,
     color: themeVars.value.infoColor
   },

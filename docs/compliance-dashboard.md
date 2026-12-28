@@ -19,17 +19,36 @@ projects the user can read.
 
 ## Executive Summary
 
-The web dashboard and read-only Windows viewer open on the detailed view.
-Switch to **Executive Summary** for project, panel or ATA totals. Open a count
-to see its underlying documents. Schedule variance is the number issued through
-today minus the number scheduled through today. A positive value means the
-project is ahead of schedule. Panel health uses the unrounded share of delayed
+The web dashboard and read-only Windows viewer open on **Detailed Dashboard**.
+Both views share the panel and ATA selector and the five linked document totals.
+**Total documents** counts active documents in the current scope. **Actual**
+includes documents with a release date through today. **Planned** counts current
+targets through today, using the revised date when present. Schedule variance
+is Actual minus Planned. A positive value means the project is ahead of schedule.
+
+The detailed view contains the four charts and panel breakdown. In **Document CAT**, select **All**, **Actual** or **Not issued**. The percentages and document
+links use the selected population, including uncategorized documents. **In design**
+indicates an unissued document whose current target is today or later.
+
+**Executive Summary** shows data quality, panel health and risk
+level filters with paginated priorities. Panel health uses the unrounded share of delayed
 documents in the panel. Green indicates zero delays, yellow covers positive
 shares through 10%, and red indicates more than 10%. Empty panels have no rating.
 
 The unissued MoC chart counts a document once in each of its known methods.
 For example, a document with methods 4 and 6 counts in both bars and once in the
 document total. Legacy `M` records with no method details have a separate category.
+
+## Current holder
+
+The document register and the dashboard show the team holding each status.
+Design holds `to_be_issued`, `expected`, `delayed`, `to_be_updated` and
+`to_be_re-submitted`. Airworthiness holds `missing_target`,
+`airworthiness_review` and `unknown`. The authority holds `authority_review`.
+Approval ends the handoff. A dash indicates an unmapped project status.
+This display leaves responsible contacts and workflow history unchanged.
+The delivery chart groups unissued documents by deadline. The register
+shows the workflow stage of each document.
 
 ## Check Quality
 
@@ -64,25 +83,19 @@ viewer omits these names because it cannot verify current Organization roles.
 
 ## Download the charts
 
-Use **Download all charts (ZIP)** above the charts to save the four visible
-cards as separate PNGs in `dashboard-charts.zip`. The web app and the Windows
-viewer render one card at a time using the same filters, theme, background
-and scale. Changing the dashboard scope cancels a pending export.
-
-### Download one card
-
-Use the download icon at the top right of **Document status**, **Document CAT**,
-**Schedule and delivery burndown** or **Document release status**. The website
-and the Windows viewer both create the PNG locally. The file includes the
-whole card with its current filters, visible labels and counts.
+Use **Download all charts (PNG)** to save **Document status**, **Document CAT**,
+**Schedule and delivery burndown** and **Document release status** together as
+`dashboard-charts.png`. Both applications render the current filters and labels
+locally in two columns, including on narrow screens. Changing scope or leaving
+the detailed view cancels the pending download.
 
 Choose **Açık** (light) or **Koyu** (dark). Leave **Şeffaf arka plan** on to
 place the graphic over a slide background. Choose a theme with enough text
 contrast for that slide. Turn transparency off to include the card background.
 These choices only affect the download.
 
-**PNG indir · 3×** renders at three times the displayed width and height.
-For unusually large cards, the dialog offers 2× when it fits the size limit.
+**PNG indir · 3×** creates an image 3,720 pixels wide. Height follows the contents.
+For unusually large images the dialog offers 2× when it fits the size limit.
 
 ## Importing ATA chapters
 
@@ -162,14 +175,16 @@ even if the document has other panels.
 Double-clicking a breakdown row, or selecting it with Enter/Space, focuses all charts,
 performance metrics, active counts, quality signals and risk priorities together.
 The risk list and document links retain the selected scope. Repeating the
-selection or closing the scope tag restores project totals. Changing projects
+selection or clearing the panel selector restores project totals. Changing projects
 or switching breakdowns resets the selection.
 All analytics views share one response from the dashboard API.
 
 Status, publication-status and CAT distributions show only positive categories in
 both the chart arcs and the accompanying lists. Empty publication groups retain
 their heading and empty message; an all-zero distribution shows the existing empty
-state. The API counts and project status catalog are unchanged.
+state. Each scope exposes CAT counts for all documents in `cat_counts` and
+for the two release groups in `publication.issued.cat_counts` and
+`publication.not_issued.cat_counts`. The public snapshot schema remains unchanged.
 
 On a project dashboard, open **Ayarlar** next to **Proje dokümanları** and turn
 on **Pasta grafiklerde değerleri göster** to show counts and percentages on
@@ -221,8 +236,8 @@ timestamp. HTTP 409 indicates a stale version. Reload and reapply the edit.
 - The current target uses the revised target when present, otherwise the original
   target. Both stored target dates and the delivery date are independent fields;
   workflow transition dates are separate audit events.
-- **Scheduled** is the proportion with a current target on or before today; **Issued**
-  uses deliveries on or before today; **Authority approved** uses current status.
+- **Planned** measures the share with a current target on or before today.
+  **Actual** counts deliveries through today. **Authority approved** uses current status.
 - Pending days accumulate workflow intervals: updates belong to UBM, airworthiness
   review and re-submission to AW, and authority review to Authority. An unissued
   document's current overdue target contributes to UBM. Future time is excluded;

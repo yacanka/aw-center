@@ -83,6 +83,9 @@ describe('dashboard response validation', () => {
       Reflect.set(value, 'cat_counts', { A: -1 })
     },
     (value: ReturnType<typeof dashboardSummary>) => {
+      value.panels[0].analytics.publication.not_issued.cat_counts.A = -1
+    },
+    (value: ReturnType<typeof dashboardSummary>) => {
       value.generated_at = 'yesterday'
     }
   ])('rejects malformed nested analytics', (corrupt) => {

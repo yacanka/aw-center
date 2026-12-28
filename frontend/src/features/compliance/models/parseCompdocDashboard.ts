@@ -120,7 +120,12 @@ function isAnalytics(value: unknown): value is DashboardAnalytics {
 }
 
 function isPublicationGroup(value: unknown) {
-  return isRecord(value) && isCount(value.total) && isCounts(value.status_counts)
+  return (
+    isRecord(value) &&
+    isCount(value.total) &&
+    isCounts(value.status_counts) &&
+    isCounts(value.cat_counts)
+  )
 }
 
 function isPanel(value: unknown): value is CompDocDashboardSummary['panels'][number] {

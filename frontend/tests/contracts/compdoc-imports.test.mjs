@@ -570,7 +570,13 @@ test('dashboard isolates paginated table state and stale project responses', asy
   assert.match(menu, /item\(\s*'Dashboard',\s*'\/compdocs\/home',/)
   assert.match(composable, /activeController\?\.abort\(\)/)
   assert.match(composable, /sequence === requestSequence/)
-  assert.match(dashboard, /focusedAnalytics\.total/)
+  const summary = await readFile(
+    new URL('../../src/features/compliance/components/DashboardSummary.vue', import.meta.url),
+    'utf8'
+  )
+  assert.match(dashboard, /<DashboardSummary\s+:scope="focusedAnalytics"/)
+  assert.match(summary, /slice: 'all',[\s\S]*count: props\.scope\.total/)
+  assert.doesNotMatch(summary, /scope\.(archived|overdue)/)
   assert.doesNotMatch(dashboard, /focusedAnalytics\.overdue/)
   assert.doesNotMatch(dashboard, /summary\.archived/)
   assert.match(dashboard, /:focused-analytics="focusedAnalytics"/)

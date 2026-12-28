@@ -235,7 +235,8 @@ def _empty_state():
         "total": 0,
         "statuses": Counter(),
         "chart_statuses": Counter(),
-        "cats": Counter(),
+        "issued_cats": Counter(),
+        "unissued_cats": Counter(),
         "issued_statuses": Counter(),
         "unissued_statuses": Counter(),
         "unissued_mocs": Counter(),
@@ -255,6 +256,8 @@ def _accumulate(scopes, document, entries, today):
     current_target = document["revised_target_date"] or document["target_date"]
     status = _chart_status(document, today)
     publication = publication_status(document, today)
+    category = (document["cat"] or "").strip()
+    issued = released_on(document["release_date"], today)
     quality = document_quality(document, entries, today)
     risk = assess_document_risk(document, entries, status, today)
     pending = _pending_days(entries, today)
@@ -264,12 +267,13 @@ def _accumulate(scopes, document, entries, today):
     for state in scopes:
         state["total"] += 1
         state["statuses"][document["status"]] += 1
-        state["cats"][(document["cat"] or "").strip()] += 1
         state["chart_statuses"][publication] += 1
-        if released_on(document["release_date"], today):
+        if issued:
+            state["issued_cats"][category] += 1
             state["issued_statuses"][publication] += 1
             state["actual"][document["release_date"]] += 1
         else:
+            state["unissued_cats"][category] += 1
             state["unissued_statuses"][publication] += 1
             state["unissued_mocs"].update(document.get("moc_values") or [(document["moc"] or "").strip()])
         if document["target_date"]:
@@ -329,10 +333,10 @@ def _serialize(state, today):
         # canonical workflow counts and never persist the projected statuses.
         "status_counts": dict(state["statuses"]),
         "chart_status_counts": dict(state["chart_statuses"]),
-        "cat_counts": dict(state["cats"]),
+        "cat_counts": dict(state["issued_cats"] + state["unissued_cats"]),
         "publication": {
-            "issued": _publication_group(state["issued_statuses"]),
-            "not_issued": _publication_group(state["unissued_statuses"]),
+            "issued": _publication_group(state["issued_statuses"], state["issued_cats"]),
+            "not_issued": _publication_group(state["unissued_statuses"], state["unissued_cats"]),
         },
         "unissued_moc_counts": dict(state["unissued_mocs"]),
         "pending_days": dict(state["pending_days"]),
@@ -350,8 +354,8 @@ def _serialize(state, today):
     }
 
 
-def _publication_group(counts):
-    return {"total": sum(counts.values()), "status_counts": dict(counts)}
+def _publication_group(counts, categories):
+    return {"total": sum(counts.values()), "status_counts": dict(counts), "cat_counts": dict(categories)}
 
 
 def _metric(filled, total):

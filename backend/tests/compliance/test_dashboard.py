@@ -95,6 +95,10 @@ class DashboardTests(CatalogTestMixin, TestCase):
             ({"dashboard_delivery": "expected"}, {"Expected"}),
             ({"dashboard_delivery": "missing_target"}, {"Unassigned"}),
             ({"dashboard_cat": "A"}, {"Issued", "Delayed"}),
+            ({"dashboard_cat": "A", "dashboard_delivery": "issued"}, {"Issued"}),
+            ({"dashboard_cat": "A", "dashboard_delivery": "remaining", "dashboard_panel_id": self.panel.pk},
+             {"Delayed"}),
+            ({"dashboard_cat": "", "dashboard_delivery": "remaining"}, {"Unassigned"}),
             ({"dashboard_cat": "AA"}, {"Expected"}),
             ({"dashboard_cat": "\ufeffA+"}, {"Distinct CAT"}),
             ({"dashboard_cat": ""}, {"Unassigned", "Issued unknown"}),
@@ -439,18 +443,22 @@ class DashboardTests(CatalogTestMixin, TestCase):
         self.document("Replanned", target_date=date(2026, 7, 1),
                       revised_target_date=date(2026, 8, 1), moc="2")
         self.document("No target", status="authority_approved", moc=None)
-        self.document("Delivered", status="custom_review", release_date=TODAY, moc="3")
-        self.document("Future delivery", status="to_be_issued", release_date=date(2026, 8, 2))
+        self.document("Delivered", status="custom_review", release_date=TODAY, moc="3", cat=" A ")
+        self.document("Future delivery", status="to_be_issued", release_date=date(2026, 8, 2), cat="A")
         with self.assertNumQueries(DASHBOARD_QUERIES):
             summary = build_dashboard(self.project, today=TODAY)
         self.assertEqual(summary["publication"], {
-            "issued": {"total": 1, "status_counts": {"custom_review": 1}},
-            "not_issued": {"total": 5, "status_counts": {"delayed": 1, "expected": 2, "missing_target": 2}},
+            "issued": {"total": 1, "status_counts": {"custom_review": 1}, "cat_counts": {"A": 1}},
+            "not_issued": {
+                "total": 5, "status_counts": {"delayed": 1, "expected": 2, "missing_target": 2},
+                "cat_counts": {"": 4, "A": 1},
+            },
         })
         self.assertEqual(summary["unissued_moc_counts"], {"1": 2, "2": 1, "": 2})
         self.assertEqual(summary["performance"]["actual"]["filled"], 1)
         self.assertEqual(summary["performance"]["scheduled"]["filled"], 2)
         self.assertEqual(summary["panels"][0]["analytics"]["publication"], summary["publication"])
+        self.assertEqual(summary["panel_groups"][0]["analytics"]["publication"], summary["publication"])
         self.assertEqual(summary["panel_groups"][0]["analytics"]["unissued_moc_counts"], summary["unissued_moc_counts"])
         # Dashboard projections must not change canonical workflow status counts.
         self.assertEqual(summary["status_counts"]["authority_review"], 1)

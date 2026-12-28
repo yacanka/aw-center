@@ -1,9 +1,10 @@
-import type { ChartOptions } from 'chart.js'
+import type { ChartOptions, Scale } from 'chart.js'
 import type { MonthInterval } from '../composables/dashboardSettings'
 import { formatTurkishDate } from '@/shared/utils/time'
 import { color as chartColor } from 'chart.js/helpers'
 import type { ThemeName } from '@/app/services/theme'
 import {
+  chartDay,
   toIsoDate,
   type RevisedScheduleComparison
 } from '@/features/compliance/api/compdocChartData'
@@ -21,7 +22,7 @@ interface TimelineOptions {
   stc?: Milestone
 }
 
-/** Return readable time-axis options for stepped scheduled/actual burndown lines. */
+/** Return readable time-axis options for stepped planned/actual burndown lines. */
 export function createTimelineChartOptions(
   theme: ThemeName,
   today: string | undefined,
@@ -30,6 +31,8 @@ export function createTimelineChartOptions(
   options: TimelineOptions = {}
 ): ChartOptions<'line'> {
   const colors = getCompdocChartColors(theme)
+  const day = today && toIsoDate(today)
+  const marker = day ? chartDay(day) : undefined
   return {
     responsive: true,
     maintainAspectRatio: false,
@@ -37,8 +40,8 @@ export function createTimelineChartOptions(
     color: colors.text,
     interaction: { mode: 'index', intersect: false, axis: 'x' },
     animation: { duration: 450 },
-    plugins: timelinePlugins(colors, today, options, comparison),
-    scales: timelineScales(colors, documentCount, options.monthInterval)
+    plugins: timelinePlugins(colors, marker, options, comparison),
+    scales: timelineScales(colors, documentCount, options.monthInterval, marker)
   }
 }
 
@@ -59,30 +62,41 @@ type ChartColors = ReturnType<typeof getCompdocChartColors>
 
 function timelinePlugins(
   colors: ChartColors,
-  today: string | undefined,
+  today: number | undefined,
   options: TimelineOptions,
   comparison?: RevisedScheduleComparison & { color: string }
 ) {
-  const annotationDate = today ? toIsoDate(today) : null
   return {
     legend: { position: 'top' as const, align: 'end' as const, labels: legendLabels() },
     tooltip: { backgroundColor: colors.tooltip, padding: 12 },
-    annotation: annotationDate
-      ? timelineAnnotations(annotationDate, options, colors, comparison)
-      : undefined
+    annotation:
+      today !== undefined ? timelineAnnotations(today, options, colors, comparison) : undefined
   }
 }
 
-function timelineScales(colors: ChartColors, documentCount: number, interval?: MonthInterval) {
+function timelineScales(
+  colors: ChartColors,
+  documentCount: number,
+  interval?: MonthInterval,
+  today?: number
+) {
   return {
-    x: timeScale(colors, interval),
+    x: timeScale(colors, interval, today),
     y: remainingScale(colors, documentCount)
   }
 }
 
-function timeScale(colors: ChartColors, interval: MonthInterval = 0) {
+function timeScale(colors: ChartColors, interval: MonthInterval = 0, today?: number) {
   return {
     type: 'time' as const,
+    // The annotation plugin clamps labels against the plot edges. Reserve space
+    // on the time axis so Today stays centered on the last Actual point.
+    afterDataLimits(scale: Scale) {
+      if (today === undefined || scale.max <= scale.min) return
+      const margin = ((scale.max - scale.min) * 32) / Math.max(scale.width - 64, 64)
+      scale.min = Math.min(scale.min, today - margin)
+      scale.max = Math.max(scale.max, today + margin)
+    },
     bounds: interval ? ('ticks' as const) : ('data' as const),
     time: {
       unit: interval ? ('month' as const) : (false as const),
@@ -146,8 +160,8 @@ function legendLabels() {
 function milestone(name: 'TC' | 'STC', target: Milestone, colors: ChartColors) {
   return {
     type: 'line' as const,
-    xMin: target.date,
-    xMax: target.date,
+    xMin: chartDay(target.date),
+    xMax: chartDay(target.date),
     borderColor: target.color,
     borderWidth: 2,
     borderDash: name === 'TC' ? [8, 4] : [2, 4],
@@ -165,7 +179,7 @@ function milestone(name: 'TC' | 'STC', target: Milestone, colors: ChartColors) {
 }
 
 function timelineAnnotations(
-  date: string,
+  date: number,
   options: TimelineOptions,
   colors: ChartColors,
   comparison?: RevisedScheduleComparison & { color: string }
@@ -192,8 +206,8 @@ function revisedScheduleGap(comparison: RevisedScheduleComparison & { color: str
   const { days, todayDate, targetDate, remaining, color } = comparison
   return {
     type: 'line' as const,
-    xMin: days > 0 ? targetDate : todayDate,
-    xMax: days > 0 ? todayDate : targetDate,
+    xMin: chartDay(days > 0 ? targetDate : todayDate),
+    xMax: chartDay(days > 0 ? todayDate : targetDate),
     yMin: remaining,
     yMax: remaining,
     adjustScaleRange: false,

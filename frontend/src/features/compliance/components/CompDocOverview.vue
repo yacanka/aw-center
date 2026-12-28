@@ -3,6 +3,7 @@ import { errorText } from '@/shared/api/errorLanguage'
 import { useRouter } from 'vue-router'
 import { Edit24Regular, Eye24Regular } from '@vicons/fluent'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
+import { workflowHolder } from '../api/compdocStatus'
 import { joinCompdocValues } from '@/features/compliance/api/compdocWorkspace'
 import { useCompdocController } from '@/features/compliance/composables/compdocController'
 import { useMediaQuery } from '@/shared/composables/mediaQuery'
@@ -77,6 +78,9 @@ async function copyLink() {
       </n-descriptions-item>
       <n-descriptions-item label="Company">
         {{ document.company || '—' }}
+      </n-descriptions-item>
+      <n-descriptions-item :label="errorText('Current holder', 'Doküman kimde')">
+        {{ workflowHolder(document.status || 'unknown') }}
       </n-descriptions-item>
       <n-descriptions-item label="Responsible">
         <div class="responsible-list">{{ document.responsible || 'Not assigned' }}</div>

@@ -22,9 +22,9 @@ describe('burndown snapshot and milestones', () => {
       ],
       revised_scheduled: [{ x: '31.12.2026', y: 2 }]
     }
-    expect(remainingToday(timeline, 7)).toEqual({ scheduled: 4, revised: 2, actual: 3 })
+    expect(remainingToday(timeline, 7)).toEqual({ planned: 4, revised: 2, actual: 3 })
     expect(remainingToday({ ...timeline, scheduled: [], revised_scheduled: [] }, 7)).toEqual({
-      scheduled: 7,
+      planned: 7,
       revised: null,
       actual: 3
     })
@@ -42,10 +42,10 @@ describe('burndown snapshot and milestones', () => {
       ticks: { stepSize: 3, autoSkip: true }
     })
     expect(options.plugins?.annotation?.annotations).toMatchObject({
-      today: { xMin: date },
-      tc: { xMin: date, label: { content: 'TC · 01.01.2027', position: 'center' } },
+      today: { xMin: stamp(date) },
+      tc: { xMin: stamp(date), label: { content: 'TC · 01.01.2027', position: 'center' } },
       stc: {
-        xMin: date,
+        xMin: stamp(date),
         label: {
           content: 'STC · 01.01.2027',
           position: 'end',
@@ -135,15 +135,16 @@ describe('daily burndown comparison', () => {
       today: [{ x: '04.07.2026', y: 158 }]
     }
     const data = createTimelineChartData(timeline, 160)
-    expect(data.datasets.map((row) => row.label)).toEqual([
-      'Scheduled',
-      'Actual',
-      'Revised scheduled'
-    ])
+    expect(data.datasets.map((row) => row.label)).toEqual(['Planned', 'Actual', 'Revised plan'])
     const points = data.datasets.map((row) => row.data as Array<{ x: number; y: number }>)
     expect(points[0].map((point) => point.y)).toEqual([160, 156, 156, 156, 156, 152, 152])
     expect(points[1].map((point) => point.y)).toEqual([160, 160, 160, 158, 158])
     expect(points[2].map((point) => point.y)).toEqual([160, 160, 156, 156, 156, 156, 152])
+    const options = createTimelineChartOptions('light', timeline.today[0].x, 160)
+    const endpoint = points[1].at(-1)!.x
+    expect(options.plugins?.annotation?.annotations).toMatchObject({
+      today: { xMin: endpoint, xMax: endpoint }
+    })
     expect(points[0][4]).toEqual({ x: stamp('2026-07-04'), y: 156 })
     expect(points[1].map((point) => point.x)).toEqual(points[0].slice(0, 5).map((point) => point.x))
     expect(data.datasets.every((row) => row.stepped === 'before')).toBe(true)
@@ -157,7 +158,7 @@ describe('daily burndown comparison', () => {
   it('keeps an undelivered series at total and omits the revision legend when absent', () => {
     const timeline = { ...dashboardAnalytics().timeline, actual: [], revised_scheduled: [] }
     const data = createTimelineChartData(timeline, 3)
-    expect(data.datasets.map((row) => row.label)).toEqual(['Scheduled', 'Actual'])
+    expect(data.datasets.map((row) => row.label)).toEqual(['Planned', 'Actual'])
     expect(
       data.datasets[1].data.every((point) => typeof point === 'object' && point?.y === 3)
     ).toBe(true)

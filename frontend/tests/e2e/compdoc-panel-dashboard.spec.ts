@@ -86,6 +86,7 @@ for (const theme of ['light', 'dark'] as const) {
           summary.statuses = [{ value: 'airworthiness_review', label: 'Airworthiness Review' }]
           summary.panels[0].panel_id = '21'
           summary.panels[0].analytics.cat_counts = { '': 1 }
+          summary.panels[0].analytics.publication.not_issued.cat_counts = { '': 1 }
           summary.cover_page_groups = [{ cover_page_no: 'CP-1', analytics: dashboardAnalytics(2) }]
           const structures = {
             id: 'panel-3',
@@ -215,12 +216,19 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(preview).toBeHidden()
       await expect(certificateAction).toBeFocused()
       await projectCard.click()
-      await expect(page.getByText('Active documents', { exact: true })).toBeVisible()
+      await expect(page.getByText('Total documents', { exact: true })).toBeVisible()
       await page.getByText('Executive Summary', { exact: true }).click()
-      await expect(page.locator('.executive .metric')).toHaveCount(5)
-      await expect(page.locator('.executive')).toContainText('7 documents behind schedule')
+      await expect(page.locator('.metrics .metric')).toHaveCount(5)
+      await expect(page.locator('.summary')).toContainText('7 documents behind schedule')
+      const scope = page.getByLabel('Panel or ATA', { exact: true })
+      await scope.fill('Structures')
+      await scope.press('Enter')
+      await expect(page.locator('.metrics .metric').first()).toContainText('4')
+      await page.locator('.scope').hover()
+      await page.locator('.scope .n-base-clear').click()
+      await expect(page.locator('.metrics .metric').first()).toContainText('7')
       await page.locator('.executive').getByRole('button', { name: 'Systems' }).click()
-      await expect(page.locator('.executive .metric').first()).toContainText('3')
+      await expect(page.locator('.metrics .metric').first()).toContainText('3')
       await page.locator('.executive').getByRole('button', { name: 'Systems' }).click()
       if (width === 1440 && theme === 'light') {
         await page.getByRole('button', { name: 'Generate Presentation' }).click()
@@ -302,7 +310,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(catCard).toContainText('Document CAT')
       await expect(distributions.first().locator('.publication-group')).toHaveCount(2)
       await expect(distributions.first().locator('.publication-group').first()).toContainText(
-        'Issued'
+        'Actual'
       )
       await expect(distributions.first().locator('.publication-group').last()).toContainText(
         'Not issued'
@@ -316,6 +324,19 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByText('Document release status', { exact: true })).toBeVisible()
       await expect(page.getByText('12 days late', { exact: true })).toBeVisible()
       await expect(page.getByText('Revised plan · 10.07.2026', { exact: true })).toBeVisible()
+      const categoryTabs = catCard.getByRole('tablist', { name: 'Document CAT' })
+      await categoryTabs.getByRole('tab', { name: 'Actual' }).click()
+      await expect(catCard.getByText('No CAT data')).toBeVisible()
+      await expect(catCard.locator('.moc-distribution')).toHaveCount(0)
+      await categoryTabs.getByRole('tab', { name: 'Not issued' }).press('Enter')
+      await expect(catCard.getByRole('link', { name: 'A', exact: true })).toHaveAttribute(
+        'href',
+        /dashboard_delivery=remaining/
+      )
+      await categoryTabs.getByRole('tab', { name: 'All' }).click()
+      await expect(page.locator('.risk-card, .quality-link')).toHaveCount(0)
+      await page.getByText('Executive Summary', { exact: true }).click()
+      await expect(page.locator('.dashboard-grid, .panel-breakdown')).toHaveCount(0)
       const riskCard = page.locator('.risk-card')
       await expect(riskCard.locator('.summary-item').nth(0)).toContainText('Very high1')
       await expect(riskCard.locator('.summary-item').nth(3)).toContainText('Low4')
@@ -339,6 +360,12 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(riskCard.locator('.priority-header')).toHaveCount(1)
       await expect(riskCard.locator('.priority-header')).toContainText('Risk level 2')
 
+      const health = (await page.locator('.executive').boundingBox())!
+      const riskBox = (await riskCard.boundingBox())!
+      expect(riskBox.y).toBeGreaterThanOrEqual(health.y + health.height)
+      expect(riskBox.width).toBeCloseTo(health.width, 0)
+      await page.getByText('Detailed Dashboard', { exact: true }).click()
+      await expect(labels).toHaveText(['7 (%100)', '7 (%100)'])
       // Distribution cards use a transparent gradient over the inherited theme surface.
       const cardTheme = await card.evaluate((node) =>
         getComputedStyle(node).getPropertyValue('--n-color')
@@ -352,7 +379,6 @@ for (const theme of ['light', 'dark'] as const) {
         .filter({ hasText: 'Schedule and delivery burndown' })
         .boundingBox()
       const flowBox = await page.locator('.dashboard-grid .metric-card').boundingBox()
-      const riskBox = await page.locator('.risk-card').boundingBox()
       expect(catBox!.y).toBeGreaterThanOrEqual(statusBox!.y + statusBox!.height)
       if (width === 390) {
         expect(burndownBox!.y).toBeGreaterThanOrEqual(catBox!.y + catBox!.height)
@@ -363,8 +389,8 @@ for (const theme of ['light', 'dark'] as const) {
       }
       expect(flowBox!.y).toBeGreaterThanOrEqual(burndownBox!.y + burndownBox!.height)
       expect(flowBox!.x).toBeCloseTo(burndownBox!.x, 0)
-      expect(riskBox!.y).toBeGreaterThanOrEqual(graphBox!.y + graphBox!.height)
-      expect(riskBox!.width).toBeCloseTo(graphBox!.width, 0)
+      if (width !== 390)
+        expect(flowBox!.y + flowBox!.height).toBeCloseTo(catBox!.y + catBox!.height, 0)
       if (width === 1280) {
         const grid = page.locator('.dashboard-grid')
         await grid.evaluate((element) => {
@@ -405,6 +431,15 @@ for (const theme of ['light', 'dark'] as const) {
       const timeline = page.locator('.timeline-surface canvas')
       await timeline.scrollIntoViewIfNeeded()
       const chartHandle = await timeline.evaluateHandle(registeredChart)
+      const todayOffset = await chartHandle.evaluate((chart) => {
+        const marker = chart.options.plugins?.annotation?.annotations as Record<
+          string,
+          { xMin: number }
+        >
+        const end = chart.getDatasetMeta(1).data.at(-1)!
+        return chart.scales.x.getPixelForValue(marker.today.xMin) - end.getProps(['x'], true).x
+      })
+      expect(Math.abs(todayOffset)).toBeLessThan(1)
       const hoverPoint = await chartHandle.evaluate((chart) => {
         const x = chart.scales.x.getPixelForValue(new Date(2026, 6, 5).getTime())
         return { x, y: (chart.chartArea.top + chart.chartArea.bottom) / 2 }
@@ -420,19 +455,31 @@ for (const theme of ['light', 'dark'] as const) {
           )
         )
         .toEqual([
-          { label: 'Scheduled', value: 0 },
+          { label: 'Planned', value: 0 },
           { label: 'Actual', value: 7 },
-          { label: 'Revised scheduled', value: 7 }
+          { label: 'Revised plan', value: 7 }
         ])
       await expect.poll(() => chartHandle.evaluate((chart) => chart.tooltip?.opacity)).toBe(1)
-      await chartHandle.dispose()
       await page.screenshot({ path: `test-results/burndown-${theme}-${width}.png` })
       await expect(rows.first()).toContainText('27, 28')
       await rows.first().dblclick()
       await expect(rows.first()).toHaveAttribute('aria-selected', 'true')
-      await expect(page.locator('.summary-meta')).toContainText('Systems · 27, 28')
+      await expect(page.locator('.scope')).toContainText('Systems')
       await expect(page.getByText('12 days late', { exact: true })).toHaveCount(0)
-      await expect(page.locator('.metrics .n-statistic').first()).toContainText('3')
+      // The revised-plan comparison disappears on this scope change. Check the
+      // rendered line immediately, before an incorrect transition could settle.
+      const offsets = await chartHandle.evaluate((chart) => {
+        const ChartJS = chart.constructor as typeof import('chart.js').Chart
+        const annotation = ChartJS.registry.getPlugin(
+          'annotation'
+        ) as typeof import('chartjs-plugin-annotation').default
+        const marker = annotation.getAnnotations(chart).find((item) => item.options.id === 'today')!
+        const end = chart.getDatasetMeta(1).data.at(-1)!.getProps(['x'], true).x
+        return [marker.x, marker.x2, marker.label!.centerX].map((x) => Math.abs(x - end))
+      })
+      expect(Math.max(...offsets)).toBeLessThan(1)
+      await chartHandle.dispose()
+      await expect(page.locator('.metrics .metric').first()).toContainText('3')
       await expect(catCard.locator('.status-row')).toContainText('A3100%')
       await expect(labels).toHaveText(['3 (%100)', '3 (%100)'])
       await expect(catCard.locator('.moc-distribution')).toContainText('Unspecified3100%')
@@ -442,10 +489,10 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(labels).toHaveText(['3 (%100)', '3 (%100)'])
       }
       await rows.first().dblclick()
-      await expect(page.locator('.metrics .n-statistic').first()).toContainText('7')
+      await expect(page.locator('.metrics .metric').first()).toContainText('7')
       await rows.first().focus()
       await rows.first().press('Enter')
-      await expect(page.locator('.metrics .n-statistic').first()).toContainText('3')
+      await expect(page.locator('.metrics .metric').first()).toContainText('3')
       await expect(rows.first().locator('td').last()).toHaveText('3')
       const dimensions = await page.evaluate(() => ({
         width: document.documentElement.clientWidth,
@@ -455,23 +502,26 @@ for (const theme of ['light', 'dark'] as const) {
       await page.screenshot({ path: `test-results/panel-${theme}-${width}.png`, fullPage: true })
       await catCard.scrollIntoViewIfNeeded()
       await page.screenshot({ path: `test-results/cat-${theme}-${width}.png` })
+      await page.getByText('Executive Summary', { exact: true }).click()
+      await expect(page.locator('.metrics .metric').first()).toContainText('3')
       await page.locator('.risk-card').scrollIntoViewIfNeeded()
       await page.screenshot({ path: `test-results/risk-${theme}-${width}.png` })
+      await page.getByText('Detailed Dashboard', { exact: true }).click()
       await tabs.getByRole('tab', { name: 'Cover Page Number' }).click()
       await expect(rows).toHaveCount(2)
       await expect(rows.first().locator('td').last()).toHaveText('2')
       await rows.first().press('Enter')
-      await expect(page.locator('.summary-meta')).toContainText('Systems · 27, 28')
-      await expect(page.locator('.metrics .n-statistic').first()).toContainText('3')
+      await expect(page.locator('.scope')).toContainText('Systems')
+      await expect(page.locator('.metrics .metric').first()).toContainText('3')
       await expect(catCard.getByRole('link', { name: 'A', exact: true })).toHaveAttribute(
         'href',
         /dashboard_panel=Systems/
       )
       await tabs.getByRole('tab', { name: 'ATA based' }).click()
       await expect(rows).toHaveCount(3)
-      await expect(page.locator('.metrics .n-statistic').first()).toContainText('7')
+      await expect(page.locator('.metrics .metric').first()).toContainText('7')
       await rows.first().dblclick()
-      await expect(page.locator('.summary-meta')).toContainText('Systems · 27')
+      await expect(page.locator('.scope')).toContainText('Systems · ATA 27')
 
       const statusCanvas = distributions.first().locator('canvas')
       await statusCanvas.scrollIntoViewIfNeeded()

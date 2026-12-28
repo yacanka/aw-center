@@ -215,8 +215,11 @@ async function loadProjectRegistry() {
     v-bind('themeVars.tableHeaderColor')
   );
 }
+.register-shell .protected-page {
+  max-width: none;
+}
 .register-shell .protected-content :deep(.protected-scroll) {
-  padding-block: 10px;
+  padding: 10px min(12px, var(--app-gutter));
 }
 .register-shell .protected-footer {
   background: transparent;
