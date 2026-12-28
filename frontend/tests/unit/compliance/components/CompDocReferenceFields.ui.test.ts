@@ -69,3 +69,23 @@ it('edits Cat as free text and preserves the read-only and changed states', asyn
     wrapper.unmount()
   }
 })
+
+it('keeps multiple external contacts in a single multiline field', async () => {
+  const compdoc = reactive(createEmptyCompdoc())
+  const wrapper = mountFields(compdoc)
+  try {
+    const field = wrapper
+      .findAllComponents(NFormItemGi)
+      .find((item) => item.props('path') === 'responsible')!
+    const input = field.get('textarea')
+    expect(input.attributes('maxlength')).toBe('1024')
+    const contacts = 'Team, A\nTeam B\n' + 'X'.repeat(80)
+    await input.setValue(contacts)
+    expect(compdoc.responsible).toBe(contacts)
+    await wrapper.setProps({ readonly: true })
+    expect(input.attributes('readonly')).toBeDefined()
+    expect(field.findComponent(NInput).props('status')).toBe('warning')
+  } finally {
+    wrapper.unmount()
+  }
+})

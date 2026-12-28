@@ -41,7 +41,7 @@ from .import_progress import report_import_progress
 from .import_workbook import read_editable_workbook
 from .models import ComplianceDocument, DocumentStatus, ImportAudit, WorkflowEvent
 from .panel_assignments import document_panel_data, with_document_panels
-from .serializers import ComplianceDocumentSerializer
+from .serializers import ComplianceDocumentSerializer, normalize_responsible
 from .services import (
     VersionConflict,
     transition_document,
@@ -440,6 +440,8 @@ def _merge_fields(parts, target, *, editable=False):
             continue
         if field in {"document_no", "document_name", "company", "cover_page_no"}:
             keys = {identity_value(entry) for entry in unique}
+        elif field == "responsible":
+            keys = {normalize_responsible(entry) for entry in unique}
         elif field == "status" and not editable:
             keys = {normalize_status(entry)[0] for entry in unique}
         else:

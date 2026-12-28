@@ -160,7 +160,11 @@ bool awc_pack_row(Object target_object, string &packed) {
     for (field_no = 0; field_no < awc_field_count; field_no++) {
         values += "\t"
         if (awc_actual_kinds[field_no] != awc_field_kinds[field_no]) {
-            continue
+            // Include the original Responsible String value in the read snapshot.
+            // Writes still require an exact match to the reviewed schema.
+            if (awc_field_keys[field_no] != "responsible" || awc_actual_kinds[field_no] != "string" || awc_field_kinds[field_no] != "text") {
+                continue
+            }
         }
         noError
         string attribute_name = awc_field_names[field_no]

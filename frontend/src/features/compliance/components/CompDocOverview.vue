@@ -79,7 +79,7 @@ async function copyLink() {
         {{ document.company || '—' }}
       </n-descriptions-item>
       <n-descriptions-item label="Responsible">
-        {{ document.responsible || 'Not assigned' }}
+        <div class="responsible-list">{{ document.responsible || 'Not assigned' }}</div>
       </n-descriptions-item>
       <n-descriptions-item label="Signature panels" :span="isNarrow ? 1 : 2">
         {{ joinCompdocValues(document.signature_panel) }}
@@ -100,3 +100,10 @@ async function copyLink() {
     <n-card size="small" embedded>{{ document.notes }}</n-card>
   </section>
 </template>
+
+<style scoped>
+.responsible-list {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+</style>

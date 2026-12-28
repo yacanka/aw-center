@@ -440,6 +440,30 @@ class ComplianceApiTests(CatalogTestMixin, TestCase):
         self.assertEqual(response.data["version"], document.version)
         self.assertEqual(response.data["cover_page"]["issue"], "A")
 
+    def test_responsible_multiline_limit_and_validation(self):
+        document = self.create_document()
+        self.client.force_authenticate(self.editor)
+        url = f"{self.collection_url}{document.pk}/"
+
+        def update(value):
+            return self.client.patch(url, {"version": document.version, "responsible": value}, format="json")
+
+        expected = "Team, A\nTeam B\nTeam C"
+        for raw, value in (
+            ("Team, A; Team B\r\n \rTeam C\nTeam B", expected),
+            ("A" * 512 + "\n" + "B" * 511, "A" * 512 + "\n" + "B" * 511),
+        ):
+            response = update(raw)
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(response.data["responsible"], value)
+            document.refresh_from_db()
+            self.assertEqual(document.responsible, value)
+        version = document.version
+        for raw in ("A" * 1025, "Team A\nTeam\x01B"):
+            self.assertEqual(update(raw).status_code, 400)
+        document.refresh_from_db()
+        self.assertEqual(document.version, version)
+
     def test_single_line_identifiers_reject_line_breaks(self):
         self.client.force_authenticate(self.editor)
 

@@ -26,7 +26,7 @@ FIELDS = tuple(ExportField(*definition) for definition in (
     ("company", "Company", "string"),
     ("cover_page_no", "Cover Page Number", "string"),
     ("cover_page_issue", "Cover Page Issue", "string"),
-    ("responsible", "Responsible", "string"),
+    ("responsible", "Responsible", "text"),
     ("cat", "CAT", "string"),
     ("moc", "MOC", "string"),
     ("mom_no", "MoM Number", "string"),
@@ -82,6 +82,15 @@ def export_fields(project, path):
     if len({field.name.casefold() for field in fields}) != len(fields):
         raise JobExecutionFailure("The saved DOORS field mapping contains conflicting attribute names.",
                                   "COMPDOC_DOORS_SCHEMA_CONFLICT")
+    return fields
+
+
+def target_fields(snapshot, fields):
+    """Keep existing String attributes and mapped names. Create new Responsible fields as Text."""
+    if not snapshot.exists:
+        return FIELDS
+    if snapshot.attributes.get("responsible") == "string":
+        return tuple(replace(field, kind="string") if field.key == "responsible" else field for field in fields)
     return fields
 
 
@@ -199,10 +208,22 @@ def build_plan(project, path, snapshot, source, choices, fields):
     for field in _incompatible_fields(snapshot, fields):
         add("conflict", field.name, reason=f"Expected {field.kind}, found {snapshot.attributes[field.key]}.")
 
+    legacy_responsible = snapshot.attributes.get("responsible") == "string"
     matched = set()
     pending = set()
     for document, row, candidates in _pair_sources(source, snapshot.rows, bindings, choices):
         label = _label(document.values)
+        if legacy_responsible:
+            # String cannot hold paragraphs. Refuse oversized writes before touching the module.
+            value = document.values["responsible"].replace("\n", ";")
+            if len(value.encode("utf-8")) > 968:
+                add("conflict", label, document_id=document.id,
+                    reason=f'{labels["responsible"]} exceeds the DOORS String limit. Map it to a Text attribute.')
+                if row:
+                    pending.add(row.absolute_number)
+                pending.update(candidate.absolute_number for candidate in candidates or ())
+                continue
+            document = replace(document, values={**document.values, "responsible": value})
         if candidates:
             pending.update(candidate.absolute_number for candidate in candidates)
             add("conflict", label, document_id=document.id, reason="Multiple existing objects match this document.",

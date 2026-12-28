@@ -195,11 +195,15 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(number).toBeEditable()
       await number.fill('TD-123')
       await issue.fill('B')
-      await references
+      const responsible = references
         .locator('.n-form-item')
         .filter({ has: page.getByText('External responsible', { exact: true }) })
-        .locator('input')
-        .fill('External contact')
+        .locator('textarea')
+      await expect(responsible).toHaveAttribute('maxlength', '1024')
+      await responsible.fill('External contact')
+      await responsible.press('Enter')
+      await responsible.pressSequentially('Second contact')
+      await expect(responsible).toHaveValue('External contact\nSecond contact')
       for (const label of ['Target Date', 'Revised Target Date', 'Release Date']) {
         await dialog.getByText(label, { exact: true }).scrollIntoViewIfNeeded()
         await expect(dialog.getByText(label, { exact: true })).toBeVisible()
@@ -263,7 +267,7 @@ for (const theme of ['light', 'dark'] as const) {
         company: 'Acme',
         document_no: 'TD-123',
         document_issue: 'B',
-        responsible: 'External contact',
+        responsible: 'External contact\nSecond contact',
         cover_page: { number: '' }
       })
       for (const key of ['path', 'owner', 'owner_group', 'next_action_due_date']) {

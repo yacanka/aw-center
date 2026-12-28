@@ -116,6 +116,10 @@ class ComplianceDoorsExportTests(TestCase):
         return TargetRow(number, row, True)
 
     def test_create_confirm_replay_and_preview_zero_changes(self):
+        self.document.moc = "M"
+        self.document.moc_values = ["4", "6"]
+        self.document.responsible = "A" * 512 + "\n" + "B" * 511
+        self.document.save(update_fields=["moc", "moc_values", "responsible"])
         preview, data = self.preview()
         self.assertTrue(data["create_module"])
         self.assertEqual(data["counts"]["create"], 1)
@@ -137,9 +141,31 @@ class ComplianceDoorsExportTests(TestCase):
         self.assertEqual(job.source_job_id, preview.pk)
         self.assertEqual(DoorsExportBinding.objects.get().document_id, self.document.pk)
         self.assertEqual(self.target.rows[0].values["document_no"], "000125")
+        self.assertEqual(self.target.rows[0].values["moc"], "4, 6")
+        self.assertEqual(self.target.rows[0].values["responsible"], self.document.responsible)
         _, second = self.preview()
         self.assertEqual(second["counts"]["unchanged"], 1)
         self.assertFalse(second["can_apply"])
+
+    def test_responsible_uses_text_and_preserves_existing_string_targets(self):
+        self.assertEqual(SCHEMA["responsible"], "text")
+        self.document.responsible = "Team A\nTeam B"
+        self.document.save(update_fields=["responsible"])
+        self.existing(self.target_row(1), schema={**SCHEMA, "responsible": "string"})
+        preview, data = self.preview()
+        self.assertTrue(data["can_apply"], data)
+        job = self.run_job(self.submit("apply", {"preview_job_id": str(preview.pk)}), APPLY_KIND)
+        self.assertEqual(job.status, JobStatus.SUCCEEDED, job.error_code)
+        self.assertEqual(self.target.rows[0].values["responsible"], "Team A;Team B")
+
+    def test_legacy_string_target_blocks_oversize_responsible_before_write(self):
+        self.document.responsible = "A" * 1024
+        self.document.save(update_fields=["responsible"])
+        self.existing(self.target_row(1), schema={**SCHEMA, "responsible": "string"})
+        _, data = self.preview()
+        self.assertFalse(data["can_apply"])
+        self.assertEqual(data["counts"]["conflict"], 1)
+        self.apply.assert_not_called()
 
     def test_company_separates_unbound_objects_and_existing_bindings_survive_company_changes(self):
         self.document.company = "North"

@@ -52,10 +52,13 @@
       <n-form-item-gi span="12" path="responsible" label="External responsible">
         <n-input
           v-model:value="compdoc.responsible"
-          maxlength="64"
+          type="textarea"
+          placeholder="One person per line or separate with semicolons"
+          maxlength="1024"
+          show-count
+          :autosize="{ minRows: 2, maxRows: 5 }"
           :readonly="readonly"
           :status="changed('responsible')"
-          @keydown.enter.prevent
         />
       </n-form-item-gi>
       <n-form-item-gi span="12" path="requirements" label="Requirements">

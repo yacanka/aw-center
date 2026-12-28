@@ -190,6 +190,20 @@ class WorkbookIntegrityTests(CatalogTestMixin, TestCase):
         self.assertEqual(doc.document_no, "001")
         self.assertEqual(doc.requirements, ["Clause; detail", "Other, detail"])
 
+    def test_multiple_responsibles_round_trip_in_one_cell(self):
+        doc = self.document("001", "Handbook", responsible="Team A")
+        contacts = ["Team, A", "Team B", "External specialist " + "X" * 65]
+        result = self.import_edited_export(responsible="; ".join(contacts[:2]) + "\n\n" + contacts[2])
+        self.assertEqual(result["updated_count"], 1, result)
+        doc.refresh_from_db()
+        self.assertEqual(doc.responsible, "\n".join(contacts))
+        content = self.client.get(self.base + "export/").content
+        sheet = load_workbook(BytesIO(content)).active
+        column = next(cell.column for cell in sheet[1] if cell.value == REGISTER_HEADERS["responsible"])
+        self.assertEqual(sheet.cell(2, column).value, doc.responsible)
+        self.assertEqual(self.run_import(content)["unchanged_count"], 1)
+        self.assertEqual(ComplianceDocument.objects.filter(project=self.project).count(), 1)
+
     def test_editable_export_distinguishes_an_absent_column_from_an_empty_cell(self):
         doc = self.document("001", "Handbook", notes="before", responsible="Engineer")
         book = load_workbook(BytesIO(self.client.get(self.base + "export/").content))

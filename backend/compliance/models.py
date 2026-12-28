@@ -212,7 +212,7 @@ class ComplianceDocument(models.Model):
     document_name_key = models.CharField(max_length=768, blank=True, default="", editable=False)
     document_no_key = models.CharField(max_length=192, blank=True, default="", editable=False)
     document_issue = models.CharField(max_length=255, null=True, blank=True)
-    responsible = models.CharField(max_length=64, null=True, blank=True)
+    responsible = models.CharField(max_length=1024, null=True, blank=True)
     cat = models.CharField(max_length=12, null=True, blank=True)
     moc = models.CharField(max_length=1, null=True, blank=True)
     moc_values = models.JSONField(default=list, blank=True)

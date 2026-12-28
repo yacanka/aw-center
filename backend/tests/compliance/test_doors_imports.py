@@ -285,11 +285,11 @@ class ComplianceDoorsImportTests(CatalogTestMixin, TestCase):
         self.assertEqual(list(ComplianceDocument.objects.values_list("document_no", flat=True)), ["D2"])
 
     def test_excel_and_doors_expand_and_merge_the_same_documents(self):
-        columns = ["Document Name", "Document No", "Issue", "Panel", "ATA", "MoC", "Cover Page No"]
+        columns = ["Document Name", "Document No", "Issue", "Panel", "ATA", "MoC", "Cover Page No", "Responsible"]
         records = [
-            ["Report", "001\n002", "", "06-Hydraulics", "27", "1", "CP-1"],
-            ["", "001", "Issue 2", "10- Electrical", "29", "2", "CP-1"],
-            ["A\nB", "", "3\n4", "Systems", "Hardware\nSoftware", "", ""],
+            ["Report", "001\n002", "", "06-Hydraulics", "27", "1", "CP-1", "Team A\nTeam B\nTeam C"],
+            ["", "001", "Issue 2", "10- Electrical", "29", "2", "CP-1", "Team A; Team B; Team C"],
+            ["A\nB", "", "3\n4", "Systems", "Hardware\nSoftware", "", "", ""],
         ]
         workbook = Workbook()
         sheet = workbook.active
@@ -305,7 +305,7 @@ class ComplianceDoorsImportTests(CatalogTestMixin, TestCase):
         excel = self.client.post(root + "preview/", {"file": upload()})
         job = self.export_job([dict(zip(columns, record)) for record in reversed(records)])
         values = {"job_id": job.pk, "mapping": dict(zip(columns, [
-            "document_name", "document_no", "document_issue", "panel", "ata", "moc", "cover_page_no",
+            "document_name", "document_no", "document_issue", "panel", "ata", "moc", "cover_page_no", "responsible",
         ]))}
         doors = self.client.post(self.preview_url(), values, format="json")
         for preview in (excel, doors):
@@ -316,6 +316,8 @@ class ComplianceDoorsImportTests(CatalogTestMixin, TestCase):
         response = self.client.post(root + "confirm/", {"file": upload(), "confirmation_token": excel.data["confirmation_token"]})
         self.assertEqual(response.status_code, 201, response.data)
         first = ComplianceDocument.objects.get(document_no="001")
+        for number in ("001", "002"):
+            self.assertEqual(ComplianceDocument.objects.get(document_no=number).responsible, "Team A\nTeam B\nTeam C")
         self.assertEqual((first.document_issue, first.moc), ("2", "M"))
         self.assertCountEqual(first.ata_links.values_list("panel_chapter__panel__name", "ata"), [
             ("Hydraulics", "27-00"), ("Electrical", "29-00"),

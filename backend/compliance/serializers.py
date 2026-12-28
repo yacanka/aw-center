@@ -36,9 +36,14 @@ SINGLE_LINE_FIELDS = frozenset(
         "company",
         "document_no",
         "document_issue",
-        "responsible",
     }
 )
+
+
+def normalize_responsible(value):
+    """Keep one contact per line in source order, preserving commas within names."""
+    items = (item.strip(" \t") for item in re.split(r"[;\r\n]+", value))
+    return "\n".join(dict.fromkeys(item for item in items if item))
 
 
 def parse_expected_version(payload, *, minimum=1):
@@ -296,6 +301,8 @@ class ComplianceDocumentSerializer(serializers.ModelSerializer):
         attributes.pop("change_reason", None)
         self._normalize_lists(attributes)
         self._reject_control_characters(attributes)
+        if attributes.get("responsible"):
+            attributes["responsible"] = normalize_responsible(attributes["responsible"])
         notes = attributes.get("notes")
         if notes is not None and len(notes) > 5000:
             raise serializers.ValidationError({"notes": "Use at most 5000 characters."})

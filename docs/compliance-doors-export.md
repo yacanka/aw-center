@@ -15,15 +15,27 @@ Numara hücresinde alt alta yalnızca `TBD` varsa belge adları kullanılır. Ö
 - İlk sayfada her belge bir satırdır. Belge numaraları ve revizyon kodları metin, tarihler Excel tarih hücresidir.
 - Dışa aktardığınız dosyada kayıt kimliği ve sürümü korunduğunda **Company** değişikliği aynı belgeyi günceller. Sütunu kaldırırsanız şirket korunur. Hücreyi boşaltırsanız şirket bilgisi temizlenir. Yeni şirkette aynı kimlikte başka bir belge varsa önizleme çakışma gösterir.
 - **Panel Atamaları** sayfasında her satır bir belge, panel ve ATA ilişkisini gösterir. Aynı belgenin ilişkilerinde aynı **Belge Referansı** değerini kullanın. Bir tarafı boş bırakmak ATA’sız paneli veya panele atanmamış ATA’yı gösterir.
+- **Sorumlu (Responsible)** hücresinde her kişiyi ayrı satıra yazın veya noktalı virgülle ayırın. Virgül isim içinde korunur. Boş satırlar ve birebir tekrarlar çıkarılır. Hücrenin tamamı en fazla 1.024 karakter olabilir. Aynı kaynak satırından birden fazla belge oluşursa tümü aynı sorumlu listesini alır.
 - **Gereksinimler** ve **İmza Panelleri** hücrelerinde her öğeyi ayrı satıra yazın. Virgül ve noktalı virgül metnin parçası olarak kalır.
 - Yeni biçimde boş bırakılan isteğe bağlı bir hücre alanı temizler. Dosyada olmayan bir sütun mevcut değeri korur. Zorunlu bir hücrenin boş olması hatadır. Dosyadan bir belgeyi çıkarmak AW Center’daki belgeyi silmez. O belgeyi kapsam dışında bırakırken ilgili **Panel Atamaları** satırlarını da dosyadan çıkarın.
 - Mevcut kaydı düzenlerken gizli kimlik ve sürüm sütunlarını koruyun. Excel importunda önizlemeyi inceleyip onaylayın. Eski dosyalar mevcut import kurallarıyla okunabilir.
+
+Yeni DOORS modüllerinde **Responsible** alanı çok satırlı **Text** olarak oluşturulur. Mevcut **String** alanına aktarırken isimler noktalı virgülle birleştirilir. [IBM’in String kısıtları](https://download.boulder.ibm.com/ibmdl/pub/software/rationalsdp/documentation/product_doc/DOORS/version_9-2/using_doors.pdf#page=121) nedeniyle önizleme 968 UTF-8 baytını aşan aktarımları engeller. Uzun listeler için **Text** türünde bir alan eşleyin.
 
 ## DOORS’u hazırlama
 
 1. Bir süper kullanıcı, mevcut kullanıcı veya grup izinleri ekranında **Can export compliance documents to DOORS** iznini atar. Bu izin, kullanıcının erişebildiği Compliance Docs projelerinde geçerlidir.
 2. Süper kullanıcı Django Admin’de **Doors export targets** kaydına projeyi, DOORS veritabanı kimliğini ve yazılmasına izin verilen tam klasör yolunu girer. Doğru DOORS veritabanında DXL editöründen `print getDatabaseIdentifier()` çalıştırarak kimliği öğrenebilirsiniz. Örnek kök `/Proje/Sertifikasyon`. Aynı veritabanında farklı projelere çakışan kökler tanımlandığında ilgili hedef reddedilir.
 3. Windows DOORS worker hesabına ilgili klasörleri ve modülleri okuma, gereken yerde oluşturma ve exclusive edit izni verilir. Bir klasörde yeni modül oluşturacaksa hesabın klasördeki mevcut öğeleri inceleyebilmesi gerekir. DOORS, görünmeyen bir ad çakışması varsa oluşturma isteğini reddeder. [IBM DXL Referansı](https://download.boulder.ibm.com/ibmdl/pub/software/rationalsdp/documentation/product_doc/DOORS/version_9-2/dxl_reference_manual.pdf#page=183)
+
+## Varsayılan modül
+
+Aktif Superuser, **Administration → Projects → Düzenle → Entegrasyonlar → DOORS**
+alanına tam modül yolunu kaydedebilir. İçe ve dışa aktarma pencereleri bu yolu
+otomatik doldurur. Kullanıcı işlem öncesinde yolu değiştirebilir. Ayar boşsa
+içe aktarmada son başarılı modülü seçme olanağı korunur. Dashboard User yalnızca
+daha önce eşleştirilmiş modülü kullanabilir. Varsayılan yol kaydetmek hedef
+klasöre yazma yetkisi vermez.
 
 ## Önizleme ve uygulama
 

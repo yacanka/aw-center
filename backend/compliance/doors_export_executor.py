@@ -17,7 +17,7 @@ from jobs.models import Job, JobStatus
 from orgs.models import Project
 
 from .doors_export_access import PREVIEW_KIND, PREVIEW_VALIDITY, approved_databases, can_export_to_doors
-from .doors_export_plan import FIELDS, as_json, build_plan, export_fields, fingerprint, read_source
+from .doors_export_plan import as_json, build_plan, export_fields, fingerprint, read_source, target_fields
 from .models import DoorsExportBinding, DoorsExportReview
 from .status_catalog import lock_status_project
 
@@ -115,7 +115,7 @@ def preview_doors_export(job):
     update_progress(job.pk, 45, "Reading the DOORS target.")
     fields = export_fields(project, path)
     target = _snapshot(path, databases, limit, fields)
-    fields = fields if target.exists else FIELDS
+    fields = target_fields(target, fields)
     plan = build_plan(project, path, target, source, data["matches"], fields)
     if plan.preview["can_apply"]:
         try:
@@ -210,7 +210,7 @@ def apply_doors_export(job):
     update_progress(job.pk, 15, "Checking that the approved preview is current.")
     fields = export_fields(project, path)
     target = _snapshot(path, databases, limit, fields)
-    fields = fields if target.exists else FIELDS
+    fields = target_fields(target, fields)
     if review.target_sha256 != _target_sha(target, fields):
         _fail_stale()
     with lock_status_project(project):
