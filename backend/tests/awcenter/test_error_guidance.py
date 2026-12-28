@@ -23,6 +23,19 @@ class UnexpectedFailureView(APIView):
 class ErrorGuidanceTests(SimpleTestCase):
     """Verify safe, actionable recovery metadata for API failures."""
 
+    def test_shared_error_codes_expose_only_safe_recovery_reasons(self):
+        for code, status_code, detail, reason in (
+            ("FORBIDDEN", 403, "CSRF Failed: hidden", "csrf"),
+            ("FORBIDDEN", 403, "Access denied.", None),
+            ("VALIDATION_ERROR", 400, "Invalid link.", "reset_link"),
+            ("VALIDATION_ERROR", 400, "Invalid format.", None),
+        ):
+            with self.subTest(code=code, reason=reason):
+                payload = build_error_payload({"detail": detail}, status_code, code=code)
+                self.assertEqual(payload.get("reason"), reason)
+                self.assertEqual(payload["code"], code)
+                self.assertNotIn("hidden", str(payload))
+
     def test_guidance_never_requires_a_hidden_reference(self):
         for code, status_code in (
             ("DCC_CAPTURE_FAILED", 502), ("JOB_EXECUTION_FAILED", 400),

@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { viewPreferences } from '@/shared/utils/viewPreferences'
+import { errorText } from '@/shared/api/errorLanguage'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
+import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { useDebouncedSearch } from '@/shared/composables/useDebouncedSearch'
 import { computed, h, ref, onMounted, onUnmounted, watch } from 'vue'
 import {
@@ -39,7 +42,7 @@ const page = ref(1)
 const pageSize = ref(12)
 const search = ref('')
 const account = ref('all')
-const error = ref(false)
+const error = ref<ErrorFeedback>('')
 const popup = ref<InstanceType<typeof UpdateForm>>()
 const expanded = ref<number | null>(null)
 const canAccess = computed(
@@ -199,7 +202,7 @@ function confirmDelete(user: IUser) {
 async function fetchUsers() {
   cancelSearch()
   if (!canView.value) return
-  error.value = false
+  error.value = ''
   try {
     await store.fetchUsers({
       page: page.value,
@@ -207,8 +210,8 @@ async function fetchUsers() {
       search: search.value.trim(),
       account: account.value
     })
-  } catch {
-    error.value = true
+  } catch (failure) {
+    error.value = formatApiErrorFeedback(failure)
   }
 }
 function applyFilters() {
@@ -279,9 +282,25 @@ onUnmounted(() => {
         /></label>
         <label>Account status<n-select v-model:value="account" :options="accountOptions" /></label>
       </form>
-      <n-alert v-if="error" type="error" class="directory-error" title="Users could not be loaded"
-        >Try refreshing the directory. Previously loaded results may be out of date.</n-alert
+      <n-alert
+        v-if="error"
+        type="error"
+        class="directory-error"
+        :title="errorText('Users could not be loaded', 'Kullanıcılar yüklenemedi')"
       >
+        <n-space vertical align="start">
+          <ErrorMessage :message="error" />
+          <span v-if="store.getUsers.length">{{
+            errorText(
+              'Previously loaded results may be out of date.',
+              'Önceki liste güncel olmayabilir.'
+            )
+          }}</span>
+          <n-button size="small" @click="fetchUsers">{{
+            errorText('Refresh directory', 'Listeyi yenile')
+          }}</n-button>
+        </n-space>
+      </n-alert>
       <div class="desktop-directory">
         <n-data-table
           :loading="store.isLoading"

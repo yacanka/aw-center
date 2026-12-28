@@ -2,7 +2,11 @@
   <n-flex justify="center" align="center" class="invite-page">
     <n-card title="Create your AW Center account" class="invite-card">
       <n-spin :show="loading">
-        <n-alert v-if="errorMessage" type="error" title="Invitation unavailable">
+        <n-alert
+          v-if="errorMessage"
+          type="error"
+          :title="errorText('Invitation unavailable', 'Davet kullanılamıyor')"
+        >
           <ErrorMessage :message="errorMessage" />
         </n-alert>
         <n-space v-else-if="context" vertical size="large">
@@ -67,7 +71,7 @@
           </n-button>
         </n-space>
         <n-button v-if="errorMessage" block style="margin-top: 16px" @click="goToLogin">
-          Go to sign in
+          {{ errorText('Go to sign in', 'Giriş yap') }}
         </n-button>
       </n-spin>
     </n-card>
@@ -76,6 +80,7 @@
 
 <script setup lang="ts">
 import { showErrorMessage } from '@/shared/services/notify'
+import { errorText } from '@/shared/api/errorLanguage'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { computed, onMounted, ref } from 'vue'
@@ -144,7 +149,10 @@ onMounted(async () => {
 async function loadInvitation(): Promise<void> {
   token.value = route.hash.startsWith('#') ? route.hash.slice(1) : ''
   if (!token.value) {
-    errorMessage.value = 'The invitation token is missing.'
+    errorMessage.value = errorText(
+      'The invitation link is incomplete. Open the newest invitation from your administrator.',
+      'Davet bağlantısı eksik. Yöneticinizden gelen son bağlantıyı açın.'
+    )
     loading.value = false
     return
   }
@@ -158,7 +166,7 @@ async function loadInvitation(): Promise<void> {
 }
 
 async function register(): Promise<void> {
-  if (!(await validateForm(form.value))) return
+  if (!(await validateForm(form.value)) || submitting.value) return
   submitting.value = true
   try {
     await acceptUserInvitation({ token: token.value, ...account.value })

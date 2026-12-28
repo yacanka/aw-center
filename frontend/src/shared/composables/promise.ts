@@ -3,6 +3,7 @@ import { formatApiErrorFeedback, RequestError, type ErrorFeedback } from '@/shar
 import { notifyWarning } from '@/shared/services/notify'
 import { isPaginatedResponse } from '@/shared/services/pagination'
 import { isAuthenticationFailure } from '@/shared/api/http'
+import { errorText } from '@/shared/api/errorLanguage'
 
 type ErrorPayload = Record<string, unknown> | string | null | undefined
 
@@ -15,7 +16,10 @@ export { RequestError }
 function handleAuthenticationFailure(error: AxiosError<ErrorPayload>, options: RequestOptions) {
   if (!isAuthenticationFailure(error)) return
   if (options.suppressAuthenticationWarning) return
-  notifyWarning('Login required.', 'Authentication Required')
+  notifyWarning(
+    errorText('Login required.', 'Devam etmek için tekrar giriş yapın.'),
+    errorText('Authentication Required', 'Oturum açmanız gerekiyor')
+  )
 }
 
 function handleSuccessfulResponse<T>(response: AxiosResponse<T>) {
@@ -52,7 +56,11 @@ export async function handleRequest<T>(
   } catch (error) {
     const axiosError = (error ?? {}) as AxiosError<ErrorPayload>
     if (axiosError.code === 'ERR_CANCELED') {
-      throw new RequestError('Request cancelled.', undefined, 'REQUEST_CANCELLED')
+      throw new RequestError(
+        errorText('Request cancelled.', 'İstek iptal edildi.'),
+        undefined,
+        'REQUEST_CANCELLED'
+      )
     }
     const errorMessage = formatApiErrorFeedback(error)
     const isAuthFailure = isAuthenticationFailure(axiosError)

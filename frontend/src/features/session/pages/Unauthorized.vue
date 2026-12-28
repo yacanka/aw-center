@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { errorText } from '@/shared/api/errorLanguage'
 import { ArrowLeft24Regular, Home24Regular, LockClosed24Regular } from '@vicons/fluent'
 
 const route = useRoute()
@@ -23,8 +24,13 @@ function goHome(): void {
 <template>
   <n-result
     status="403"
-    title="Access denied"
-    description="Your account does not have the permission required for this workspace."
+    :title="errorText('Access denied', 'Erişim reddedildi')"
+    :description="
+      errorText(
+        'Your account does not have the permission required for this workspace. Ask your project administrator for access.',
+        'Bu işlem için yetkiniz yok. Proje yöneticinizden erişim isteyin.'
+      )
+    "
   >
     <template #icon>
       <n-icon size="120"><LockClosed24Regular /></n-icon>
@@ -34,11 +40,11 @@ function goHome(): void {
       <n-space justify="center">
         <n-button @click="goBack">
           <template #icon><ArrowLeft24Regular /></template>
-          Go back
+          {{ errorText('Go back', 'Geri dön') }}
         </n-button>
         <n-button type="primary" @click="goHome">
           <template #icon><Home24Regular /></template>
-          Home
+          {{ errorText('Home', 'Ana sayfa') }}
         </n-button>
       </n-space>
     </template>

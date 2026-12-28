@@ -151,7 +151,7 @@ def build_error_payload(data, status_code, exception=None, code=None, request_id
     normalized_code = _normalize_code(error_code, status_code)
     detail = _public_detail(data, errors, normalized_code, status_code)
     payload = {"detail": detail, "code": normalized_code}
-    payload.update(guidance_for(normalized_code, status_code, detail=payload["detail"]).as_payload())
+    _add_guidance(payload, normalized_code, status_code)
     if errors is not None:
         payload["errors"] = errors
     active_request_id = request_id or get_request_id()
@@ -178,10 +178,20 @@ def _enrich_standard_payload(data, status_code, request_id=None):
     payload = dict(data)
     code = _normalize_code(payload.get("code"), status_code)
     payload["detail"] = _public_detail(data, data.get("errors"), code, status_code)
-    payload.update(guidance_for(code, status_code, detail=payload["detail"]).as_payload())
+    _add_guidance(payload, code, status_code)
     if request_id:
         payload.setdefault("request_id", request_id)
     return payload
+
+
+def _add_guidance(payload, code, status_code):
+    """Disambiguate shared codes without exposing form values or exception text."""
+    detail = payload["detail"]
+    payload.update(guidance_for(code, status_code, detail=detail).as_payload())
+    if code in ("PERMISSION_DENIED", "FORBIDDEN") and detail == CSRF_DETAIL:
+        payload["reason"] = "csrf"
+    elif code == VALIDATION_ERROR_CODE and detail in ("Invalid link.", "Token is invalid or has expired."):
+        payload["reason"] = "reset_link"
 
 
 def _is_error_response(response):

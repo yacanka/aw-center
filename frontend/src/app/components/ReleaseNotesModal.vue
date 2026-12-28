@@ -1,4 +1,11 @@
 <template>
+  <RecoveryAlert
+    v-if="store.problem && !store.show"
+    :message="store.problem"
+    :action-label="t('Retry')"
+    :busy="store.loading"
+    @action="store.checkUnseen()"
+  />
   <n-modal
     v-model:show="store.show"
     preset="card"
@@ -38,9 +45,19 @@
       </n-carousel-item>
     </n-carousel>
 
+    <RecoveryAlert v-if="store.problem" :message="store.problem" />
     <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px">
-      <n-button v-if="store.current?.requires_ack" type="primary" @click="onAck">
-        I've read
+      <n-button
+        v-if="store.current?.requires_ack"
+        type="primary"
+        :loading="store.loading"
+        @click="onAck"
+      >
+        {{
+          store.problem
+            ? errorText('Retry acknowledgement', 'Onayı tekrar gönder')
+            : errorText("I've read", 'Okudum')
+        }}
       </n-button>
     </div>
   </n-modal>
@@ -49,6 +66,8 @@
 <script setup lang="ts">
 import { h, watch } from 'vue'
 import { NButton } from 'naive-ui'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { useReleaseNotesStore } from '@/app/stores/releaseNotes'
 import MarkdownIt from 'markdown-it'
@@ -97,7 +116,11 @@ function tagType(noteType: string) {
 }
 
 async function onAck() {
-  await store.acknowledge()
+  try {
+    await store.acknowledge()
+  } catch (error) {
+    if (!store.problem) throw error
+  }
 }
 </script>
 

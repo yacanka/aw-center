@@ -36,6 +36,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorText } from '@/shared/api/errorLanguage'
 import { showErrorMessage } from '@/shared/services/notify'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { computed, ref } from 'vue'
@@ -81,7 +82,7 @@ function resetModel(): void {
 }
 
 async function createLink(): Promise<void> {
-  if (!(await validateForm(form.value))) return
+  if (!(await validateForm(form.value)) || creating.value) return
   creating.value = true
   try {
     result.value = await createUserInvitation(model.value.email, model.value.groupIds)
@@ -94,14 +95,24 @@ async function createLink(): Promise<void> {
 
 async function copyLink(): Promise<void> {
   if (!result.value || !navigator.clipboard) {
-    window.$message.warning('Copy the displayed link manually.')
+    window.$message.warning(
+      errorText(
+        'Copy the displayed link manually.',
+        'Görünen bağlantıyı seçip Ctrl+C ile kopyalayın.'
+      )
+    )
     return
   }
   try {
     await navigator.clipboard.writeText(result.value.invitation_link)
     window.$message.success('Invitation link copied.')
   } catch {
-    window.$message.warning('Copy the displayed link manually.')
+    window.$message.warning(
+      errorText(
+        'Copy the displayed link manually.',
+        'Görünen bağlantıyı seçip Ctrl+C ile kopyalayın.'
+      )
+    )
   }
 }
 

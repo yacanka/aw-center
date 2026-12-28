@@ -2,6 +2,34 @@
 import { mount } from '@vue/test-utils'
 import { expect, it } from 'vitest'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
+
+it('keeps diagnostics collapsed and actions disabled during recovery', async () => {
+  const alert = mount(RecoveryAlert, {
+    props: {
+      message: 'Message',
+      code: 'JOB_TIMEOUT',
+      actionLabel: 'Retry',
+      secondaryLabel: 'Open job'
+    }
+  })
+  expect(alert.get('[role="alert"]').text()).not.toContain('JOB_TIMEOUT')
+  const details = alert.get('button[aria-expanded="false"]')
+  await details.trigger('click')
+  expect(details.attributes('aria-expanded')).toBe('true')
+  expect(alert.text()).toContain('JOB_TIMEOUT')
+  const [primary, secondary] = alert.findAll('button')
+  await primary.trigger('click')
+  await secondary.trigger('click')
+  await alert.setProps({ busy: true, code: 'UNSAFE: secret', message: 'Another problem' })
+  await primary.trigger('click')
+  await secondary.trigger('click')
+  expect(alert.emitted('action')).toHaveLength(1)
+  expect(alert.emitted('secondary')).toHaveLength(1)
+  expect(alert.find('[aria-expanded]').exists()).toBe(false)
+  expect(alert.text()).not.toContain('secret')
+  alert.unmount()
+})
 
 it('keeps help local to the failure, even when two messages have the same text', async () => {
   const detail = 'Could not save.'

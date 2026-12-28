@@ -1,5 +1,6 @@
 import { apiClient, isAuthenticationFailure } from '@/shared/api/http'
 import { isAxiosError } from 'axios'
+import { readWithRetry } from '@/shared/api/readWithRetry'
 import type { IPreferences, IUser, UserProfile } from '@/features/session/models/auth'
 
 export interface LoginCredentials {
@@ -15,7 +16,9 @@ export interface SessionResponse {
 /** Resolve the current HttpOnly-cookie session. */
 export async function fetchSession(): Promise<SessionResponse> {
   return hydratePreferences(
-    normalizeSessionResponse((await apiClient.get<unknown>('session/')).data)
+    normalizeSessionResponse(
+      (await readWithRetry((signal) => apiClient.get<unknown>('session/', { signal }))).data
+    )
   )
 }
 

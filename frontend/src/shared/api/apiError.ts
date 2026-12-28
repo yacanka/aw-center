@@ -1,3 +1,6 @@
+import { usesTurkishErrors } from './errorLanguage.ts'
+import { turkishFeedback } from './turkishErrors.ts'
+
 export const FALLBACK_ERROR_MESSAGE =
   'AW Center received no usable information about the result of this action.'
 
@@ -64,6 +67,7 @@ export type ApiErrorPayload = {
   retryable?: boolean
   recovery_hint?: string
   request_id?: string
+  reason?: string
 }
 
 /** Only user-facing fields may reach a message, never the request identifier. */
@@ -128,6 +132,54 @@ function resultCheck(data: unknown): string {
 
 /** Keep the hint paired with this particular failure, even for identical messages. */
 export function formatApiErrorFeedback(data: unknown, detail?: string): ErrorFeedback {
+  const turkish = usesTurkishErrors()
+  const feedback = turkish ? localizedFailure(data) : englishFeedback(data, detail)
+  const text = typeof feedback === 'string' ? feedback : feedback.detail + ' ' + feedback.hint
+  if (text.length <= 4096 && !diagnostic.test(text)) return feedback
+  return turkish ? turkishFeedback('') : errorFeedback(FALLBACK_ERROR_MESSAGE, verifyResult)
+}
+
+function localizedFailure(data: unknown): ErrorFeedback {
+  if (data instanceof RequestError) return data.feedback
+  const response = getResponse(data)
+  const payload = response ? response.data : data
+  const status = typeof response?.status === 'number' ? response.status : undefined
+  if (isApiErrorPayload(payload)) return turkishFeedback(payload.code, status, payload.reason)
+  const code = isObjectLike(data) ? Reflect.get(data, 'code') : ''
+  const feedback = turkishFeedback(typeof code === 'string' ? code : '', status)
+  const config = isObjectLike(data) && Reflect.get(data, 'config')
+  if (
+    !isRecord(config) ||
+    typeof feedback === 'string' ||
+    !(['ECONNABORTED', 'ETIMEDOUT', 'ERR_NETWORK'].includes(code) || (status && status >= 500))
+  )
+    return feedback
+  if (config.url === 'session/' && config.method === 'post')
+    return {
+      ...feedback,
+      hint: 'Oturumu kontrol etmek için AW Center’ı yenileyin. Yalnızca giriş formu tekrar açılırsa bilgilerinizi girin.'
+    }
+  if (config.url === 'tools/outlook/msg/download/')
+    return {
+      ...feedback,
+      hint: 'Önce tarayıcının indirilenler listesini kontrol edin. Ek yoksa özgün MSG dosyasını yeniden okuyun.'
+    }
+  if (config.method === 'get')
+    return {
+      ...feedback,
+      hint:
+        config.responseType === 'blob'
+          ? 'İndirilenler listesini kontrol edin. Dosya eksikse sonucu tekrar açıp indirin.'
+          : 'Bağlantıyı kontrol edip listeyi veya kaydı tekrar açın.'
+    }
+  return feedback
+}
+
+// Plain text rendering prevents markup execution. Do not display diagnostic bodies either.
+const diagnostic =
+  /<\/?[a-z][^>]*>|traceback \(most recent|\b(?:authorization|set-cookie|cookie|password|secret|token|api[_-]?key)\s*[:=]|\bbearer\s+\S+|[a-z]:[\\/]|\\\\[^\\]+\\|\/(?:home|etc|srv|var|tmp|usr|opt|users)\/|\n\s*at\s.+:\d+/i
+
+function englishFeedback(data: unknown, detail?: string): ErrorFeedback {
   if (data instanceof RequestError) {
     const hint = typeof data.feedback === 'string' ? undefined : data.feedback.hint
     return errorFeedback(detail ?? data.message, hint)

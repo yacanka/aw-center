@@ -20,6 +20,24 @@ import { cancelSessionScopedRequests, isAuthenticationFailure } from '@/shared/a
 
 export type SessionStatus = 'unknown' | 'authenticated' | 'anonymous' | 'unavailable'
 
+function responseMayBeLost(error: unknown) {
+  return (
+    isAxiosError(error) &&
+    error.code !== 'ERR_CANCELED' &&
+    (!error.response || [502, 503, 504].includes(error.response.status))
+  )
+}
+
+/** A read may confirm a lost write. A different account or an unavailable read cannot. */
+async function checkSessionAfterWrite(error: unknown) {
+  if (!responseMayBeLost(error)) throw error
+  try {
+    return await fetchSession()
+  } catch {
+    throw error
+  }
+}
+
 export const useSessionStore = defineStore('session', {
   state: () => ({
     status: 'unknown' as SessionStatus,
@@ -82,6 +100,8 @@ export const useSessionStore = defineStore('session', {
       return this.status
     },
     async login(credentials: LoginCredentials): Promise<IUser | null> {
+      if (this.loading) return null
+      const username = credentials.username
       this.loading = true
       try {
         const response = await createSession(credentials)
@@ -92,6 +112,23 @@ export const useSessionStore = defineStore('session', {
         notifySuccess('Login successful')
         return response.user
       } catch (error) {
+        // A lost login reply can still establish the cookie. Never replay credentials.
+        if (responseMayBeLost(error)) {
+          try {
+            const { state, user } = await fetchSession()
+            if (state === 'authenticated' && user?.username === username) {
+              this.setAuthenticatedUser(user)
+              return user
+            }
+          } catch (checkError) {
+            if (!isAxiosError(checkError) || !isAuthenticationFailure(checkError)) {
+              clearSessionScope()
+              this.user = null
+              this.status = 'unavailable'
+              return null
+            }
+          }
+        }
         this.markAnonymous()
         notifyError(formatApiErrorFeedback(error))
         return null
@@ -101,8 +138,12 @@ export const useSessionStore = defineStore('session', {
     },
     async logout(): Promise<void> {
       this.loading = true
+      const account = this.user?.id
       try {
-        await deleteSession()
+        await deleteSession().catch(async (error) => {
+          const result = await checkSessionAfterWrite(error)
+          if (result.state !== 'anonymous') throw error
+        })
       } catch (error) {
         notifyError(formatApiErrorFeedback(error))
         throw error
@@ -110,13 +151,33 @@ export const useSessionStore = defineStore('session', {
         this.loading = false
       }
 
+      if (this.user?.id !== account) return
       this.markAnonymous()
       notifySuccess('Logout successful')
     },
     async updatePreference(preferences: IPreferences): Promise<void> {
       this.loading = true
+      const account = this.user?.id
       try {
-        const updated = await updateSessionPreferences(preferences)
+        const updated = await updateSessionPreferences(preferences).catch(async (error) => {
+          const { user } = await checkSessionAfterWrite(error)
+          if (!account || user?.id !== account || !user.preferences) throw error
+          // Only scalar preferences can be compared without merging nested settings.
+          const fields = Object.keys(preferences) as (keyof IPreferences)[]
+          const actual = user.preferences
+          if (
+            !fields.length ||
+            fields.some(
+              (field) =>
+                field === 'extra_settings' ||
+                preferences[field] === undefined ||
+                actual[field] !== preferences[field]
+            )
+          )
+            throw error
+          return actual
+        })
+        if (this.user?.id !== account) return
         if (this.user) this.user.preferences = updated
         notifySuccess('Preferences updated successfully.')
       } catch (error) {
@@ -127,7 +188,20 @@ export const useSessionStore = defineStore('session', {
       }
     },
     async updateProfile(profile: UserProfile): Promise<UserProfile> {
-      const updated = await updateSessionProfile(profile)
+      const account = this.user?.id
+      const updated = await updateSessionProfile(profile).catch(async (error) => {
+        const { user } = await checkSessionAfterWrite(error)
+        if (
+          !account ||
+          user?.id !== account ||
+          profile.first_name !== user.first_name ||
+          profile.last_name !== user.last_name ||
+          profile.email !== user.email
+        )
+          throw error
+        return profile
+      })
+      if (this.user?.id !== account) throw new DOMException('Session changed', 'AbortError')
       if (this.user) Object.assign(this.user, updated)
       notifySuccess('Profile updated successfully.')
       return updated

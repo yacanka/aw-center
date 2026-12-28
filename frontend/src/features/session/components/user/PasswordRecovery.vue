@@ -27,7 +27,12 @@
           />
         </n-form-item-gi>
         <n-form-item-gi span="6">
-          <n-button type="primary" attr-type="submit" @click="updatePassword">Update</n-button>
+          <n-button type="primary" attr-type="submit" :loading="confirming" @click="updatePassword"
+            >Update</n-button
+          >
+          <n-button v-if="invalidLink" @click="openRequestModal">{{
+            errorText('Request a new link', 'Yeni bağlantı iste')
+          }}</n-button>
         </n-form-item-gi>
       </n-grid>
     </n-form>
@@ -76,6 +81,7 @@
 
 <script setup lang="ts">
 import { showErrorMessage } from '@/shared/services/notify'
+import { errorText } from '@/shared/api/errorLanguage'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, ref } from 'vue'
 import type { FormInst, FormRules } from 'naive-ui'
@@ -88,6 +94,8 @@ type Status = 'error' | 'default' | 'success' | 'warning'
 const props = defineProps<{ userId: string; userToken: string }>()
 const emit = defineEmits<{ completed: [] }>()
 const userStore = useSessionStore()
+const confirming = ref(false)
+const invalidLink = ref(false)
 const requestForm = ref<FormInst | null>(null)
 const confirmationForm = ref<FormInst | null>(null)
 const requestState = ref({
@@ -100,14 +108,26 @@ const passwordRequest = ref({ password: '', passwordConfirm: '' })
 const requestPending = computed(() => requestState.value.status === 'warning')
 const requestRules: FormRules = {
   email: [
-    { required: true, message: 'Email required', trigger: 'blur' },
-    { type: 'email', message: 'Enter a valid email address', trigger: 'blur' }
+    {
+      required: true,
+      message: errorText('Email required', 'E-posta adresinizi girin.'),
+      trigger: 'blur'
+    },
+    {
+      type: 'email',
+      message: errorText('Enter a valid email address', 'Geçerli bir e-posta adresi girin.'),
+      trigger: 'blur'
+    }
   ]
 }
 const confirmationRules: FormRules = {
   password: newPasswordRules,
   passwordConfirm: [
-    { required: true, message: 'Password confirmation required', trigger: 'blur' },
+    {
+      required: true,
+      message: errorText('Password confirmation required', 'Parolanızı tekrar girin.'),
+      trigger: 'blur'
+    },
     { validator: validateConfirmation, trigger: ['blur', 'input'] }
   ]
 }
@@ -123,7 +143,7 @@ function openRequestModal(): void {
 }
 
 async function sendResetRequest(): Promise<void> {
-  if (!(await validateForm(requestForm.value))) return
+  if (!(await validateForm(requestForm.value)) || requestPending.value) return
   setRequestStatus('warning', 'Sending...')
   try {
     await userStore.resetPasswordRequest({ email: requestState.value.email })
@@ -135,14 +155,20 @@ async function sendResetRequest(): Promise<void> {
 }
 
 async function updatePassword(): Promise<void> {
-  if (!(await validateForm(confirmationForm.value))) return
+  if (!(await validateForm(confirmationForm.value)) || confirming.value) return
+  confirming.value = true
   try {
     await userStore.resetPasswordConfirm(buildConfirmationPayload())
     window.$message.success('Password updated successfully.')
     passwordRequest.value = { password: '', passwordConfirm: '' }
     emit('completed')
   } catch (error) {
+    invalidLink.value =
+      (error as { response?: { data?: { reason?: string } } })?.response?.data?.reason ===
+      'reset_link'
     showErrorMessage(formatApiErrorFeedback(error))
+  } finally {
+    confirming.value = false
   }
 }
 
@@ -156,7 +182,7 @@ function buildConfirmationPayload() {
 
 function validateConfirmation(): true | Error {
   if (passwordRequest.value.passwordConfirm !== passwordRequest.value.password) {
-    return new Error('Passwords must match')
+    return new Error(errorText('Passwords must match', 'Parolalar eşleşmiyor.'))
   }
   return true
 }

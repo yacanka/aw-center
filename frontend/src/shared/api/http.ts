@@ -6,6 +6,7 @@ import type {
   InternalAxiosRequestConfig
 } from 'axios'
 import { normalizeApiBaseUrl, normalizeApiRequestPath } from '@/shared/api/apiUrl'
+import { cancelPendingReads } from './readWithRetry'
 
 export const API_BASE_URL = normalizeApiBaseUrl(import.meta.env.VITE_API_URL)
 const API_TIMEOUT_MILLISECONDS = 10000
@@ -140,6 +141,7 @@ export function registerAuthenticationFailureHandler(handler: () => void): () =>
 
 /** Cancel requests owned by the previous anonymous/authenticated browser session. */
 export function cancelSessionScopedRequests(): void {
+  cancelPendingReads()
   sessionRequestController.abort()
   sessionRequestController = new AbortController()
 }

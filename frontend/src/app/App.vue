@@ -37,6 +37,7 @@ import { provideConnectionPrompt } from '@/features/integrations/composables/use
 import UiFeedbackBridge from '@/app/components/UiFeedbackBridge.vue'
 import PwaInstallPrompt from '@/app/components/PwaInstallPrompt.vue'
 import { useSessionStore } from '@/features/session/stores/session'
+import { registerErrorLanguage } from '@/shared/api/errorLanguage'
 import { applyPreferredTheme, resolvePreferredTheme, themeOverrides } from './services/theme'
 
 const ConnectionPrompt = defineAsyncComponent(
@@ -47,6 +48,11 @@ const CertificationLayout = defineAsyncComponent(
   () => import('@/app/layouts/CertificationLayout.vue')
 )
 const userStore = useSessionStore()
+onBeforeUnmount(
+  registerErrorLanguage(() =>
+    userStore.isAuthenticated ? (userStore.getPreferences.language ?? 'en') : undefined
+  )
+)
 const route = useRoute()
 const { pending, cancel } = provideConnectionPrompt()
 watch([() => route.path, () => userStore.isAuthenticated, () => userStore.getUser.id], cancel, {

@@ -142,9 +142,8 @@ async function fetchUsers(state: UserAdministrationState, query: PaginationQuery
       (data) => {
         if (version === state.requestVersion) state.users = data
       },
-      (error) => {
-        if (version === state.requestVersion) notifyError(error)
-      }
+      // The current page presents this error alongside the directory refresh action.
+      () => {}
     )
     if (version === state.requestVersion)
       state.usersPagination = getPaginationMeta<IUser>(response) || state.usersPagination

@@ -18,7 +18,7 @@ describe('release note acknowledgement batches', () => {
 
   it('retries a transient read and still requires explicit acknowledgement', async () => {
     vi.mocked(apiClient.get)
-      .mockRejectedValueOnce(new Error('Offline'))
+      .mockRejectedValueOnce({ code: 'ERR_NETWORK' })
       .mockResolvedValueOnce({
         data: { latest: { ...latest, requires_ack: true }, mark_seen_ids: [latest.id] }
       })
@@ -57,6 +57,20 @@ describe('release note acknowledgement batches', () => {
     } finally {
       log.mockRestore()
     }
+  })
+
+  it('does not present or mark notes from an earlier session after an account change', async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      data: { latest: { ...latest, requires_ack: true }, mark_seen_ids: [latest.id] }
+    })
+    const store = useReleaseNotesStore()
+    const pending = store.checkUnseen()
+    store.$reset()
+    await pending
+    expect(store.show).toBe(false)
+    expect(store.current).toBeNull()
+    expect(apiClient.post).not.toHaveBeenCalled()
+    expect(store.problem).toBe('')
   })
 
   it('sends exactly one request at the API limit', async () => {
@@ -145,9 +159,26 @@ describe('release note acknowledgement batches', () => {
     vi.mocked(apiClient.post).mockRejectedValueOnce(new Error('Offline'))
 
     await expect(store.acknowledge()).rejects.toThrow('Offline')
+    expect(store.problem).toContain('could not confirm')
+    expect(apiClient.get).toHaveBeenCalledTimes(2)
 
     expect(store.current).toEqual(required)
     expect(store.show).toBe(true)
     expect(store.loading).toBe(false)
+  })
+
+  it('recovers a lost acknowledgement response by reading the pending note only', async () => {
+    vi.mocked(apiClient.get)
+      .mockResolvedValueOnce({
+        data: { latest: { ...latest, requires_ack: true }, mark_seen_ids: [] }
+      })
+      .mockResolvedValueOnce({ status: 204 })
+    vi.mocked(apiClient.post).mockRejectedValueOnce(new Error('Offline'))
+    const store = useReleaseNotesStore()
+    await store.checkUnseen()
+    await store.acknowledge()
+    expect(apiClient.post).toHaveBeenCalledTimes(1)
+    expect(store.show).toBe(false)
+    expect(store.problem).toBe('')
   })
 })

@@ -1,28 +1,30 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { errorText } from '@/shared/api/errorLanguage'
+import { useSessionStore } from '@/features/session/stores/session'
+import { authenticatedHomeRoute } from '@/features/session/services/sessionRouteGuard'
 import { Search24Regular } from '@vicons/fluent'
 
 const router = useRouter()
-const timerElement = ref(5)
-let countdownInterval: any = null
-onMounted(() => {
-  countdownInterval = setInterval(() => {
-    timerElement.value = timerElement.value - 1
-    if (timerElement.value < 0) {
-      clearInterval(countdownInterval)
-      router.push({ name: 'login' })
-    }
-  }, 1000)
-})
-
-onUnmounted(() => {
-  clearInterval(countdownInterval)
-})
+const session = useSessionStore()
+function home() {
+  void router.replace(
+    session.isAuthenticated ? authenticatedHomeRoute(session.getUser) : { name: 'login' }
+  )
+}
 </script>
 
 <template>
-  <n-result status="404" title="404 Not Found" description="You are lost.">
+  <n-result
+    status="404"
+    :title="errorText('Page not found', 'Sayfa bulunamadı')"
+    :description="
+      errorText(
+        'This link is no longer available. Open AW Center to continue.',
+        'Bağlantı artık kullanılamıyor. Devam etmek için AW Center’ı açın.'
+      )
+    "
+  >
     <template #icon>
       <n-icon size="144">
         <Search24Regular />
@@ -30,7 +32,9 @@ onUnmounted(() => {
     </template>
 
     <template #footer>
-      You will be redirected to the homepage in {{ timerElement }} seconds.
+      <n-button type="primary" @click="home">{{
+        errorText('Open AW Center', 'AW Center’ı aç')
+      }}</n-button>
     </template>
   </n-result>
 </template>

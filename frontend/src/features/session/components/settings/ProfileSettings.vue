@@ -4,6 +4,8 @@ import { computed, ref } from 'vue'
 import type { FormInst, FormRules } from 'naive-ui'
 import { useSessionStore } from '@/features/session/stores/session'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
+import { errorText } from '@/shared/api/errorLanguage'
+import { validateForm } from '@/shared/composables/forms'
 
 const store = useSessionStore()
 const profile = ref({
@@ -20,21 +22,34 @@ const changed = computed(() =>
   )
 )
 const rules: FormRules = {
-  first_name: { max: 150, message: 'Use at most 150 characters.', trigger: 'blur' },
-  last_name: { max: 150, message: 'Use at most 150 characters.', trigger: 'blur' },
+  first_name: {
+    max: 150,
+    message: errorText('Use at most 150 characters.', 'En fazla 150 karakter girin.'),
+    trigger: 'blur'
+  },
+  last_name: {
+    max: 150,
+    message: errorText('Use at most 150 characters.', 'En fazla 150 karakter girin.'),
+    trigger: 'blur'
+  },
   email: [
-    { required: true, message: 'Enter your email address.', trigger: 'blur' },
-    { type: 'email', max: 254, message: 'Enter a valid email address.', trigger: 'blur' }
+    {
+      required: true,
+      message: errorText('Enter your email address.', 'E-posta adresinizi girin.'),
+      trigger: 'blur'
+    },
+    {
+      type: 'email',
+      max: 254,
+      message: errorText('Enter a valid email address.', 'Geçerli bir e-posta adresi girin.'),
+      trigger: 'blur'
+    }
   ]
 }
 
 async function save() {
   if (saving.value || !changed.value) return
-  try {
-    await form.value?.validate()
-  } catch {
-    return
-  }
+  if (!(await validateForm(form.value ?? null)) || saving.value) return
   saving.value = true
   error.value = ''
   try {

@@ -4,6 +4,7 @@ import ParticleTextAnimator from '@/shared/components/ParticleTextAnimator.vue'
 import { NFormItem, useThemeVars, type FormInst, type FormRules } from 'naive-ui'
 import { useRouter, useRoute } from 'vue-router'
 import { validateForm } from '@/shared/composables/forms'
+import { errorText } from '@/shared/api/errorLanguage'
 import { useSessionStore } from '@/features/session/stores/session'
 import { applyPreferredTheme } from '@/app/services/theme'
 import LoginTagline from '@/features/session/components/LoginTagline.vue'
@@ -36,15 +37,30 @@ const userStore = useSessionStore()
 
 const rules: FormRules = {
   username: [
-    { required: true, message: 'Username required', trigger: 'blur' },
-    { pattern: USERNAME_PATTERN, message: USERNAME_MESSAGE, trigger: ['input', 'blur'] }
+    {
+      required: true,
+      message: errorText('Username required', 'Kullanıcı adınızı girin.'),
+      trigger: 'blur'
+    },
+    {
+      pattern: USERNAME_PATTERN,
+      message: errorText(USERNAME_MESSAGE, 'Bir harf ve ardından beş rakam girin. Örneğin U12345.'),
+      trigger: ['input', 'blur']
+    }
   ],
-  password: [{ required: true, message: 'Password required', trigger: 'blur' }]
+  password: [
+    {
+      required: true,
+      message: errorText('Password required', 'Parolanızı girin.'),
+      trigger: 'blur'
+    }
+  ]
 }
 
 async function handleLogin() {
   if (userStore.loading || !(await validateForm(loginForm.value))) return
   const authenticatedUser = await userStore.login(loginCredentials.value)
+  loginCredentials.value.password = ''
   if (!authenticatedUser) return
 
   applyPreferredTheme(userStore.getPreferences)
@@ -78,9 +94,20 @@ function openPasswordRecovery(): void {
       </section>
       <section class="login-panel" aria-label="Account access">
         <div v-if="userStore.status === 'unavailable'" class="session-notice" role="alert">
-          <strong>Session service unavailable</strong>
-          <p>AW Center could not verify your server-side session. Access remains locked.</p>
-          <n-button :loading="userStore.loading" @click="retrySessionBootstrap">Try again</n-button>
+          <strong>{{
+            errorText('Session service unavailable', 'Oturum hizmetine ulaşılamadı.')
+          }}</strong>
+          <p>
+            {{
+              errorText(
+                'AW Center could not verify your session. Check your connection and try again.',
+                'Oturum doğrulanamadı. Bağlantınızı kontrol edip tekrar deneyin.'
+              )
+            }}
+          </p>
+          <n-button :loading="userStore.loading" @click="retrySessionBootstrap">{{
+            errorText('Try again', 'Tekrar dene')
+          }}</n-button>
         </div>
         <template v-if="!userToken || !userId">
           <header class="form-heading">

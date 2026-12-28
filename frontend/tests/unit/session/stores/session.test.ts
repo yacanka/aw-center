@@ -2,7 +2,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { createApp, defineComponent, nextTick } from 'vue'
+import { createApp, defineComponent, nextTick, watch } from 'vue'
 import { mount } from '@vue/test-utils'
 
 vi.mock('@/features/session/api/sessionApi', () => ({
@@ -12,6 +12,7 @@ vi.mock('@/features/session/api/sessionApi', () => ({
   deleteSession: vi.fn(),
   fetchSession: vi.fn(),
   requestPasswordReset: vi.fn(),
+  updateSessionProfile: vi.fn(),
   updateSessionPreferences: vi.fn()
 }))
 vi.mock('@/shared/services/notify', () => ({
@@ -76,6 +77,62 @@ describe('session store', () => {
     expect(session.isAuthenticated).toBe(false)
   })
 
+  it('checks the active account once when a login response is lost without replaying the login', async () => {
+    vi.mocked(sessionApi.createSession).mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 504 }
+    })
+    vi.mocked(sessionApi.fetchSession).mockResolvedValueOnce({
+      state: 'authenticated',
+      user: currentUser
+    })
+    const session = useSessionStore()
+    const credentials = { username: currentUser.username, password: '' }
+    const attempt = session.login(credentials)
+    await expect(session.login(credentials)).resolves.toBeNull()
+    await expect(attempt).resolves.toEqual(currentUser)
+    expect(sessionApi.createSession).toHaveBeenCalledOnce()
+    expect(sessionApi.fetchSession).toHaveBeenCalledOnce()
+    expect(session.isAuthenticated).toBe(true)
+  })
+
+  it('never exposes a different account while checking a lost login response', async () => {
+    vi.mocked(sessionApi.createSession).mockRejectedValueOnce({
+      isAxiosError: true,
+      code: 'ERR_NETWORK'
+    })
+    vi.mocked(sessionApi.fetchSession).mockResolvedValueOnce({
+      state: 'authenticated',
+      user: currentUser
+    })
+    const session = useSessionStore()
+    const identities: number[] = []
+    const stop = watch(
+      () => session.user,
+      (user) => {
+        if (user?.id) identities.push(user.id)
+      },
+      { flush: 'sync' }
+    )
+    await expect(session.login({ username: 'different', password: '' })).resolves.toBeNull()
+    stop()
+    expect(identities).toEqual([])
+    expect(session.status).toBe('anonymous')
+  })
+
+  it('does not probe an invalid login or silently submit credentials again', async () => {
+    vi.mocked(sessionApi.createSession).mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 403 }
+    })
+    const session = useSessionStore()
+    await expect(
+      session.login({ username: currentUser.username, password: '' })
+    ).resolves.toBeNull()
+    expect(sessionApi.createSession).toHaveBeenCalledOnce()
+    expect(sessionApi.fetchSession).not.toHaveBeenCalled()
+  })
+
   it('renders an unavailable session state after bootstrap transport failure', async () => {
     vi.mocked(sessionApi.fetchSession).mockRejectedValue(new Error('offline'))
     const wrapper = mount(SessionHarness)
@@ -95,6 +152,54 @@ describe('session store', () => {
 
     expect(session.status).toBe('authenticated')
     expect(session.getUser).toEqual(currentUser)
+    expect(notifySuccess).not.toHaveBeenCalled()
+  })
+
+  it('closes the session only after confirming a lost logout response', async () => {
+    const session = useSessionStore()
+    session.setAuthenticatedUser(currentUser)
+    vi.mocked(sessionApi.deleteSession).mockRejectedValueOnce({
+      isAxiosError: true,
+      code: 'ERR_NETWORK'
+    })
+    vi.mocked(sessionApi.fetchSession).mockResolvedValueOnce({ state: 'anonymous', user: null })
+    await session.logout()
+    expect(sessionApi.deleteSession).toHaveBeenCalledOnce()
+    expect(sessionApi.fetchSession).toHaveBeenCalledOnce()
+    expect(session.status).toBe('anonymous')
+  })
+
+  it('confirms matching profile and preference writes with reads only', async () => {
+    const session = useSessionStore()
+    const profile = { first_name: 'First', last_name: 'Last', email: 'test@example.com' }
+    const user = { ...currentUser, ...profile, preferences: { has_particles: false } }
+    session.setAuthenticatedUser({ ...currentUser })
+    const lost = { isAxiosError: true, response: { status: 504 } }
+    vi.mocked(sessionApi.updateSessionProfile).mockRejectedValueOnce(lost)
+    vi.mocked(sessionApi.updateSessionPreferences).mockRejectedValueOnce(lost)
+    vi.mocked(sessionApi.fetchSession).mockResolvedValue({ state: 'authenticated', user })
+    await expect(session.updateProfile(profile)).resolves.toEqual(profile)
+    await session.updatePreference(user.preferences)
+    expect(session.user).toMatchObject(user)
+    expect(sessionApi.fetchSession).toHaveBeenCalledTimes(2)
+    expect(sessionApi.updateSessionProfile).toHaveBeenCalledOnce()
+    expect(sessionApi.updateSessionPreferences).toHaveBeenCalledOnce()
+  })
+
+  it('does not treat another account or an old value as a confirmed change', async () => {
+    const session = useSessionStore()
+    session.setAuthenticatedUser({ ...currentUser, preferences: { theme: 'dark' } })
+    const lost = { isAxiosError: true, code: 'ETIMEDOUT' }
+    vi.mocked(sessionApi.updateSessionPreferences).mockRejectedValue(lost)
+    for (const user of [
+      { ...currentUser, id: 91, preferences: { theme: 'light' as const } },
+      { ...currentUser, preferences: { theme: 'dark' as const } }
+    ]) {
+      vi.mocked(sessionApi.fetchSession).mockResolvedValueOnce({ state: 'authenticated', user })
+      await expect(session.updatePreference({ theme: 'light' })).rejects.toBe(lost)
+      expect(session.user?.id).toBe(currentUser.id)
+      expect(session.getPreferences.theme).toBe('dark')
+    }
     expect(notifySuccess).not.toHaveBeenCalled()
   })
 
