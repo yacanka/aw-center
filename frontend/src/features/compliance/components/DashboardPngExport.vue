@@ -14,7 +14,9 @@ import {
 import type { DashboardAnalytics } from '../models/compdocDashboard'
 
 const props = defineProps<{ themeName: ThemeName; scope: DashboardAnalytics }>()
-const selection = shallowRef<{ card: DashboardCard; title: string; element: HTMLElement }>()
+type Selection = { card: DashboardCard | 'all'; title: string; element: HTMLElement }
+const selection = shallowRef<Selection>()
+const captureWidth = ref(0)
 const theme = ref<ThemeName>('light')
 const transparent = ref(true)
 const scale = ref<2 | 3>(3)
@@ -30,7 +32,9 @@ const files = {
 }
 
 function cancel() {
-  const trigger = selection.value?.element.querySelector<HTMLButtonElement>('.png-download')
+  const trigger = selection.value?.element.querySelector<HTMLButtonElement>(
+    selection.value.card === 'all' ? '.png-all' : '.png-download'
+  )
   selection.value = undefined
   capture.value = undefined
   if (trigger) void nextTick(() => trigger.focus({ preventScroll: true }))
@@ -52,9 +56,18 @@ const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => r
 async function download() {
   const selected = selection.value
   if (!selected || busy.value) return
-  const { width, height } = selected.element.getBoundingClientRect()
-  if (!fitsPng(width, height, scale.value)) {
-    if (scale.value === 3 && fitsPng(width, height, 2)) {
+  const cards = selected.card === 'all' ? (Object.keys(files) as DashboardCard[]) : [selected.card]
+  const sizes = cards.map((card) => {
+    const element =
+      selected.card === 'all'
+        ? selected.element.querySelector(`[data-chart="${card}"]`)?.closest('.n-card')
+        : selected.element
+    const { width, height } = element?.getBoundingClientRect() ?? { width: 0, height: 0 }
+    return { card, width, height }
+  })
+  const fits = (ratio: number) => sizes.every(({ width, height }) => fitsPng(width, height, ratio))
+  if (!fits(scale.value)) {
+    if (scale.value === 3 && fits(2)) {
       scale.value = 2
       error.value = errorText(
         'This chart is too large for 3× resolution. Download it at 2×.',
@@ -69,19 +82,32 @@ async function download() {
     return
   }
   error.value = ''
-  capture.value = { card: selected.card, scale: scale.value }
   try {
-    await nextTick()
-    await document.fonts.ready
-    // Chart.js resizes on mount, then the label plugin updates the SVG and card height.
-    await frame()
-    await frame()
-    const card = surface.value?.querySelector<HTMLElement>('.n-card')
-    if (selection.value !== selected) return
-    if (!card) throw new Error('Missing export card')
-    const blob = await cardPng(card, scale.value, transparent.value)
-    if (selection.value !== selected) return
-    saveBlobAsFile(blob, files[selected.card] + '.png')
+    // Render one high-resolution canvas at a time. A scope change cancels the whole download.
+    const images = new Map<string, Blob>()
+    for (const { card, width, height } of sizes) {
+      captureWidth.value = width
+      capture.value = { card, height, scale: scale.value }
+      await nextTick()
+      await document.fonts.ready
+      await frame()
+      await frame()
+      if (selection.value !== selected) return
+      const element = surface.value?.querySelector<HTMLElement>('.n-card')
+      if (!element) throw new Error('Missing export card')
+      images.set(files[card] + '.png', await cardPng(element, scale.value, transparent.value))
+      if (selection.value !== selected) return
+    }
+    if (selected.card === 'all') {
+      const { default: JSZip } = await import('jszip')
+      const zip = new JSZip()
+      for (const [name, image] of images) zip.file(name, image)
+      const archive = await zip.generateAsync({ type: 'blob' })
+      if (selection.value !== selected) return
+      saveBlobAsFile(archive, 'dashboard-charts.zip')
+    } else {
+      for (const [name, image] of images) saveBlobAsFile(image, name)
+    }
     cancel()
   } catch {
     if (selection.value === selected)
@@ -102,7 +128,7 @@ async function download() {
     :show="true"
     preset="card"
     class="app-modal app-modal--small"
-    :title="selection.title + ' · PNG indir'"
+    :title="selection.title + (selection.card === 'all' ? ' · ZIP indir' : ' · PNG indir')"
     @update:show="cancel"
   >
     <n-flex vertical :size="18">
@@ -121,7 +147,7 @@ async function download() {
       <n-flex justify="end">
         <n-button @click="cancel">İptal</n-button>
         <n-button type="primary" :loading="busy" @click="download"
-          >PNG indir · {{ scale }}×</n-button
+          >{{ selection.card === 'all' ? 'ZIP' : 'PNG' }} indir · {{ scale }}×</n-button
         >
       </n-flex>
     </n-flex>
@@ -133,11 +159,12 @@ async function download() {
       abstract
     >
       <div
+        :key="capture.card"
         ref="surface"
         class="png-surface"
         aria-hidden="true"
         inert
-        :style="{ width: selection.element.getBoundingClientRect().width + 'px' }"
+        :style="{ width: captureWidth + 'px' }"
       >
         <slot :theme="theme" :capture="capture" />
       </div>

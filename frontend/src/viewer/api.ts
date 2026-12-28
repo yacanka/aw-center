@@ -1,7 +1,9 @@
 import {
   parseCompdocDashboard,
-  parseDashboardRiskPage
+  parseDashboardRiskPage,
+  parsePresentation
 } from '@/features/compliance/models/parseCompdocDashboard'
+import { RequestError } from '@/shared/api/apiError'
 import type { DashboardRiskLoader } from '@/features/compliance/models/compdocDashboard'
 import type { CertificationProject } from '@/features/compliance/models/certificationProjects'
 import type { DashboardSettingsStore } from '@/features/compliance/composables/dashboardSettings'
@@ -61,7 +63,7 @@ async function request(
 ) {
   const session = document.querySelector<HTMLMetaElement>('meta[name="dashboard-session"]')?.content
   if (!session || session === '__DASHBOARD_SESSION__')
-    throw new Error('Görüntüleyiciyi masaüstü uygulamasından açın.')
+    throw new RequestError('Görüntüleyiciyi masaüstü uygulamasından açın.')
   const response = await fetch(path, {
     method,
     headers: {
@@ -76,29 +78,32 @@ async function request(
     signal
   }).catch((error: unknown) => {
     if (signal?.aborted || !(error instanceof TypeError)) throw error
-    throw new Error(
+    throw new RequestError(
       'Masaüstü görüntüleyicisine bağlanılamadı. Uygulamanın açık olduğunu kontrol edip panoyu yeniden açın.'
     )
   })
   if (!response.ok) {
-    if (response.status === 403) throw new Error('Oturumu masaüstü uygulamasından yeniden açın.')
+    if (response.status === 403)
+      throw new RequestError('Oturumu masaüstü uygulamasından yeniden açın.')
     if (response.status === 404 && accept === 'application/pdf') {
-      throw new Error(
+      throw new RequestError(
         'Seçili projenin tip sertifikası bulunamadı. Veri kaynağını yenileyin ve sertifikanın projeye eklendiğini kontrol edin.'
       )
     }
     if (response.status === 409) {
       const problem = await response.json().catch(() => null)
-      throw new Error(sourceProblem(problem?.detail))
+      throw new RequestError(sourceProblem(problem?.detail))
     }
     if (method === 'POST' && path !== '/viewer/refresh') {
-      throw new Error(
+      throw new RequestError(
         'Görüntüleyici ayarı kaydedilemedi. Masaüstü uygulamasını yeniden açıp ayarı kontrol edin.'
       )
     }
     if (response.status === 404)
-      throw new Error('Seçili kayıt bu veri kaynağında bulunamadı. Proje listesini yenileyin.')
-    throw new Error(
+      throw new RequestError(
+        'Seçili kayıt bu veri kaynağında bulunamadı. Proje listesini yenileyin.'
+      )
+    throw new RequestError(
       'Görüntüleyici seçili veri kaynağını okuyamadı. Masaüstü uygulamasında kaynak dosyasının erişilebilir olduğunu kontrol edin.'
     )
   }
@@ -111,7 +116,7 @@ async function read(path: string, method: 'GET' | 'POST', signal: AbortSignal) {
     return await response.json()
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error
-    throw new Error(
+    throw new RequestError(
       'Görüntüleyiciden eksik veya geçersiz veri geldi. Masaüstü uygulamasından kaynağı yenileyin.'
     )
   }
@@ -121,7 +126,8 @@ export type ViewerTheme = 'light' | 'dark' | 'system'
 
 export async function readViewerTheme(signal: AbortSignal): Promise<ViewerTheme> {
   const { theme } = await read('/viewer/theme', 'GET', signal)
-  if (theme !== 'light' && theme !== 'dark' && theme !== 'system') throw new Error('Geçersiz tema.')
+  if (theme !== 'light' && theme !== 'dark' && theme !== 'system')
+    throw new RequestError('Geçersiz tema.')
   return theme
 }
 
@@ -134,7 +140,8 @@ const settingsPath = (project: string) => `/viewer/projects/${encodeURIComponent
 export const viewerDashboardSettings: DashboardSettingsStore = {
   async read(project, signal) {
     const result = await read(settingsPath(project), 'GET', signal)
-    if (typeof result?.show_slice_labels !== 'boolean') throw new Error('Geçersiz dashboard ayarı.')
+    if (typeof result?.show_slice_labels !== 'boolean')
+      throw new RequestError('Geçersiz dashboard ayarı.')
     return result
   },
   async save(project, settings) {
@@ -173,13 +180,20 @@ export async function readSource(signal: AbortSignal, refresh = false): Promise<
     ? await read('/viewer/refresh', 'POST', signal)
     : await read('/viewer/projects', 'GET', signal)
   if (!Array.isArray(result?.projects))
-    throw new Error('Masaüstü uygulamasından bir veri kaynağı seçin.')
+    throw new RequestError('Masaüstü uygulamasından bir veri kaynağı seçin.')
   return { ...result, warning: result.warning ? sourceProblem(result.warning) : '' }
 }
 
 export async function readDashboard(project: string, signal: AbortSignal) {
   return parseCompdocDashboard(
     await read(`/viewer/projects/${encodeURIComponent(project)}/dashboard`, 'GET', signal)
+  )
+}
+
+export async function readPresentation(project: string, signal: AbortSignal) {
+  return parsePresentation(
+    await read(`/viewer/projects/${encodeURIComponent(project)}/presentation`, 'GET', signal),
+    project
   )
 }
 

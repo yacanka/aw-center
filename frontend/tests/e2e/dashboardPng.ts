@@ -1,4 +1,5 @@
 import { expect, type Page, type TestInfo } from '@playwright/test'
+import JSZip from 'jszip'
 import { readFile } from 'node:fs/promises'
 
 const charts = [
@@ -16,6 +17,25 @@ export async function checkDashboardDownloads(
 ) {
   const grid = page.locator('.dashboard-grid')
   await expect(grid.getByRole('button', { name: /kartını PNG olarak indir/ })).toHaveCount(4)
+  if (width !== 390) {
+    const cat = (await grid.locator('.dashboard-card').last().boundingBox())!
+    const release = (await grid.locator('.metric-card').boundingBox())!
+    expect(release.y + release.height).toBeCloseTo(cat.y + cat.height, 0)
+  }
+  await grid.locator('.png-all').click()
+  const [archive] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'ZIP indir · 3×' }).click()
+  ])
+  expect(archive.suggestedFilename()).toBe('dashboard-charts.zip')
+  const zip = await JSZip.loadAsync(await readFile(await archive.path()), { checkCRC32: true })
+  expect(Object.keys(zip.files).sort()).toEqual(charts.map(([, file]) => file + '.png').sort())
+  for (const [, file] of charts) {
+    const bytes = await zip.file(file + '.png')!.async('nodebuffer')
+    expect(bytes.subarray(1, 4).toString()).toBe('PNG')
+    expect(bytes.readUInt32BE(16)).toBeGreaterThan(0)
+    expect(bytes.readUInt32BE(20)).toBeGreaterThan(0)
+  }
   const initialTheme = await page.locator('html').getAttribute('data-theme')
   const first = grid.getByRole('button', { name: /kartını PNG olarak indir/ }).first()
   await first.press('Enter')

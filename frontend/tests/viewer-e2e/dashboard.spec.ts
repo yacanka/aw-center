@@ -213,6 +213,15 @@ for (const [width, theme] of [
             return failRefresh
               ? route.fulfill({ status: 409, json: { detail: 'Ağ yedeğine erişilemiyor.' } })
               : route.fulfill({ json: { ...source, read_at: refreshedAt } })
+          if (pathname.endsWith('/presentation'))
+            return route.fulfill({
+              json: {
+                summary: { ...summary, project: pathname.split('/')[3] },
+                overdue: [],
+                assignments: [],
+                can_view_assignments: false
+              }
+            })
           if (pathname.endsWith('/dashboard'))
             return route.fulfill({ json: { ...summary, project: pathname.split('/')[3] } })
           if (pathname.endsWith('/risks')) {
@@ -393,6 +402,17 @@ for (const [width, theme] of [
     await expect(page.getByRole('button', { name: /^Tip sertifikasını önizle/ })).toHaveCount(0)
     await expect(preview).toBeHidden()
     await expect(page.getByText('Active documents', { exact: true })).toBeVisible()
+    await page.getByText('Yönetici özeti', { exact: true }).click()
+    await expect(page.locator('.executive .metric')).toHaveCount(5)
+    await expect(page.locator('.executive')).toContainText('Panel durumu')
+    expect(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth)).toBe(true)
+    if (width === 1440 && theme === 'light') {
+      await page.getByRole('button', { name: 'Sunum oluştur' }).click()
+      const download = page.waitForEvent('download')
+      await page.getByRole('button', { name: 'PPTX indir' }).click()
+      expect((await download).suggestedFilename()).toMatch(/\.pptx$/)
+    }
+    await page.getByText('Detaylı pano', { exact: true }).click()
     await expect(page.getByText('Overdue actions', { exact: true })).toHaveCount(0)
     await expect(page.getByText('Document release status', { exact: true })).toBeVisible()
     await expect(page.getByText('12 days late', { exact: true })).toBeVisible()
@@ -540,7 +560,7 @@ for (const [width, theme] of [
     await expect(firstDocument).toBeVisible()
     await expect(page.getByRole('button', { name: 'Other ATA' })).toHaveCount(0)
     await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
-    await page.getByRole('link', { name: '1 blank cover page' }).click()
+    await page.getByRole('link', { name: '1 Kapak numarası eksik' }).click()
     await expect(page.getByRole('button', { name: 'Other ATA' })).toBeVisible()
     await expect(firstDocument).toHaveCount(0)
     await page.getByRole('link', { name: 'Dashboard', exact: true }).click()

@@ -3,10 +3,11 @@ import type { InjectionKey } from 'vue'
 export type DashboardCard = 'status' | 'cat' | 'burndown' | 'release'
 export interface CardCapture {
   card: DashboardCard
+  height: number
   scale: 2 | 3
 }
 export const openPngDialog: InjectionKey<
-  (card: DashboardCard, title: string, element: HTMLElement) => void
+  (card: DashboardCard | 'all', title: string, element: HTMLElement) => void
 > = Symbol('dashboardPng')
 
 export function fitsPng(width: number, height: number, scale: number) {

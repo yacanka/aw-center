@@ -25,6 +25,7 @@ from .dashboard_views import (
     CertificationTargetsView,
     DashboardExecutableView,
     DashboardRiskPageView,
+    DashboardPresentationView,
     DashboardTcCertificateView,
     DashboardView,
 )
@@ -52,6 +53,7 @@ urlpatterns = [
     path("quality/check/", QualityView.as_view(), name="compliance-quality-check"),
     path("quality/export/", QualityView.as_view(export=True), name="compliance-quality-export"),
     path("dashboard/", DashboardView.as_view(), name="compliance-dashboard"),
+    path("dashboard/presentation/", DashboardPresentationView.as_view(), name="compliance-dashboard-presentation"),
     path("dashboard/risks/", DashboardRiskPageView.as_view(), name="compliance-dashboard-risks"),
     path("dashboard/executable/", DashboardExecutableView.as_view(), name="compliance-dashboard-executable"),
     path("dashboard/tc-certificate/", DashboardTcCertificateView.as_view(), name="compliance-dashboard-tc-certificate"),

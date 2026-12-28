@@ -130,7 +130,7 @@ class DatabaseSource:
     def read(self, kind, slug, **options):
         with self._state:
             self._check_open()
-            if self._reader is None or kind not in ('dashboard', 'documents', 'risks'):
+            if self._reader is None or kind not in ('dashboard', 'documents', 'risks', 'presentation'):
                 raise LookupError
             return getattr(self._reader, kind)(slug, **options)
 

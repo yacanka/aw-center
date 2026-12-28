@@ -1,3 +1,4 @@
+import { todayInIstanbulIso } from '../../../shared/utils/time.ts'
 import type { ICompDoc, IStatusFlow } from '@/features/compliance/models/compdocs'
 import type {
   DashboardPoint,
@@ -22,6 +23,7 @@ export function buildClientCompdocSummary(
   rows: ICompDoc[],
   today = new Date()
 ): ClientCompdocSummary {
+  const calendarDay = parseDate(todayInIstanbulIso(today))!
   const statuses = emptyStatuses()
   const pendingDays = { authority: 0, ubm: 0, aw: 0 }
   const scheduled = new Map<number, number>()
@@ -32,9 +34,9 @@ export function buildClientCompdocSummary(
     const status = normalizedStatus(row.status)
     statuses[status] = (statuses[status] || 0) + 1
     const milestones = documentMilestones(row)
-    accumulatePending(milestones.entries, pendingDays, startOfDay(today))
+    accumulatePending(milestones.entries, pendingDays, calendarDay)
     if (!milestones.entries.length && status === 'delayed' && milestones.target) {
-      pendingDays.ubm += Math.max(0, dayDifference(startOfDay(today), milestones.target.date))
+      pendingDays.ubm += Math.max(0, dayDifference(calendarDay, milestones.target.date))
     }
     accumulateDate(scheduled, milestones.originalTarget)
     accumulateDate(revised, milestones.target)
@@ -48,7 +50,7 @@ export function buildClientCompdocSummary(
       scheduled,
       actual,
       rows.length,
-      startOfDay(today),
+      calendarDay,
       hasRevised ? revised : new Map()
     )
   }

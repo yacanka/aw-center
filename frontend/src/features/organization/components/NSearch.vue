@@ -85,7 +85,7 @@ const currentPerson = ref<IPerson>()
 const currentMode = ref<SearchMode>(props.defaultMod)
 const isFocused = ref(false)
 const search = usePeopleSearch((query) => emit('search', query))
-let blurTimer: ReturnType<typeof setTimeout> | null = null
+let blurTimer: number | null = null
 
 const modeOptions = [
   { label: 'ID', value: 'id' },

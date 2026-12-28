@@ -15,6 +15,7 @@ import { formatTurkishDateTime } from '@/shared/utils/time'
 import {
   readDashboard,
   readDashboardRisks,
+  readPresentation,
   readDocuments,
   readSource,
   readArtwork,
@@ -193,6 +194,7 @@ onBeforeUnmount(() => sourceRequest?.abort())
         :load-dashboard="loadDashboard"
         :preferences="dashboardPreferences(project.slug)"
         :load-risks="readDashboardRisks"
+        :load-presentation="readPresentation"
         :theme-name="themeName"
         :timeline-display="settings.state"
         :show-slice-labels="settings.state.showSliceLabels"

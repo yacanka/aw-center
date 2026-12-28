@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from itertools import chain, groupby
 from operator import itemgetter
 from pathlib import Path
+import json
 import re
 import sqlite3
 from uuid import UUID
@@ -17,6 +18,8 @@ from .dashboard_analytics import (
     set_document_memberships,
 )
 from .risk import score_document
+from .quality import released_on
+from .presentation import presentation_snapshot
 
 
 class DashboardReadError(ValueError):
@@ -53,7 +56,7 @@ _DOCUMENT_COLUMN_LAYOUTS = (
 )
 _DOCUMENT_FIELDS = """
     d.id, d.{0} AS document_name, d.{1} AS document_no, d.{2} AS document_issue, {3} AS company,
-    d.status, d.cat, d.moc,
+    d.status, d.cat, d.moc, {4} AS moc_values, {5} AS publication_stage,
     panel.id AS panel_id, panel.name AS panel, panel.ata,
     cover.number AS cover_page_no, cover.issue AS cover_page_issue,
     d.target_date, d.revised_target_date, d.release_date
@@ -76,6 +79,7 @@ def _validate_schema(db):
     # Require ordinary tables and stored columns. A similarly named view or virtual table
     # must never redirect dashboard reads into unrelated database content.
     document_columns = set()
+    stage = "''"
     names = {row["name"] for row in db.execute("PRAGMA main.table_list")}
     has_memberships = bool(names.intersection(_MEMBERSHIP_COLUMNS))
     tables = _REQUIRED_COLUMNS | (_MEMBERSHIP_COLUMNS if has_memberships else {})
@@ -91,11 +95,15 @@ def _validate_schema(db):
             raise DashboardReadError("The selected file does not have a supported AW Center schema.")
         if table == "compliance_compliancedocument":
             document_columns = stored
+        if table == "compliance_documentstatus" and "publication_stage" in stored:
+            stage = ("(SELECT s.publication_stage FROM compliance_documentstatus AS s "
+                     "WHERE s.project_id = d.project_id AND s.value = d.status)")
     for layout in _DOCUMENT_COLUMN_LAYOUTS:
         if document_columns.issuperset(layout):
             # Older snapshots have no publisher. Never use an identifier supplied by the file.
             company = "d.company" if "company" in document_columns else "''"
-            return (*layout, company), tables
+            methods = "d.moc_values" if "moc_values" in document_columns else "'[]'"
+            return (*layout, company, methods, stage), tables
     raise DashboardReadError("The selected file does not have a supported AW Center schema.")
 
 
@@ -167,6 +175,13 @@ def _certification_targets(db, project_id, tables):
 def _read_document(row):
     result = dict(row)
     result["id"] = str(UUID(result["id"]))
+    raw = result["moc_values"]
+    if not isinstance(raw, str) or len(raw) > 128:
+        raise DashboardReadError("Invalid MoC list.")
+    methods = json.loads(raw)
+    if not isinstance(methods, list) or not all(isinstance(m, str) and re.fullmatch("[0-9]", m) for m in methods):
+        raise DashboardReadError("Invalid MoC method.")
+    result["moc_values"] = sorted(set(methods))
     if not isinstance(result["company"], str) or len(result["company"]) > 128:
         raise DashboardReadError("The selected file contains an invalid document company.")
     for field in _DATE_FIELDS:
@@ -222,9 +237,13 @@ def _analytics_records(db, project_id, schema):
 
 def _public_document(document, entries, today):
     document["risk_level"] = score_document(document, today)[1]
-    document["quality_issues"] = [key for key, n in document_quality(document, entries).items() if n]
+    document["quality_issues"] = [key for key, n in document_quality(document, entries, today).items() if n]
+    document.pop("publication_stage")
+    methods = document.pop("moc_values")
+    if methods:
+        document["moc"] = ", ".join(methods)
     bucket = publication_status(document, today)
-    document["delivery_bucket"] = f"issued:{bucket}" if document["release_date"] else bucket
+    document["delivery_bucket"] = f"issued:{bucket}" if released_on(document["release_date"], today) else bucket
     document["trimmed_cat"] = (document["cat"] or "").strip()
     if document["panel_id"] is None:
         document["panel_id"] = "unassigned"
@@ -301,6 +320,20 @@ class DashboardReader:
             )
             summary["certification_targets"] = _certification_targets(db, project_id, layout[1])
             return summary
+
+    def presentation(self, slug):
+        # This offline reader cannot verify live Organization grants for personal names.
+        with self._snapshot() as (db, layout):
+            project_id = _project_id(db, slug)
+            now = datetime.now(timezone.utc)
+            statuses = db.execute(
+                "SELECT value, label FROM compliance_documentstatus WHERE project_id = ? ORDER BY label, value",
+                (project_id,),
+            )
+            return presentation_snapshot(
+                slug, _analytics_records(db, project_id, layout), [dict(row) for row in statuses],
+                now.astimezone(_ISTANBUL).date(), now, _certification_targets(db, project_id, layout[1]),
+            )
 
     def risks(self, slug, *, query):
         with self._snapshot() as (db, layout):

@@ -2,14 +2,16 @@ import { apiClient as axios } from '@/shared/api/http'
 import type {
   CertificationTargets,
   CompDocDashboardSummary,
-  DashboardRiskLoader
+  DashboardRiskLoader,
+  PresentationLoader
 } from '@/features/compliance/models/compdocDashboard'
 import { compdocCollectionPath } from '@/shared/api/apiPaths'
 
 import {
   isCertificationTargets,
   parseCompdocDashboard,
-  parseDashboardRiskPage
+  parseDashboardRiskPage,
+  parsePresentation
 } from '../models/parseCompdocDashboard'
 
 export { parseCompdocDashboard }
@@ -35,6 +37,14 @@ export async function fetchCompdocDashboard(
     signal
   })
   return parseCompdocDashboard(response.data)
+}
+
+export const fetchPresentation: PresentationLoader = async (project, signal) => {
+  const { data } = await axios.get<unknown>(
+    `${compdocCollectionPath(project)}dashboard/presentation/`,
+    { signal }
+  )
+  return parsePresentation(data, project)
 }
 
 export const fetchDashboardRisks: DashboardRiskLoader = async (project, params, signal) => {

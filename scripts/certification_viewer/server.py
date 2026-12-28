@@ -221,7 +221,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
             return self.dashboard_settings()
         if path == '/viewer/projects':
             return self.data(self.server.source_payload(self.server.source.status()))
-        match = re.fullmatch(r'/viewer/projects/([-\w]+)/(dashboard|documents|risks|tc-certificate|artwork|settings)', path)
+        match = re.fullmatch(r'/viewer/projects/([-\w]+)/(dashboard|documents|risks|presentation|tc-certificate|artwork|settings)', path)
         if not match:
             return self.reply(404)
         if match[2] == 'settings':

@@ -17,7 +17,12 @@ export function matchesViewerDashboardSlice(
   } = filters
 
   return (
-    (delivery === undefined || row.delivery_bucket === delivery) &&
+    (delivery === undefined ||
+      delivery === 'all' ||
+      row.delivery_bucket === delivery ||
+      (delivery === 'approved' && row.status === 'authority_approved') ||
+      (delivery === 'issued' && row.delivery_bucket.startsWith('issued:')) ||
+      (delivery === 'remaining' && !row.delivery_bucket.startsWith('issued:'))) &&
     (!risk || row.risk_level === risk) &&
     (!quality || row.quality_issues?.includes(quality)) &&
     (cat === undefined || row.trimmed_cat === cat) &&

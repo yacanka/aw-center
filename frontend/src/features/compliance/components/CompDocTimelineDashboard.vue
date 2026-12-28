@@ -1,6 +1,11 @@
 <template>
   <div class="timeline-stack">
-    <n-card v-if="!capture || capture.card === 'burndown'" class="chart-card" :bordered="false">
+    <n-card
+      v-if="!capture || capture.card === 'burndown'"
+      class="chart-card burndown-card"
+      :bordered="false"
+      :style="capture ? { height: capture.height + 'px' } : undefined"
+    >
       <template #header-extra>
         <DashboardPngButton card="burndown" title="Schedule and delivery burndown" />
       </template>
@@ -239,6 +244,7 @@ const metrics = computed(() => [
 <style scoped>
 .timeline-stack {
   display: grid;
+  grid-template-rows: 1fr auto;
   gap: 16px;
   min-width: 0;
 }
@@ -283,9 +289,15 @@ const metrics = computed(() => [
   margin-bottom: 8px;
 }
 
+.burndown-card :deep(.n-card__content) {
+  display: flex;
+  flex-direction: column;
+}
+
 .timeline-surface {
   position: relative;
-  height: 390px;
+  flex: 1 0 390px;
+  min-height: 390px;
   min-width: 0;
 }
 

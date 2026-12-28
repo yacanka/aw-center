@@ -16,6 +16,7 @@ function download(event: MouseEvent) {
   <n-button
     v-if="open"
     class="png-download"
+    :data-chart="card"
     quaternary
     circle
     size="small"

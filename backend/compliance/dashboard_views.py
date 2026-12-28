@@ -1,18 +1,25 @@
 """Project-scoped dashboard, risks and downloads."""
 
+from django.db import transaction
+from django.db.models import F, Q
 from django.http import HttpResponse
+from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from awcenter.api_errors import error_response
+from orgs.access_policy import has_project_role
+from orgs.models import ResponsibleAssignment
 from projects.tc_certificates import read_project_certificate
 from users.dashboard_role import is_dashboard_user
 
 from .certification_targets import (
     CertificationTargetsSerializer, certification_targets, update_certification_targets,
 )
-from .dashboard import build_dashboard, build_dashboard_risk_page
+from .dashboard import _dashboard_records, build_dashboard, build_dashboard_risk_page
+from .models import ComplianceDocument, DocumentStatus
+from .presentation import presentation_snapshot
 from .dashboard_analytics import parse_risk_page_query
 from .executable_download import download_executable
 from .project_scope import ProjectComplianceMixin
@@ -36,6 +43,26 @@ class CertificationTargetsView(ProjectComplianceMixin, APIView):
 class DashboardView(ProjectComplianceMixin, APIView):
     def get(self, request, project_slug):
         return Response(build_dashboard(self.project))
+
+
+class DashboardPresentationView(ProjectComplianceMixin, APIView):
+    @transaction.atomic
+    def get(self, request, project_slug):
+        project = self.project
+        now = timezone.now()
+        assignments = None
+        if has_project_role(request.user, project, "organization", "viewer"):
+            assignments = ResponsibleAssignment.objects.filter(
+                Q(panel=None) | Q(panel__project=project),
+                Q(ata_chapter=None) | Q(ata_chapter__project=project, ata_chapter__panel_id=F("panel_id")),
+                project=project, responsibility_role="CVE",
+            ).values_list("panel__name", "ata_chapter__ata", "person__name")
+        snapshot = presentation_snapshot(
+            project.slug, _dashboard_records(ComplianceDocument.objects.filter(project=project)),
+            list(DocumentStatus.objects.filter(project=project).values("value", "label")),
+            timezone.localdate(now), now, certification_targets(project), assignments,
+        )
+        return Response(snapshot, headers={"Cache-Control": "private, no-store"})
 
 
 class DashboardRiskPageView(ProjectComplianceMixin, APIView):

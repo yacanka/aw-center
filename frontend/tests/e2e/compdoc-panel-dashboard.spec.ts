@@ -113,6 +113,13 @@ for (const theme of ['light', 'dark'] as const) {
             panels: [...summary.panels, structures],
             panel_groups: [...summary.panel_groups, { ...structures, id: 'panel:Structures' }]
           }
+        } else if (path.endsWith('/dashboard/presentation/')) {
+          body = {
+            summary: dashboardSummary('mmu'),
+            overdue: [],
+            assignments: [],
+            can_view_assignments: true
+          }
         } else if (path.endsWith('/compliance-documents/dashboard/risks/')) {
           body = dashboardRiskPage(riskRows, {
             page: Number(searchParams.get('page')),
@@ -209,6 +216,19 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(certificateAction).toBeFocused()
       await projectCard.click()
       await expect(page.getByText('Active documents', { exact: true })).toBeVisible()
+      await page.getByText('Executive Summary', { exact: true }).click()
+      await expect(page.locator('.executive .metric')).toHaveCount(5)
+      await expect(page.locator('.executive')).toContainText('7 documents behind schedule')
+      await page.locator('.executive').getByRole('button', { name: 'Systems' }).click()
+      await expect(page.locator('.executive .metric').first()).toContainText('3')
+      await page.locator('.executive').getByRole('button', { name: 'Systems' }).click()
+      if (width === 1440 && theme === 'light') {
+        await page.getByRole('button', { name: 'Generate Presentation' }).click()
+        const download = page.waitForEvent('download')
+        await page.getByRole('button', { name: 'Download PPTX' }).click()
+        expect((await download).suggestedFilename()).toMatch(/\.pptx$/)
+      }
+      await page.getByText('Detailed Dashboard', { exact: true }).click()
       await expect(page.getByText('Overdue actions', { exact: true })).toHaveCount(0)
       expect(page.context().pages()).toHaveLength(1)
       await expect(page).toHaveURL(/\/app\/compdocs\/mmu\/dashboard$/)

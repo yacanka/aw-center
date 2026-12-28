@@ -111,7 +111,7 @@ class OfflineParityTests(TestCase):
         rows = {item["id"]: item for item in docs}
         self.assertEqual(rows[str(self.doc.pk)], {
             "id": str(self.doc.pk), "document_name": "Reference", "document_no": "D-1", "document_issue": "3",
-            "company": "Alpha Systems", "risk_level": "low", "quality_issues": [],
+            "company": "Alpha Systems", "risk_level": "low", "quality_issues": ["unchecked_stage"],
             "status": "review", "panel": "Avionics, Systems", "panel_id": str(self.other_panel.pk),
             "ata": "27-00, 28-00, 99-00", "unassigned_atas": ["99-00"],
             "panel_memberships": [
@@ -127,6 +127,27 @@ class OfflineParityTests(TestCase):
         self.assertEqual(rows[str(self.unassigned.pk)]["panel_id"], "unassigned")
         self.assertEqual(rows[str(self.unassigned.pk)]["delivery_bucket"], "expected")
         self.assertEqual(self.path.read_bytes(), before)
+
+    def test_presentation_parity_and_methods_in_new_and_legacy_snapshots(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("""UPDATE compliance_compliancedocument SET moc = 'M', moc_values = '["4","6"]'
+                          WHERE id = ?""", (self.late.pk.hex,))
+            db.execute("UPDATE compliance_documentstatus SET publication_stage='pre' WHERE value='review'")
+        with patch("compliance.offline_reader.datetime", wraps=datetime) as clock:
+            clock.now.side_effect = lambda tz: self.now.astimezone(tz)
+            snapshot = self.reader.presentation(self.project.slug)
+            self.assertEqual(snapshot["summary"], self.reader.dashboard(self.project.slug))
+            self.assertEqual(snapshot["summary"]["data_quality"]["unexpected_release"], 1)
+            self.assertEqual(snapshot["summary"]["unissued_moc_counts"], {"4": 1, "6": 1, "": 1})
+            self.assertEqual(snapshot["overdue"][0]["document_id"], str(self.late.pk))
+            self.assertFalse(snapshot["can_view_assignments"])
+            self.assertEqual(snapshot["assignments"], [])
+            with closing(sqlite3.connect(self.path)) as db, db:
+                db.execute("ALTER TABLE compliance_compliancedocument RENAME COLUMN moc_values TO legacy_moc_values")
+                db.execute("ALTER TABLE compliance_documentstatus RENAME COLUMN publication_stage TO legacy_stage")
+            old = self.reader.presentation(self.project.slug)
+            self.assertEqual(old["summary"]["unissued_moc_counts"], {"M": 1, "": 1})
+            self.assertEqual(old["summary"]["data_quality"]["unchecked_moc"], 1)
 
     def test_legacy_snapshot_without_company_is_read_only_and_returns_empty_company(self):
         with closing(sqlite3.connect(self.path)) as db, db:

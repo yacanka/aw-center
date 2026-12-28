@@ -14,6 +14,18 @@
   <n-spin :show="loading" content-style="container: certification-dashboard / inline-size">
     <n-empty v-if="!summary && !loading && !error" description="No dashboard data is available." />
     <template v-else-if="summary && focusedAnalytics">
+      <n-flex justify="space-between" align="center" class="views">
+        <n-tabs v-model:value="view" type="segment" class="view-tabs">
+          <n-tab name="detailed">{{ errorText('Detailed Dashboard', 'Detaylı pano') }}</n-tab>
+          <n-tab name="executive">{{ errorText('Executive Summary', 'Yönetici özeti') }}</n-tab>
+        </n-tabs>
+        <GeneratePresentation
+          v-if="loadPresentation"
+          :project="project"
+          :summary="summary"
+          :load-presentation="loadPresentation"
+        />
+      </n-flex>
       <n-flex justify="space-between" align="center" class="summary-meta">
         <n-flex align="center">
           <n-tag v-if="selectedPanel" closable type="info" @close="clearPanel">
@@ -27,7 +39,16 @@
         </n-flex>
         <n-text depth="3" class="scope-caption">Updated {{ formattedGeneratedAt }}</n-text>
       </n-flex>
-      <n-grid cols="1 s:2" responsive="screen" :x-gap="12" :y-gap="12" class="metrics">
+      <ExecutiveSummary
+        v-if="view === 'executive'"
+        :scope="focusedAnalytics"
+        :summary="summary"
+        :atas="breakdowns.ata"
+        :selected="selectedPanel"
+        :slice-route="sliceRoute"
+        @focus="focusExecutive"
+      />
+      <n-grid v-else cols="1 s:2" responsive="screen" :x-gap="12" :y-gap="12" class="metrics">
         <n-gi>
           <n-statistic label="Active documents" :value="focusedAnalytics.total" />
         </n-gi>
@@ -39,9 +60,13 @@
         </n-gi>
       </n-grid>
       <n-alert
-        v-if="focusedAnalytics.data_quality.issue_count"
-        type="warning"
-        title="Data quality needs attention"
+        v-if="qualityRows.length"
+        :type="focusedAnalytics.data_quality.issue_count ? 'warning' : 'info'"
+        :title="
+          focusedAnalytics.data_quality.issue_count
+            ? errorText('Data quality needs attention', 'Veri kalitesi kontrolü gerekiyor')
+            : errorText('Unable to check', 'Kontrol edilemedi')
+        "
         class="dashboard-alert"
       >
         <n-flex :size="8">
@@ -56,6 +81,9 @@
           </router-link>
         </n-flex>
       </n-alert>
+      <n-alert v-else-if="view === 'executive'" type="success" class="dashboard-alert">{{
+        errorText('No data quality findings', 'Veri kalitesi sorunu bulunmadı')
+      }}</n-alert>
       <DashboardPngExport
         :theme-name="themeName"
         :scope="focusedAnalytics"
@@ -73,6 +101,7 @@
         />
       </DashboardPngExport>
       <CompDocPanelDashboard
+        v-if="view === 'detailed'"
         v-model:mode="breakdownMode"
         :has-ata="breakdowns.ata.length > 0"
         :has-cover="breakdowns.cover.length > 0"
@@ -84,6 +113,7 @@
         @select="togglePanel"
       />
       <CompDocRiskDashboard
+        v-if="view === 'detailed'"
         :project="activeProject"
         :risk="focusedAnalytics.risk"
         :scope="riskScope"
@@ -97,13 +127,21 @@
 <script setup lang="ts">
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { errorText } from '@/shared/api/errorLanguage'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import GeneratePresentation from './GeneratePresentation.vue'
+import ExecutiveSummary from './ExecutiveSummary.vue'
+import { qualityRules } from '../models/qualityRules'
 import { ChevronRight20Regular } from '@vicons/fluent'
 import { useThemeVars } from 'naive-ui'
 import type { RouteLocationRaw } from 'vue-router'
 import type { TimelineDisplay } from '../composables/dashboardSettings'
 import type { ThemeName } from '@/app/services/theme'
-import type { DashboardRiskLoader, DashboardRiskScope } from '../models/compdocDashboard'
+import type {
+  DashboardRiskLoader,
+  DashboardRiskScope,
+  PresentationLoader,
+  DashboardPanel
+} from '../models/compdocDashboard'
 import {
   useCompdocDashboard,
   type DashboardPreferences,
@@ -122,6 +160,7 @@ const props = defineProps<{
   loadDashboard: DashboardLoader
   preferences?: DashboardPreferences
   loadRisks: DashboardRiskLoader
+  loadPresentation?: PresentationLoader
   themeName: ThemeName
   showSliceLabels?: boolean
   timelineDisplay?: TimelineDisplay
@@ -144,6 +183,15 @@ const {
   props.loadDashboard,
   () => props.preferences
 )
+const view = ref<'executive' | 'detailed'>('detailed')
+function focusExecutive(row: DashboardPanel | null, mode: 'panel' | 'ata') {
+  if (!row) {
+    clearPanel()
+    return
+  }
+  breakdownMode.value = mode
+  togglePanel(row)
+}
 const riskScope = computed<DashboardRiskScope>(() => {
   const panel = selectedPanel.value
   if (!panel) return {}
@@ -162,15 +210,8 @@ const formattedGeneratedAt = computed(() =>
 const qualityRows = computed(() => {
   const quality = focusedAnalytics.value?.data_quality
   if (!quality) return []
-  return (
-    [
-      ['missing_panel', 'missing panel'],
-      ['unknown_status', 'unknown status'],
-      ['blank_cover_page', 'blank cover page'],
-      ['out_of_order_dates', 'out-of-order workflow dates']
-    ] as const
-  )
-    .map(([key, label]) => ({ key, label, count: quality[key] }))
+  return qualityRules
+    .map(({ key, en, tr }) => ({ key, label: errorText(en, tr), count: quality[key] }))
     .filter((row) => row.count)
 })
 
@@ -193,6 +234,12 @@ function sliceRoute(query: Record<string, string>): RouteLocationRaw {
 </script>
 
 <style scoped>
+.views {
+  margin-bottom: 16px;
+}
+.view-tabs {
+  width: min(100%, 420px);
+}
 .summary-meta {
   margin: 8px 0 16px;
 }

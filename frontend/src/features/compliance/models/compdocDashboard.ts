@@ -1,3 +1,19 @@
+export interface PresentationData {
+  summary: CompDocDashboardSummary
+  overdue: Array<{
+    document_id: string
+    document_name: string
+    document_no: string
+    panel_ids: string[]
+    ata: string
+    target_date: string
+    days: number
+  }>
+  assignments: Array<{ panel_id: string; ata: string; name: string }>
+  can_view_assignments: boolean
+}
+export type PresentationLoader = (project: string, signal: AbortSignal) => Promise<PresentationData>
+
 export interface DashboardPoint {
   x: string
   y: number
@@ -30,6 +46,7 @@ export interface DashboardTimeline {
 }
 
 export interface DashboardDataQuality {
+  [rule: string]: number
   issue_count: number
   out_of_order_dates: number
   missing_panel: number

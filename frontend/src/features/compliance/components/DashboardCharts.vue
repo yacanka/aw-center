@@ -1,5 +1,11 @@
 <template>
   <div class="dashboard-grid" :class="{ capturing: capture }">
+    <n-flex v-if="!capture && open" class="chart-actions" justify="end">
+      <n-button size="small" class="png-all" @click="downloadAll">
+        <template #icon><ArrowDownload20Regular aria-hidden="true" /></template>
+        {{ errorText('Download all charts (ZIP)', 'Tüm grafikleri indir (ZIP)') }}
+      </n-button>
+    </n-flex>
     <div
       v-if="!capture || capture.card === 'status' || capture.card === 'cat'"
       class="dashboard-column"
@@ -32,6 +38,12 @@
         <template #distribution-extra>
           <section class="moc-distribution">
             <h3 class="distribution-heading">Not issued by MoC</h3>
+            <n-text v-if="mocRows.length" depth="3">{{
+              errorText(
+                'Each method counts once per document. Shares can exceed 100% in total.',
+                'Her yöntem belge başına bir kez sayılır. Oranların toplamı %100’ü aşabilir.'
+              )
+            }}</n-text>
             <div v-for="item in mocRows" :key="item.value" class="moc-row">
               <span>{{ item.label }}</span>
               <strong>{{ item.count }}</strong>
@@ -56,13 +68,15 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, inject } from 'vue'
+import { ArrowDownload20Regular } from '@vicons/fluent'
+import { errorText } from '@/shared/api/errorLanguage'
 import { useThemeVars } from 'naive-ui'
 import type { RouteLocationRaw } from 'vue-router'
 import type { ThemeName } from '@/app/services/theme'
 import type { DashboardAnalytics, CompDocDashboardSummary } from '../models/compdocDashboard'
 import type { TimelineDisplay } from '../composables/dashboardSettings'
-import type { CardCapture } from '../models/dashboardPng'
+import { openPngDialog, type CardCapture } from '../models/dashboardPng'
 import {
   createCatChartRows,
   createStatusChartRows
@@ -90,6 +104,11 @@ const props = defineProps<{
   catSliceRoute: (value: string) => RouteLocationRaw
 }>()
 const themeVars = useThemeVars()
+const open = inject(openPngDialog, null)
+function downloadAll(event: MouseEvent) {
+  const grid = (event.currentTarget as HTMLElement).closest<HTMLElement>('.dashboard-grid')
+  if (grid) open?.('all', errorText('All charts', 'Tüm grafikler'), grid)
+}
 const catRows = computed(() => {
   const colors = themeVars.value
   return createCatChartRows(
@@ -135,7 +154,18 @@ const mocRows = computed(() =>
     props.focusedAnalytics.unissued_moc_counts ?? {},
     [],
     themeVars.value.textColor3
-  ).map((row) => ({ ...row, label: row.value ? `MoC ${row.value}` : row.label }))
+  ).map((row) => ({
+    ...row,
+    label:
+      row.value === 'M'
+        ? errorText('M · Details unknown', 'M · Detay bilinmiyor')
+        : row.value
+          ? `MoC ${row.value}`
+          : row.label,
+    percentage: props.focusedAnalytics.publication.not_issued.total
+      ? Math.round((row.count * 100) / props.focusedAnalytics.publication.not_issued.total)
+      : 0
+  }))
 )
 </script>
 <style scoped>
@@ -162,8 +192,12 @@ const mocRows = computed(() =>
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
   margin-bottom: 16px;
+}
+
+.chart-actions {
+  grid-column: 1 / -1;
 }
 
 .dashboard-column {

@@ -3,7 +3,8 @@ import type {
   CompDocDashboardSummary,
   DashboardAnalytics,
   DashboardRiskPage,
-  DashboardRiskPriority
+  DashboardRiskPriority,
+  PresentationData
 } from './compdocDashboard'
 
 export function parseCompdocDashboard(value: unknown): CompDocDashboardSummary {
@@ -30,6 +31,43 @@ export function parseCompdocDashboard(value: unknown): CompDocDashboardSummary {
     generated_at: value.generated_at,
     panels: value.panels,
     panel_groups: value.panel_groups
+  }
+}
+
+export function parsePresentation(value: unknown, project: string): PresentationData {
+  if (
+    !isRecord(value) ||
+    !Array.isArray(value.overdue) ||
+    !Array.isArray(value.assignments) ||
+    typeof value.can_view_assignments !== 'boolean'
+  )
+    throw new Error('Invalid presentation data.')
+  const summary = parseCompdocDashboard(value.summary)
+  const text = (v: unknown) => typeof v === 'string'
+  if (
+    summary.project !== project ||
+    (!value.can_view_assignments && value.assignments.length) ||
+    !value.overdue.every(
+      (row) =>
+        hasValues(
+          row,
+          ['document_id', 'document_name', 'document_no', 'ata', 'target_date'],
+          text
+        ) &&
+        isCount(row.days) &&
+        Array.isArray(row.panel_ids) &&
+        row.panel_ids.every(isText)
+    ) ||
+    !value.assignments.every((row): row is PresentationData['assignments'][number] =>
+      hasValues(row, ['panel_id', 'ata', 'name'], text)
+    )
+  )
+    throw new Error('Invalid presentation records.')
+  return {
+    summary,
+    overdue: value.overdue,
+    assignments: value.assignments,
+    can_view_assignments: value.can_view_assignments
   }
 }
 

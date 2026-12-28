@@ -17,7 +17,59 @@ For DOORS imports, a Dashboard User with Compliance edit access can use modules
 already mapped to their projects. DocProof lookups use document numbers from
 projects the user can read.
 
-## Download a dashboard card
+## Executive Summary
+
+The web dashboard and read-only Windows viewer open on the detailed view.
+Switch to **Executive Summary** for project, panel or ATA totals. Open a count
+to see its underlying documents. Schedule variance is the number issued through
+today minus the number scheduled through today. A positive value means the
+project is ahead of schedule. Panel health uses the unrounded share of delayed
+documents in the panel. Green indicates zero delays, yellow covers positive
+shares through 10%, and red indicates more than 10%. Empty panels have no rating.
+
+The unissued MoC chart counts a document once in each of its known methods.
+For example, a document with methods 4 and 6 counts in both bars and once in the
+document total. Legacy `M` records with no method details have a separate category.
+
+## Check Quality
+
+In the web register, **Check Quality** beside **Check Issues** checks the project,
+the filtered results across pages, or up to 10,000 selected documents. The check
+is read-only. Open a result to inspect its document. The Excel report has
+**Summary**, **Issues** and **Data** sheets.
+
+The 14 rules cover publication evidence, timing, MoC codes, missing target,
+panel, ATA and cover page, unknown status and workflow chronology. The report
+counts each affected document once even if it has multiple findings. Legacy
+`M` without methods and unclassified publication stages appear as unchecked
+items and do not increase the finding count. See [status settings](compliance-statuses.md).
+
+The project compliance API accepts POST requests to `quality/check/` and
+`quality/export/` with a `scope` of `project`, `filtered` (with register
+`filters`) or `selected` (with document `ids`). Both require a session,
+project read access and CSRF protection.
+
+## Generate Presentation
+
+Choose sections, language and panels to download one PowerPoint file. The
+project summary always covers the whole project when included. The panel
+selection applies to panel summaries, burndown charts, delayed documents
+and assignments. The application fetches a fresh report from
+`dashboard/presentation/` and generates the file locally. Tables remain
+editable in PowerPoint. Burndown charts are images.
+
+The web report includes CVE names only with Organization read access. It
+resolves assignments by ATA chapter, then panel, then project. The offline
+viewer omits these names because it cannot verify current Organization roles.
+
+## Download the charts
+
+Use **Download all charts (ZIP)** above the charts to save the four visible
+cards as separate PNGs in `dashboard-charts.zip`. The web app and the Windows
+viewer render one card at a time using the same filters, theme, background
+and scale. Changing the dashboard scope cancels a pending export.
+
+### Download one card
 
 Use the download icon at the top right of **Document status**, **Document CAT**,
 **Schedule and delivery burndown** or **Document release status**. The website

@@ -6,7 +6,11 @@ import CertificationProjectHeading from '../components/CertificationProjectHeadi
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import ComplianceDashboard from '../components/ComplianceDashboard.vue'
 import { browserDashboardSettings, useDashboardSettings } from '../composables/dashboardSettings'
-import { fetchCompdocDashboard, fetchDashboardRisks } from '../api/compdocDashboard'
+import {
+  fetchCompdocDashboard,
+  fetchDashboardRisks,
+  fetchPresentation
+} from '../api/compdocDashboard'
 import { resolvePreferredTheme } from '@/app/services/theme'
 import { useSessionStore } from '@/features/session/stores/session'
 
@@ -56,6 +60,7 @@ load()
     :preferences="viewPreferences(session.getUser.id, 'dashboard-filter', project)"
     :load-dashboard="fetchCompdocDashboard"
     :load-risks="fetchDashboardRisks"
+    :load-presentation="fetchPresentation"
     :theme-name="themeName"
     :timeline-display="settings.state"
     :show-slice-labels="settings.state.showSliceLabels"
