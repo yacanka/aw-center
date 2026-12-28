@@ -20,7 +20,7 @@ defineProps<{
     >
   </n-space>
   <ImportSkipped v-if="preview" :result="preview" />
-  <ImportWarnings :warnings="preview.warnings" :count="preview.warning_count" />
+  <ImportWarnings preview :warnings="preview.warnings" :count="preview.warning_count" />
   <n-collapse class="import-notices">
     <n-collapse-item
       v-if="preview.unmapped_columns?.length"

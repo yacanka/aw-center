@@ -105,3 +105,32 @@ it('lists different ATA-less panels with an explicit missing ATA label', async (
   ])
   wrapper.unmount()
 })
+
+it('shows proposed corrections before confirmation, separately from unrelated warnings', async () => {
+  const wrapper = mount(ImportPreviewNotices, {
+    props: {
+      preview: {
+        ...counts,
+        warnings: [
+          { row: 2, code: 'IMPORT_ATA_LEADING_ZERO', fields: { ata: ['190 → 0190 (01-90)'] } },
+          {
+            row: 3,
+            code: 'IMPORT_EMPTY_LINES_REMOVED',
+            fields: { document_name: [2, 4], document_issue: [2] }
+          },
+          { row: 4, code: 'IMPORT_ATA_UNASSIGNED', fields: { ata: ['27-00'] } }
+        ],
+        warning_count: 3
+      }
+    }
+  })
+  expect(wrapper.text()).toContain('Proposed corrections (2)')
+  expect(wrapper.text()).toContain('Confirm')
+  expect(wrapper.get('summary').text()).toBe('Import warnings (1)')
+  expect(wrapper.text()).toContain('Row 2')
+  expect(wrapper.text()).toContain('190 → 0190 (01-90)')
+  expect(wrapper.text()).toContain('Document name: 2, 4')
+  expect(wrapper.text()).toContain('Document issue: 2')
+  expect(wrapper.text()).not.toContain('IMPORT_')
+  wrapper.unmount()
+})

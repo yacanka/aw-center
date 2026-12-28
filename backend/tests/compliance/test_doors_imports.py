@@ -597,6 +597,27 @@ class ComplianceDoorsImportTests(CatalogTestMixin, TestCase):
         self.assertEqual(preview.data["rejected_count"], 1)
         self.assertIn("effective_date", preview.data["invalid_documents"][0]["fields"])
 
+    def test_doors_proposed_corrections_keep_source_object_and_require_confirmation(self):
+        job = self.export_job([{
+            "Title": "First\n\nSecond", "No": "D1\n\nD2", "Issue": "A\n\nB", "Panel": "Structures", "ATA": "190",
+        }])
+        values = {"job_id": job.pk, "mapping": {
+            "Title": "document_name", "No": "document_no", "Issue": "document_issue", "Panel": "panel", "ATA": "ata",
+        }}
+        preview = self.client.post(self.preview_url(), values, format="json")
+        self.assertEqual(preview.data["created_count"], 2, preview.data)
+        self.assertEqual(preview.data["warning_count"], 2)
+        self.assertEqual({w["code"] for w in preview.data["warnings"]},
+                         {"IMPORT_ATA_LEADING_ZERO", "IMPORT_EMPTY_LINES_REMOVED"})
+        for warning in preview.data["warnings"]:
+            self.assertEqual(warning["doors_object"]["identifier"], "REQ-1")
+        self.assertFalse(ComplianceDocument.objects.exists())
+        values["confirmation_token"] = preview.data["confirmation_token"]
+        result = self.client.post(self.confirm_url(), values, format="json")
+        self.assertEqual(result.status_code, 201, result.data)
+        self.assertEqual(result.data["warnings"], preview.data["warnings"])
+        self.assertEqual(ComplianceDocument.objects.filter(ata_links__ata="01-90").count(), 2)
+
     def test_doors_import_accepts_a_conflicting_chapter_without_renaming_its_catalog_panel(self):
         existing = Panel.objects.create(project=self.project, ata="27-00", name="Old")
         job = self.export_job([

@@ -115,6 +115,7 @@ class PlannedRow:
     positions: tuple = ()
     source_version: int | None = None
     revises_cover: bool = False
+    corrections: tuple[dict, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -380,9 +381,17 @@ def _resolve_cover(data, target, covers, group):
 def _merge_fields(parts, target, *, editable=False):
     values = defaultdict(list)
     selections = []
+    corrections = []
     for part in parts:
         source = part.values
-        selections.append(SourcePanels.parse(source))
+        selection = SourcePanels.parse(source)
+        selections.append(selection)
+        if selection.ata_corrections:
+            corrections.append({"row": part.row, "source_rows": [part.row], "code": "IMPORT_ATA_LEADING_ZERO",
+                                "fields": {"ata": list(selection.ata_corrections)}})
+        if part.removed_lines:
+            corrections.append({"row": part.row, "source_rows": [part.row], "code": "IMPORT_EMPTY_LINES_REMOVED",
+                                "fields": part.removed_lines})
         for field, value in source.items():
             if field in {"panel", "ata", "panel_assignments"}:
                 continue
@@ -443,7 +452,7 @@ def _merge_fields(parts, target, *, editable=False):
             merged[field] = unique[0]
     if conflicts:
         raise ImportRowProblem("IMPORT_FIELD_CONFLICT", conflicts)
-    return merged, SourcePanels.combine(selections)
+    return merged, SourcePanels.combine(selections), tuple(corrections)
 
 
 def _source_version(source, target):
@@ -488,7 +497,7 @@ def _prepare_candidates(parts, project, request, errors, *, lock_existing, edita
                 raise ImportRowProblem("IMPORT_IDENTITY_CONFLICT", {
                     "document_name": "Use one row per document in the editable workbook.",
                 })
-            source, selection = _merge_fields(group, target, editable=editable)
+            source, selection, corrections = _merge_fields(group, target, editable=editable)
             source_version = _source_version(source, target)
             if editable and target and source_version is None:
                 raise ValidationError({"record_version": "Keep the exported record ID and version for existing documents."})
@@ -528,7 +537,7 @@ def _prepare_candidates(parts, project, request, errors, *, lock_existing, edita
             planned.append((PlannedRow(
                 location["row"], payload, workflow, target, _resolve_action(target, direct, workflow),
                 None, status, label, tuple(location["source_rows"]), tuple(location["positions"]), source_version,
-                revises_cover=revises_cover,
+                revises_cover=revises_cover, corrections=corrections,
             ), selection))
         except ImportRowProblem as error:
             errors.append({**error.at(location["row"]), **location})
@@ -652,7 +661,10 @@ def prepare_tabular_plan(
     repeated = tuple({"row": min(numbers), "source_rows": sorted(numbers), "code": "IMPORT_SHARED_COVER_NUMBER",
                       "fields": {"cover_page_no": cover_labels[cover]}}
                      for cover, numbers in sorted(cover_sources.items()) if len(numbers) > 1)
-    warnings += repeated
+    # Only accepted documents contribute suggestions. A single physical source
+    # row can produce several documents but its edits should be shown just once.
+    corrections = {(item["row"], item["code"]): item for row in planned for item in row.corrections}
+    warnings = tuple(corrections[key] for key in sorted(corrections)) + warnings + repeated
     existing_statuses = set(DocumentStatus.objects.filter(project=project).values_list("value", flat=True))
     requested_statuses = {}
     for row in planned:

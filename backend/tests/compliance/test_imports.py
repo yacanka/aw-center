@@ -544,6 +544,47 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         )
         self.assertEqual(self.preview(content).data["unchanged_count"], 5)
 
+    def test_proposed_import_corrections_require_confirmation_and_keep_document_order(self):
+        content = workbook_bytes([("Docs", [
+            ["Document Name", "Document No", "Issue", "Panel", "ATA"],
+            ["First\n \nSecond", "A1\nA2", "A\r\n\r\nB", "Structures", 190],
+            ["Third\nFourth", "A3\n\nA4", "C\nD", "Structures", "190\n0290"],
+        ])])
+        preview = self.preview(content)
+        self.assertEqual((preview.data["created_count"], preview.data["rejected_count"]), (4, 0), preview.data)
+        self.assertFalse(ComplianceDocument.objects.exists())
+        self.assertFalse(PanelAtaChapter.objects.filter(project=self.project, ata="01-90").exists())
+        self.assertEqual(preview.data["warning_count"], 4)
+        self.assertEqual({(item["row"], item["code"]): item["fields"] for item in preview.data["warnings"]}, {
+            (2, "IMPORT_EMPTY_LINES_REMOVED"): {"document_name": [2], "document_issue": [2]},
+            (2, "IMPORT_ATA_LEADING_ZERO"): {"ata": ["190 → 0190 (01-90)"]},
+            (3, "IMPORT_EMPTY_LINES_REMOVED"): {"document_no": [2]},
+            (3, "IMPORT_ATA_LEADING_ZERO"): {"ata": ["190 → 0190 (01-90)"]},
+        })
+        result = self.confirm(content, preview.data["confirmation_token"])
+        self.assertEqual(result.status_code, 201, result.data)
+        self.assertEqual(result.data["warnings"], preview.data["warnings"])
+        self.assertEqual(ImportAudit.objects.get().warning_summary, preview.data["warnings"])
+        self.assertEqual(list(ComplianceDocument.objects.order_by("document_no").values_list(
+            "document_name", "document_no", "document_issue",
+        )), [("First", "A1", "A"), ("Second", "A2", "B"), ("Third", "A3", "C"), ("Fourth", "A4", "D")])
+        self.assertEqual(ComplianceDocument.objects.filter(ata_links__ata="01-90").count(), 4)
+        self.assertEqual(ComplianceDocument.objects.filter(ata_links__ata="02-90").count(), 2)
+
+    def test_import_corrections_do_not_hide_invalid_fields_or_shift_meaningful_blanks(self):
+        content = workbook_bytes([("Docs", [
+            ["Document Name", "Document No", "Issue", "Panel", "ATA"],
+            ["A\nB\nC", "D1\n\nD3", "1\n2\n3", "Bad", "190"],
+            ["D\nE", "D4\nD5", "4\n", "Bad", "190"],
+            ["F\n\nG", "D6\nD7\n", "6\n7", "Bad", "190"],
+            ["Other\n", "D8", "8", "Bad", "190\ninvalid 123"],
+        ])])
+        preview = self.preview(content)
+        self.assertEqual(preview.data["created_count"], 0, preview.data)
+        self.assertEqual({e["row"] for e in preview.data["invalid_documents"]}, {2, 3, 4, 5})
+        self.assertEqual(preview.data["panel_changes"], [])
+        self.assertEqual(preview.data["warnings"], [])
+
     def test_mixed_blank_number_and_multiline_cover_or_date_are_rejected(self):
         content = workbook_bytes([("Docs", [
             ["Document Name", "Document No", "Cover Page No", "Target Date"],

@@ -672,6 +672,8 @@ for (const theme of ['light', 'dark'] as const) {
       finishPreview()
       await expect(page.getByText('Confirm Excel Import')).toBeVisible()
       await expect(page.getByText('Source rows: 4', { exact: true })).toBeVisible()
+      await expect(page.getByText('ATA: 190 → 0190 (01-90)', { exact: true })).toBeVisible()
+      await expect(page.getByText('Document name: 2', { exact: true })).toBeVisible()
       await expect(page.getByText('Documents to update: 1', { exact: true })).toBeVisible()
       await expect(page.getByText('Rejected groups: 1', { exact: true })).toBeVisible()
       await expect(page.getByText('Rows 4 (line 1), 5 (line 2)', { exact: true })).toBeVisible()
@@ -1182,6 +1184,11 @@ function importPreview(confirmationToken: string, updatedCount: number) {
       }
     ],
     created_count: 0,
+    warnings: [
+      { row: 2, code: 'IMPORT_ATA_LEADING_ZERO', fields: { ata: ['190 → 0190 (01-90)'] } },
+      { row: 2, code: 'IMPORT_EMPTY_LINES_REMOVED', fields: { document_name: [2] } }
+    ],
+    warning_count: 2,
     updated_count: updatedCount,
     unchanged_count: 0,
     rejected_count: 1,

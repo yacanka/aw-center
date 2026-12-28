@@ -93,6 +93,19 @@ chapters on separate lines. A document can have several panels. When the
 catalog and workbook evidence leave more than one possible panel, the
 import stores the chapter on the document and reports an assignment warning.
 
+### Proposed import corrections
+
+Before confirming an Excel or DOORS import, review **Proposed corrections**.
+A standalone three-digit ATA such as `190` becomes `0190` and is stored as
+`01-90`. The preview identifies redundant blank lines by source row, field and
+line number. Check the mapping before accepting the changes. If the remaining
+names, numbers and issues cannot be matched safely, correct the source and
+preview it again. Other validation and authorization checks still apply.
+
+Confirming saves the reviewed values for accepted documents and records the
+corrections with the import warnings. Cancelling leaves the register unchanged.
+Neither operation edits the original workbook or the DOORS module.
+
 ## Document actions
 
 Use **Export → Export Excel** for the complete active project register, including

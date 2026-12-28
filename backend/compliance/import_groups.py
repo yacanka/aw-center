@@ -25,6 +25,7 @@ class Fragment:
     values: dict
     problem: dict | None
     error_code: str = "IMPORT_ROW_INVALID"
+    removed_lines: dict | None = None
 
     def reject_identity(self, field, message, code="IMPORT_IDENTITY_CONFLICT"):
         self.problem = {**(self.problem or {}), field: message}
@@ -90,11 +91,34 @@ def _clean_cells(source):
     return values, problem
 
 
-def _validate_document_lines(names, numbers, issues, remaining, problem):
+def _remove_redundant_lines(columns, removed):
+    """Drop only excess gaps. Never move a value into another document's missing slot."""
+    multi = {field: values for field, values in columns.items() if len(values) > 1}
+    if not any(None in values for values in multi.values()):
+        return
+    # A single name may be shared and an entirely blank column is allowed. All
+    # populated per-document columns must have the same number of real entries.
+    lengths = {sum(value is not None for value in values) for values in multi.values()}
+    if len(lengths) != 1:
+        return
+    count = lengths.pop()
+    for field in ("document_no", "document_issue"):
+        if count > 1 and field not in multi and columns[field] != [None]:
+            return
+    gaps_by_size = {}
+    for values in multi.values():
+        gaps = [i for i, value in enumerate(values, 1) if value is None]
+        if gaps_by_size.setdefault(len(values), gaps) != gaps:
+            return  # Equal-length columns with different gaps are ambiguous.
+    for field, values in multi.items():
+        if gaps := gaps_by_size[len(values)]:
+            removed[field] = gaps
+            columns[field] = [value for value in values if value is not None]
+
+
+def _validate_document_lines(names, numbers, issues, problem):
     numbered = numbers != [None]
     count = len(numbers) if numbered else len(names)
-    if max(count, len(names), len(issues)) > remaining:
-        raise ValidationError({"file": "Document import limit exceeded."}, code="IMPORT_ROW_LIMIT")
     if numbered and (None in numbers or len(names) not in (1, count)):
         problem["document_no"] = "Provide consecutive numbers and one shared name or one name per number."
     number_limit = ComplianceDocument._meta.get_field("document_no").max_length
@@ -107,7 +131,7 @@ def _validate_document_lines(names, numbers, issues, remaining, problem):
     return count
 
 
-def _normalize_shared_fields(values, count, problem):
+def _normalize_shared_fields(values, count, problem, removed):
     if "company" in values:
         company = number_text(values["company"])
         if isinstance(company, str):
@@ -127,41 +151,54 @@ def _normalize_shared_fields(values, count, problem):
     if "cover_page_no" in values:
         values["cover_page_no"] = number_text(values["cover_page_no"])
     for field in ("cover_page_no", "cover_page_issue"):
-        if len(lines(values.get(field))) > 1:
+        entries = lines(values.get(field))
+        if len(entries) <= 1:
+            continue
+        populated = [entry for entry in entries if entry is not None]
+        if len(populated) == 1:
+            values[field] = populated[0]
+            removed[field] = [i for i, entry in enumerate(entries, 1) if entry is None]
+        else:
             problem[field] = "Use one shared cover per source row."
 
 
 def expand(number, source, remaining, *, grouped=True):
     """Expand one row, retaining positional errors even when its columns differ in length."""
     common, problem = _clean_cells(source)
-    names = lines(common.get("document_name"))
-    numbers = lines(common.get("document_no"))
-    issues = lines(common.get("document_issue"))
+    columns = {key: lines(common.get(key)) for key in ("document_name", "document_no", "document_issue")}
     # When no real number exists, only the names determine the document count.
-    if all(identity_value(value) in ("", "tbd") for value in numbers):
-        numbers = [None]
+    if all(identity_value(value) in ("", "tbd") for value in columns["document_no"]):
+        columns["document_no"] = [None]
+    if grouped and max(map(len, columns.values())) > remaining:
+        raise ValidationError({"file": "Document import limit exceeded."}, code="IMPORT_ROW_LIMIT")
+    anchor = "document_name" if columns["document_no"] == [None] else "document_no"
+    original = columns[anchor]
+    removed = {}
+    _remove_redundant_lines(columns, removed)
     if not grouped:
-        for field, values in (("document_name", names), ("document_no", numbers), ("document_issue", issues)):
+        for field, values in columns.items():
             if len(values) > 1:
                 problem[field] = "Use one document per row in the editable workbook."
             if field in common:
                 common[field] = values[0]
-        _normalize_shared_fields(common, 1, problem)
-        return [Fragment(number, 1, common, problem or None)]
+        _normalize_shared_fields(common, 1, problem, removed)
+        return [Fragment(number, 1, common, problem or None, removed_lines=removed)]
+    names, numbers, issues = columns["document_name"], columns["document_no"], columns["document_issue"]
     # Validate gaps before removing placeholders so mixed cells retain their positions.
-    count = _validate_document_lines(names, numbers, issues, remaining, problem)
+    count = _validate_document_lines(names, numbers, issues, problem)
     numbers = [None if identity_value(value) == "tbd" else value for value in numbers]
-    _normalize_shared_fields(common, count, problem)
+    _normalize_shared_fields(common, count, problem, removed)
 
     result = []
-    for index in range(count):
+    positions = (i for i, value in enumerate(original, 1) if anchor not in removed or value is not None)
+    for index, line in enumerate(positions):
         values = dict(common)
         values["document_no"] = numbers[index] if index < len(numbers) else None
         name_index = 0 if len(names) == 1 else index
         values["document_name"] = names[name_index] if name_index < len(names) else None
         if "document_issue" in common:
             values["document_issue"] = issues[index] if index < len(issues) else None
-        result.append(Fragment(number, index + 1, values, problem or None))
+        result.append(Fragment(number, line, values, problem or None, removed_lines=removed))
     return result
 
 

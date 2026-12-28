@@ -84,6 +84,20 @@ class WorkbookIntegrityTests(CatalogTestMixin, TestCase):
         self.assertFalse(doc.ata_links.exists())
         self.assertEqual(doc.panel_links.get().panel_id, doc.panel_id)
 
+    def test_editable_workbook_proposes_corrections_on_register_and_panel_sheets(self):
+        doc = self.document_with_panel()
+        book = load_workbook(BytesIO(self.client.get(self.base + "export/").content))
+        columns = {cell.value: cell.column for cell in book.active[1]}
+        book.active.cell(2, columns[REGISTER_HEADERS["document_name"]]).value = "Report\n"
+        book[PANELS_SHEET].cell(2, PANEL_HEADERS.index("ATA") + 1).value = 190
+        content = BytesIO()
+        book.save(content)
+        result = self.run_import(content.getvalue())
+        self.assertEqual(result["updated_count"], 1)
+        self.assertEqual({w["code"] for w in result["warnings"]},
+                         {"IMPORT_ATA_LEADING_ZERO", "IMPORT_EMPTY_LINES_REMOVED"})
+        self.assertEqual(doc.ata_links.get().ata, "01-90")
+
     def test_visible_panel_edit_reports_conflicting_ata(self):
         doc = self.document_with_panel()
         result = self.import_edited_export(panel="Structures")

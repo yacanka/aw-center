@@ -1,7 +1,7 @@
 """Read-only panel planning for Compliance tabular imports."""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import re
 
@@ -20,7 +20,13 @@ _ATA_SEPARATOR = re.compile(r"(?<=\d)(?:[^\w,;\r\n]|_)++(?=\d)")
 _EMBEDDED_ATA = re.compile(r"(?<!\w)(?<!\d-)(?:\d{2}-\d{2}|\d{4}|\d{2})(?!\w|-\d)")
 
 
-def _import_ata(value):
+def _import_ata(value, corrections):
+    # Excel may have stored a four-digit chapter as a number, dropping its first zero.
+    text = str(int(value)) if isinstance(value, float) and value.is_integer() else str(value).strip()
+    if re.fullmatch(r"[0-9]{3}", text):
+        code = normalize_document_ata("0" + text)
+        corrections.add(f"{text} → 0{text} ({code})")
+        return code
     try:
         return normalize_document_ata(value)
     except ValidationError:
@@ -64,6 +70,7 @@ class SourcePanels:
     unassigned: tuple[str, ...] = ()
     explicit: bool = False
     parts: tuple = ()
+    ata_corrections: tuple[str, ...] = ()
 
     @classmethod
     def parse(cls, source):
@@ -75,7 +82,9 @@ class SourcePanels:
         names = tuple(dict.fromkeys(
             _import_panel_name(value, original_names) for value in _parts(source.get("panel"))
         ))
-        chapters = tuple(dict.fromkeys(_import_ata(value) for value in _parts(source.get("ata"))))
+        corrections = set()
+        chapters = tuple(dict.fromkeys(_import_ata(value, corrections) for value in _parts(source.get("ata"))))
+        notices = tuple(sorted(corrections))
         if exported:
             # Omitted columns carry no edit. A mapped blank explicitly clears the field.
             if "panel" not in source:
@@ -84,12 +93,12 @@ class SourcePanels:
             if "ata" not in source:
                 chapters = original_chapters
             if set(names) == original_names and set(chapters) == set(original_chapters):
-                return exported
+                return replace(exported, ata_corrections=notices)
         if len(names) > MAX_DOCUMENT_PANELS or len(chapters) > MAX_DOCUMENT_ATA_CHAPTERS:
             raise ValidationError({"panel": "Use at most 100 panel names and 100 ATA chapters per row."})
         structured = "panel_assignments" in source
         return cls(names if structured or "panel" in source else None,
-                   chapters if structured or "ata" in source else None)
+                   chapters if structured or "ata" in source else None, ata_corrections=notices)
 
     @classmethod
     def from_workbook_pairs(cls, pairs):
@@ -97,6 +106,7 @@ class SourcePanels:
         names = {}
         chapters = defaultdict(list)
         owners = {}
+        corrections = set()
         for panel, ata in pairs:
             key = None
             if panel not in (None, ""):
@@ -106,7 +116,7 @@ class SourcePanels:
                     raise ValidationError({"panel": "Use the same spelling for each panel."})
                 names[key] = name
             if ata not in (None, ""):
-                code = _import_ata(ata)
+                code = _import_ata(ata, corrections)
                 if code in owners and owners[code] != key:
                     raise ValidationError({"ata": "Assign each ATA to at most one panel."})
                 if code not in owners:
@@ -116,7 +126,8 @@ class SourcePanels:
             raise ValidationError({"panel": "Use at most 100 panels and 100 ATA chapters per document."})
         exact = tuple((name, tuple(chapters[key])) for key, name in names.items())
         assigned = tuple(code for _, codes in exact for code in codes)
-        return cls(tuple(names.values()), assigned, exact, tuple(chapters[None]), explicit=True)
+        return cls(tuple(names.values()), assigned, exact, tuple(chapters[None]), explicit=True,
+                   ata_corrections=tuple(sorted(corrections)))
 
     @classmethod
     def _parse_explicit(cls, raw):

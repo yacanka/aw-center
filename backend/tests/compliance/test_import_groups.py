@@ -7,6 +7,23 @@ from compliance.import_groups import UNREADABLE_CELL, expand, provenance
 
 
 class ImportFragmentTests(SimpleTestCase):
+    def test_redundant_line_removal_preserves_tbd_and_original_number_positions(self):
+        source = {
+            "document_name": "One\nTwo\nThree", "document_no": "1\n\nTBD\n3",
+            "document_issue": "A\nB\nC", "cover_page_no": "\nCover", "cover_page_issue": "A\n",
+        }
+        parts = expand(7, source, 4)
+        self.assertEqual([p.line for p in parts], [1, 3, 4])
+        self.assertEqual([p.values["document_no"] for p in parts], ["1", None, "3"])
+        self.assertEqual([p.values["document_issue"] for p in parts], ["A", "B", "C"])
+        for part in parts:
+            self.assertIsNone(part.problem)
+            self.assertEqual(part.removed_lines, {"document_no": [2], "cover_page_no": [1], "cover_page_issue": [2]})
+            self.assertEqual((part.values["cover_page_no"], part.values["cover_page_issue"]), ("Cover", "A"))
+        self.assertEqual(source["document_no"], "1\n\nTBD\n3")
+        with self.assertRaises(ValidationError):
+            expand(7, source, 3)
+
     def test_placeholder_numbers_preserve_positions_and_use_names_when_all_blank(self):
         for names, numbers, expected in (
             ("One", "TBD\n tBd ", [None]),
