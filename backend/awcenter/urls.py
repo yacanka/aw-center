@@ -7,7 +7,7 @@ from compliance.dashboard_export import DashboardExportView
 from compliance.developer import DeveloperResetView
 from compliance.follow_views import FollowListView, RevisionCheckView
 
-from attention.api import action_center, action_center_decision
+from attention.api import action_center, action_center_decision, attention_job_changes
 from users.session_api import SessionView
 from orgs.contact_access import directory
 
@@ -35,6 +35,7 @@ urlpatterns = [
         include("compliance.urls"),
     ),
     path("api/attention/", action_center, name="attention"),
+    path("api/attention/jobs/changes/", attention_job_changes, name="attention-job-changes"),
     path("api/attention/decisions/", action_center_decision, name="attention-decision"),
     path("api/integrations/", include("integrations.urls")),
     path("api/integrations/doors/", include("integrations.doors.urls")),

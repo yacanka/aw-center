@@ -19,6 +19,7 @@ from rest_framework.test import APIClient
 from automations.models import EcrWorkflow
 from compliance.models import ComplianceDocument, CoverPage, DocumentStatus, ImportAudit
 from compliance.status_catalog import delete_status
+from integrations.jira.job_parameters import build_preview_parameters
 from integrations.jira.permissions import DCC
 from integrations.jira.workflow_models import JiraTrackedIssue, JiraIssueDraft
 from jobs.models import Job, JobStatus, WorkerHeartbeat
@@ -194,7 +195,7 @@ def run_core_smoke(*, operator_username: str, project_slug: str) -> dict:
             user,
             "dcc.create_document",
             "Release smoke DCC document",
-            {"issue_key": snapshot["issue_key"]},
+            build_preview_parameters(snapshot["issue_key"], snapshot),
             ContentFile(
                 json.dumps(snapshot, separators=(",", ":"), sort_keys=True).encode("utf-8"),
                 name="release-smoke-dcc.json",

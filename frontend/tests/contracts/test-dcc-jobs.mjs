@@ -60,7 +60,10 @@ test('DCC creator previews and confirms one durable snapshot without job secrets
   assert.match(component, /confirmDccDocumentJob/)
   assert.match(component, /DccCreationPreview/)
   assert.match(component, /usePageJob\('dcc_job'\)/)
-  assert.match(monitor, /fetchJob\(jobId\)/)
+  assert.match(
+    monitor,
+    /readWithRetry\(\s*\(signal\) => fetchJob\(jobId, signal\),\s*this\.read\.signal\s*\)/
+  )
   assert.match(monitor, /downloadJob\(currentJob, current\)/)
   assert.match(monitor, /cancelJob\(currentJob\.id\)/)
   assert.doesNotMatch(component, /EventSource|createAuthenticatedEventSource/)

@@ -4,19 +4,53 @@
     width="min(560px, calc(100vw - 8px))"
     @update:show="$emit('update:show', $event)"
   >
-    <n-drawer-content :title="job?.title || 'Job details'" closable>
+    <n-drawer-content :title="job?.title || errorText('Job details', 'İş ayrıntıları')" closable>
       <n-spin :show="loading">
-        <n-space v-if="job" vertical size="large">
+        <n-space v-if="job" :data-attention-job="job.id" vertical size="large">
+          <RecoveryAlert
+            v-if="isFailedJobStatus(job.status)"
+            :message="jobFeedback(job)"
+            :code="job.error_code"
+          />
+          <n-alert v-if="coverWarning(job.result_summary)" type="warning">
+            {{ coverWarning(job.result_summary) }}
+            <details v-if="job.result_summary.skipped_rows?.length">
+              <summary>{{ errorText('Show skipped rows', 'Atlanan satırları göster') }}</summary>
+              <p
+                v-if="
+                  job.result_summary.skipped_rows.length < (job.result_summary.skipped_count || 0)
+                "
+              >
+                {{ errorText('Rows shown', 'Gösterilen satırlar') }} ·
+                {{ job.result_summary.skipped_rows.length }} /
+                {{ job.result_summary.skipped_count }}
+              </p>
+              <ul>
+                <li v-for="row in job.result_summary.skipped_rows" :key="row.row">
+                  {{ errorText('Row', 'Satır') }} {{ row.row }} · {{ row.missing.join(', ') }}
+                </li>
+              </ul>
+            </details>
+          </n-alert>
           <n-descriptions :column="isNarrow ? 1 : 2" bordered size="small">
-            <n-descriptions-item label="Status">{{ job.status }}</n-descriptions-item>
-            <n-descriptions-item label="Attempt">
+            <n-descriptions-item :label="errorText('Status', 'Durum')">{{
+              coverWarning(job.result_summary)
+                ? errorText('Partially completed', 'Kısmen tamamlandı')
+                : jobStatusLabel(job.status)
+            }}</n-descriptions-item>
+            <n-descriptions-item :label="errorText('Attempt', 'Deneme')">
               {{ job.attempt }}/{{ job.max_attempts }}
             </n-descriptions-item>
-            <n-descriptions-item label="Job ID">{{ job.id }}</n-descriptions-item>
-            <n-descriptions-item label="Request ID">
-              {{ job.request_id || 'Unavailable' }}
+            <n-descriptions-item :label="errorText('Job ID', 'İş kimliği')">{{
+              job.id
+            }}</n-descriptions-item>
+            <n-descriptions-item :label="errorText('Request ID', 'İstek kimliği')">
+              {{ job.request_id || errorText('Unavailable', 'Yok') }}
             </n-descriptions-item>
-            <n-descriptions-item v-if="job.source_job" label="Workflow source">
+            <n-descriptions-item
+              v-if="job.source_job"
+              :label="errorText('Workflow source', 'Kaynak iş')"
+            >
               <n-button text type="primary" @click="$emit('open-job', job.source_job)">
                 {{ job.source_job }}
               </n-button>
@@ -61,7 +95,7 @@
             </n-space>
           </n-card>
           <n-button v-if="job.download_url" type="primary" @click="$emit('download', job)">
-            Download {{ job.output_name }}
+            {{ errorText('Download', 'İndir') }} {{ job.output_name }}
           </n-button>
           <router-link
             v-if="
@@ -69,7 +103,12 @@
             "
             :to="{ name: 'teamcenterAgent', query: { review: job.id } }"
           >
-            Verify current Teamcenter values
+            {{
+              errorText(
+                'Verify current Teamcenter values',
+                'Güncel Teamcenter değerlerini kontrol et'
+              )
+            }}
           </router-link>
           <JiraIssueDraftPanel v-if="show && supportsJiraIssueDraft(job)" :job="job" />
           <n-timeline>
@@ -77,8 +116,8 @@
               v-for="event in job.events || []"
               :key="event.id"
               :type="eventType(event.status)"
-              :title="event.status.replaceAll('_', ' ')"
-              :content="event.message"
+              :title="jobStatusLabel(event.status)"
+              :content="isFailedJobStatus(event.status) ? undefined : errorText(event.message, '')"
               :time="formatDate(event.created_at)"
             />
           </n-timeline>
@@ -90,6 +129,9 @@
 
 <script setup lang="ts">
 import { defineAsyncComponent } from 'vue'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
+import { errorText } from '@/shared/api/errorLanguage'
+import { coverWarning, jobFeedback, jobStatusLabel } from '../jobFeedback'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { supportsJiraIssueDraft } from '@/features/integrations/jira/models/meetingMinutes'
 import { isFailedJobStatus, type Job, type JobStatus } from '@/features/jobs/api/jobs'
@@ -109,6 +151,7 @@ defineEmits<{
 
 function eventType(status: JobStatus): 'default' | 'success' | 'error' | 'warning' | 'info' {
   if (status === 'succeeded') return 'success'
+  if (status === 'reconciliation_required') return 'warning'
   if (isFailedJobStatus(status)) return 'error'
   if (status.includes('cancel')) return 'warning'
   return status === 'running' ? 'info' : 'default'

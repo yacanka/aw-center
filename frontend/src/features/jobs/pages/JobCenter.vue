@@ -3,25 +3,30 @@
     <n-card>
       <n-flex justify="space-between" align="center">
         <div>
-          <n-h2 style="margin: 0">Job Center</n-h2>
-          <n-text depth="3"
-            >Durable operations, progress, cancellation, and output artifacts.</n-text
-          >
+          <n-h2 style="margin: 0">{{ errorText('Job Center', 'İş Merkezi') }}</n-h2>
+          <n-text depth="3">{{
+            errorText(
+              'Durable operations, progress, cancellation, and output artifacts.',
+              'İşlerin ilerlemesini ve sonuçlarını inceleyin.'
+            )
+          }}</n-text>
         </div>
         <n-flex align="center">
           <n-switch v-model:value="autoRefresh">Auto refresh</n-switch>
-          <n-button :loading="loading" @click="loadJobs">Refresh</n-button>
+          <n-button :loading="loading" @click="loadJobs">{{
+            errorText('Refresh', 'Yenile')
+          }}</n-button>
         </n-flex>
       </n-flex>
     </n-card>
 
-    <n-card title="Filter jobs">
+    <n-card :title="errorText('Filter jobs', 'İşleri filtrele')">
       <n-flex>
         <n-select
           v-model:value="filterStatus"
           clearable
-          placeholder="All statuses"
-          aria-label="Status"
+          :placeholder="errorText('All statuses', 'Tüm durumlar')"
+          :aria-label="errorText('Status', 'Durum')"
           :options="statusOptions"
           style="width: 220px"
         />
@@ -57,10 +62,15 @@
           placeholder="Created through"
           aria-label="Created through"
         />
-        <n-button @click="clearFilters">Clear filters</n-button>
-        <n-text v-if="invalidDates" type="error" role="alert"
-          >End date must be on or after the start date.</n-text
-        >
+        <n-button @click="clearFilters">{{
+          errorText('Clear filters', 'Filtreleri temizle')
+        }}</n-button>
+        <n-text v-if="invalidDates" type="error" role="alert">{{
+          errorText(
+            'End date must be on or after the start date.',
+            'Bitiş tarihi için başlangıç gününü veya sonrasını seçin.'
+          )
+        }}</n-text>
       </n-flex>
     </n-card>
 
@@ -85,7 +95,10 @@
         }}
       </n-p>
     </n-card>
-    <n-empty v-if="!loading && jobs.length === 0" description="No matching jobs." />
+    <n-empty
+      v-if="!loading && !errorMessage && jobs.length === 0"
+      :description="errorText('No matching jobs.', 'Eşleşen iş yok.')"
+    />
 
     <n-list v-else bordered>
       <JobListItem
@@ -120,10 +133,12 @@ import { showErrorMessage } from '@/shared/services/notify'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { formatTurkishDateTime } from '@/shared/utils/time'
+import { errorText } from '@/shared/api/errorLanguage'
+import { jobAccessLost, jobStatusLabel } from '@/features/jobs/jobFeedback'
 import { useSessionStore } from '@/features/session/stores/session'
 import { viewPreferences } from '@/shared/utils/viewPreferences'
 import { useDebouncedSearch } from '@/shared/composables/useDebouncedSearch'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
 import { usePolling } from '@/shared/composables/usePolling'
 import JobListItem from '@/features/jobs/components/JobListItem.vue'
@@ -143,9 +158,11 @@ import {
 
 const jobs = ref<Job[]>([])
 const route = useRoute()
+const router = useRouter()
 const preferences = viewPreferences(useSessionStore().getUser.id, 'jobs')
 const saved = preferences.read()
 const statusOptions = [
+  'attention',
   'awaiting_confirmation',
   'queued',
   'running',
@@ -156,7 +173,7 @@ const statusOptions = [
   'reconciliation_required',
   'failed,reconciliation_required',
   'running,cancel_requested'
-].map((value) => ({ value, label: value.replaceAll('_', ' ').replaceAll(',', ' / ') }))
+].map((value) => ({ value, label: jobStatusLabel(value) }))
 
 const linked = Boolean(route.query.status || route.query.job)
 function validStatus(status: unknown) {
@@ -182,7 +199,8 @@ const invalidDates = computed(
 const filters = ref<JobFilters>(currentFilters())
 function currentFilters(): JobFilters {
   return {
-    status: filterStatus.value || undefined,
+    attention: filterStatus.value === 'attention' || undefined,
+    status: filterStatus.value === 'attention' ? undefined : filterStatus.value || undefined,
     kind: filterKind.value.trim() || undefined,
     reference: filterReference.value.trim() || undefined,
     date_from: dateFrom.value || undefined,
@@ -236,6 +254,7 @@ watch(
   detailsVisible,
   (open) => {
     if (!open) {
+      if (route.query.job) void router.replace({ query: { ...route.query, job: undefined } })
       detailRequests.invalidate()
       selectedJob.value = null
       detailsLoading.value = false
@@ -282,7 +301,13 @@ async function loadJobs(): Promise<void> {
       await showJobDetails(selectedJob.value.id, true)
     }
   } catch (error) {
-    if (isCurrent()) errorMessage.value = formatApiErrorFeedback(error)
+    if (!isCurrent()) return
+    if (jobAccessLost(error)) {
+      jobs.value = []
+      totalJobs.value = 0
+      detailsVisible.value = false
+    }
+    errorMessage.value = formatApiErrorFeedback(error)
   } finally {
     if (isCurrent()) {
       loading.value = false
@@ -292,13 +317,17 @@ async function loadJobs(): Promise<void> {
 }
 
 async function cancel(job: Job): Promise<void> {
-  await runAction(job, () => cancelJob(job.id), 'Cancellation requested.')
+  await runAction(
+    job,
+    () => cancelJob(job.id),
+    errorText('Cancellation requested.', 'İptal isteği gönderildi.')
+  )
 }
 
 async function download(job: Job): Promise<void> {
   if (isDisposed()) return
   try {
-    await downloadJob(job)
+    await downloadJob(job, () => !isDisposed())
   } catch (error) {
     if (!isDisposed()) showErrorMessage(formatApiErrorFeedback(error))
   }
@@ -320,7 +349,10 @@ async function showJobDetails(jobId: string, refreshing = false): Promise<void> 
     const job = await fetchJob(jobId)
     if (isCurrent()) selectedJob.value = job
   } catch (error) {
-    if (isCurrent()) showErrorMessage(formatApiErrorFeedback(error))
+    if (!isCurrent()) return
+    detailsVisible.value = false
+    if (jobAccessLost(error)) jobs.value = jobs.value.filter((job) => job.id !== jobId)
+    showErrorMessage(formatApiErrorFeedback(error))
   } finally {
     if (isCurrent()) detailsLoading.value = false
   }

@@ -26,6 +26,25 @@ beforeEach(() => {
   mocks.fetch.mockReturnValue(new Promise(() => {}))
   window.$message = { success: mocks.success } as unknown as typeof window.$message
 })
+it('recovers a transient status read without sending another job or showing an error', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const { monitor, wrapper } = setupMonitor()
+  try {
+    mocks.fetch
+      .mockRejectedValueOnce({ response: { status: 503 } })
+      .mockResolvedValueOnce({ id: 'old-job', status: 'succeeded' })
+    const pending = monitor.refresh()
+    await vi.advanceTimersByTimeAsync(1000)
+    await pending
+    expect(monitor.job.value?.status).toBe('succeeded')
+    expect(monitor.errorMessage.value).toBe('')
+    expect(mocks.cancel).not.toHaveBeenCalled()
+    expect(mocks.download).not.toHaveBeenCalled()
+  } finally {
+    wrapper.unmount()
+    vi.useRealTimers()
+  }
+})
 it('reset invalidates a pending restoration of the old file pair', async () => {
   let complete!: (job: Job) => void
   mocks.fetch.mockReturnValue(

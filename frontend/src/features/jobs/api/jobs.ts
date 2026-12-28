@@ -90,6 +90,7 @@ export function isFailedJobStatus(status: JobStatus): boolean {
 
 /** List the authenticated user's newest durable jobs. */
 export interface JobFilters {
+  attention?: boolean
   status?: string
   kind?: string
   date_from?: string
@@ -110,8 +111,9 @@ export async function fetchJobs(
 }
 
 /** Fetch one owned job together with its bounded audit history. */
-export async function fetchJob(jobId: string): Promise<Job> {
-  const response = await axios.get<Job>(`jobs/${jobId}/`)
+export async function fetchJob(jobId: string, signal?: AbortSignal): Promise<Job> {
+  const url = `jobs/${jobId}/`
+  const response = await (signal ? axios.get<Job>(url, { signal }) : axios.get<Job>(url))
   return response.data
 }
 

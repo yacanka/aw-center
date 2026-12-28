@@ -18,6 +18,13 @@
     <div class="protected-main">
       <n-layout-content class="transparent protected-content" content-class="protected-scroll">
         <main class="protected-page" :class="{ 'home-page': route.name === 'home' }">
+          <RecoveryAlert
+            v-if="projectProblem && projectCatalog.status !== 'ready'"
+            :message="projectProblem"
+            :busy="projectCatalog.status === 'loading'"
+            :action-label="errorText('Reload projects', 'Projeleri yenile')"
+            @action="loadProjectRegistry"
+          />
           <RouterView />
         </main>
       </n-layout-content>
@@ -61,18 +68,24 @@ import Popup from '@/app/components/GlobalPopup.vue'
 import { useSessionStore } from '@/features/session/stores/session'
 import ReleaseNotesModal from '@/app/components/ReleaseNotesModal.vue'
 import { useReleaseNotesStore } from '@/app/stores/releaseNotes'
-import { formatApiError, formatApiErrorFeedback } from '@/shared/api/apiError'
-import { messageContent } from '@/shared/services/notify'
+import type { ErrorFeedback } from '@/shared/api/apiError'
+import { errorText } from '@/shared/api/errorLanguage'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
 import { createMainMenuOptions, MAIN_MENU_OPTIONS_KEY } from '@/app/services/mainMenu'
 import CommandPalette from '@/app/components/navigation/CommandPalette.vue'
 import { provideFollowMonitor } from '@/features/compliance/composables/useFollowMonitor'
+import { provideJobAttention } from '@/features/attention/composables/useJobAttention'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import { useMediaQuery } from '@/shared/composables/mediaQuery'
 
 const themeVars = useThemeVars()
 const userStore = useSessionStore()
 const projectCatalog = useProjectCatalogStore()
+const projectProblem = ref<ErrorFeedback>('')
 provideFollowMonitor(() =>
+  userStore.isAuthenticated && !userStore.getUser.dashboard_only ? userStore.getUser.id : undefined
+)
+provideJobAttention(() =>
   userStore.isAuthenticated && !userStore.getUser.dashboard_only ? userStore.getUser.id : undefined
 )
 
@@ -120,6 +133,7 @@ watch(
   (userId, previousUserId) => {
     if (!userId || (previousUserId && previousUserId !== userId)) {
       authenticatedShellLoaded.value = false
+      projectProblem.value = ''
       assistantVisible.value = false
       assistantLoaded.value = false
     }
@@ -129,15 +143,19 @@ watch(
 )
 
 async function loadProjectRegistry() {
+  const owner = userStore.getUser.id
   try {
     await projectCatalog.load()
-  } catch (error) {
-    const feedback = formatApiErrorFeedback(
-      error,
-      `Project list could not be refreshed: ${formatApiError(error)}`
-    )
-    if (typeof feedback === 'string') window.$message.warning(feedback)
-    else window.$message.warning(messageContent(feedback), { duration: 0, closable: true })
+    if (owner === userStore.getUser.id) projectProblem.value = ''
+  } catch {
+    if (owner !== userStore.getUser.id) return
+    projectProblem.value = {
+      detail: errorText('Project list could not be refreshed.', 'Proje listesi yenilenemedi.'),
+      hint: errorText(
+        'Check your connection and reload the list.',
+        'Bağlantınızı kontrol edip listeyi yenileyin.'
+      )
+    }
   }
 }
 </script>

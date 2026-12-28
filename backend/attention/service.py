@@ -3,20 +3,21 @@
 from datetime import timedelta
 from itertools import islice
 
-from django.db.models import Count, F, Q, Subquery
+from django.db.models import Count, F, Q
 from django.utils import timezone
 
 from awcenter.job_links import visible_owned_jobs
 from compliance.attention import compliance_attention_items
 from compliance.models import ImportAudit
 from integrations.jira.issue_draft_models import JiraIssueDraft, JiraIssueDraftStatus
-from jobs.models import Job, JobStatus
+from jobs.models import Job
 from jobs.recovery import recovery_hint
 from orgs.access_policy import authorized_project_ids
 from orgs.models import ProjectRoleAssignment
 from users.models import UserInvitation
 
 from .decisions import hidden_item_keys
+from .job_attention import FAILURES, actionable_jobs, public_failure_code
 
 MAX_SOURCE_ITEMS = 6
 MAX_ITEMS = 12
@@ -24,7 +25,8 @@ RECENT_WINDOW = timedelta(days=14)
 INVITATION_WARNING_WINDOW = timedelta(hours=6)
 SEVERITY_ORDER = {"critical": 0, "warning": 1}
 
-def build_action_center(user):
+
+def build_action_center(user, *, include_codes=False):
     """Return one user's bounded and decision-filtered attention payload."""
 
     items = sorted(available_items(user), key=item_sort_key)
@@ -32,7 +34,7 @@ def build_action_center(user):
     return {
         "generated_at": timezone.now(),
         "summary": item_summary(visible_items),
-        "items": [public_item(item) for item in visible_items],
+        "items": [public_item(item, include_codes) for item in visible_items],
     }
 
 
@@ -46,7 +48,7 @@ def available_items(user, requested_id=None):
         candidates = map(factory, query.iterator(chunk_size=32))
         return list(islice((item for item in candidates if item["id"] not in hidden), MAX_SOURCE_ITEMS))
 
-    items = job_items(user, visible)
+    items = job_items(user, visible, requested_id)
     items.extend(jira_draft_items(user, visible))
     items.extend(import_items(user, visible))
     if can_manage_invitations(user):
@@ -55,18 +57,11 @@ def available_items(user, requested_id=None):
     return items
 
 
-def job_items(user, visible):
+def job_items(user, visible, requested_id):
     """Return unresolved recent failures owned by the current user."""
 
-    retried_ids = Job.objects.filter(owner=user, retry_of__isnull=False).values("retry_of_id")
-    jobs = (
-        visible_owned_jobs(user, Job.objects).filter(
-            status=JobStatus.FAILED,
-            updated_at__gte=recent_boundary(),
-        )
-        .exclude(pk__in=Subquery(retried_ids))
-        .order_by("-updated_at", "pk")
-    )
+    owned = visible_owned_jobs(user, Job.objects).filter(updated_at__gte=recent_boundary())
+    jobs = actionable_jobs(user, owned, requested_id=requested_id).order_by("-updated_at", "pk")
     return visible(jobs, job_item)
 
 
@@ -84,7 +79,8 @@ def job_item(job):
         severity="critical",
         title=job.title,
         detail=detail,
-        guidance=recovery_hint(job.error_code),
+        _code=public_failure_code(job),
+        guidance=recovery_hint(public_failure_code(job)),
         action_label="Review job",
         action_path=f"/jobs?job={job.pk}",
         occurred_at=job.updated_at,
@@ -102,9 +98,10 @@ def jira_draft_items(user, visible):
     drafts = (
         JiraIssueDraft.objects.filter(
             owner=user,
-            status__in=[JiraIssueDraftStatus.APPROVED, JiraIssueDraftStatus.FAILED],
+            status__in=[JiraIssueDraftStatus.APPROVED, *FAILURES],
             updated_at__gte=recent_boundary(),
         )
+        .exclude(status__in=FAILURES, publication_job__status__in=FAILURES, publication_job__owner=user)
         .annotate(
             project_count=Count("projects", distinct=True),
             authorized_project_count=Count(
@@ -125,12 +122,14 @@ def jira_draft_items(user, visible):
 def jira_draft_item(draft):
     """Convert one unresolved JIRA bridge state into a safe attention item."""
 
-    failed = draft.status == JiraIssueDraftStatus.FAILED
+    failed = draft.status in FAILURES
     detail = "Approved draft awaits publication."
     if failed:
         detail = draft.last_error_message or "AW Center could not confirm publication of this draft in JIRA."
     return attention_item(
         identifier=f"jira-draft:{draft.pk}", kind="jira_draft",
+        _code=("RECONCILIATION_REQUIRED" if draft.status == "reconciliation_required"
+               else "JIRA_DRAFT_PUBLISH_FAILED" if failed else None),
         severity="critical" if failed else "warning",
         title=draft.summary, detail=detail,
         guidance=(recovery_hint(draft.last_error_code or "JIRA_DRAFT_PUBLISH_FAILED") if failed
@@ -160,9 +159,11 @@ def import_item(audit):
     """Convert one sanitized import audit into an attention item."""
 
     failed = audit.status == ImportAudit.Status.FAILED
+    code = "IMPORT_ROWS_REJECTED"
     detail = f"{audit.rejected_count} of {audit.total_rows} rows rejected."
     guidance = "Review the recorded row errors, correct the source file, and import again."
     if audit.skipped_count:
+        code = "IMPORT_ROWS_SKIPPED"
         detail = f"{audit.skipped_count} of {audit.total_rows} rows skipped due to project permissions."
         if audit.rejected_count:
             detail += f" {audit.rejected_count} rejected due to errors."
@@ -170,13 +171,16 @@ def import_item(audit):
     elif failed:
         first = next(iter(audit.error_summary or []), {})
         if isinstance(first, dict) and first.get("code") in ("IMPORT_TARGET_CONFLICT", "VERSION_CONFLICT"):
+            code = "IMPORT_TARGET_CONFLICT"
             detail = "The import targets changed after preview."
             guidance = "Run a new preview and review the changes before confirming the import."
         else:
+            code = "IMPORT_CONFIRMATION_FAILED"
             detail = "AW Center could not finish confirming this import."
             guidance = "Review the import history and current records before starting a new preview."
     return attention_item(
         identifier=f"import:{audit.pk}",
+        _code=code,
         kind="import",
         severity="critical" if failed else "warning",
         title=f"CompDoc import: {audit.source_filename}",
@@ -231,10 +235,13 @@ def item_sort_key(item):
     return SEVERITY_ORDER[item["severity"]], -item["_sort_at"].timestamp()
 
 
-def public_item(item):
+def public_item(item, include_codes=False):
     """Remove internal ranking metadata from one response item."""
 
-    return {key: value for key, value in item.items() if not key.startswith("_")}
+    result = {key: value for key, value in item.items() if not key.startswith("_")}
+    if include_codes and item.get("_code"):
+        result["code"] = item["_code"]
+    return result
 
 
 def item_summary(items):

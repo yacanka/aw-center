@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from awcenter.api_errors import error_response
 from awcenter.private_files import PrivateFileIntegrityError, open_verified_private_file
-from awcenter.job_links import job_links, visible_owned_jobs
+from awcenter.job_links import job_links, jobs_needing_attention, visible_owned_jobs
 from awcenter.job_executors import queue_job_kinds
 from .models import Job, JobStatus, WorkerHeartbeat
 from .serializers import JobDetailSerializer, JobSerializer
@@ -29,6 +29,7 @@ def owned_jobs(request):
 
 
 class JobFilters(serializers.Serializer):
+    attention = serializers.BooleanField(required=False)
     status = serializers.CharField(max_length=200, required=False)
     kind = serializers.CharField(max_length=64, required=False)
     date_from = serializers.DateField(required=False)
@@ -71,6 +72,8 @@ def job_list(request):
     filters = JobFilters(data=request.query_params)
     filters.is_valid(raise_exception=True)
     queryset = filter_jobs(owned_jobs(request), filters.validated_data)
+    if filters.validated_data.get("attention"):
+        queryset = jobs_needing_attention(request.user, queryset)
     from awcenter.pagination import StandardResultsSetPagination
     paginator = StandardResultsSetPagination()
     page = paginator.paginate_queryset(queryset, request)

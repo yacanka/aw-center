@@ -68,8 +68,9 @@ class JiraIssueDraftApiTests(CatalogTestMixin, JobTestCase):
         self.assertEqual(self.client.get(url).data["jira_draft"]["id"], draft_id)
         self.user.user_permissions.clear()
         self.client.force_authenticate(type(self.user).objects.get(pk=self.user.pk))
-        self.assertIsNone(self.client.get(url).data["jira_draft"])
-        self.assertIsNone(self.client.get("/api/jobs/").data["results"][0]["jira_draft"])
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.get(f"{url}download/").status_code, 404)
+        self.assertEqual(self.client.get("/api/jobs/").data["results"], [])
 
     def test_create_requires_minutes_access_and_is_exactly_replayable(self):
         blocked = self.client.post(

@@ -7,6 +7,9 @@ import {
   type Router
 } from 'vue-router'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
+import { readWithRetry } from '@/shared/api/readWithRetry'
+import { errorText } from '@/shared/api/errorLanguage'
+import { jobAccessLost } from '../jobFeedback'
 import {
   cancelJob,
   downloadJob,
@@ -28,6 +31,7 @@ class PageJobMonitor {
   private readonly downloads = useLatestRequest()
   private readonly polling = usePolling(() => this.refresh())
   private pendingAction?: Ref<boolean>
+  private read?: AbortController
   private disposed = false
   // Ephemeral intent, never inferred from the URL, stored job or polling response.
   private downloadId?: string
@@ -49,14 +53,17 @@ class PageJobMonitor {
     if (!jobId || this.disposed || this.pendingAction) return
     this.polling.stop()
     const current = this.requests.begin()
+    this.read?.abort()
+    this.read = new AbortController()
     try {
-      const next = await fetchJob(jobId)
+      const next = await readWithRetry((signal) => fetchJob(jobId, signal), this.read.signal)
       if (!current()) return
       this.setJob(next, false)
       // An automatic poll of the previous job cannot resolve a failed submission.
       if (clearError) this.errorMessage.value = ''
     } catch (error) {
       if (!current()) return
+      if (jobAccessLost(error)) this.reset()
       this.errorMessage.value = formatApiErrorFeedback(error)
     }
   }
@@ -138,7 +145,8 @@ class PageJobMonitor {
     await this.runAction(
       this.cancelling,
       () => cancelJob(currentJob.id),
-      () => window.$message.success('Cancellation requested.')
+      () =>
+        window.$message.success(errorText('Cancellation requested.', 'İptal isteği gönderildi.'))
     )
   }
 
@@ -201,6 +209,8 @@ class PageJobMonitor {
   }
 
   private invalidateRequests(): void {
+    this.read?.abort()
+    this.read = undefined
     this.requests.invalidate()
     this.polling.stop()
     if (this.pendingAction) this.pendingAction.value = false

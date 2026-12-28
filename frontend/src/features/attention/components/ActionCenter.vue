@@ -2,42 +2,71 @@
   <n-card class="action-center" size="small">
     <template #header>
       <n-flex align="center">
-        <span>Needs attention</span>
+        <span>{{ errorText('Needs attention', 'İncelenecekler') }}</span>
         <n-tag v-if="summary.critical" size="small" type="error">
-          {{ summary.critical }} critical
+          {{ summary.critical }} {{ errorText('critical', 'kritik') }}
         </n-tag>
         <n-tag v-if="summary.warning" size="small" type="warning">
-          {{ summary.warning }} warning
+          {{ summary.warning }} {{ errorText('warning', 'uyarı') }}
         </n-tag>
       </n-flex>
     </template>
     <template #header-extra>
-      <n-button quaternary size="small" :loading="loading" @click="loadItems">Refresh</n-button>
+      <n-button quaternary size="small" :loading="loading" @click="loadItems">{{
+        errorText('Refresh', 'Yenile')
+      }}</n-button>
     </template>
 
+    <n-button
+      size="small"
+      secondary
+      @click="router.push({ name: 'jobs', query: { status: 'attention' } })"
+    >
+      {{ errorText('Jobs needing attention', 'Müdahale bekleyen işler') }}
+    </n-button>
     <n-alert v-if="errorMessage" type="error" :bordered="false">
       <ErrorMessage :message="errorMessage" />
     </n-alert>
     <n-skeleton v-else-if="loading && !items.length" text :repeat="3" />
     <n-alert v-else-if="!items.length" type="success" :bordered="false">
-      No recent workflow needs intervention.
+      {{
+        errorText(
+          'No recent workflow needs intervention.',
+          'Son işlemlerde müdahale gerektiren bir durum yok.'
+        )
+      }}
     </n-alert>
     <n-list v-else hoverable clickable>
-      <n-list-item v-for="item in items" :key="item.id" @click="openItem(item)">
+      <n-list-item
+        v-for="item in items"
+        :key="item.id"
+        :data-attention-job="item.kind === 'job' ? item.id.slice(4) : undefined"
+        @click="openItem(item)"
+      >
         <n-thing :title="item.title" :description="item.kind === 'job' ? undefined : item.detail">
           <template #header-extra>
             <n-tag size="small" :type="item.severity === 'critical' ? 'error' : 'warning'">
-              {{ attentionLabels[item.kind] }}
+              {{ errorText(attentionLabels[item.kind], turkishLabels[item.kind]) }}
             </n-tag>
           </template>
           <n-space vertical size="small">
             <ErrorMessage
               v-if="item.kind === 'job'"
-              :message="errorFeedback(item.detail, item.guidance)"
+              :message="
+                formatApiErrorFeedback({
+                  detail: item.detail,
+                  code: item.code || 'JOB_FAILED',
+                  recovery_hint: item.guidance
+                })
+              "
             />
             <n-text v-else>{{ item.guidance }}</n-text>
             <n-text depth="3">
-              {{ item.due_at ? `Due ${formatDate(item.due_at)}` : formatDate(item.occurred_at) }}
+              {{
+                item.due_at
+                  ? `${errorText('Due', 'Son tarih')} ${formatDate(item.due_at)}`
+                  : formatDate(item.occurred_at)
+              }}
             </n-text>
           </n-space>
           <template #action>
@@ -59,10 +88,10 @@
                 :loading="activeDecision === item.id"
                 @click.stop="decide(item, 'snooze')"
               >
-                Snooze 24h
+                {{ errorText('Snooze 24h', '24 saat ertele') }}
               </n-button>
               <n-button size="small" quaternary @click.stop="confirmDismiss(item)">
-                Dismiss
+                {{ errorText('Dismiss', 'Gizle') }}
               </n-button>
             </n-flex>
           </template>
@@ -80,9 +109,12 @@ import { useFollowMonitor } from '@/features/compliance/composables/useFollowMon
 import CompDocMailDraft from '@/features/compliance/components/CompDocMailDraft.vue'
 import type { MailTarget } from '@/features/compliance/api/mailDraft'
 import { formatTurkishDateTime } from '@/shared/utils/time'
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { errorFeedback, formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
+import { errorText, usesTurkishErrors } from '@/shared/api/errorLanguage'
+import { useJobAttentionVersion } from '../composables/useJobAttention'
+import { localizeAttention, turkishLabels } from '../localizeAttention'
 import {
   attentionLabels,
   fetchActionCenter,
@@ -98,8 +130,12 @@ const emit = defineEmits<{
   single: [value: AttentionItem | undefined]
 }>()
 const monitor = useFollowMonitor()
+const changes = useJobAttentionVersion()
 let request = 0
-const items = ref<AttentionItem[]>([])
+const source = ref<AttentionItem[]>([])
+const items = computed(() =>
+  usesTurkishErrors() ? source.value.map(localizeAttention) : source.value
+)
 const summary = ref<AttentionSummary>({ total: 0, critical: 0, warning: 0 })
 const loading = ref(false)
 const errorMessage = ref<ErrorFeedback>('')
@@ -118,6 +154,7 @@ watch(
 watch(summary, (value) => emit('summary', value), { deep: true })
 onMounted(loadItems)
 if (monitor) watch(monitor.attentionVersion, loadItems)
+if (changes) watch(changes, loadItems)
 
 async function loadItems(): Promise<void> {
   const current = ++request
@@ -125,12 +162,12 @@ async function loadItems(): Promise<void> {
   try {
     const response = await fetchActionCenter()
     if (current !== request) return
-    items.value = response.items
+    source.value = response.items
     summary.value = response.summary
     errorMessage.value = ''
   } catch (error) {
     if (current !== request) return
-    items.value = []
+    source.value = []
     summary.value = { total: 0, critical: 0, warning: 0 }
     errorMessage.value = formatApiErrorFeedback(error)
   } finally {
@@ -143,11 +180,16 @@ async function openItem(item: AttentionItem): Promise<void> {
 }
 
 async function decide(item: AttentionItem, action: AttentionDecisionAction): Promise<void> {
+  if (activeDecision.value) return
   activeDecision.value = item.id
   try {
     await updateAttentionDecision(item.id, action)
     removeItem(item)
-    window.$message.success(action === 'snooze' ? 'Snoozed for 24 hours.' : 'Item dismissed.')
+    window.$message.success(
+      action === 'snooze'
+        ? errorText('Snoozed for 24 hours.', '24 saat ertelendi.')
+        : errorText('Item dismissed.', 'Kayıt gizlendi.')
+    )
     await loadItems()
   } catch (error) {
     showErrorMessage(formatApiErrorFeedback(error))
@@ -158,16 +200,19 @@ async function decide(item: AttentionItem, action: AttentionDecisionAction): Pro
 
 function confirmDismiss(item: AttentionItem): void {
   window.$dialog.warning({
-    title: 'Dismiss attention item',
-    content: 'Hide this item from your Action Center? The underlying record will not change.',
-    positiveText: 'Dismiss',
-    negativeText: 'Keep',
+    title: errorText('Dismiss attention item', 'Kaydı gizle'),
+    content: errorText(
+      'Hide this item from your Action Center? The underlying record will not change.',
+      'Bu öğe listeden gizlensin mi? Asıl kayıt korunacak.'
+    ),
+    positiveText: errorText('Dismiss', 'Gizle'),
+    negativeText: errorText('Keep', 'Vazgeç'),
     onPositiveClick: () => decide(item, 'dismiss')
   })
 }
 
 function removeItem(item: AttentionItem): void {
-  items.value = items.value.filter((candidate) => candidate.id !== item.id)
+  source.value = source.value.filter((candidate) => candidate.id !== item.id)
   summary.value.total = Math.max(summary.value.total - 1, 0)
   summary.value[item.severity] = Math.max(summary.value[item.severity] - 1, 0)
 }

@@ -26,11 +26,11 @@ import {
 } from 'naive-ui'
 import type { Job } from '@/features/jobs/api/jobs'
 
-const route = reactive({ query: {} as { job?: string } })
+const route = reactive({ query: {} as { job?: string; status?: string } })
 vi.mock('@/features/session/stores/session', () => ({
   useSessionStore: () => ({ getUser: { id: 71 } })
 }))
-vi.mock('vue-router', () => ({ useRoute: () => route }))
+vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ replace: vi.fn() }) }))
 vi.mock('@/features/jobs/api/jobs', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/features/jobs/api/jobs')>()),
   fetchJobs: vi.fn(),
@@ -131,6 +131,65 @@ afterEach(() => {
 })
 
 describe('Job Center polling lifecycle', () => {
+  it('identifies a partial cover generation without hiding the available output', async () => {
+    vi.mocked(api.fetchJobs).mockResolvedValueOnce({
+      ...page('cover'),
+      results: [
+        {
+          ...job('cover'),
+          status: 'succeeded',
+          download_url: '/api/jobs/cover/download/',
+          output_name: 'completed.zip',
+          result_summary: {
+            type: 'cover_pages',
+            warning_count: 1,
+            created_count: 2,
+            skipped_count: 1,
+            skipped_rows: [{ row: 12, missing: ['Panel'] }]
+          }
+        }
+      ]
+    })
+    const wrapper = center()
+    await flushPromises()
+    expect(wrapper.text()).toContain('Partially completed')
+    expect(wrapper.text()).toContain('2 cover pages created')
+    expect(wrapper.text()).toContain('Download completed.zip')
+  })
+  it('uses a dedicated server filter for actionable jobs without hiding failure history', async () => {
+    route.query.status = 'attention'
+    const wrapper = center()
+    await flushPromises()
+    expect(api.fetchJobs).toHaveBeenLastCalledWith(
+      1,
+      20,
+      expect.objectContaining({ attention: true })
+    )
+    wrapper.getComponent(NSelect).vm.$emit('update:value', 'failed,reconciliation_required')
+    await flushPromises()
+    expect(api.fetchJobs).toHaveBeenLastCalledWith(
+      1,
+      20,
+      expect.objectContaining({
+        status: 'failed,reconciliation_required',
+        attention: undefined
+      })
+    )
+  })
+  it('clears the job and closes its drawer when live authorization is revoked', async () => {
+    route.query.job = 'lost'
+    vi.mocked(api.fetchJob)
+      .mockResolvedValueOnce(job('lost'))
+      .mockRejectedValueOnce({ response: { status: 404 } })
+    const wrapper = center()
+    await flushPromises()
+    const drawer = wrapper.findComponent({ name: 'JobDetailDrawer' })
+    expect(drawer.props('job').id).toBe('lost')
+    await vi.advanceTimersByTimeAsync(3000)
+    await flushPromises()
+    expect(drawer.props('job')).toBeNull()
+    expect(drawer.props('show')).toBe(false)
+  })
   it('applies filters without a submit, remembers status and keeps free text private', async () => {
     const wrapper = center()
     await flushPromises()

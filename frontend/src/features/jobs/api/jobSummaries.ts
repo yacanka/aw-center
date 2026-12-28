@@ -17,6 +17,12 @@ export interface JobResultSummary {
   source_updated_at?: string
   missing_recommended_fields?: string[]
   warning_count?: number
+  created_count?: number
+  confirmed_count?: number
+  failed_count?: number
+  uncertain_count?: number
+  skipped_count?: number
+  skipped_rows?: Array<{ row: number; missing: string[] }>
   readiness_score?: number
   readiness_level?: 'ready' | 'review'
   readiness_checks?: DccReadinessCheck[]

@@ -56,7 +56,14 @@ it('renders every server-produced kind, opens its deep link, and posts both acti
   http.post.mockResolvedValue({})
   const wrapper = render()
   await flushPromises()
-  expect(http.get).toHaveBeenCalledExactlyOnceWith('attention/')
+  expect(http.get).toHaveBeenCalledExactlyOnceWith('attention/', {
+    params: { include_codes: true }
+  })
+  await wrapper
+    .findAll('button')
+    .find((button) => button.text() === 'Jobs needing attention')!
+    .trigger('click')
+  expect(push).toHaveBeenCalledWith({ name: 'jobs', query: { status: 'attention' } })
   expect(new Set(data.items.map((item) => item.kind))).toEqual(
     new Set(Object.keys(attentionLabels))
   )
@@ -106,7 +113,11 @@ it.each(fixture.integration_errors)(
 
 it('rejects unknown item kinds and invalid action paths', () => {
   const sample = fixture.attention.items[0]
-  for (const change of [{ kind: 'irrelevant' }, { action_path: '//external.example' }]) {
+  for (const change of [
+    { kind: 'irrelevant' },
+    { action_path: '//external.example' },
+    { code: 'invalid code' }
+  ]) {
     expect(() =>
       normalizeActionCenter({ ...fixture.attention, items: [{ ...sample, ...change }] })
     ).toThrow()

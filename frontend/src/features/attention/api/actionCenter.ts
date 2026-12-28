@@ -19,6 +19,7 @@ export interface AttentionItem {
   severity: AttentionSeverity
   title: string
   detail: string
+  code?: string
   guidance: string
   action_label: string
   action_path: string
@@ -57,6 +58,8 @@ function isItem(value: unknown): value is AttentionItem {
       (key) => typeof value[key] === 'string'
     ) &&
     (value.due_at == null || typeof value.due_at === 'string') &&
+    (value.code === undefined ||
+      (typeof value.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(value.code))) &&
     (value.mail_target === undefined ||
       (value.kind === 'compliance_overdue' &&
         record(value.mail_target) &&
@@ -94,7 +97,7 @@ export function normalizeActionCenter(value: unknown): ActionCenterResponse {
 
 /** Return the current user's permission-aware cross-workflow attention queue. */
 export async function fetchActionCenter(): Promise<ActionCenterResponse> {
-  const response = await axios.get<unknown>('attention/')
+  const response = await axios.get<unknown>('attention/', { params: { include_codes: true } })
   return normalizeActionCenter(response.data)
 }
 
