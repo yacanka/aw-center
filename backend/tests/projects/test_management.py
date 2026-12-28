@@ -163,6 +163,24 @@ class ProjectManagementTests(TestCase):
         guarded.force_login(self.user)
         self.assertEqual(guarded.post("/api/projects/management/", {}).status_code, 403)
 
+    def test_doors_default_is_private_validated_and_versioned(self):
+        root = "/api/projects/management/"
+        payload = {"name": "Example", "slug": "example", "capabilities": ["compliance"],
+                   "doors_module_path": "/Engineering/Register"}
+        created = self.client.post(root, payload, format="json")
+        self.assertEqual(created.status_code, 201)
+        self.assertNotIn("doors_module_path", self.client.get("/api/projects/").data[0])
+        base = "/api/projects/example/compliance-documents/"
+        for endpoint in ("imports/doors/settings/", "exports/doors/availability/"):
+            self.assertEqual(self.client.get(base + endpoint).data["default_module_path"], payload["doors_module_path"])
+        item = root + "items/example/"
+        for path in ("/Engineering", "/../Register", "relative/path", "/Project//Module", "/Project/Module "):
+            self.assertEqual(self.client.patch(item, {"version": 1, "doors_module_path": path}, format="json").status_code, 400)
+        self.assertEqual(self.client.get(item).data["doors_module_path"], payload["doors_module_path"])
+        self.assertEqual(self.client.patch(item, {"version": 1, "doors_module_path": ""}, format="json").status_code, 200)
+        self.assertEqual(self.client.get(item + "history/").data[0]["fields"], ["doors_module_path"])
+        self.assertEqual(self.client.get(base + "imports/doors/settings/").data, {"module_path": ""})
+
     def test_versioned_settings_and_catalog(self):
         url = "/api/projects/management/"
         self.client.post(url, {"name": "Example", "slug": "example", "capabilities": ["compliance"],

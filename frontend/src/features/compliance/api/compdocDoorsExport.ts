@@ -16,6 +16,7 @@ export type DoorsExportCounts = Record<DoorsExportAction, number>
 export interface DoorsExportAvailability {
   allowed: boolean
   available: boolean
+  default_module_path?: string
 }
 
 export interface DoorsExportChange {
@@ -67,7 +68,12 @@ export async function getDoorsExportAvailability(project: string, signal?: Abort
       signal
     }
   )
-  return { allowed: data.allowed === true, available: data.available === true }
+  return {
+    allowed: data.allowed === true,
+    available: data.available === true,
+    default_module_path:
+      typeof data.default_module_path === 'string' ? data.default_module_path : ''
+  }
 }
 
 export async function queueDoorsExportPreview(

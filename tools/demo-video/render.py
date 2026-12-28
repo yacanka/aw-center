@@ -19,7 +19,7 @@ WORK = OUT / '.work'
 HERE = Path(__file__).resolve().parent
 TITLE = 'AW_Center_Tanitim_TR'
 MODULES = {
-    'home':'Çalışma alanı', 'login':'Oturum ve hesap erişimi', 'compdocs':'Uygunluk belgeleri',
+    'home':'Çalışma alanı', 'login':'Oturum ve hesap erişimi', 'compdocs':'Uyumluluk dokümanları',
     'jira':'JIRA', 'jobs':'İş geçmişi', 'compare':'Belge karşılaştırma',
     'pdf':'PDF araçları', 'media-converter':'Medya dönüştürücü', 'integrations':'Entegrasyon kataloğu',
     'accelerator':'Outlook', 'pptxGallery':'Sunum galerisi', 'ddfAssistant':'Doküman yorumları',

@@ -11,7 +11,7 @@ from django.dispatch import receiver
 
 
 from .ata import is_single_line, normalize_ata_chapter, validate_ata_chapter
-from .doors_paths import MAX_DOORS_PATH_LENGTH, validate_doors_folder_path
+from .doors_paths import MAX_DOORS_PATH_LENGTH, validate_doors_folder_path, validate_doors_module_path
 
 
 def normalize_panel_name(name: str) -> str:
@@ -81,6 +81,9 @@ class ProjectConfiguration(models.Model):
     dcc_label = models.CharField(max_length=255, blank=True)
     dcc_template_name = models.CharField(max_length=255, blank=True)
     mail_template_name = models.CharField(max_length=255, blank=True)
+    doors_module_path = models.CharField(
+        max_length=MAX_DOORS_PATH_LENGTH, blank=True, validators=[validate_doors_module_path],
+    )
     numarator_formats = models.JSONField(default=list, blank=True)
 
 

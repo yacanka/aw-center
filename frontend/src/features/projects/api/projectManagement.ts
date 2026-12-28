@@ -10,6 +10,7 @@ export interface ManagedProject extends ProjectSelection {
   artwork: string
   jira_component: string
   aliases: string[]
+  doors_module_path: string
   numarator_formats: string[]
   dcc_label: string
   dcc_template_name: string

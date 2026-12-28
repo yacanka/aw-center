@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { ref } from 'vue'
+import { ArrowDownload24Regular } from '@vicons/fluent'
+import { saveBlobAsFile } from '@/shared/services/download'
+import DashboardExecutableDownload from '@/features/compliance/components/DashboardExecutableDownload.vue'
+import { exportDashboardJson } from '@/features/compliance/api/compdocFiles'
 import { useSessionStore } from '@/features/session/stores/session'
 import ProjectActionButton from '../components/ProjectActionButton.vue'
 import ProjectManagement from '../components/ProjectManagement.vue'
@@ -34,6 +38,22 @@ async function load(refresh = false) {
   }
 }
 
+const exporting = ref(false)
+const exportError = ref<ErrorFeedback>('')
+
+async function downloadDashboardJson() {
+  if (exporting.value) return
+  exporting.value = true
+  exportError.value = ''
+  try {
+    saveBlobAsFile(await exportDashboardJson(), 'certification-dashboard.json')
+  } catch (cause) {
+    exportError.value = formatApiErrorFeedback(cause)
+  } finally {
+    exporting.value = false
+  }
+}
+
 const active = ref('manage')
 function changeTab(value: string) {
   active.value = value
@@ -49,6 +69,21 @@ function changeTab(value: string) {
     @update:value="changeTab"
   >
     <n-tab-pane name="manage" tab="Proje yönetimi"><ProjectManagement /></n-tab-pane>
+    <n-tab-pane name="dashboard" tab="Dashboard">
+      <n-card title="Certification Dashboard">
+        <n-flex v-if="catalog.complianceProjects.length" align="center">
+          <DashboardExecutableDownload :project="catalog.complianceProjects[0].slug" />
+          <n-button :disabled="exporting" :loading="exporting" @click="downloadDashboardJson">
+            <template #icon><ArrowDownload24Regular aria-hidden="true" /></template>
+            Download dashboard JSON
+          </n-button>
+        </n-flex>
+        <n-empty v-else description="Etkin bir uyumluluk dokümanları projesi bulunamadı." />
+        <n-alert v-if="exportError" type="error" role="alert"
+          ><ErrorMessage :message="exportError"
+        /></n-alert>
+      </n-card>
+    </n-tab-pane>
     <n-tab-pane name="overview" tab="Genel bakış">
       <n-card title="Projects">
         <template #header-extra>

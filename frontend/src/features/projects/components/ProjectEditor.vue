@@ -5,6 +5,7 @@ import { errorText } from '@/shared/api/errorLanguage'
 import { getApiErrorCode } from '@/shared/api/apiError'
 import { computed, ref } from 'vue'
 import { useThemeVars, type UploadFileInfo } from 'naive-ui'
+import CertificationTargetsEditor from '@/features/compliance/components/CertificationTargetsEditor.vue'
 import ProjectArtworkPicker from './ProjectArtworkPicker.vue'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { formatTurkishDateTime } from '@/shared/utils/time'
@@ -272,6 +273,14 @@ async function upload() {
                 <template #feedback>Kayıttan sonra proje kodu değiştirilemez.</template>
               </n-form-item>
             </div>
+            <n-form-item label="Modüller" required>
+              <n-select
+                v-model:value="form.capabilities"
+                multiple
+                :options="moduleOptions"
+                placeholder="Modül seçin"
+              />
+            </n-form-item>
             <n-h3>Proje seçici</n-h3>
             <n-form-item label="Grup"
               ><n-select
@@ -302,31 +311,33 @@ async function upload() {
         </n-tab-pane>
         <n-tab-pane name="integrations" tab="Entegrasyonlar">
           <n-form :disabled="saving" label-placement="top">
-            <n-form-item label="Modüller" required>
-              <n-select
-                v-model:value="form.capabilities"
-                multiple
-                :options="moduleOptions"
-                placeholder="Modül seçin"
-              />
-            </n-form-item>
-            <n-card
-              v-if="form.capabilities.includes('compliance')"
-              size="small"
-              class="integration"
-              title="Numarator"
-            >
+            <n-card size="small" class="integration" title="DOORS">
+              <n-form-item label="Varsayılan modül yolu">
+                <n-input
+                  v-model:value="form.doors_module_path"
+                  :input-props="{ 'aria-label': 'DOORS modül yolu' }"
+                  :maxlength="1024"
+                  clearable
+                  placeholder="/Proje/Klasör/Modül"
+                />
+                <template #feedback
+                  >Uyumluluk dokümanlarını içe ve dışa aktarırken bu yol önerilir. Yazma izinleri
+                  ayrıca denetlenir.</template
+                >
+              </n-form-item>
+            </n-card>
+            <n-card size="small" class="integration" title="Numaratör">
               <template #header-extra
                 ><n-tooltip trigger="hover"
                   ><template #trigger
-                    ><n-button circle size="small" aria-label="Numarator yardımı"
+                    ><n-button circle size="small" aria-label="Numaratör yardımı"
                       >?</n-button
                     ></template
                   >Her kodu ayrı girip Enter ile onaylayın. Örneğin CP veya DOC-01. Boş bırakırsanız
                   projeye özel format kullanılmaz.</n-tooltip
                 ></template
               >
-              <n-form-item label="Numarator formatları" :show-feedback="false"
+              <n-form-item label="Numaratör formatları" :show-feedback="false"
                 ><n-dynamic-tags v-model:value="form.numarator_formats" :max="100"
               /></n-form-item>
             </n-card>
@@ -378,6 +389,11 @@ async function upload() {
           tab="Sertifika"
         >
           <n-space vertical>
+            <CertificationTargetsEditor
+              v-if="current.enabled"
+              :key="current.slug"
+              :project="current.slug"
+            />
             <n-text>{{
               current.has_tc_certificate
                 ? 'Kayıtlı TC sertifikası yeni PDF ile değiştirilecek.'

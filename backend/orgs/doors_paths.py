@@ -8,6 +8,12 @@ from django.core.exceptions import ValidationError
 MAX_DOORS_PATH_LENGTH = 1024
 
 
+def validate_doors_module_path(value):
+    validate_doors_folder_path(value)
+    if value.count("/") < 2:
+        raise ValidationError("Include the module name and its parent folder or project.")
+
+
 def validate_doors_folder_path(value):
     """Accept an absolute, unambiguous folder path with exact segment spelling."""
     if not isinstance(value, str) or not value.startswith('/') or len(value) > MAX_DOORS_PATH_LENGTH:

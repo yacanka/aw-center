@@ -623,7 +623,8 @@ for (const theme of ['light', 'dark'] as const) {
       })
       await page.route(
         '**/api/projects/aesa/compliance-documents/imports/doors/settings/',
-        (route) => json(route, { module_path: '/AESA/Compliance' })
+        (route) =>
+          json(route, { module_path: '/AESA/Compliance', default_module_path: '/AESA/Default' })
       )
 
       await page.goto('/app/compdocs/aesa')
@@ -640,6 +641,7 @@ for (const theme of ['light', 'dark'] as const) {
       await importButton.click()
       await importMenu.getByRole('menuitem', { name: 'Import DOORS' }).click()
       await expect(page.getByText('Import from DOORS', { exact: true })).toBeVisible()
+      await expect(page.getByPlaceholder('/Project/Folder/Module')).toHaveValue('/AESA/Default')
       await page.keyboard.press('Escape')
       await expect(page.getByText('Import from DOORS', { exact: true })).toBeHidden()
 

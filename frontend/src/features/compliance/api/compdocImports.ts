@@ -163,7 +163,10 @@ export async function confirmCompdocImport(
 /** Restore the latest successful module path within the authorized project. */
 export async function fetchDoorsImportSettings(collectionPath: string, signal?: AbortSignal) {
   return (
-    await axios.get<{ module_path: string }>(`${collectionPath}imports/doors/settings/`, { signal })
+    await axios.get<{ module_path: string; default_module_path?: string }>(
+      `${collectionPath}imports/doors/settings/`,
+      { signal }
+    )
   ).data
 }
 

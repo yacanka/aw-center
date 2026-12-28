@@ -7,6 +7,7 @@ from django.db.models import F
 from rest_framework import serializers
 from rest_framework.exceptions import APIException, ValidationError
 
+from orgs.doors_paths import MAX_DOORS_PATH_LENGTH, validate_doors_module_path
 from orgs.models import (
     Project, ProjectCapability, ProjectChange, ProjectComponent, ProjectConfiguration, ProjectGroup,
 )
@@ -72,6 +73,10 @@ class ProjectInput(StrictSerializer):
     dcc_label = Text(max_length=255, allow_blank=True, default="")
     dcc_template_name = Text(max_length=255, allow_blank=True, default="")
     mail_template_name = serializers.RegexField(r"^[A-Za-z0-9_-]{1,255}\Z", allow_blank=True, default="")
+    doors_module_path = Text(
+        max_length=MAX_DOORS_PATH_LENGTH, allow_blank=True, default="", trim_whitespace=False,
+        validators=[validate_doors_module_path],
+    )
     numarator_formats = serializers.ListField(
         child=serializers.RegexField(r"^[A-Za-z0-9._-]{1,100}\Z"), max_length=100, default=list,
     )

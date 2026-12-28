@@ -13,6 +13,7 @@ from awcenter.file_security import OOXML_WORKBOOK_POLICY, validate_request_uploa
 from awcenter.pagination import StandardResultsSetPagination
 from jobs.models import Job, JobStatus
 from orgs.access_policy import has_compliance_permission, require_compliance_permission
+from projects.configuration import doors_defaults
 from users.dashboard_role import is_dashboard_user
 
 from .dashboard_access import DASHBOARD_DOORS_MODULE_KEY, require_write_integration
@@ -154,13 +155,21 @@ class DoorsImportInputSerializer(serializers.Serializer):
 
 
 class DoorsImportSettingsView(ProjectComplianceMixin, APIView):
-    """Restore the module used in the latest successful import for this project."""
+    """Offer the configured default and the last successfully imported module separately."""
 
     required_permission = "integrate"
 
     def get(self, request, project_slug):
         saved = DoorsImportMapping.objects.filter(project=self.project).first()
-        return Response({"module_path": saved.module_path if saved else ""})
+        last_path = saved.module_path if saved else ""
+        defaults = doors_defaults(self.project)
+        # Dashboard-only sessions can only submit an already mapped module.
+        if defaults and is_dashboard_user(request.user) and defaults["default_module_path"] != last_path:
+            defaults = {}
+        return Response(
+            {"module_path": last_path, **defaults},
+            headers={"Cache-Control": "private, no-store"},
+        )
 
 
 class DoorsImportSourceView(ProjectComplianceMixin, APIView):

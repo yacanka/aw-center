@@ -291,7 +291,10 @@ async function setActive(active: boolean) {
   const { signal } = requests.start()
   try {
     const settings = await fetchDoorsImportSettings(props.collectionPath, signal)
-    if (!signal.aborted) suggestedPath.value = settings.module_path
+    if (signal.aborted) return
+    suggestedPath.value = settings.module_path
+    if (!modulePath.value && settings.default_module_path)
+      modulePath.value = settings.default_module_path
   } catch (error) {
     if (!signal.aborted)
       notifyError(formatApiErrorFeedback(error), 'DOORS import settings could not be loaded', 0)

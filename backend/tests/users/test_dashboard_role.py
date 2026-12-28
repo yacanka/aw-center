@@ -88,7 +88,7 @@ class DashboardRoleTests(CatalogTestMixin, TestCase):
             self.assertEqual(denied.status_code, 403)
             self.assertEqual(denied.data["code"], "PROJECT_ROLE_REQUIRED")
 
-    def test_certification_targets_require_project_edit_access_and_csrf(self):
+    def test_dashboard_role_cannot_administer_certification_targets(self):
         self.grant(self.project, "compliance", "editor")
         self.user.groups.add(self.group)
         self.client.force_login(self.user)
@@ -97,7 +97,10 @@ class DashboardRoleTests(CatalogTestMixin, TestCase):
         data = {"version": 0, "tc_date": "2027-03-01", "stc_date": None}
         self.assertEqual(self.client.put(url, data, format="json").status_code, 403)
         headers = {"HTTP_X_CSRFTOKEN": self.client.cookies["csrftoken"].value}
-        self.assertEqual(self.client.put(url, data, format="json", **headers).status_code, 200)
+        self.assertEqual(self.client.put(url, data, format="json", **headers).status_code, 403)
+        self.user.is_superuser = True
+        self.user.save(update_fields=["is_superuser"])
+        self.assertEqual(self.client.put(url, data, format="json", **headers).status_code, 403)
         other = url.replace("hys", self.other_project.slug)
         self.assertEqual(self.client.put(other, data, format="json", **headers).status_code, 403)
 

@@ -76,7 +76,7 @@ async function save() {
 </script>
 
 <template>
-  <n-button aria-haspopup="dialog" @click="load()">
+  <n-button quaternary aria-haspopup="dialog" @click="load()">
     <template #icon><CalendarLtr24Regular aria-hidden="true" /></template>
     TC / STC
   </n-button>

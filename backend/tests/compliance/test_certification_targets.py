@@ -31,11 +31,18 @@ class CertificationTargetTests(CatalogTestMixin, TestCase):
         self.assertEqual(self.client.get(self.url.replace("certification-targets/", "dashboard/")).status_code, 200)
         self.assertFalse(CertificationTargetRevision.objects.exists())
 
-    def test_editor_changes_are_scoped_audited_and_versioned(self):
+    def test_editor_cannot_administer_dates(self):
         self.assign("editor")
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+        self.assertEqual(self.client.put(self.url, self.dates, format="json").status_code, 403)
+        self.assertFalse(CertificationTargetRevision.objects.exists())
+
+    def test_admin_changes_are_scoped_audited_and_versioned(self):
+        self.user.is_superuser = True
+        self.user.save(update_fields=["is_superuser"])
         self.assertEqual(self.client.get(self.url).json(), {"tc_date": None, "stc_date": None, "version": 0})
         other_url = self.url.replace("/hys/", "/aesa/")
-        self.assertEqual(self.client.put(other_url, self.dates, format="json").status_code, 403)
+        self.assertEqual(self.client.get(other_url).data["version"], 0)
         saved = {**self.dates, "version": 1}
         self.assertEqual(self.client.put(self.url, self.dates, format="json").json(), saved)
         self.assertEqual(self.client.put(self.url, self.dates, format="json").status_code, 409)
@@ -51,6 +58,16 @@ class CertificationTargetTests(CatalogTestMixin, TestCase):
         self.assertIsNone(second.tc_date)
         self.assertEqual(second.stc_date, first.stc_date)
         self.assertEqual(self.client.put(self.url, saved, format="json").status_code, 409)
+
+    def test_admin_update_requires_csrf(self):
+        self.user.is_superuser = True
+        self.user.save(update_fields=["is_superuser"])
+        session = APIClient(enforce_csrf_checks=True)
+        session.force_login(self.user)
+        session.get("/api/session/")
+        self.assertEqual(session.put(self.url, self.dates, format="json").status_code, 403)
+        headers = {"HTTP_X_CSRFTOKEN": session.cookies["csrftoken"].value}
+        self.assertEqual(session.put(self.url, self.dates, format="json", **headers).status_code, 200)
 
     def test_superuser_and_validation(self):
         self.user.is_superuser = True

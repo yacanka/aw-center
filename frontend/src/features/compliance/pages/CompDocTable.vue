@@ -477,6 +477,7 @@ void projectCatalog.load().catch(() => undefined)
       ref="doorsExport"
       :project="project"
       :available="doorsAvailability.available"
+      :default-path="doorsAvailability.default_module_path"
     />
     <component :is="GraphComponent" v-if="GraphComponent" ref="graph" />
   </template>

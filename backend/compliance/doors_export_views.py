@@ -4,7 +4,6 @@ import json
 from collections.abc import Mapping
 
 from django.conf import settings
-from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.base import ContentFile
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -20,7 +19,8 @@ from jobs.api import job_creation_response
 from jobs.models import Job, JobStatus
 from jobs.serializers import JobSerializer
 from jobs.services import create_job, find_idempotent_job, require_idempotency_key
-from orgs.doors_paths import MAX_DOORS_PATH_LENGTH, validate_doors_folder_path
+from orgs.doors_paths import MAX_DOORS_PATH_LENGTH, validate_doors_module_path
+from projects.configuration import doors_defaults
 
 from .doors_export_access import APPLY_KIND, PREVIEW_KIND, PREVIEW_VALIDITY, approved_databases, can_export_to_doors
 from .project_scope import ProjectComplianceMixin
@@ -32,17 +32,10 @@ class DoorsMatchSerializer(serializers.Serializer):
 
 
 class PreviewSerializer(serializers.Serializer):
-    module_path = serializers.CharField(max_length=MAX_DOORS_PATH_LENGTH, trim_whitespace=False)
+    module_path = serializers.CharField(
+        max_length=MAX_DOORS_PATH_LENGTH, trim_whitespace=False, validators=[validate_doors_module_path],
+    )
     matches = DoorsMatchSerializer(many=True, required=False, default=list, max_length=1000)
-
-    def validate_module_path(self, value):
-        try:
-            validate_doors_folder_path(value)
-        except DjangoValidationError as error:
-            raise serializers.ValidationError(error.messages) from None
-        if value.count("/") < 2:
-            raise serializers.ValidationError("Include the module name and its parent folder or project.")
-        return value
 
     def validate_matches(self, value):
         matches = {str(pair["document_id"]): pair["object_number"] for pair in value}
@@ -78,7 +71,8 @@ class DoorsExportAvailabilityView(ProjectComplianceMixin, APIView):
     def get(self, request, project_slug):
         allowed = can_export_to_doors(request.user, self.project)
         available = allowed and self.project.doors_export_targets.exists() and doors_worker_status()["available"]
-        return Response({"allowed": allowed, "available": available})
+        defaults = doors_defaults(self.project) if allowed else {}
+        return Response({"allowed": allowed, "available": available, **defaults}, headers={"Cache-Control": "private, no-store"})
 
 
 class DoorsExportWriteView(ProjectComplianceMixin, APIView):

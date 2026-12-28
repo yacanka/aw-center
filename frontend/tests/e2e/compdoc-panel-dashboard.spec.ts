@@ -23,7 +23,7 @@ for (const theme of ['light', 'dark'] as const) {
         signals: [{ ...source.signals[0], points: [100, 80, 30, 20][index] }]
       }))
       let hasCertificate = false
-      let targets = { version: 1, tc_date: '2026-07-28', stc_date: '2026-08-05' }
+      const targets = { version: 1, tc_date: '2026-07-28', stc_date: '2026-08-05' }
       await page.setViewportSize({ width, height: 900 })
       await page.emulateMedia({ colorScheme: theme })
       await page.setContent('<h1>TC certificate</h1>')
@@ -81,13 +81,7 @@ for (const theme of ['light', 'dark'] as const) {
           ]
         } else if (path.endsWith('/dashboard/tc-certificate/'))
           return route.fulfill({ contentType: 'application/pdf', body: certificatePdf })
-        else if (path.endsWith('/compliance-documents/certification-targets/')) {
-          if (route.request().method() === 'PUT') {
-            expect(route.request().postDataJSON()).toEqual(targets)
-            targets = { ...targets, version: targets.version + 1 }
-          }
-          body = targets
-        } else if (path.endsWith('/compliance-documents/dashboard/')) {
+        else if (path.endsWith('/compliance-documents/dashboard/')) {
           const summary = dashboardSummary('mmu')
           summary.statuses = [{ value: 'airworthiness_review', label: 'Airworthiness Review' }]
           summary.panels[0].panel_id = '21'
@@ -506,12 +500,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page).toHaveURL(/\/app\/compdocs\/mmu$/)
       await expect.poll(() => listQueries.at(-1)?.has('dashboard_cat')).toBe(false)
       expect(listQueries.at(-1)?.has('dashboard_panel_id')).toBe(false)
-      await page.getByRole('button', { name: 'TC / STC', exact: true }).click()
-      await expect(page.getByPlaceholder('TC hedef tarihi', { exact: true })).toHaveValue(
-        '28.07.2026'
-      )
-      await page.getByRole('button', { name: 'Kaydet', exact: true }).click()
-      await expect.poll(() => targets.version).toBe(2)
+      await expect(page.getByRole('button', { name: 'TC / STC', exact: true })).toHaveCount(0)
     })
   }
 }

@@ -5,7 +5,7 @@
 Each installation stores its catalog in its own database. Fresh installations
 start with zero projects. Repeating migrations or starting a worker does not
 populate it. An active superuser outside the Dashboard User group manages
-the catalog under **Developer → Projeler** (`/app/projects`). A project role
+the catalog under **Administration → Projects** (`/app/projects`). A project role
 alone does not grant these controls.
 
 1. Add the first project manually or import a reviewed catalog. Choose a stable
@@ -15,9 +15,12 @@ alone does not grant these controls.
 2. Set the display order, optional group and short label. The picker uses the
    project name when the short label is blank. Use the same group key and title
    for all members. A new project receives one protected `Unknown` status.
-3. Assign user roles separately. Enabling a module never grants access by itself.
+3. Use the **Proje** tab to select modules. Set the optional DOORS module
+   path and independent Numaratör formats under **Entegrasyonlar**. JIRA and
+   DCC options appear when the JIRA module is selected.
+4. Assign user roles separately. Enabling a module never grants access by itself.
    Verify the project with a user who has the intended domain role.
-4. Open the project again to review changes. If another administrator saved a newer
+5. Open the project again to review changes. If another administrator saved a newer
    version, reload it and review the differences before saving. The catalog is read
    from the database without restarting the web process or workers.
 

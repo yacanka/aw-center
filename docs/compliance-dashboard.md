@@ -125,13 +125,14 @@ restoration. Burndown and Document release status remain visible.
 
 ## Certification targets
 
-In Compliance Docs, choose **TC / STC** to set or clear either date. Users with
-Compliance edit access to the project, including authorized superusers, can
-save changes. The project dashboard exposes the current dates under
+An active superuser outside the Dashboard User group can open
+**Administration → Projects → Proje yönetimi → Düzenle → Sertifika → TC / STC**
+for an enabled Compliance project to set or clear either date. Dates are saved
+separately from the certificate PDF. The dashboard exposes the current dates under
 `certification_targets`. Earlier SQLite snapshots without this table show no
 milestones. These project milestones are independent of document deadlines.
 
-Editors use GET and PUT at
+The administrator uses GET and PUT at
 `/api/projects/<slug>/compliance-documents/certification-targets/`.
 Send both `tc_date` and `stc_date` as ISO dates or null and the current
 `version` (initially zero). A change appends a revision with its editor and
@@ -217,7 +218,7 @@ Regression coverage lives in `tests.compliance.test_dashboard`, `tests.complianc
 
 ## Downloading a public dashboard snapshot
 
-On Certification Dashboard Home, select **Download dashboard JSON**. The file
+Under **Administration → Projects → Dashboard**, select **Download dashboard JSON**. The file
 `certification-dashboard.json` includes all enabled Certification projects for
 which the current session has at least the Compliance Viewer role. Calculations
 use the same Istanbul calendar date across all exported projects.
@@ -238,7 +239,7 @@ The published JSON and earlier versions in the repository history are public.
 
 ## Downloadable Windows viewer
 
-On Certification Dashboard Home, select **Download executable**, enter the full
+Under **Administration → Projects → Dashboard**, select **Download executable**, enter the full
 Windows path of an AW Center SQLite file, and select **EXE indir**. The server
 checks the user's Compliance project access and embeds the path and available
 TC certificate PDFs from the user's accessible projects in that download.

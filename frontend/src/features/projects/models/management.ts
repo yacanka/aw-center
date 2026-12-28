@@ -8,7 +8,7 @@ import {
 
 export const moduleLabels = {
   jira: 'JIRA',
-  compliance: 'Uygunluk dokümanları',
+  compliance: 'Uyumluluk dokümanları',
   organization: 'Organizasyon'
 }
 export const moduleOptions = PROJECT_CAPABILITIES.map((value) => ({
@@ -26,7 +26,8 @@ export const fieldNames: Record<string, string> = {
   artwork: 'Görsel',
   jira_component: 'JIRA bileşeni',
   aliases: 'Alternatif adlar',
-  numarator_formats: 'Numarator formatları',
+  doors_module_path: 'DOORS modül yolu',
+  numarator_formats: 'Numaratör formatları',
   dcc_label: 'DCC etiketi',
   dcc_template_name: 'DCC şablonu',
   mail_template_name: 'E-posta şablonu',
@@ -62,6 +63,7 @@ export function projectForm(project?: ManagedProject): ProjectForm {
     artwork: project?.artwork ?? '',
     jira_component: project?.jira_component ?? '',
     aliases: [...(project?.aliases ?? [])],
+    doors_module_path: project?.doors_module_path ?? '',
     numarator_formats: [...(project?.numarator_formats ?? [])],
     dcc_label: project?.dcc_label ?? '',
     dcc_template_name: project?.dcc_template_name ?? '',

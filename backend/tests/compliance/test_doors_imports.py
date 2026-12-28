@@ -25,7 +25,7 @@ from awcenter.private_files import open_verified_private_file
 from jobs.contracts import JobExecutionFailure
 from jobs.models import Job, JobStatus
 from integrations.doors.job_executor import execute_doors_job
-from orgs.models import Panel, PanelAtaChapter, Project, ProjectRoleAssignment
+from orgs.models import Panel, PanelAtaChapter, Project, ProjectConfiguration, ProjectRoleAssignment
 
 from compliance.doors_imports import DOORS_CONFIRMATION_SALT
 from compliance.models import ComplianceDocument, CoverPage, DoorsImportMapping, ImportAudit, WorkflowEvent
@@ -476,6 +476,21 @@ class ComplianceDoorsImportTests(CatalogTestMixin, TestCase):
             "Kapak No": "cover_page_no", "Cover Page Revision": "cover_page_issue",
         })
         self.assertNotIn("path", {field["key"] for field in source.data["target_fields"]})
+
+    def test_dashboard_does_not_offer_unmapped_doors_defaults(self):
+        from django.contrib.auth.models import Group
+        from users.dashboard_role import DASHBOARD_USER_GROUP
+
+        url = "/api/projects/hys/compliance-documents/imports/doors/settings/"
+        path = "/Example/Register"
+        ProjectConfiguration.objects.update_or_create(project=self.project, defaults={"doors_module_path": path})
+        self.assertEqual(self.client.get(url).data["default_module_path"], path)
+        self.user.groups.add(Group.objects.get_or_create(name=DASHBOARD_USER_GROUP)[0])
+        self.assertEqual(self.client.get(url).data, {"module_path": ""})
+        DoorsImportMapping.objects.create(
+            project=self.project, module_path=path, successful_at=timezone.now(), mapping={}, source_columns=[],
+        )
+        self.assertEqual(self.client.get(url).data, {"module_path": path, "default_module_path": path})
 
     def test_remembered_source_is_project_scoped_and_editor_only(self):
         url = "/api/projects/hys/compliance-documents/imports/doors/settings/"

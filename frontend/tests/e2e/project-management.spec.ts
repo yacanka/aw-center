@@ -126,10 +126,11 @@ for (const [width, theme] of [
     await expect(selected).toHaveAttribute('aria-pressed', 'false')
     await selected.click()
     await selected.locator('img').evaluate((element: HTMLImageElement) => element.decode())
-    await form.getByText('Entegrasyonlar', { exact: true }).click()
     await form.locator('.n-select').filter({ hasText: 'Modül seçin' }).click()
     await page.locator('.n-base-select-option').filter({ hasText: 'JIRA' }).click()
     await form.getByText('Entegrasyonlar', { exact: true }).click()
+    await expect(form.getByText('Numaratör', { exact: true })).toBeVisible()
+    await form.getByLabel('DOORS modül yolu').fill('/Project/Register')
     await form.getByRole('button', { name: 'Kaydet' }).click()
     await expect(page.getByRole('button', { name: 'Düzenle New project' })).toBeVisible()
     expect(api.project()).toMatchObject({
@@ -137,6 +138,7 @@ for (const [width, theme] of [
       slug: 'new-project',
       enabled: false,
       artwork: projectImageKey,
+      doors_module_path: '/Project/Register',
       capabilities: ['jira']
     })
     await exportButton.hover()
@@ -194,4 +196,31 @@ test('moves projects in catalog order and prevents moving filtered rows', async 
   await expect(up).toBeEnabled()
   await expect(down).toBeDisabled()
   await expect(page.locator('tbody tr').first()).toContainText('second')
+})
+
+test('superusers edit project milestones under Sertifika', async ({ page }) => {
+  const targets = { version: 1, tc_date: '2026-07-28', stc_date: '2026-08-05' }
+  await openProjects(page, true, 'dark', [
+    { slug: 'example', name: 'Example', version: 1, enabled: true, capabilities: ['compliance'] }
+  ])
+  await page.route(
+    '**/api/projects/example/compliance-documents/certification-targets/',
+    (route) => {
+      if (route.request().method() === 'PUT') {
+        expect(route.request().postDataJSON()).toEqual(targets)
+        targets.version++
+      }
+      return route.fulfill({ json: targets })
+    }
+  )
+  await page.getByRole('button', { name: 'Düzenle Example' }).click()
+  await page.getByText('Sertifika', { exact: true }).click()
+  await page.getByRole('button', { name: 'TC / STC', exact: true }).click()
+  await expect(page.getByPlaceholder('TC hedef tarihi', { exact: true })).toHaveValue('28.07.2026')
+  await page
+    .getByRole('dialog')
+    .filter({ hasText: 'Sertifikasyon hedefleri' })
+    .getByRole('button', { name: 'Kaydet', exact: true })
+    .click()
+  await expect.poll(() => targets.version).toBe(2)
 })

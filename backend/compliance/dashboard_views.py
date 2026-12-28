@@ -1,11 +1,13 @@
 """Project-scoped dashboard, risks and downloads."""
 
 from django.http import HttpResponse
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from awcenter.api_errors import error_response
 from projects.tc_certificates import read_project_certificate
+from users.dashboard_role import is_dashboard_user
 
 from .certification_targets import (
     CertificationTargetsSerializer, certification_targets, update_certification_targets,
@@ -17,7 +19,10 @@ from .project_scope import ProjectComplianceMixin
 
 
 class CertificationTargetsView(ProjectComplianceMixin, APIView):
-    required_permission = "edit"
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if not request.user.is_active or not request.user.is_superuser or is_dashboard_user(request.user):
+            raise PermissionDenied()
 
     def get(self, request, project_slug):
         return Response(certification_targets(self.project))

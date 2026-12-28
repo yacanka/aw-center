@@ -28,7 +28,7 @@ import {
   type DoorsExportRow
 } from '../api/compdocDoorsExport'
 
-const props = defineProps<{ project: string; available: boolean }>()
+const props = defineProps<{ project: string; available: boolean; defaultPath?: string }>()
 const t = useInterfaceText()
 const labels = {
   unchanged: 'Unchanged',
@@ -191,7 +191,7 @@ function clearReview(keepMatches = false) {
 function setActive(active: boolean) {
   if (!active && busy.value) return
   clearReview()
-  path.value = ''
+  path.value = active ? (props.defaultPath ?? '') : ''
   show.value = active
 }
 

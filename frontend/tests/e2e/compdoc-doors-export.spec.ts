@@ -29,7 +29,8 @@ async function openRegister(page: Page, theme: 'dark' | 'light', allowed = true,
         fields: [{ key: 'document_name', label: 'Document name', required: true, read_only: false }]
       }
     else if (path.endsWith('/compliance-documents/statuses/')) data = []
-    else if (path.endsWith('/exports/doors/availability/')) data = { allowed, available }
+    else if (path.endsWith('/exports/doors/availability/'))
+      data = { allowed, available, default_module_path: '/Export Demo/Default' }
     else if (path.endsWith('/compliance-documents/export/'))
       return route.fulfill({
         body: 'Workbook',
@@ -104,6 +105,9 @@ for (const { theme, width } of [
     expect((await download).suggestedFilename()).toMatch(/\.xlsx$/)
     await exportButton.click()
     await menu.getByRole('menuitem', { name: 'Export DOORS' }).click()
+    await expect(page.getByPlaceholder('/Project/Folder/Module')).toHaveValue(
+      '/Export Demo/Default'
+    )
     await page.getByPlaceholder('/Project/Folder/Module').fill(modulePath)
     await page.getByRole('button', { name: 'Preview export' }).click()
     await expect(

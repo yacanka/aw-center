@@ -320,7 +320,9 @@ for (const theme of ['light', 'dark'] as const) {
           json: snapshot
         })
       })
-      await page.goto('/app/compdocs/home?picker=1')
+      await page.route('**/api/projects/management/', (route) => route.fulfill({ json: [] }))
+      await page.goto('/app/projects')
+      await page.getByRole('main').getByText('Dashboard', { exact: true }).click()
       await expect(page.getByRole('button', { name: 'Download executable' })).toBeVisible()
       const button = page.getByRole('button', { name: 'Download dashboard JSON' })
       await button.click()
@@ -359,7 +361,9 @@ for (const theme of ['light', 'dark'] as const) {
               })
         }
       )
-      await page.goto('/app/compdocs/home?picker=1')
+      await page.route('**/api/projects/management/', (route) => route.fulfill({ json: [] }))
+      await page.goto('/app/projects')
+      await page.getByRole('main').getByText('Dashboard', { exact: true }).click()
       const open = page.getByRole('button', { name: 'Download executable' })
       await open.click()
       const dialog = page.getByRole('dialog')
