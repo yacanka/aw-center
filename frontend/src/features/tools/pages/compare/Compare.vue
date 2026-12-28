@@ -9,6 +9,12 @@
         <n-upload
           v-for="side in sides"
           :key="side"
+          :ref="
+            (node: unknown) => {
+              uploads[side] = node as UploadInst | null
+            }
+          "
+          :file-list="lists[side]"
           :max="1"
           :default-upload="false"
           :disabled="busy"
@@ -95,7 +101,10 @@
       >
         More than one worksheet found. Check both selected sheets before comparing.
       </n-alert>
-      <details v-if="inspection" :open="job?.kind === 'comparison.inspect' || dirty">
+      <n-button v-if="requiresReview" @click="reviewTables">{{
+        errorText('Review matches', 'Eşleşmeleri incele')
+      }}</n-button>
+      <details v-if="inspection" ref="matching" :open="job?.kind === 'comparison.inspect' || dirty">
         <summary>
           Table matching · {{ inspection.first.selected.sheet }} /
           {{ inspection.second.selected.sheet }}
@@ -125,12 +134,17 @@
       </n-text>
       <n-flex justify="end">
         <n-button
-          v-if="family === 'excel'"
+          v-if="
+            family === 'excel' &&
+            (!inspection || dirty || errorCode === 'COMPARE_INSPECTION_REQUIRED')
+          "
           :disabled="!canInspect"
           :loading="loadingInspection"
           @click="inspect"
         >
-          {{ inspection ? 'Inspect again' : 'Inspect tables' }}
+          {{
+            errorText(inspection && dirty ? 'Inspect again' : 'Inspect tables', 'Tabloları incele')
+          }}
         </n-button>
         <n-button type="primary" :disabled="!canCompare" :loading="queueing" @click="compare"
           >Compare and download</n-button
@@ -139,8 +153,9 @@
       <n-alert v-if="error || errorMessage" type="error" :bordered="false">
         <ErrorMessage :message="error || errorMessage" />
         <n-button
-          v-if="job?.kind === 'comparison.inspect' && job.status === 'succeeded'"
+          v-if="!inspection && job?.kind === 'comparison.inspect' && job.status === 'succeeded'"
           size="small"
+          :disabled="busy"
           @click="retryInspection"
           >Reload inspection</n-button
         >
@@ -154,19 +169,36 @@
         @download="download"
         @open="openJobCenter"
       />
+      <n-button
+        v-if="replacementSide"
+        type="primary"
+        :disabled="busy"
+        @click="replaceInput(replacementSide)"
+      >
+        {{
+          replacementSide === 'first'
+            ? errorText('Replace old file', 'Eski dosyayı değiştir')
+            : errorText('Replace new file', 'Yeni dosyayı değiştir')
+        }}
+      </n-button>
     </n-space>
   </n-card>
 </template>
 
 <script setup lang="ts">
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
-import { computed } from 'vue'
-import type { UploadFileInfo } from 'naive-ui'
+import { computed, nextTick, ref } from 'vue'
+import type { UploadFileInfo, UploadInst } from 'naive-ui'
+import { errorText } from '@/shared/api/errorLanguage'
 import { selectedUploadFile } from '@/shared/utils/uploads'
 import PageJobStatus from '@/features/jobs/components/PageJobStatus.vue'
 import ExcelMatching from '@/features/tools/components/compare/ExcelMatching.vue'
 import { useComparison } from '@/features/tools/composables/useComparison'
 const sides = ['first', 'second'] as const
+type Side = (typeof sides)[number]
+const uploads: Partial<Record<Side, UploadInst | null>> = {}
+const lists = ref<Record<Side, UploadFileInfo[]>>({ first: [], second: [] })
+const matching = ref<HTMLDetailsElement>()
 const {
   family,
   first,
@@ -179,6 +211,9 @@ const {
   queueing,
   loadingInspection,
   error,
+  errorCode,
+  replacementSide,
+  requiresReview,
   dirty,
   busy,
   canInspect,
@@ -220,7 +255,20 @@ const displayJob = computed(() => {
   return { ...current, download_url: null }
 })
 function handleUpload(side: 'first' | 'second', value: { fileList: UploadFileInfo[] }) {
+  lists.value[side] = value.fileList
   setFile(side, selectedUploadFile(value.fileList, false))
+}
+async function replaceInput(side: Side) {
+  if (busy.value) return
+  lists.value[side] = []
+  setFile(side, null)
+  await nextTick()
+  uploads[side]?.openOpenFileDialog()
+}
+function reviewTables() {
+  if (!matching.value) return
+  matching.value.open = true
+  matching.value.querySelector('summary')?.focus()
 }
 </script>
 

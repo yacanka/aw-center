@@ -1,4 +1,5 @@
 import type { TeamcenterPropertyUpdate } from '@/features/integrations/api/teamcenter'
+import { errorText } from '@/shared/api/errorLanguage'
 
 type Review =
   | { error: string; updates?: undefined }
@@ -6,12 +7,23 @@ type Review =
 
 /** Local feedback only. The server still validates and authorizes every update. */
 export function inspectTeamcenterUpdates(source: string): Review {
-  if (!source.trim()) return { error: 'Enter updates to read current values or queue a change.' }
+  if (!source.trim())
+    return {
+      error: errorText(
+        'Enter updates to read current values or queue a change.',
+        'Güncel değerleri okumak veya işlem başlatmak için değişiklikleri girin.'
+      )
+    }
   let payload: unknown
   try {
     payload = JSON.parse(source)
   } catch {
-    return { error: 'The updates are not valid JSON. Check quotes, commas and brackets.' }
+    return {
+      error: errorText(
+        'The updates are not valid JSON. Check quotes, commas and brackets.',
+        'JSON geçersiz. Tırnak işaretlerini, virgülleri ve parantezleri kontrol edin.'
+      )
+    }
   }
   if (
     !isRecord(payload) ||
@@ -19,27 +31,49 @@ export function inspectTeamcenterUpdates(source: string): Review {
     !payload.updates.length ||
     payload.updates.length > 50
   ) {
-    return { error: 'Provide an updates array containing 1 to 50 objects.' }
+    return {
+      error: errorText(
+        'Provide an updates array containing 1 to 50 objects.',
+        'updates dizisine 1 ile 50 arasında nesne ekleyin.'
+      )
+    }
   }
   const seen = new Set<string>()
   const updates: TeamcenterPropertyUpdate[] = []
   for (const [index, item] of payload.updates.entries()) {
     const label = 'Update ' + (index + 1)
     if (!isRecord(item) || !isRecord(item.object) || !validName(item.object.uid)) {
-      return { error: label + ' needs an object UID of 1 to 128 characters.' }
+      return {
+        error: errorText(
+          label + ' needs an object UID of 1 to 128 characters.',
+          `${index + 1}. değişiklik için 1–128 karakterli bir nesne kimliği girin.`
+        )
+      }
     }
     const uid = item.object.uid.trim()
     if (seen.has(uid))
-      return { error: label + ' repeats UID ' + uid + '. Combine its properties in one update.' }
+      return {
+        error: errorText(
+          label + ' repeats UID ' + uid + '. Combine its properties in one update.',
+          `${index + 1}. değişiklik önceki bir nesneye ait. Aynı nesnenin özelliklerini tek değişiklikte birleştirin.`
+        )
+      }
     seen.add(uid)
     const type = item.object.type
     if (type !== undefined && !validName(type))
-      return { error: label + ' has an invalid object type.' }
+      return {
+        error: errorText(
+          label + ' has an invalid object type.',
+          `${index + 1}. değişiklikteki nesne türünü kontrol edin.`
+        )
+      }
     if (!validProperties(item.properties)) {
       return {
-        error:
+        error: errorText(
           label +
-          ' needs 1 to 50 named properties, each with 1 to 100 text values of up to 4,000 characters.'
+            ' needs 1 to 50 named properties, each with 1 to 100 text values of up to 4,000 characters.',
+          `${index + 1}. değişiklik için 1–50 özellik ve her özellik için en fazla 4.000 karakterlik 1–100 metin değeri girin.`
+        )
       }
     }
     updates.push({

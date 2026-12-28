@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { showErrorMessage } from '@/shared/services/notify'
+import { errorText } from '@/shared/api/errorLanguage'
+import { getApiErrorCode } from '@/shared/api/apiError'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { createUuid } from '@/shared/utils/uuid'
 import { onMounted, ref } from 'vue'
@@ -33,6 +35,7 @@ const reconvertAttempts = new Map<string, string>()
 const busy = ref(new Set<string>())
 const loading = ref(true)
 const error = ref<ErrorFeedback>('')
+const missingCovers = ref(new Set<string>())
 
 async function fetchList(nextPage = page.value) {
   loading.value = true
@@ -71,7 +74,23 @@ async function reconvert(id: string) {
     emit('queued', job)
     msg.success('Conversion queued.')
   } catch (cause) {
-    showErrorMessage(formatApiErrorFeedback(cause), msg)
+    const code = getApiErrorCode(cause)
+    if (code === 'PRESENTATION_JOB_ACTIVE' || code === 'PRESENTATION_JOB_REPLACED') {
+      try {
+        const current = await controller.currentConversion(id)
+        if (current) {
+          reconvertAttempts.delete(id)
+          msg.info(
+            errorText(
+              'A conversion already exists. Open it to check progress.',
+              'Dönüştürme işi zaten var. İlerlemeyi görmek için açın.'
+            )
+          )
+        } else await fetchList()
+      } catch (refreshFailure) {
+        error.value = formatApiErrorFeedback(refreshFailure)
+      }
+    } else showErrorMessage(formatApiErrorFeedback(cause), msg)
   } finally {
     busy.value.delete(id)
   }
@@ -105,7 +124,13 @@ onMounted(() => fetchList())
               :aria-label="'Open ' + deck.title"
               @click="emit('select', deck)"
             >
-              <img v-if="deck.cover_url" :src="deck.cover_url" alt="" loading="lazy" />
+              <img
+                v-if="deck.cover_url && !missingCovers.has(deck.cover_url)"
+                :src="deck.cover_url"
+                alt=""
+                loading="lazy"
+                @error="missingCovers.add(deck.cover_url)"
+              />
               <n-icon v-else size="40"><SlideMultiple24Regular /></n-icon>
             </button>
           </template>
@@ -132,7 +157,7 @@ onMounted(() => fetchList())
                 v-else-if="deck.conversion_job_id"
                 secondary
                 @click="router.push({ name: 'jobs', query: { job: deck.conversion_job_id } })"
-                >View job</n-button
+                >{{ errorText('Open conversion', 'Dönüştürmeyi aç') }}</n-button
               >
               <n-dropdown
                 trigger="click"

@@ -8,14 +8,20 @@ import type { DdfController } from './ddfController'
 export function useDdfAssessment(store: DdfController, showResult: (data: string[]) => void) {
   const request = useLatestRequest()
   const reconnectAi = ref(false)
+  const conflictId = ref<number>()
   const promptConnection = useConnectionPrompt()
 
   async function analyze(row: IDdf) {
     if (store.isAssessing(row.id)) return
     const current = request.begin()
     reconnectAi.value = false
+    conflictId.value = undefined
     const result = await store.assessment(row)
     if (!current()) return
+    if (!result.ok && result.code === 'DDF_ASSESSMENT_CONFLICT') {
+      conflictId.value = row.id
+      return
+    }
     const saved = store.getList.find((entry) => entry.id === row.id)
     if (!saved || saved.comments_revision !== row.comments_revision) return
     if (result.ok) showResult(result.data)
@@ -29,5 +35,9 @@ export function useDdfAssessment(store: DdfController, showResult: (data: string
     if (await promptConnection('ai-chat')) reconnectAi.value = false
   }
 
-  return { analyze, reconnectAi, openAiConnection, invalidate: request.invalidate }
+  function invalidate() {
+    conflictId.value = undefined
+    request.invalidate()
+  }
+  return { analyze, reconnectAi, openAiConnection, invalidate, conflictId }
 }

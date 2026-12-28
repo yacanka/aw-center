@@ -158,10 +158,25 @@ describe('DOORS Agent quality workflow', () => {
       .mockRejectedValueOnce(new Error('unavailable'))
       .mockResolvedValueOnce(report('incomplete'))
     const page = await open()
-    await button(page, 'Raporu yeniden yükle').trigger('click')
+    await button(page, 'Reload report').trigger('click')
     await flushPromises()
     expect(page.text()).toContain('Kontrol tamamlanamadı')
     expect(api.enqueueDoorsQualityCheck).not.toHaveBeenCalled()
+  })
+  it('can refresh an offline worker without starting a quality job', async () => {
+    api.fetchDoorsStatus.mockResolvedValueOnce({
+      configured: true,
+      available: false,
+      active_workers: 0
+    })
+    const page = await open()
+    expect(page.text()).toContain('open DOORS')
+    await page.find('input').setValue('/Project/Module')
+    await button(page, 'Refresh worker status').trigger('click')
+    await flushPromises()
+    expect(api.fetchDoorsStatus).toHaveBeenCalledTimes(2)
+    expect(api.enqueueDoorsQualityCheck).not.toHaveBeenCalled()
+    expect(button(page, 'Kalite kontrolünü başlat').attributes('disabled')).toBeUndefined()
   })
   it('retains the idempotency key after an uncertain queue response', async () => {
     api.enqueueDoorsQualityCheck
@@ -205,10 +220,10 @@ describe('DOORS Agent quality workflow', () => {
       .mockRejectedValueOnce(new Error('network'))
       .mockResolvedValueOnce(job('running', 45))
     const page = await open()
-    await button(page, 'İş durumunu yeniden yükle').trigger('click')
+    await button(page, 'Reload job status').trigger('click')
     await flushPromises()
     expect(jobs.fetchJob).toHaveBeenCalledTimes(2)
     expect(page.text()).toContain('Çalışıyor')
-    expect(page.text()).not.toContain('İş durumunu yeniden yükle')
+    expect(page.text()).not.toContain('Reload job status')
   })
 })

@@ -3,12 +3,13 @@
 import re
 from datetime import date, datetime
 from io import BytesIO
+from unittest.mock import patch
 
 from django.test import SimpleTestCase
 from openpyxl import Workbook
 
 from integrations.doors.serializers import ScriptGenerationSerializer
-from integrations.doors.views import calendar_date, generate_dxl_script
+from integrations.doors.views import ScriptGenerationError, calendar_date, generate_dxl_script, read_headers
 
 
 class DoorsScriptGenerationTests(SimpleTestCase):
@@ -42,6 +43,26 @@ class DoorsScriptGenerationTests(SimpleTestCase):
             '&& awc_attribute_matches(candidate, "Group", awc_arr_2[row], awc_dates_2[row], false)', script
         )
         self.assertNotIn('|| awc_attribute_matches', script)
+
+    @patch("integrations.doors.views.MAX_CELL_CHARACTERS", 3)
+    def test_error_uses_original_excel_row_after_blank_rows_and_column_after_sorting(self):
+        with self.assertRaises(ScriptGenerationError) as failure:
+            self.generate(rows=[["", "", ""], ["1", "A", "Private input"]])
+        self.assertEqual(failure.exception.location, {"row": 3, "column": 3})
+        self.assertNotIn("Private input", str(failure.exception))
+
+    def test_missing_mapping_uses_submitted_position_before_sorting(self):
+        with self.assertRaises(ScriptGenerationError) as failure:
+            self.generate(mappings=[self.mappings[0], {**self.mappings[1], "excel": "missing"}])
+        self.assertEqual(failure.exception.location, {"mapping": 2})
+
+    def test_duplicate_headers_keep_the_real_worksheet_column(self):
+        workbook = Workbook()
+        self.addCleanup(workbook.close)
+        workbook.active.append(["Name", "", "name"])
+        with self.assertRaises(ScriptGenerationError) as failure:
+            read_headers(workbook.active)
+        self.assertEqual(failure.exception.location, {"row": 1, "column": 3})
 
     def test_update_visits_all_matches_and_keeps_keys_read_only(self):
         script = self.generate()["script"]

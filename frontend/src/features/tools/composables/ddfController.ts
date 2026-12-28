@@ -1,7 +1,8 @@
 import { computed, inject, provide, reactive, type InjectionKey } from 'vue'
 import * as api from '@/features/tools/api/ddf'
 import { canAssess, type DdfChanges, type DdfDraft, type IDdf } from '@/features/tools/models/ddf'
-import { formatApiErrorFeedback, getApiErrorCode } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, getApiErrorCode, type ErrorFeedback } from '@/shared/api/apiError'
+import { usesTurkishErrors } from '@/shared/api/errorLanguage'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
 import { usePaginatedList } from '@/shared/composables/usePaginatedList'
 import { notifyError, notifySuccess } from '@/shared/services/notify'
@@ -11,7 +12,20 @@ import {
   type PaginationQuery
 } from '@/shared/services/pagination'
 
-type DdfResult<T> = { ok: true; data: T } | { ok: false; code?: string }
+type DdfResult<T> = { ok: true; data: T } | { ok: false; code?: string; feedback?: ErrorFeedback }
+
+function importFeedback(cause: unknown): ErrorFeedback {
+  const location = (cause as { response?: { data?: { errors?: { row?: number; cell?: number } } } })
+    ?.response?.data?.errors
+  if (!usesTurkishErrors()) return formatApiErrorFeedback(cause)
+  const row = location?.row
+  const cell = location?.cell
+  if (!row || !Number.isSafeInteger(row) || row < 1)
+    return 'Word belgesindeki DDF tablosunu ve gerekli başlıkları kontrol edin.'
+  return cell && Number.isSafeInteger(cell) && cell > 0
+    ? `DDF tablosunda ${row}. satırın ${cell}. hücresindeki eksik başlığı tamamlayın.`
+    : `DDF tablosunun ${row}. satırındaki eksik hücreleri tamamlayın.`
+}
 export type DdfController = ReturnType<typeof createDdfController>
 const ddfControllerKey: InjectionKey<DdfController> = Symbol('ddf-controller')
 
@@ -61,7 +75,8 @@ export function createDdfController() {
     } catch (error) {
       if (!current()) return { ok: false }
       const code = getApiErrorCode(error)
-      notifyError(formatApiErrorFeedback(error))
+      if (code === 'DDF_IMPORT_INVALID') return { ok: false, code, feedback: importFeedback(error) }
+      if (code !== 'DDF_ASSESSMENT_CONFLICT') notifyError(formatApiErrorFeedback(error))
       if (code === 'DDF_COMMENTS_CONFLICT' || code === 'DDF_ASSESSMENT_CONFLICT') {
         await list.load()
       }

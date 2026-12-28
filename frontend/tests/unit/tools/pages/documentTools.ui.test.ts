@@ -21,7 +21,10 @@ vi.mock('@/features/tools/api/outlookAttachmentFiles', () => ({
 }))
 vi.mock('@/shared/services/download', () => ({ saveBlobAsFile: vi.fn() }))
 vi.mock('@/features/jobs/composables/usePageJob', () => ({
-  usePageJob: () => ({ active: ref(false) })
+  usePageJob: () => ({ active: ref(false), job: ref(null), errorMessage: ref(''), reset: vi.fn() })
+}))
+vi.mock('@/features/jobs/api/jobs', () => ({
+  fetchJobs: vi.fn().mockResolvedValue({ results: [] })
 }))
 vi.mock('@/shared/composables/mediaQuery', () => ({ useMediaQuery: () => false }))
 vi.mock('vue-router', async (original) => ({

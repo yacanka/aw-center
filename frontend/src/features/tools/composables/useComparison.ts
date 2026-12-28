@@ -1,7 +1,8 @@
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { usePageJob } from '@/features/jobs/composables/usePageJob'
-import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, getApiErrorCode, type ErrorFeedback } from '@/shared/api/apiError'
+import { errorText } from '@/shared/api/errorLanguage'
 import {
   comparisonFamily,
   enqueueComparison,
@@ -29,6 +30,25 @@ export function canSkipTableReview(data: ComparisonInspection) {
   )
 }
 
+/** Recognize only the fixed side labels emitted by comparison.readers.reading_input. */
+export function comparisonInputSide(code: string, message: string) {
+  if (
+    ![
+      'COMPARE_WORD_INVALID',
+      'COMPARE_PDF_INVALID',
+      'COMPARE_PDF_ENCRYPTED',
+      'COMPARE_TEXT_UNAVAILABLE',
+      'COMPARE_FAILED'
+    ].includes(code)
+  )
+    return
+  const match =
+    /^(?:Check|A password is required to open|A feature in|The structure of|Content extraction stopped while reading) the (old|new) (?:PDF|Word document)(?:\.| is )/.exec(
+      message
+    )
+  if (match) return match[1] === 'old' ? 'first' : 'second'
+}
+
 /** Keep uploads, inspected snapshots and requests tied to one visible file pair. */
 export function useComparison() {
   const monitor = usePageJob('comparison_job')
@@ -47,6 +67,27 @@ export function useComparison() {
   const queueing = ref(false)
   const loadingInspection = ref(false)
   const error = ref<ErrorFeedback>('')
+  const errorCode = ref('')
+  const requiresReview = computed(() =>
+    Boolean(
+      inspection.value &&
+      !dirty.value &&
+      (inspection.value.matching.requires_input ||
+        inspection.value.matching.ambiguous_count ||
+        errorCode.value === 'COMPARE_MATCHING_REQUIRED')
+    )
+  )
+  const replacementSide = computed(() => {
+    const job = monitor.job.value
+    if (
+      job?.status !== 'failed' ||
+      job.kind !== 'comparison.compare' ||
+      !first.value ||
+      !second.value
+    )
+      return
+    return comparisonInputSide(job.error_code, job.message)
+  })
   const inspectedSignature = ref('')
   let generation = 0
   let disposed = false
@@ -58,19 +99,26 @@ export function useComparison() {
     first.value ? comparisonFamily(first.value.name) : inspectionId.value ? 'excel' : null
   )
   const fileError = computed(() => {
-    if (first.value?.size === 0 || second.value?.size === 0) return 'Choose non-empty files.'
+    if (first.value?.size === 0 || second.value?.size === 0)
+      return errorText('Choose non-empty files.', 'Boş olmayan dosyalar seçin.')
     if (
       (first.value && !comparisonFamily(first.value.name)) ||
       (second.value && !comparisonFamily(second.value.name))
     ) {
-      return 'Use DOCX/DOCM, XLSX/XLSM or PDF files.'
+      return errorText(
+        'Use DOCX/DOCM, XLSX/XLSM or PDF files.',
+        'DOCX/DOCM, XLSX/XLSM veya PDF dosyası seçin.'
+      )
     }
     if (
       first.value &&
       second.value &&
       comparisonFamily(first.value.name) !== comparisonFamily(second.value.name)
     ) {
-      return 'Both files must be the same type: Word, Excel or PDF.'
+      return errorText(
+        'Both files must be the same type: Word, Excel or PDF.',
+        'İki dosyanın da türü aynı olmalı. Word, Excel veya PDF seçin.'
+      )
     }
     return ''
   })
@@ -101,6 +149,7 @@ export function useComparison() {
       !busy.value &&
       hasInput.value &&
       family.value === 'excel' &&
+      (!inspection.value || dirty.value || errorCode.value === 'COMPARE_INSPECTION_REQUIRED') &&
       validOptions.value &&
       presets.value.length > 0
   )
@@ -110,10 +159,9 @@ export function useComparison() {
       hasInput.value &&
       validOptions.value &&
       presets.value.length > 0 &&
-      (family.value !== 'excel' ||
-        !inspection.value ||
-        dirty.value ||
-        (!inspection.value.matching.requires_input && !inspection.value.matching.ambiguous_count))
+      !requiresReview.value &&
+      !replacementSide.value &&
+      errorCode.value !== 'COMPARE_INSPECTION_REQUIRED'
   )
 
   function setFile(side: 'first' | 'second', file: File | null) {
@@ -127,6 +175,7 @@ export function useComparison() {
     inspectedJobId = ''
     monitor.reset()
     error.value = ''
+    errorCode.value = ''
     continueInspection = null
     submission.reset()
     if (side === 'first') options.value.output_type = family.value === 'excel' ? 'excel' : 'word'
@@ -145,6 +194,18 @@ export function useComparison() {
     selection.value = value
   }
 
+  function reportFailure(cause: unknown) {
+    errorCode.value = getApiErrorCode(cause) ?? ''
+    error.value = formatApiErrorFeedback(cause)
+    if (errorCode.value === 'COMPARE_ARTIFACT_UNAVAILABLE') {
+      inspectionId.value = null
+      inspection.value = null
+      selection.value = {}
+      inspectedSignature.value = ''
+      monitor.reset()
+    }
+  }
+
   async function start(inspecting: boolean, proceed = false) {
     if (!(inspecting ? canInspect.value : canCompare.value)) return
     const input: ComparisonInput = inspectionId.value
@@ -158,8 +219,10 @@ export function useComparison() {
       selection: selection.value
     })
     const version = generation
+    const submitted = signature()
     queueing.value = true
     error.value = ''
+    errorCode.value = ''
     try {
       const next = await submission.run(fingerprint, (key) =>
         enqueueComparison(
@@ -170,12 +233,12 @@ export function useComparison() {
           inspecting ? selection.value : undefined
         )
       )
-      if (disposed || generation !== version) return
+      if (disposed || generation !== version || submitted !== signature()) return
       continueInspection = inspecting && proceed ? next.id : null
       if (inspecting) inspectedJobId = ''
       monitor.setJob(next, true, !inspecting)
     } catch (caught) {
-      if (!disposed && generation === version) error.value = formatApiErrorFeedback(caught)
+      if (!disposed && generation === version && submitted === signature()) reportFailure(caught)
     } finally {
       queueing.value = false
     }
@@ -183,13 +246,22 @@ export function useComparison() {
 
   async function loadInspection(id: string) {
     const version = generation
+    const submitted = signature()
     const proceed = continueInspection === id
     continueInspection = null
     inspectedJobId = id
     loadingInspection.value = true
+    error.value = ''
+    errorCode.value = ''
     try {
       const data = await fetchInspection(id)
-      if (disposed || generation !== version || monitor.job.value?.id !== id) return
+      if (
+        disposed ||
+        generation !== version ||
+        monitor.job.value?.id !== id ||
+        submitted !== signature()
+      )
+        return
       inspection.value = data
       inspectionId.value = id
       selection.value = structuredClone(data.selection)
@@ -200,8 +272,13 @@ export function useComparison() {
         await start(false)
       }
     } catch (caught) {
-      if (!disposed && generation === version) {
-        error.value = formatApiErrorFeedback(caught)
+      if (
+        !disposed &&
+        generation === version &&
+        monitor.job.value?.id === id &&
+        submitted === signature()
+      ) {
+        reportFailure(caught)
         inspectedJobId = ''
       }
     } finally {
@@ -243,6 +320,9 @@ export function useComparison() {
     queueing,
     loadingInspection,
     error,
+    errorCode,
+    requiresReview,
+    replacementSide,
     dirty,
     busy,
     canInspect,

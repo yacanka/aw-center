@@ -2,7 +2,13 @@
   <n-space vertical size="large">
     <n-card title="Teamcenter Integration">
       <n-space vertical>
-        <n-alert :type="status?.configured ? 'success' : 'warning'" :bordered="false">
+        <RecoveryAlert
+          v-if="statusError"
+          :message="statusError"
+          :action-label="errorText('Refresh status', 'Durumu yenile')"
+          @action="loadStatus"
+        />
+        <n-alert v-else :type="status?.configured ? 'success' : 'warning'" :bordered="false">
           {{ statusMessage }}
         </n-alert>
         <n-descriptions v-if="status" :column="isNarrow ? 1 : 3" bordered>
@@ -69,8 +75,25 @@
                 />
               </n-form-item>
               <n-form-item label="Criteria (one field=value per line)">
-                <n-input v-model:value="criteria" type="textarea" placeholder="Name=*" />
+                <n-input
+                  ref="criteriaField"
+                  v-model:value="criteria"
+                  type="textarea"
+                  placeholder="Name=*"
+                  :disabled="queryLoading"
+                />
               </n-form-item>
+              <RecoveryAlert
+                v-if="queryError"
+                :message="queryError"
+                :code="queryCode"
+                :action-label="
+                  queryCode === 'TEAMCENTER_RESPONSE_TOO_LARGE'
+                    ? errorText('Narrow search', 'Aramayı daralt')
+                    : undefined
+                "
+                @action="criteriaField?.focus()"
+              />
               <n-button
                 attr-type="submit"
                 :loading="queryLoading"
@@ -107,6 +130,12 @@
               {{ parsedUids.length }} unique objects ·
               {{ allUids.length - parsedUids.length }} duplicates ignored
             </n-text>
+            <n-alert v-if="parsedUids.length > 250" type="warning">{{
+              errorText(
+                'Load up to 250 unique object IDs at a time. Remove the extra IDs and load them separately.',
+                'Bir kerede en fazla 250 farklı nesne kimliği yükleyin. Fazla kimlikleri çıkarıp ayrı yükleyin.'
+              )
+            }}</n-alert>
             <n-button
               type="primary"
               :loading="isLoadingObjects"
@@ -123,7 +152,15 @@
 
     <n-card v-if="canAdminister" title="Property Update Job">
       <n-space vertical>
-        <n-alert type="warning" :bordered="false">
+        <n-alert v-if="reviewJobId" type="info" :bordered="false">
+          {{
+            errorText(
+              'This review only reads Teamcenter. Compare the current and proposed values before making any further changes.',
+              'Bu inceleme yalnızca Teamcenter verilerini okur. Yeni bir değişiklik yapmadan önce güncel ve önerilen değerleri karşılaştırın.'
+            )
+          }}
+        </n-alert>
+        <n-alert v-else type="warning" :bordered="false">
           This external write is queued as an idempotent job. Review its terminal state in Job
           Center; the browser never performs a synchronous Teamcenter mutation.
         </n-alert>
@@ -153,11 +190,26 @@
           }}
           property changes
         </n-text>
+        <RecoveryAlert
+          v-if="reviewError"
+          :message="reviewError"
+          :action-label="
+            reviewJobId && !review.updates
+              ? errorText('Reload proposal', 'Öneriyi yeniden yükle')
+              : undefined
+          "
+          :busy="reviewLoading"
+          @action="loadProposal(reviewJobId)"
+        />
         <n-button
           :disabled="!status?.configured || !review.updates || isQueueingUpdate || reviewLoading"
           :loading="reviewLoading"
           @click="reviewUpdates"
-          >Read current values</n-button
+          >{{
+            reviewJobId
+              ? errorText('Verify current values', 'Güncel değerleri doğrula')
+              : errorText('Read current values', 'Güncel değerleri oku')
+          }}</n-button
         >
         <n-table v-if="reviewRows.length" size="small">
           <thead>
@@ -166,6 +218,7 @@
               <th>Field</th>
               <th>Current</th>
               <th>Proposed</th>
+              <th>{{ errorText('Comparison', 'Karşılaştırma') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -174,6 +227,15 @@
               <td>{{ row.field }}</td>
               <td>{{ row.current === null ? 'Unavailable' : JSON.stringify(row.current) }}</td>
               <td>{{ JSON.stringify(row.proposed) }}</td>
+              <td>
+                {{
+                  row.current === null
+                    ? errorText('Not verified', 'Doğrulanamadı')
+                    : JSON.stringify(row.current) === JSON.stringify(row.proposed)
+                      ? errorText('Matches', 'Aynı')
+                      : errorText('Different', 'Farklı')
+                }}
+              </td>
             </tr>
           </tbody>
         </n-table>
@@ -197,12 +259,18 @@
 </template>
 
 <script setup lang="ts">
-import { useTeamcenterConnection } from '@/features/integrations/composables/useConnectionPrompt'
+import {
+  readWithConnection,
+  useTeamcenterConnection
+} from '@/features/integrations/composables/useConnectionPrompt'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
+import { errorText } from '@/shared/api/errorLanguage'
+import type { InputInst } from 'naive-ui'
 import { showErrorMessage } from '@/shared/services/notify'
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { formatApiErrorFeedback } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, getApiErrorCode, type ErrorFeedback } from '@/shared/api/apiError'
 import TeamcenterExplorer from '@/features/integrations/components/TeamcenterExplorer.vue'
 import {
   executeTeamcenterQuery,
@@ -231,6 +299,7 @@ const session = useSessionStore()
 const isNarrow = useMediaQuery('(max-width: 700px)')
 const connection = useTeamcenterConnection()
 const status = ref<TeamcenterStatus | null>(null)
+const statusError = ref<ErrorFeedback>('')
 const savedQueries = ref<Record<string, unknown> | null>(null)
 const objects = ref<Record<string, unknown> | null>(null)
 const objectUids = ref('')
@@ -242,6 +311,13 @@ const item = ref<Record<string, unknown>>()
 const itemLoading = ref(false)
 const queryUid = ref('')
 const criteria = ref('')
+const criteriaField = ref<InputInst>()
+const queryError = ref<ErrorFeedback>('')
+const queryCode = ref('')
+watch([criteria, queryUid], () => {
+  queryResults.value = undefined
+  queryError.value = ''
+})
 const queryLoading = ref(false)
 const queryResults = ref<Record<string, unknown>>()
 const isLoadingQueries = ref(false)
@@ -264,11 +340,19 @@ const updateExample = JSON.stringify(
 )
 const propertyUpdate = useIdempotentAction()
 
-const statusMessage = computed(() =>
-  status.value?.configured
-    ? 'Your personal Teamcenter session is connected.'
-    : 'Teamcenter environment variables are incomplete.'
-)
+const statusMessage = computed(() => {
+  if (!status.value)
+    return errorText('Checking Teamcenter settings…', 'Teamcenter ayarları kontrol ediliyor…')
+  return status.value.configured
+    ? errorText(
+        'Teamcenter is configured. Verify the connection to check your session.',
+        'Teamcenter yapılandırıldı. Oturumu kontrol etmek için bağlantıyı doğrulayın.'
+      )
+    : errorText(
+        'Ask an administrator to check the Teamcenter service settings.',
+        'Yöneticinizden Teamcenter hizmet ayarlarını kontrol etmesini isteyin.'
+      )
+})
 const allUids = computed(() =>
   objectUids.value
     .split(/[\n,]/)
@@ -282,46 +366,57 @@ const canAdminister = computed(() =>
 
 const reviewRows = ref<TeamcenterReviewRow[]>([])
 const reviewLoading = ref(false)
+const reviewError = ref<ErrorFeedback>('')
 let reviewRevision = 0
+onBeforeUnmount(() => {
+  reviewRevision++
+})
 watch(
   propertyUpdatesJson,
   () => {
     reviewRevision++
+    reviewError.value = ''
     reviewLoading.value = false
     reviewRows.value = []
   },
   { flush: 'sync' }
 )
 
-watch(
-  reviewJobId,
-  async (id, previous) => {
-    if (!id && !previous) return
-    propertyUpdatesJson.value = ''
-    if (!id || !canAdminister.value) return
-    try {
-      const updates = await fetchTeamcenterProposal(id)
-      if (reviewJobId.value !== id) return
-      propertyUpdatesJson.value = JSON.stringify({ updates }, null, 2)
-      await reviewUpdates()
-    } catch (error) {
-      if (reviewJobId.value === id) showErrorMessage(formatApiErrorFeedback(error))
-    }
-  },
-  { immediate: true }
-)
+watch(reviewJobId, loadProposal, { immediate: true })
+
+async function loadProposal(id: string) {
+  propertyUpdatesJson.value = ''
+  lastUpdateJob.value = null
+  reviewLoading.value = false
+  reviewError.value = ''
+  const revision = ++reviewRevision
+  if (!id || !canAdminister.value) return
+  try {
+    const updates = await fetchTeamcenterProposal(id)
+    if (reviewRevision !== revision || reviewJobId.value !== id || !canAdminister.value) return
+    propertyUpdatesJson.value = JSON.stringify({ updates }, null, 2)
+    await reviewUpdates()
+  } catch (cause) {
+    if (reviewRevision === revision) reviewError.value = formatApiErrorFeedback(cause)
+  }
+}
 
 async function reviewUpdates() {
   const { updates } = review.value
   if (!updates || reviewLoading.value || isQueueingUpdate.value) return
   const revision = ++reviewRevision
   reviewLoading.value = true
+  reviewError.value = ''
   reviewRows.value = []
   try {
-    const rows = await reviewTeamcenterUpdates(updates)
+    const rows = await readWithConnection(
+      () => reviewTeamcenterUpdates(updates),
+      connection.reconnect,
+      () => revision === reviewRevision && canAdminister.value
+    )
     if (revision === reviewRevision) reviewRows.value = rows
   } catch (error) {
-    if (revision === reviewRevision) showErrorMessage(formatApiErrorFeedback(error))
+    if (revision === reviewRevision) reviewError.value = formatApiErrorFeedback(error)
   } finally {
     if (revision === reviewRevision) reviewLoading.value = false
   }
@@ -330,10 +425,11 @@ async function reviewUpdates() {
 onMounted(loadStatus)
 
 async function loadStatus() {
+  statusError.value = ''
   try {
     status.value = await fetchTeamcenterStatus()
   } catch (error) {
-    showErrorMessage(formatApiErrorFeedback(error))
+    statusError.value = formatApiErrorFeedback(error)
   }
 }
 
@@ -374,18 +470,28 @@ async function runQuery() {
     lines.length > 25 ||
     lines.some((line, i) => !line.includes('=') || !entries[i])
   ) {
-    window.$message.error('Provide 1 to 25 field=value lines.')
+    queryError.value = errorText(
+      'Provide 1 to 25 field=value lines.',
+      'Her satıra alan=değer biçiminde tek ölçüt yazın. 1 ile 25 satır kullanın.'
+    )
+    queryCode.value = ''
+    criteriaField.value?.focus()
     return
   }
   queryLoading.value = true
+  queryError.value = ''
+  queryCode.value = ''
   queryResults.value = undefined
+  const query = queryUid.value.trim()
   try {
     const values = lines.map((line) => line.slice(line.indexOf('=') + 1).trim())
-    queryResults.value = await connection.read(() =>
-      executeTeamcenterQuery(queryUid.value.trim(), entries, values)
-    )
+    const result = await connection.read(() => executeTeamcenterQuery(query, entries, values))
+    if (queryUid.value.trim() === query) queryResults.value = result
   } catch (error) {
-    showErrorMessage(formatApiErrorFeedback(error))
+    if (queryUid.value.trim() === query) {
+      queryCode.value = getApiErrorCode(error) ?? ''
+      queryError.value = formatApiErrorFeedback(error)
+    }
   } finally {
     queryLoading.value = false
   }

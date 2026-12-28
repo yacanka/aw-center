@@ -2,12 +2,13 @@
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { ref, watch } from 'vue'
 import { formatApiErrorFeedback } from '@/shared/api/apiError'
+import { errorText } from '@/shared/api/errorLanguage'
 import PptUploader from '@/features/tools/components/presentations/PptUploader.vue'
 import PptList from '@/features/tools/components/presentations/PptList.vue'
 import PptCarousel from '@/features/tools/components/presentations/PptCarousel.vue'
 import PageJobStatus from '@/features/jobs/components/PageJobStatus.vue'
 import { usePageJob } from '@/features/jobs/composables/usePageJob'
-import { isActiveJobStatus, type Job } from '@/features/jobs/api/jobs'
+import { fetchJob, isActiveJobStatus, type Job } from '@/features/jobs/api/jobs'
 import { providePresentationController } from '@/features/tools/composables/presentationController'
 
 const controller = providePresentationController()
@@ -49,7 +50,23 @@ watch(
       return
     }
     refreshedJobs.add(currentJob.id)
+    const deck =
+      currentJob.result_summary?.presentation_id ?? controller.presentationForJob(currentJob.id)
     await refreshGallery()
+    if (
+      currentJob.error_code !== 'PRESENTATION_JOB_REPLACED' ||
+      !deck ||
+      job.value?.id !== currentJob.id
+    )
+      return
+    try {
+      const newest = await controller.currentConversion(String(deck))
+      if (!newest || newest === currentJob.id || job.value?.id !== currentJob.id) return
+      const next = await fetchJob(newest)
+      if (next.kind === 'presentations.convert' && job.value?.id === currentJob.id) setJob(next)
+    } catch (cause) {
+      if (job.value?.id === currentJob.id) errorMessage.value = formatApiErrorFeedback(cause)
+    }
   }
 )
 
@@ -78,10 +95,14 @@ async function refreshGallery(): Promise<void> {
       :job="job"
       :cancelling="cancelling"
       :downloading="downloading"
+      hide-job-center
       @cancel="cancel"
       @download="download"
       @open="openJobCenter"
     />
+    <n-button v-if="job" @click="openJobCenter">{{
+      errorText('Open conversion', 'Dönüştürmeyi aç')
+    }}</n-button>
     <PptList
       :conversion-active="active"
       @select="onSelect"

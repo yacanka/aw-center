@@ -43,6 +43,29 @@ describe('route-local presentation controller', () => {
     ])
   })
 
+  it('uses the current owner-scoped conversion instead of requeueing a replaced job', async () => {
+    const controller = createPresentationController()
+    http.get.mockResolvedValueOnce({
+      data: {
+        count: 1,
+        next: null,
+        previous: null,
+        results: [{ id: 42, conversion_job_id: 'old', status: 'failed' }]
+      }
+    })
+    await controller.fetchPresentations()
+    http.get.mockResolvedValueOnce({
+      data: { id: 42, conversion_job_id: 'new', status: 'converting', slides: [] }
+    })
+    expect(controller.presentationForJob('old')).toBe('42')
+    expect(await controller.currentConversion('42')).toBe('new')
+    expect(controller.presentations.value[0]).toMatchObject({
+      status: 'converting',
+      conversion_job_id: 'new'
+    })
+    expect(http.post).not.toHaveBeenCalled()
+  })
+
   it('consumes the bounded page contract and normalizes resource IDs to strings', async () => {
     http.get.mockResolvedValue({
       status: 200,

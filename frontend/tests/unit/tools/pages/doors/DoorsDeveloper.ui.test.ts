@@ -87,7 +87,7 @@ describe('Developer DOORS operation results', () => {
       expect(button(page, 'Queue module check').attributes('disabled')).toBeDefined()
       await vi.advanceTimersByTimeAsync(2000)
       await flushPromises()
-      expect(jobs.fetchJob).toHaveBeenCalledWith('job-1')
+      expect(jobs.fetchJob).toHaveBeenCalledWith('job-1', expect.any(AbortSignal))
       expect(page.text()).toContain(
         accessible ? 'Module found and readable' : 'Module not found or no read access'
       )
@@ -164,6 +164,16 @@ describe('Developer DOORS operation results', () => {
     expect(page.text()).not.toContain('DOORS_DXL_FAILED')
     expect(page.text()).toContain('Check the module in the active DOORS session.')
     expect(api.fetchDoorsDeveloperResult).not.toHaveBeenCalled()
+  })
+
+  it('opens an uncertain job for verification without repeating the external write', async () => {
+    routing.query = { doors_developer_job: 'job-1' }
+    jobs.fetchJob.mockResolvedValue(job('reconciliation_required', 'doors.create_object'))
+    const page = await open()
+    await button(page, 'Open job to verify the target').trigger('click')
+    expect(routing.push).toHaveBeenCalledWith({ name: 'jobs', query: { job: 'job-1' } })
+    expect(api.enqueueDoorsObjectUpdate).not.toHaveBeenCalled()
+    expect(api.enqueueDoorsObjectCreate).not.toHaveBeenCalled()
   })
 
   it('allows retrying a failed artifact read without rerunning the operation', async () => {

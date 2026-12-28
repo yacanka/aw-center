@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useFilePreview } from '@/shared/composables/useFilePreview'
+import { errorText } from '@/shared/api/errorLanguage'
 import { showErrorMessage } from '@/shared/services/notify'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
@@ -19,6 +20,7 @@ const loading = ref(true)
 const saving = ref(false)
 const error = ref<ErrorFeedback>('')
 const strip = ref<HTMLElement>()
+const missingThumbs = ref(new Set<string>())
 
 async function load() {
   loading.value = true
@@ -59,7 +61,12 @@ watch(
 function stage({ file }: { file: UploadFileInfo }) {
   staged.value = undefined
   if (!file.file?.size || !/\.(png|jpe?g|gif|webp)$/i.test(file.name)) {
-    window.$message.error('Select a non-empty PNG, JPEG, GIF or WebP image.')
+    window.$message.error(
+      errorText(
+        'Select a non-empty PNG, JPEG, GIF or WebP image.',
+        'Boş olmayan bir PNG, JPEG, GIF veya WebP görseli seçin.'
+      )
+    )
     return
   }
   staged.value = file.file
@@ -153,8 +160,15 @@ onMounted(load)
         @click="position = index"
       >
         <img
-          v-if="slide.thumb_url"
+          v-if="slide.thumb_url && !missingThumbs.has(slide.thumb_url)"
           :src="slide.thumb_url + '?v=' + encodeURIComponent(slide.updated_at)"
+          @error="missingThumbs.add(slide.thumb_url)"
+          alt=""
+          loading="lazy"
+        />
+        <img
+          v-else-if="slide.image_url && index === position"
+          :src="slide.image_url + '?v=' + encodeURIComponent(slide.updated_at)"
           alt=""
           loading="lazy"
         />

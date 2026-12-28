@@ -22,10 +22,13 @@ MAX_SCRIPT_SOURCE_BYTES = 2 * 1024 * 1024
 class ScriptGenerationError(ValueError):
     """Represent a safe, user-actionable workbook conversion failure."""
 
-    def __init__(self, detail, code):
+    def __init__(self, detail, code, *, row=None, column=None, mapping=None):
         super().__init__(detail)
         self.detail = detail
         self.code = code
+        # Only one-based source positions. Workbook contents and DXL never leave this boundary.
+        positions = {"row": row, "column": column, "mapping": mapping}
+        self.location = {name: value for name, value in positions.items() if value is not None}
 
 
 @api_view(["POST"])
@@ -43,14 +46,15 @@ def create_script(request):
             serializer.validated_data["mode"],
         )
     except ScriptGenerationError as error:
-        return error_response(error.detail, error.code, response_status=400)
+        return error_response(error.detail, error.code, errors=error.location or None, response_status=400)
     return Response(result)
 
 
 def generate_dxl_script(excel_file, mappings, mode="update"):
     """Read one bounded worksheet and return a deterministic JSON-safe result."""
 
-    ordered_mappings = sorted(mappings, key=lambda item: not item["search"])
+    numbered = [dict(item, mapping_number=index) for index, item in enumerate(mappings, start=1)]
+    ordered_mappings = sorted(numbered, key=lambda item: not item["search"])
     rows, excel_row_numbers, date_rows = read_mapped_rows(excel_file, ordered_mappings)
     script = build_script(ordered_mappings, rows, excel_row_numbers, mode, date_rows)
     if len(script.encode("utf-8")) > MAX_SCRIPT_BYTES:
@@ -104,7 +108,10 @@ def read_mapped_rows(excel_file, mappings):
             ),
             start=2,
         ):
-            row = [normalize_cell(source_row[position]) for position in positions]
+            row = [
+                normalize_cell(source_row[position], row=excel_row_number, column=position + 1)
+                for position in positions
+            ]
             if any(row):
                 dates = [calendar_date(source_row[position]) for position in positions]
                 source_bytes += sum(len(value.encode("utf-8")) for value in row + dates)
@@ -112,6 +119,7 @@ def read_mapped_rows(excel_file, mappings):
                     raise ScriptGenerationError(
                         "The generated script exceeds the safety limit.",
                         "DOORS_SCRIPT_SIZE_LIMIT",
+                        row=excel_row_number,
                     )
                 rows.append(row)
                 date_rows.append(dates)
@@ -157,12 +165,17 @@ def read_headers(worksheet):
     present_headers = [header for header in headers if header]
     if not present_headers:
         raise ScriptGenerationError("The workbook has no headers.", "DOORS_WORKBOOK_EMPTY")
-    normalized = [header.casefold() for header in present_headers]
-    if len(normalized) != len(set(normalized)):
-        raise ScriptGenerationError(
-            "Workbook column names must be unique.",
-            "DOORS_WORKBOOK_HEADERS_INVALID",
-        )
+    seen = set()
+    for column, header in enumerate(headers, start=1):
+        if not header:
+            continue
+        if header.casefold() in seen:
+            raise ScriptGenerationError(
+                "Workbook column names must be unique.",
+                "DOORS_WORKBOOK_HEADERS_INVALID",
+                row=1, column=column,
+            )
+        seen.add(header.casefold())
     return headers
 
 
@@ -170,16 +183,20 @@ def resolve_mapping_positions(headers, mappings):
     """Resolve case-insensitive mappings to stable worksheet column indexes."""
 
     lookup = {header.casefold(): index for index, header in enumerate(headers) if header}
-    try:
-        return [lookup[item["excel"].casefold()] for item in mappings]
-    except KeyError as error:
-        raise ScriptGenerationError(
-            "The workbook headers do not match the submitted mappings.",
-            "DOORS_SCRIPT_MAPPING_INVALID",
-        ) from error
+    positions = []
+    for index, item in enumerate(mappings, start=1):
+        position = lookup.get(item["excel"].casefold())
+        if position is None:
+            raise ScriptGenerationError(
+                "The workbook headers do not match the submitted mappings.",
+                "DOORS_SCRIPT_MAPPING_INVALID",
+                mapping=item.get("mapping_number", index),
+            )
+        positions.append(position)
+    return positions
 
 
-def normalize_cell(value):
+def normalize_cell(value, *, row=None, column=None):
     """Convert a workbook scalar to one bounded DXL string value."""
 
     text = "" if value is None else str(value).strip()
@@ -187,6 +204,7 @@ def normalize_cell(value):
         raise ScriptGenerationError(
             "A workbook cell exceeds the script generation limit.",
             "DOORS_WORKBOOK_CELL_LIMIT",
+            row=row, column=column,
         )
     return text
 

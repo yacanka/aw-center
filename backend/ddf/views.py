@@ -92,6 +92,7 @@ def upload_ddf(request):
         return error_response(
             str(error),
             code="DDF_IMPORT_INVALID",
+            errors=error.location or None,
             response_status=400,
         )
     serializer = DDFSerializer(data=ddf, context={"request": request})

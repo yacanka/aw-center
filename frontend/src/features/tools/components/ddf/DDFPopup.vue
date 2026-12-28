@@ -135,6 +135,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorText } from '@/shared/api/errorLanguage'
 import { useTemplateRef } from 'vue'
 import { type FormInst, type FormRules, NModal, NCollapse, NCollapseItem } from 'naive-ui'
 import { Edit24Regular } from '@vicons/fluent'
@@ -171,7 +172,12 @@ async function copyToClipboard() {
     await navigator.clipboard.writeText(ddf.value.path)
     window.$message.success('Path Copied')
   } catch {
-    window.$message.error('The reference path could not be copied.')
+    window.$message.error(
+      errorText(
+        'The reference path could not be copied. Select the path and press Ctrl+C.',
+        'Referans yolu kopyalanamadı. Yolu seçip Ctrl+C ile kopyalayın.'
+      )
+    )
   }
 }
 

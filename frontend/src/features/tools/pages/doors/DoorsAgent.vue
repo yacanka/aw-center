@@ -14,6 +14,7 @@
       <n-form label-placement="top" style="margin-top: 16px" @submit.prevent="queueCheck">
         <n-form-item label="Modül yolu">
           <n-input
+            ref="moduleField"
             v-model:value="modulePath"
             placeholder="/Project/System Requirements"
             :disabled="active || queueing"
@@ -23,7 +24,9 @@
           <n-button type="primary" :loading="queueing" :disabled="!canQueue" @click="queueCheck">
             Kalite kontrolünü başlat
           </n-button>
-          <n-button :loading="statusLoading" @click="loadStatus">Worker durumunu yenile</n-button>
+          <n-button :loading="statusLoading" @click="loadStatus">{{
+            errorText('Refresh worker status', 'Worker durumunu yenile')
+          }}</n-button>
         </n-space>
       </n-form>
       <n-text depth="3">
@@ -35,7 +38,9 @@
 
     <n-alert v-if="errorMessage || lastError" type="error">
       <ErrorMessage :message="errorMessage || lastError" />
-      <n-button v-if="errorMessage" @click="refresh()">İş durumunu yeniden yükle</n-button>
+      <n-button v-if="errorMessage" @click="refresh()">{{
+        errorText('Reload job status', 'İş durumunu yeniden yükle')
+      }}</n-button>
     </n-alert>
     <PageJobStatus
       :job="job"
@@ -45,6 +50,12 @@
       @download="download"
       @open="openJobCenter"
     />
+    <n-button
+      v-if="job?.status === 'failed' && job.error_code === 'DOORS_OPEN_MODULE'"
+      @click="moduleField?.focus()"
+    >
+      {{ errorText('Check module path', 'Modül yolunu kontrol et') }}
+    </n-button>
 
     <n-card v-if="job" title="Kontrol adımları">
       <n-space vertical>
@@ -65,9 +76,9 @@
         <n-text v-if="resultLoading">Rapor yükleniyor…</n-text>
         <n-alert v-if="resultError" type="error">
           <ErrorMessage :message="resultError" />
-          <n-button :loading="resultLoading" @click="loadResult(job)"
-            >Raporu yeniden yükle</n-button
-          >
+          <n-button :loading="resultLoading" @click="loadResult(job)">{{
+            errorText('Reload report', 'Raporu yeniden yükle')
+          }}</n-button>
         </n-alert>
         <template v-if="result">
           <n-alert :type="result.outcome === 'passed' ? 'success' : 'warning'" :title="resultTitle">
@@ -161,6 +172,9 @@
 
 <script setup lang="ts">
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import { errorText } from '@/shared/api/errorLanguage'
+import { doorsReadiness } from '@/features/tools/models/doorsReadiness'
+import type { InputInst } from 'naive-ui'
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { formatTurkishTime } from '@/shared/utils/time'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -189,6 +203,7 @@ const {
   refresh
 } = usePageJob('doors_agent_job')
 const modulePath = ref('')
+const moduleField = ref<InputInst>()
 const worker = ref<DoorsStatus | null>(null)
 const statusLoading = ref(false)
 const queueing = ref(false)
@@ -226,7 +241,11 @@ async function comparePrevious() {
       !current.completed_at ||
       Date.parse(previous.completed_at) >= Date.parse(current.completed_at)
     ) {
-      throw new Error('Daha önce tamamlanmış bir kalite kontrolü seçin.')
+      comparisonError.value = errorText(
+        'Select a quality check completed before the current one.',
+        'Daha önce tamamlanmış bir kalite kontrolü seçin.'
+      )
+      return
     }
     const olderReport = await fetchDoorsQualityResult(previous)
     if (!disposed && revision === comparisonRevision)
@@ -254,18 +273,14 @@ const steps = [
 const canQueue = computed(() =>
   Boolean(
     worker.value?.available &&
+    !statusLoading.value &&
     modulePath.value.trim() &&
     !active.value &&
     !queueing.value &&
     !resultLoading.value
   )
 )
-const readinessMessage = computed(() => {
-  if (!worker.value) return 'Windows DOORS worker durumu henüz doğrulanmadı.'
-  if (!worker.value.configured) return 'Windows DOORS worker yapılandırılmamış.'
-  if (!worker.value.available) return 'Windows DOORS worker şu anda erişilebilir değil.'
-  return `${worker.value.active_workers} DOORS worker kullanılabilir.`
-})
+const readinessMessage = computed(() => doorsReadiness(worker.value))
 const resultTitle = computed(
   () =>
     ({
@@ -293,7 +308,9 @@ watch(
 )
 
 async function loadStatus(): Promise<void> {
+  if (statusLoading.value) return
   statusLoading.value = true
+  lastError.value = ''
   try {
     worker.value = await fetchDoorsStatus()
   } catch (error) {

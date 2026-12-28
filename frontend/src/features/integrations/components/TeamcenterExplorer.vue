@@ -3,6 +3,7 @@
     <n-form @submit.prevent="search">
       <n-form-item label="Full-text search">
         <n-input
+          ref="searchInput"
           v-model:value="text"
           clearable
           :maxlength="512"
@@ -20,7 +21,18 @@
         Search Teamcenter
       </n-button>
     </n-form>
-    <n-alert v-if="error" type="error" :bordered="false"><ErrorMessage :message="error" /></n-alert>
+    <RecoveryAlert
+      v-if="error"
+      :message="error"
+      :code="errorCode"
+      :busy="busy"
+      :action-label="
+        errorCode === 'TEAMCENTER_RESPONSE_TOO_LARGE'
+          ? errorText('Narrow search', 'Aramayı daralt')
+          : undefined
+      "
+      @action="searchInput?.focus()"
+    />
     <template v-if="page">
       <n-space align="center">
         <n-text strong>{{ pageTitle }}</n-text>
@@ -113,10 +125,11 @@
 
 <script setup lang="ts">
 import { useTeamcenterConnection } from '../composables/useConnectionPrompt'
-import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import { computed, h, ref, watch } from 'vue'
-import { NButton, type DataTableColumns } from 'naive-ui'
-import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
+import { NButton, type DataTableColumns, type InputInst } from 'naive-ui'
+import { formatApiErrorFeedback, getApiErrorCode, type ErrorFeedback } from '@/shared/api/apiError'
 import { useMediaQuery } from '@/shared/composables/mediaQuery'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import {
@@ -145,6 +158,11 @@ const relations = [
 const text = ref('')
 const busy = ref(false)
 const error = ref<ErrorFeedback>('')
+const errorCode = ref('')
+const searchInput = ref<InputInst>()
+watch(text, () => {
+  if (errorCode.value === 'TEAMCENTER_RESPONSE_TOO_LARGE') error.value = ''
+})
 const page = ref<TeamcenterPage>()
 const pageTitle = ref('')
 const history = ref<number[]>([])
@@ -246,9 +264,11 @@ async function run(action: () => Promise<void>) {
   if (busy.value || props.disabled) return
   busy.value = true
   error.value = ''
+  errorCode.value = ''
   try {
     await connection.read(action)
   } catch (reason) {
+    errorCode.value = getApiErrorCode(reason) ?? ''
     error.value = formatApiErrorFeedback(reason)
   } finally {
     busy.value = false

@@ -26,7 +26,7 @@ vi.mock('@/features/jobs/api/jobs', async (importOriginal) => ({
   fetchJob: mocks.fetch,
   downloadJob: mocks.download
 }))
-import { useComparison } from '@/features/tools/composables/useComparison'
+import { useComparison, comparisonInputSide } from '@/features/tools/composables/useComparison'
 
 function setup() {
   let state!: ReturnType<typeof useComparison>
@@ -66,6 +66,37 @@ describe('comparison flow', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.presets.mockResolvedValue(presets)
+  })
+  it('offers replacement only for an explicitly identified source', () => {
+    expect(
+      comparisonInputSide('COMPARE_TEXT_UNAVAILABLE', 'Check the old PDF. Text is missing.')
+    ).toBe('first')
+    expect(
+      comparisonInputSide(
+        'COMPARE_WORD_INVALID',
+        'The structure of the new Word document is incomplete or unreadable.'
+      )
+    ).toBe('second')
+    expect(comparisonInputSide('COMPARE_PDF_INVALID', 'Cannot read the PDF.')).toBeUndefined()
+    expect(comparisonInputSide('JOB_TIMEOUT', 'Check the old PDF.')).toBeUndefined()
+  })
+  it('drops an inspection that finishes after the matching settings change', async () => {
+    const { state, wrapper } = setup()
+    let resolve!: (value: unknown) => void
+    mocks.inspect.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done
+      })
+    )
+    state.setJob(result('inspection', 'comparison.inspect', 'succeeded'), false)
+    await nextTick()
+    state.options.value.equal_ratio = 0.8
+    resolve({ selection: {}, matching: { requires_input: false } })
+    await flushPromises()
+    expect(state.inspection.value).toBeNull()
+    expect(state.options.value.equal_ratio).toBe(0.8)
+    expect(mocks.enqueue).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
   it('blocks mixed families and clears selections on file replacement', async () => {
     const { state, wrapper } = setup()

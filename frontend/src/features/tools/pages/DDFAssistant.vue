@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import { formatTurkishDate } from '@/shared/utils/time'
 import { computed, h, ref, onMounted } from 'vue'
 import { useDdfAssessment } from '@/features/tools/composables/useDdfAssessment'
@@ -24,9 +26,17 @@ import { getDateFilterFunc, getStringFilterFunc } from '@/shared/services/tableF
 
 const popup = popupStore()
 const store = provideDdfController()
-const { analyze, reconnectAi, openAiConnection, invalidate } = useDdfAssessment(store, (data) =>
-  popup.open('Result', data, false)
+const { analyze, reconnectAi, openAiConnection, invalidate, conflictId } = useDdfAssessment(
+  store,
+  (data) => popup.open('Result', data, false)
 )
+const changedRecord = computed(() => store.getList.find((row) => row.id === conflictId.value))
+function reviewChanges() {
+  if (changedRecord.value && !store.listError) {
+    popup.open('Comments', commentPreview(changedRecord.value))
+    conflictId.value = undefined
+  } else void fetchDdf()
+}
 const viewPopup = ref<InstanceType<typeof UpdateForm>>()
 const uploadPopup = ref<InstanceType<typeof UploadPopup>>()
 const graph = ref<InstanceType<typeof Graph>>()
@@ -236,9 +246,33 @@ onMounted(() => fetchDdf())
 </script>
 
 <template>
+  <RecoveryAlert
+    v-if="conflictId && !store.listError"
+    code="DDF_ASSESSMENT_CONFLICT"
+    :message="
+      errorText(
+        'The comments changed. Review them before starting a new assessment.',
+        'Yorumlar değişti. Yeni bir değerlendirme başlatmadan önce güncel yorumları inceleyin.'
+      )
+    "
+    :action-label="
+      changedRecord
+        ? errorText('Review current comments', 'Güncel yorumları incele')
+        : errorText('Refresh list', 'Listeyi yenile')
+    "
+    :busy="store.loading"
+    @action="reviewChanges"
+  />
   <n-alert v-if="reconnectAi" type="warning" role="alert">
-    Connect AI Chat to run a DDF assessment.
-    <n-button text type="primary" @click="openAiConnection">Connect AI Chat</n-button>
+    {{
+      errorText(
+        'Connect AI Chat to run a DDF assessment.',
+        'DDF değerlendirmesi için AI bağlantısı kurun.'
+      )
+    }}
+    <n-button text type="primary" @click="openAiConnection">{{
+      errorText('Connect AI Chat', 'AI bağlantısı kur')
+    }}</n-button>
   </n-alert>
   <n-flex justify="space-between">
     <n-flex>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorText } from '@/shared/api/errorLanguage'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useConnectionPrompt } from '@/features/integrations/composables/useConnectionPrompt'
@@ -35,8 +36,16 @@ async function checkSession(prompt = false) {
     if (!result.configured || !result.can_connect) session.value = undefined
     else if (result.state === 'connected') session.value = result.version
     // Keep an active workbench mounted while its expired session is renewed.
-    if (!result.configured) error.value = 'Ask an administrator to finish Teamcenter setup.'
-    else if (!result.can_connect) error.value = 'Ask an administrator for Teamcenter access.'
+    if (!result.configured)
+      error.value = errorText(
+        'Ask an administrator to finish Teamcenter setup.',
+        'Yöneticinizden Teamcenter kurulumunu tamamlamasını isteyin.'
+      )
+    else if (!result.can_connect)
+      error.value = errorText(
+        'Ask an administrator for Teamcenter access.',
+        'Yöneticinizden Teamcenter erişimi isteyin.'
+      )
     else if (prompt && !session.value) void connect()
   } catch (cause) {
     if (!current.signal.aborted) {

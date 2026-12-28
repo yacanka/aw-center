@@ -1,6 +1,7 @@
 import { effectScope } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createDdfController } from '@/features/tools/composables/ddfController'
+import { registerErrorLanguage } from '@/shared/api/errorLanguage'
 import { classifications, commentPreview, ddfDraft, type IDdf } from '@/features/tools/models/ddf'
 import { notifyError, notifySuccess } from '@/shared/services/notify'
 
@@ -111,6 +112,34 @@ describe('DDF list and writes', () => {
     expect(store.pagination.count).toBe(0)
     expect(get).toHaveBeenLastCalledWith('tools/ddf/', { params: { ...query, page: 1 } })
     scope.stop()
+  })
+
+  it('shows a translated structured DDF location without echoing input or retrying the upload', async () => {
+    const { scope, store } = setup()
+    const restore = registerErrorLanguage(() => 'tr')
+    try {
+      post.mockRejectedValueOnce({
+        response: {
+          status: 400,
+          data: {
+            code: 'DDF_IMPORT_INVALID',
+            detail: 'Invalid heading',
+            errors: { row: 3, cell: 2 }
+          }
+        }
+      })
+      const result = await store.uploadDdf(new FormData())
+      expect(result).toMatchObject({
+        ok: false,
+        code: 'DDF_IMPORT_INVALID',
+        feedback: 'DDF tablosunda 3. satırın 2. hücresindeki eksik başlığı tamamlayın.'
+      })
+      expect(post).toHaveBeenCalledOnce()
+      expect(notifyError).not.toHaveBeenCalled()
+    } finally {
+      restore()
+      scope.stop()
+    }
   })
 
   it('refreshes the filtered rows after assessment and sends only the saved source', async () => {

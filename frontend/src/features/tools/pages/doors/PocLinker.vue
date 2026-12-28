@@ -2,7 +2,7 @@
   <n-space vertical size="large">
     <n-card title="Requirement PoC Linker">
       <n-alert :type="worker?.available ? 'success' : 'warning'" :bordered="false">
-        {{ readinessMessage }} The operation runs as a validated, durable Windows automation job.
+        {{ readinessMessage }}
       </n-alert>
 
       <n-form label-placement="top" :disabled="queueing" style="margin-top: 16px">
@@ -93,7 +93,9 @@
         </n-alert>
         <n-text v-if="inputHint" role="status">{{ inputHint }}</n-text>
         <n-space justify="center">
-          <n-button :loading="statusLoading" @click="loadStatus">Refresh worker status</n-button>
+          <n-button :loading="statusLoading" @click="loadStatus">{{
+            errorText('Refresh worker status', 'İşçi durumunu yenile')
+          }}</n-button>
           <n-popconfirm
             v-if="form.activeness"
             positive-text="Create links"
@@ -116,11 +118,24 @@
       </n-form>
     </n-card>
 
-    <n-alert v-if="errorMessage" type="error" closable @close="errorMessage = ''">
-      <ErrorMessage :message="errorMessage" />
-    </n-alert>
+    <RecoveryAlert
+      v-if="failure || errorMessage"
+      :message="failure || errorMessage"
+      :action-label="
+        errorMessage && !failure ? errorText('Reload job status', 'İş durumunu yenile') : undefined
+      "
+      @action="refresh"
+    />
+    <RecoveryAlert
+      v-if="resultError && job?.status === 'succeeded'"
+      :message="resultError"
+      :busy="resultLoading"
+      :action-label="errorText('Reload result', 'Sonucu yeniden yükle')"
+      @action="loadResult(job)"
+    />
     <PageJobStatus
       :job="job"
+      :hide-job-center="uncertain"
       :cancelling="cancelling"
       :downloading="downloading"
       download-label="Download complete JSON"
@@ -128,6 +143,9 @@
       @download="download"
       @open="openJobCenter"
     />
+    <n-button v-if="uncertain" type="primary" @click="openJobCenter">{{
+      errorText('Open job to verify links', 'Bağlantıları doğrulamak için işi aç')
+    }}</n-button>
 
     <n-card v-if="result" title="Linker result">
       <n-grid cols="1 480:2 900:4" responsive="screen" :x-gap="12" :y-gap="12">
@@ -180,7 +198,8 @@
 </template>
 
 <script setup lang="ts">
-import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import { computed } from 'vue'
 import PageJobStatus from '@/features/jobs/components/PageJobStatus.vue'
 import { usePocLinker } from '@/features/tools/composables/usePocLinker'
@@ -200,6 +219,11 @@ const {
   download,
   downloading,
   errorMessage,
+  failure,
+  uncertain,
+  resultError,
+  loadResult,
+  refresh,
   form,
   inputHint,
   job,

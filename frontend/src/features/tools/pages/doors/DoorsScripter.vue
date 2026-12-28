@@ -50,6 +50,7 @@
         </n-grid-item>
         <n-grid-item span="12">
           <n-upload
+            ref="upload"
             :max="1"
             accept=".xlsm,.xlsx"
             :default-upload="false"
@@ -60,7 +61,9 @@
               <n-text>Click or drag an Excel file (.xlsx, .xlsm)</n-text>
             </n-upload-dragger>
           </n-upload>
-          <n-alert v-if="fileError" type="error" role="alert">{{ fileError }}</n-alert>
+          <n-alert v-if="fileError" type="error" role="alert">{{
+            errorText(fileError, 'Boş olmayan bir .xlsx veya .xlsm dosyası seçin.')
+          }}</n-alert>
           <n-button
             v-else-if="workbook && !columns.length"
             type="primary"
@@ -100,12 +103,22 @@
             <n-grid-item span="0:12 700:4">
               <n-input
                 v-if="!attributesLoaded"
+                :ref="
+                  (control: unknown) => {
+                    fields[index] = control as InputInst | null
+                  }
+                "
                 :value="column.doors"
                 @update:value="setAttribute(column, $event)"
                 :input-props="{ 'aria-label': `DOORS attribute for ${column.excel}` }"
               />
               <n-select
                 v-else
+                :ref="
+                  (control: unknown) => {
+                    fields[index] = control as SelectInst | null
+                  }
+                "
                 :value="column.doors"
                 @update:value="setAttribute(column, $event)"
                 :options="attributeOptions"
@@ -139,6 +152,21 @@
               />
             </n-grid-item>
           </n-grid>
+        </n-grid-item>
+        <n-grid-item span="12" v-if="scriptError">
+          <RecoveryAlert
+            :message="scriptError"
+            :code="scriptCode"
+            :busy="generating || reading"
+            :action-label="
+              mappingIndex >= 0
+                ? errorText('Fix mapping', 'Eşlemeyi düzelt')
+                : workbookIssue
+                  ? errorText('Choose corrected workbook', 'Düzeltilmiş dosyayı seç')
+                  : undefined
+            "
+            @action="fixScriptInput"
+          />
         </n-grid-item>
         <n-grid-item span="12" v-if="columns.length">
           <n-flex justify="center">
@@ -178,7 +206,8 @@
 </template>
 
 <script setup lang="ts">
-import { showErrorMessage } from '@/shared/services/notify'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, ref, watch } from 'vue'
 import {
@@ -187,11 +216,11 @@ import {
   type DoorsScriptMode,
   type DoorsScriptMatchMode
 } from '@/features/tools/api/doorsScript'
-import type { UploadFileInfo } from 'naive-ui'
+import type { UploadFileInfo, UploadInst, SelectInst, InputInst } from 'naive-ui'
 import { matchFields } from '@/shared/utils/matchFields'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
 import { useWorkbookSelection } from '@/shared/composables/useWorkbookSelection'
-import { formatApiErrorFeedback } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, getApiErrorCode, type ErrorFeedback } from '@/shared/api/apiError'
 import PageJobStatus from '@/features/jobs/components/PageJobStatus.vue'
 import { useDoorsScriptAttributes } from '@/features/tools/composables/useDoorsScriptAttributes'
 
@@ -205,11 +234,31 @@ type OptionItem = {
 }
 
 const columns = ref<OptionItem[]>([])
+const fields: (InputInst | SelectInst | null)[] = []
+const upload = ref<UploadInst>()
+const scriptError = ref<ErrorFeedback>('')
+const scriptCode = ref('')
+const mappingIndex = ref(-1)
+const workbookIssue = computed(
+  () =>
+    scriptCode.value.startsWith('DOORS_WORKBOOK_') || scriptCode.value === 'DOORS_SCRIPT_SIZE_LIMIT'
+)
 const matchedCount = computed(() => columns.value.filter((column) => column.doors?.trim()).length)
 const { workbook, fileError, selectWorkbook } = useWorkbookSelection()
 const reading = ref(false)
 const inspection = useLatestRequest()
 const mode = ref<DoorsScriptMode>('update')
+const generation = useLatestRequest()
+watch(
+  [columns, mode, workbook],
+  () => {
+    generation.invalidate()
+    generating.value = false
+    scriptError.value = ''
+    mappingIndex.value = -1
+  },
+  { deep: true, flush: 'sync' }
+)
 const uniqueColumns = computed(() => columns.value.filter((column) => column.search))
 const modeHelp = computed(() => {
   if (mode.value === 'update') {
@@ -312,16 +361,82 @@ function handleFileChange(options: { fileList: UploadFileInfo[] }) {
   columns.value = []
 }
 
+function fixScriptInput() {
+  if (mappingIndex.value >= 0) {
+    fields[mappingIndex.value]?.focus?.()
+    return
+  }
+  if (!workbookIssue.value) return
+  upload.value?.clear()
+  handleFileChange({ fileList: [] })
+  upload.value?.openOpenFileDialog()
+}
+
+function scriptFailure(error: unknown) {
+  scriptCode.value = getApiErrorCode(error) ?? ''
+  const { row, column, mapping } =
+    (
+      error as {
+        response?: { data?: { errors?: { row?: number; column?: number; mapping?: number } } }
+      } | null
+    )?.response?.data?.errors ?? {}
+  if (
+    scriptCode.value === 'DOORS_SCRIPT_MAPPING_INVALID' &&
+    mapping &&
+    Number.isSafeInteger(mapping) &&
+    mapping > 0
+  ) {
+    const item = columns.value.filter((entry) => entry.doors?.trim())[mapping - 1]
+    if (item) {
+      mappingIndex.value = columns.value.indexOf(item)
+      scriptError.value = errorText(
+        `Mapping ${mapping} has no matching Excel header. Check this column or choose the corrected workbook.`,
+        `${mapping}. eşleme için Excel başlığı bulunamadı. Bu sütunu kontrol edin veya düzeltilmiş dosyayı seçin.`
+      )
+      return
+    }
+  }
+  if (workbookIssue.value && row && Number.isSafeInteger(row) && row > 0 && row <= 10001) {
+    const hasColumn = column && Number.isSafeInteger(column) && column > 0 && column <= 1000
+    const location = hasColumn
+      ? errorText(`Row ${row}, column ${column}`, `${row}. satır, ${column}. sütun`)
+      : errorText(`Row ${row}`, `${row}. satır`)
+    const guidance =
+      scriptCode.value === 'DOORS_WORKBOOK_HEADERS_INVALID'
+        ? errorText('Rename the duplicate header.', 'Yinelenen başlığı değiştirin.')
+        : scriptCode.value === 'DOORS_WORKBOOK_CELL_LIMIT'
+          ? errorText(
+              'Shorten this cell to 32,767 characters or fewer.',
+              'Bu hücreyi en fazla 32.767 karaktere kısaltın.'
+            )
+          : errorText(
+              'Split the workbook into smaller files.',
+              'Çalışma kitabını daha küçük dosyalara bölün.'
+            )
+    scriptError.value = location + ' · ' + guidance
+    return
+  }
+  scriptError.value = formatApiErrorFeedback(error)
+}
+
 function createScript() {
   if (generating.value || attributesLoading.value) return
   const selectedFile = workbook.value
   if (!selectedFile) return
   if (mode.value === 'update' && !uniqueColumns.value.length) {
-    window.$message.error('Select at least one Unique Attribute.')
+    window.$message.error(
+      errorText('Select at least one Unique Attribute.', 'En az bir benzersiz öznitelik seçin.')
+    )
     return
   }
   if (uniqueColumns.value.some((item) => !item.doors?.trim())) {
-    window.$message.error('Enter a DOORS attribute name for every selected Unique Attribute.')
+    fields[columns.value.findIndex((item) => item.search && !item.doors?.trim())]?.focus?.()
+    window.$message.error(
+      errorText(
+        'Enter a DOORS attribute name for every selected Unique Attribute.',
+        'Seçtiğiniz her benzersiz öznitelik için DOORS öznitelik adını girin.'
+      )
+    )
     return
   }
   const filtered = columns.value
@@ -333,7 +448,13 @@ function createScript() {
       match_mode
     }))
   if (!filtered.length) {
-    window.$message.error('Map at least one Excel column to a DOORS attribute.')
+    fields[0]?.focus?.()
+    window.$message.error(
+      errorText(
+        'Map at least one Excel column to a DOORS attribute.',
+        'En az bir Excel sütununu DOORS özniteliğiyle eşleştirin.'
+      )
+    )
     return
   }
   if (
@@ -344,7 +465,10 @@ function createScript() {
     )
   ) {
     window.$message.error(
-      'Object Number and Absolute Number are read-only; use them only as Unique Attributes in update mode.'
+      errorText(
+        'Object Number and Absolute Number are read-only; use them only as Unique Attributes in update mode.',
+        'Object Number ve Absolute Number salt okunur. Bunları güncelleme modunda benzersiz öznitelik olarak seçin.'
+      )
     )
     return
   }
@@ -353,17 +477,22 @@ function createScript() {
   formData.append('json', JSON.stringify(filtered))
   formData.append('mode', mode.value)
   generating.value = true
+  scriptError.value = ''
+  const current = generation.begin()
   createDoorsScript(formData)
     .then((result) => {
+      if (!current()) return
       modal.value.content = result.script
       modal.value.rowCount = result.row_count
       modal.value.mappingCount = result.mapping_count
       modal.value.show = true
       window.$message.success('Script created successfully.')
     })
-    .catch((error: unknown) => showErrorMessage(formatApiErrorFeedback(error)))
+    .catch((error: unknown) => {
+      if (current()) scriptFailure(error)
+    })
     .finally(() => {
-      generating.value = false
+      if (current()) generating.value = false
     })
 }
 
@@ -373,13 +502,18 @@ async function inspectWorkbook() {
   if (!selectedFile) return
   const current = inspection.begin()
   reading.value = true
+  scriptError.value = ''
   const formData = new FormData()
   formData.append('file', selectedFile)
   try {
     const excelColumns = await getExcelColumns(formData)
     if (!current()) return
     if (!excelColumns.length) {
-      window.$message.error('The workbook has no columns to map.')
+      scriptCode.value = 'DOORS_WORKBOOK_EMPTY'
+      scriptError.value = errorText(
+        'The workbook has no columns to map. Add headers to the first row.',
+        'Eşlenecek sütun bulunamadı. İlk satıra sütun başlıkları ekleyin.'
+      )
       return
     }
     columns.value = excelColumns.map((excel) => ({
@@ -390,7 +524,7 @@ async function inspectWorkbook() {
     }))
     matchAttributes()
   } catch (error) {
-    if (current()) showErrorMessage(formatApiErrorFeedback(error))
+    if (current()) scriptFailure(error)
   } finally {
     if (current()) reading.value = false
   }
@@ -400,8 +534,13 @@ async function copyToClipboard() {
   try {
     await navigator.clipboard.writeText(modal.value.content)
     window.$message.success('Script Copied')
-  } catch (err) {
-    console.error(err)
+  } catch {
+    window.$message.error(
+      errorText(
+        'Clipboard unavailable. Select the generated DXL and copy it with Ctrl+C.',
+        'Pano kullanılamıyor. Oluşturulan DXL metnini seçip Ctrl+C ile kopyalayın.'
+      )
+    )
   }
 }
 </script>

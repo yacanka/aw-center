@@ -264,7 +264,28 @@ describe('DOORS script mapping form', () => {
     })
     await generate()
     expect(wrapper.text()).not.toContain('Generated DXL')
-    expect(window.$message.error).toHaveBeenCalledWith('The workbook has no mapped data rows.')
+    expect(wrapper.text()).toContain('The workbook has no mapped data rows.')
+    expect(wrapper.text()).toContain('Choose corrected workbook')
+    expect(window.$message.error).not.toHaveBeenCalled()
+  })
+
+  it('shows only the verified worksheet position and does not regenerate a rejected script', async () => {
+    await upload()
+    await mapAll()
+    await wrapper.findAll('input[type="checkbox"]')[0].setValue(true)
+    api.createDoorsScript.mockRejectedValue({
+      response: {
+        data: {
+          detail: 'Private content',
+          code: 'DOORS_WORKBOOK_CELL_LIMIT',
+          errors: { row: 12, column: 4 }
+        }
+      }
+    })
+    await generate()
+    expect(wrapper.text()).toContain('Row 12, column 4')
+    expect(wrapper.text()).not.toContain('Private content')
+    expect(api.createDoorsScript).toHaveBeenCalledOnce()
   })
 
   function attributeResult(attributes = ['Identifier', 'Group', 'Object Heading']) {

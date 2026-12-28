@@ -1,4 +1,5 @@
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
+import { errorText } from '@/shared/api/errorLanguage'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { cancelJob, downloadJob, type Job } from '@/features/jobs/api/jobs'
@@ -75,7 +76,7 @@ export function useDoorsScriptAttributes() {
     if (loading.value || loaded.value) return
     const path = modulePath.value.trim()
     if (!path) {
-      error.value = 'Enter a DOORS module path.'
+      error.value = errorText('Enter a DOORS module path.', 'DOORS modül yolunu girin.')
       return
     }
     revision++

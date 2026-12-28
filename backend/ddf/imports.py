@@ -10,6 +10,11 @@ from lxml.etree import XMLSyntaxError
 class DDFImportError(Exception):
     """A safe explanation of an unreadable Word package or unsupported DDF layout."""
 
+    def __init__(self, detail, *, row=None, cell=None):
+        super().__init__(detail)
+        # Coordinates use the same one-based, merged-cell-aware layout as the public detail.
+        self.location = {key: value for key, value in (("row", row), ("cell", cell)) if value is not None}
+
 
 def read_ddf(uploaded_file):
     try:
@@ -45,16 +50,21 @@ def _validate_layout(rows):
     for number, labels in enumerate(fields, start=1):
         if len(rows[number - 1]) < 2 * len(labels):
             raise DDFImportError(
-                f"DDF row {number} needs separate label and value cells for {', '.join(labels)}."
+                f"DDF row {number} needs separate label and value cells for {', '.join(labels)}.",
+                row=number,
             )
     for number, labels in enumerate(fields, start=1):
         for index, label in enumerate(labels):
             if not rows[number - 1][2 * index]:
-                raise DDFImportError(f"The {label} label is missing in DDF row {number}, cell {2 * index + 1}.")
+                raise DDFImportError(
+                    f"The {label} label is missing in DDF row {number}, cell {2 * index + 1}.",
+                    row=number, cell=2 * index + 1,
+                )
     for number, row in enumerate(rows[4:], start=5):
         if len(row) < 3:
             raise DDFImportError(
-                f"DDF row {number} needs at least three cells for the comment number, authority and review text."
+                f"DDF row {number} needs at least three cells for the comment number, authority and review text.",
+                row=number,
             )
 
 

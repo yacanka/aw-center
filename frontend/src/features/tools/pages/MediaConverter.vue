@@ -12,12 +12,13 @@
         <n-alert v-if="fileError" type="error">{{ fileError }}</n-alert>
         <n-form-item label="Output format" v-if="selectedFile">
           <n-select
+            ref="formatSelect"
             v-model:value="parameters.output_extension"
             :disabled="isQueueing || active"
             :options="extensionOptions"
           />
         </n-form-item>
-        <details v-if="selectedFile">
+        <details v-if="selectedFile" ref="advanced">
           <summary>Advanced options</summary>
           <n-grid cols="1 640:2 1100:4" :x-gap="16" responsive="screen">
             <n-form-item-gi v-if="!audioOutput" label="Width (px)">
@@ -27,7 +28,11 @@
               <n-input-number v-model:value="parameters.height" clearable :min="16" :max="4320" />
             </n-form-item-gi>
             <n-form-item-gi v-if="videoOutput" label="Video bitrate preset">
-              <n-select v-model:value="videoBitratePreset" :options="videoBitrateOptions" />
+              <n-select
+                ref="videoSelect"
+                v-model:value="videoBitratePreset"
+                :options="videoBitrateOptions"
+              />
             </n-form-item-gi>
             <n-form-item-gi
               v-if="videoOutput && videoBitratePreset === customPreset"
@@ -36,7 +41,11 @@
               <n-input-number v-model:value="parameters.video_bitrate_kbps" clearable :min="1" />
             </n-form-item-gi>
             <n-form-item-gi v-if="hasAudioBitrate" label="Audio bitrate preset">
-              <n-select v-model:value="audioBitratePreset" :options="audioBitrateOptions" />
+              <n-select
+                ref="audioSelect"
+                v-model:value="audioBitratePreset"
+                :options="audioBitrateOptions"
+              />
             </n-form-item-gi>
             <n-form-item-gi
               v-if="hasAudioBitrate && audioBitratePreset === customPreset"
@@ -57,7 +66,7 @@
           <n-button
             type="primary"
             :loading="isQueueing"
-            :disabled="!selectedFile || active || isQueueing || isPreviewing"
+            :disabled="!selectedFile || active || isQueueing || isPreviewing || needsChange"
             @click="convertFile"
           >
             Convert and download
@@ -78,7 +87,14 @@
         <n-descriptions-item label="Duration">
           {{ formatDuration(preview.duration_seconds) }}
         </n-descriptions-item>
-        <n-descriptions-item label="Method">{{ preview.method }}</n-descriptions-item>
+        <n-descriptions-item label="Method">{{
+          preview.duration_seconds == null
+            ? errorText(
+                'Approximate size based on the source file',
+                'Kaynak dosya boyutuna dayalı yaklaşık tahmin'
+              )
+            : preview.method
+        }}</n-descriptions-item>
       </n-descriptions>
     </n-card>
     <n-alert v-if="errorMessage" type="error" closable @close="errorMessage = ''">
@@ -92,13 +108,21 @@
       @download="download"
       @open="openJobCenter"
     />
+    <n-flex v-if="needsChange">
+      <n-button type="primary" @click="adjustSettings">{{
+        hasQualityAdjustment
+          ? errorText('Lower quality', 'Kaliteyi azalt')
+          : errorText('Change output format', 'Çıkış biçimini değiştir')
+      }}</n-button>
+    </n-flex>
   </n-space>
 </template>
 
 <script setup lang="ts">
-import { showErrorMessage } from '@/shared/services/notify'
+import { errorText } from '@/shared/api/errorLanguage'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch, onBeforeUnmount } from 'vue'
+import type { SelectInst } from 'naive-ui'
 import MediaUploadDropzone from '@/shared/components/MediaUploadDropzone.vue'
 import PageJobStatus from '@/features/jobs/components/PageJobStatus.vue'
 import { usePageJob } from '@/features/jobs/composables/usePageJob'
@@ -141,6 +165,7 @@ const {
   errorMessage,
   job,
   openJobCenter,
+  reset,
   setJob
 } = usePageJob('media_job', { downloadOnSuccess: true })
 const videoBitratePreset = ref<number | string>(1500)
@@ -157,10 +182,36 @@ watch(videoBitratePreset, (value) => applyPreset(value, 'video_bitrate_kbps'))
 watch(audioBitratePreset, (value) => applyPreset(value, 'audio_bitrate_kbps'))
 
 let previewRevision = 0
+const formatSelect = ref<SelectInst>()
+const videoSelect = ref<SelectInst>()
+const audioSelect = ref<SelectInst>()
+const advanced = ref<HTMLDetailsElement>()
+const submittedOptions = ref('')
+const needsChange = computed(() =>
+  Boolean(
+    selectedFile.value &&
+    job.value?.status === 'failed' &&
+    ['MEDIA_CONVERSION_FAILED', 'JOB_OUTPUT_TOO_LARGE'].includes(job.value.error_code) &&
+    submittedOptions.value === JSON.stringify(conversionOptions())
+  )
+)
+const hasQualityAdjustment = computed(
+  () => job.value?.error_code === 'JOB_OUTPUT_TOO_LARGE' && hasAudioBitrate.value
+)
+function adjustSettings() {
+  if (!hasQualityAdjustment.value) return formatSelect.value?.focus()
+  if (advanced.value) advanced.value.open = true
+  const select = videoOutput.value ? videoSelect : audioSelect
+  select.value?.focus()
+}
+onBeforeUnmount(() => {
+  previewRevision++
+})
 watch(
   [selectedFile, parameters, videoBitratePreset, audioBitratePreset],
   () => {
     previewRevision++
+    errorMessage.value = ''
     preview.value = null
     isPreviewing.value = false
   },
@@ -168,10 +219,16 @@ watch(
 )
 
 function setFile(file: File | null) {
+  if (active.value || isQueueing.value) return
+  if (job.value) reset()
+  submittedOptions.value = ''
   const choices = formats(file)
   fileError.value =
     file && (!choices.length || !file.size)
-      ? 'Choose a non-empty MP4, MOV, WebM, MKV, AVI, MP3, WAV, PNG, JPG, WebP or GIF file.'
+      ? errorText(
+          'Choose a non-empty MP4, MOV, WebM, MKV, AVI, MP3, WAV, PNG, JPG, WebP or GIF file.',
+          'Boş olmayan bir MP4, MOV, WebM, MKV, AVI, MP3, WAV, PNG, JPG, WebP veya GIF dosyası seçin.'
+        )
       : ''
   selectedFile.value = fileError.value ? null : file
   if (selectedFile.value) parameters.output_extension = choices[0]
@@ -190,25 +247,36 @@ function conversionOptions() {
 async function previewSize() {
   if (!selectedFile.value || isQueueing.value || isPreviewing.value || active.value) return
   const revision = ++previewRevision
+  errorMessage.value = ''
   isPreviewing.value = true
   try {
     const result = await previewMediaConversion(selectedFile.value, conversionOptions())
     if (revision === previewRevision) preview.value = result
   } catch (error) {
-    if (revision === previewRevision) showErrorMessage(formatApiErrorFeedback(error))
+    if (revision === previewRevision) errorMessage.value = formatApiErrorFeedback(error)
   } finally {
     if (revision === previewRevision) isPreviewing.value = false
   }
 }
 
 async function convertFile() {
-  if (!selectedFile.value || active.value || isQueueing.value || isPreviewing.value) return
+  if (
+    !selectedFile.value ||
+    active.value ||
+    isQueueing.value ||
+    isPreviewing.value ||
+    needsChange.value
+  )
+    return
   isQueueing.value = true
+  errorMessage.value = ''
   try {
-    setJob(await createMediaJob(selectedFile.value, conversionOptions()))
-    window.$message.success('Conversion queued. Progress is shown below.')
+    const options = conversionOptions()
+    setJob(await createMediaJob(selectedFile.value, options))
+    submittedOptions.value = JSON.stringify(options)
+    if (active.value) window.$message.success('Conversion queued. Progress is shown below.')
   } catch (error) {
-    showErrorMessage(formatApiErrorFeedback(error))
+    errorMessage.value = formatApiErrorFeedback(error)
   } finally {
     isQueueing.value = false
   }

@@ -2,8 +2,7 @@
   <n-space vertical size="large">
     <n-card title="Developer / DOORS Automation Jobs">
       <n-alert :type="worker?.available ? 'success' : 'warning'" title="Windows worker execution">
-        Browser requests only queue validated jobs. The Windows DOORS worker performs the operation
-        without browser credentials, arbitrary DXL, or direct COM access from this server.
+        {{ doorsReadiness(worker) }}
       </n-alert>
       <n-form label-placement="top" style="margin-top: 16px">
         <n-grid cols="1 700:2" item-responsive responsive="screen" :x-gap="16">
@@ -48,9 +47,6 @@
           </n-form-item-gi>
         </n-grid>
       </n-form>
-      <n-alert v-if="!worker?.available && !statusLoading" type="warning"
-        >Check the DOORS worker before queueing a job.</n-alert
-      >
       <n-text v-if="!modulePath.trim()" role="status">Enter a module path to check access.</n-text>
       <n-text v-else-if="!attributesJson.trim()" role="status"
         >To update or create objects, enter the attributes you want to write.</n-text
@@ -67,13 +63,15 @@
         >
       </n-text>
       <n-space>
-        <n-button :loading="statusLoading" @click="loadStatus">Refresh worker status</n-button>
+        <n-button :loading="statusLoading" @click="loadStatus">{{
+          errorText('Refresh worker status', 'İşçi durumunu yenile')
+        }}</n-button>
         <n-button :disabled="!canQueue" :loading="busy === 'check'" @click="queueModuleCheck">
           Queue module check
         </n-button>
         <n-button
           type="warning"
-          :disabled="!canQueue || !validNumber(absoluteNumber) || !attributes.values"
+          :disabled="uncertain || !canQueue || !validNumber(absoluteNumber) || !attributes.values"
           :loading="busy === 'update'"
           @click="queueObjectUpdate"
         >
@@ -82,6 +80,7 @@
         <n-button
           type="error"
           :disabled="
+            uncertain ||
             !canQueue ||
             !position ||
             (position !== 'first' && !validNumber(relativeAbsoluteNumber)) ||
@@ -100,12 +99,16 @@
     </n-alert>
     <PageJobStatus
       :job="job"
+      :hide-job-center="uncertain"
       :cancelling="cancelling"
       :downloading="downloading"
       @cancel="cancel"
       @download="download"
       @open="openJobCenter"
     />
+    <n-button v-if="uncertain" type="primary" @click="openJobCenter">{{
+      errorText('Open job to verify the target', 'Hedefi doğrulamak için işi aç')
+    }}</n-button>
     <n-card v-if="job?.status === 'succeeded'" title="DOORS operation result">
       <n-space vertical>
         <n-text v-if="resultLoading">Loading operation result…</n-text>
@@ -148,7 +151,8 @@
 
 <script setup lang="ts">
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
-import { showErrorMessage } from '@/shared/services/notify'
+import { errorText } from '@/shared/api/errorLanguage'
+import { doorsReadiness } from '@/features/tools/models/doorsReadiness'
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
@@ -181,6 +185,7 @@ const {
   setJob
 } = usePageJob('doors_developer_job')
 const modulePath = ref('')
+const uncertain = computed(() => job.value?.status === 'reconciliation_required')
 const absoluteNumber = ref<number | null>(null)
 const position = ref<DoorsPosition | null>(null)
 const relativeAbsoluteNumber = ref<number | null>(null)
@@ -212,6 +217,7 @@ const positionOptions = ['first', 'after', 'before', 'below', 'below_last'].map(
 const canQueue = computed(() =>
   Boolean(
     worker.value?.available &&
+    !statusLoading.value &&
     modulePath.value.trim() &&
     !busy.value &&
     !active.value &&
@@ -270,7 +276,9 @@ function useResultObject(): void {
 }
 
 async function loadStatus(): Promise<void> {
+  if (statusLoading.value) return
   statusLoading.value = true
+  lastError.value = ''
   try {
     worker.value = await fetchDoorsStatus()
   } catch (error) {
@@ -319,7 +327,7 @@ async function queue(
   input: object,
   action: (idempotencyKey: string) => Promise<Job>
 ): Promise<void> {
-  if (!canQueue.value) return
+  if (!canQueue.value || (uncertain.value && operation !== 'check')) return
   const fingerprint = JSON.stringify(input)
 
   busy.value = operation
@@ -330,7 +338,6 @@ async function queue(
     window.$message.success('DOORS automation job queued.')
   } catch (error) {
     lastError.value = formatApiErrorFeedback(error)
-    showErrorMessage(lastError.value)
   } finally {
     busy.value = null
   }
@@ -355,8 +362,14 @@ function readScalarAttributes(): { values?: DoorsScalarAttributes; error?: strin
     return {
       error:
         error instanceof SyntaxError
-          ? 'The attributes are not valid JSON. Use double quotes for names and text, and check commas and braces.'
-          : 'Use a JSON object with 1–50 attributes. Values can be text, numbers, true, false or null.'
+          ? errorText(
+              'The attributes are not valid JSON. Use double quotes for names and text, and check commas and braces.',
+              'Öznitelikler geçerli JSON olmalı. Ad ve metinlerde çift tırnak kullanın, virgül ve parantezleri kontrol edin.'
+            )
+          : errorText(
+              'Use a JSON object with 1–50 attributes. Values can be text, numbers, true, false or null.',
+              '1–50 öznitelik içeren bir JSON nesnesi kullanın. Değerler metin, sayı, true, false veya null olabilir.'
+            )
     }
   }
 }

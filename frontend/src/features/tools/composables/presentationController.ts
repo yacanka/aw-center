@@ -24,6 +24,8 @@ export interface PresentationController {
   reconvertPresentation(id: string, idempotencyKey: string): Promise<Job>
   deleteSlide(id: string): Promise<void>
   loadPresentation(id: string): Promise<Presentation>
+  currentConversion(id: string): Promise<string | null>
+  presentationForJob(jobId: string): string | undefined
   updateSlide(id: string, form: FormData): Promise<PresentationSlide>
 }
 
@@ -38,6 +40,7 @@ export function createPresentationController(): PresentationController {
   const count = ref(0)
   const pageSize = 25
   let listRequest = 0
+  const presentationsByJob = new Map<string, string>()
 
   async function request<T>(operation: () => Promise<AxiosResponse<T>>): Promise<T> {
     loading.value = true
@@ -70,6 +73,9 @@ export function createPresentationController(): PresentationController {
       ...row,
       id: String(row.id)
     }))
+    for (const deck of presentations.value) {
+      if (deck.conversion_job_id) presentationsByJob.set(deck.conversion_job_id, deck.id)
+    }
     return presentations.value
   }
 
@@ -87,6 +93,7 @@ export function createPresentationController(): PresentationController {
         { headers: { 'Idempotency-Key': idempotencyKey } }
       )
     )
+    presentationsByJob.set(job.id, id)
     const presentation = presentations.value.find((item) => item.id === id)
     if (presentation) {
       presentation.status = 'pending'
@@ -103,6 +110,21 @@ export function createPresentationController(): PresentationController {
     return normalizePresentation(
       await request(() => apiClient.get<Presentation>(`${presentationPath}/${id}/`))
     )
+  }
+
+  /** Resolve a conflict from the owner's latest deck, never from a matching title. */
+  async function currentConversion(id: string) {
+    const sequence = listRequest
+    const current = await loadPresentation(id)
+    if (current.id !== id || sequence !== listRequest) return null
+    const row = presentations.value.find((item) => item.id === id)
+    if (row) {
+      row.status = current.status
+      row.conversion_job_id = current.conversion_job_id
+      row.slide_count = current.slides.length
+    }
+    if (current.conversion_job_id) presentationsByJob.set(current.conversion_job_id, id)
+    return current.conversion_job_id
   }
 
   async function updateSlide(id: string, form: FormData): Promise<PresentationSlide> {
@@ -125,6 +147,8 @@ export function createPresentationController(): PresentationController {
     reconvertPresentation,
     deleteSlide,
     loadPresentation,
+    currentConversion,
+    presentationForJob: (jobId: string) => presentationsByJob.get(jobId),
     updateSlide
   }
 }

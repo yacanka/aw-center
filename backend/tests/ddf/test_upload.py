@@ -79,6 +79,7 @@ class DDFUploadTests(TestCase):
         self.assertEqual(response.data["code"], "DDF_IMPORT_INVALID")
         self.assertIn("issue", response.data["detail"])
         self.assertIn("row 3", response.data["detail"])
+        self.assertEqual(response.data["errors"], {"row": 3, "cell": 3})
         self.assertFalse(DDF.objects.exists())
 
     def test_missing_comment_column_reports_the_row_without_its_content(self):
@@ -88,6 +89,7 @@ class DDFUploadTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.data["code"], "DDF_IMPORT_INVALID")
         self.assertIn("row 6", response.data["detail"])
+        self.assertEqual(response.data["errors"], {"row": 6})
         self.assertIn("three", response.data["detail"])
         self.assertNotIn("Repeated", str(response.data))
         self.assertFalse(DDF.objects.exists())

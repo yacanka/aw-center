@@ -18,7 +18,44 @@ vi.mock('@/features/tools/api/developerTestData', () => ({
   releaseTestDataReset: vi.fn()
 }))
 
-afterEach(() => vi.resetAllMocks())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.resetAllMocks()
+})
+
+it('expires confirmation after 300 seconds and only refreshes on request', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  const preview = {
+    counts: { documents: 2 },
+    prepared: true,
+    ready: true,
+    blockers: emptyBlockers(),
+    confirmation_phrase: 'RESET',
+    confirmation_token: 'first'
+  }
+  vi.mocked(previewTestDataReset)
+    .mockResolvedValueOnce(preview)
+    .mockResolvedValueOnce({ ...preview, confirmation_token: 'second' })
+  const wrapper = mount(DeveloperTestData, {
+    global: { components: { NAlert, NButton, NCard, NFormItem, NInput, NSpace, NTable } }
+  })
+  await wrapper.get('button').trigger('click')
+  await flushPromises()
+  await wrapper.get('input').setValue('RESET')
+  await vi.advanceTimersByTimeAsync(299_999)
+  expect(wrapper.get('input').element.value).toBe('RESET')
+  await vi.advanceTimersByTimeAsync(1)
+  expect(wrapper.text()).toContain('preview expired')
+  expect(wrapper.find('input').exists()).toBe(false)
+  expect(previewTestDataReset).toHaveBeenCalledTimes(1)
+  await wrapper.get('button').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('input').element.value).toBe('')
+  expect(prepareTestDataReset).not.toHaveBeenCalled()
+  expect(releaseTestDataReset).not.toHaveBeenCalled()
+  expect(resetTestData).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
 
 it('requires a preview and the exact phrase before resetting', async () => {
   const preview = {
@@ -109,6 +146,7 @@ it('prepares, shows blockers, and releases without deleting data', async () => {
   await flushPromises()
   expect(prepareTestDataReset).toHaveBeenCalledWith(preview)
   expect(wrapper.text()).toContain('job-id — cancel_requested')
+  expect(button('Review blocking jobs')).toBeDefined()
   expect(button('Reset compliance documents and organization').attributes('disabled')).toBeDefined()
   await button('Release preparation').trigger('click')
   await flushPromises()

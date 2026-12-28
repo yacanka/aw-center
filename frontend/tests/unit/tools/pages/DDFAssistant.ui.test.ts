@@ -61,6 +61,29 @@ function page(types: string[] = []) {
 
 beforeEach(() => vi.resetAllMocks())
 
+it('reviews refreshed comments without repeating an assessment after a conflict', async () => {
+  const newer = page()
+  newer.data.results[0].comments_revision = 'latest'
+  newer.data.results[0].comments = [['1', '', 'Latest comment']]
+  get.mockResolvedValueOnce(page()).mockResolvedValueOnce(newer)
+  post.mockRejectedValueOnce({
+    response: { status: 409, data: { code: 'DDF_ASSESSMENT_CONFLICT', detail: 'Updated' } }
+  })
+  const wrapper = mount(DDFAssistant, { global: { plugins: [naiveUi] } })
+  await flushPromises()
+  const click = (text: string) =>
+    wrapper
+      .findAll('button')
+      .find((item) => item.text() === text)!
+      .trigger('click')
+  await click('Analyze')
+  await flushPromises()
+  await click('Review current comments')
+  expect(open).toHaveBeenCalledWith('Comments', ['Latest comment'])
+  expect(post).toHaveBeenCalledOnce()
+  wrapper.unmount()
+})
+
 it('keeps the last selected assessment visible when another row finishes later', async () => {
   const documents = page()
   documents.data.results.push({ ...documents.data.results[0], id: 2, doc_no: '2' })

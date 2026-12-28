@@ -1,7 +1,8 @@
-import { showErrorMessage } from '@/shared/services/notify'
+import { errorText } from '@/shared/api/errorLanguage'
+import { doorsReadiness } from '../models/doorsReadiness'
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { formatApiErrorFeedback } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { viewPreferences } from '@/shared/utils/viewPreferences'
 import { useSessionStore } from '@/features/session/stores/session'
 import { usePageJob } from '@/features/jobs/composables/usePageJob'
@@ -52,6 +53,9 @@ export function usePocLinker() {
   const resultJobId = ref('')
   const submission = useIdempotentAction()
   const pageJob = usePageJob('poc_linker_job')
+  const failure = ref<ErrorFeedback>('')
+  const resultError = ref<ErrorFeedback>('')
+  const uncertain = computed(() => pageJob.job.value?.status === 'reconciliation_required')
 
   const canCreateLinks = computed(() =>
     Boolean(session.getUser.is_staff || session.getUser.is_superuser)
@@ -63,21 +67,37 @@ export function usePocLinker() {
     const attributes = [form.ref_attr_poc, form.ref_attr_req, form.target_attr_poc].map((value) =>
       value.trim()
     )
-    if (!modules.every(Boolean)) return 'Complete the three module paths.'
+    if (!modules.every(Boolean))
+      return errorText('Complete the three module paths.', 'Üç modülün yolunu da girin.')
     if (modules.some((value) => value.length > 1024))
-      return 'Each module path must be 1,024 characters or fewer.'
+      return errorText(
+        'Each module path must be 1,024 characters or fewer.',
+        'Her modül yolu en fazla 1.024 karakter olabilir.'
+      )
     if (modules[0].toLowerCase() === modules[1].toLowerCase())
-      return 'Reference and target modules must be different.'
-    if (!attributes.every(Boolean)) return 'Complete the three attribute names.'
+      return errorText(
+        'Reference and target modules must be different.',
+        'Referans ve hedef modülleri farklı seçin.'
+      )
+    if (!attributes.every(Boolean))
+      return errorText('Complete the three attribute names.', 'Üç öznitelik adını da girin.')
     if (attributes.some((value) => value.length > 256))
-      return 'Each attribute name must be 256 characters or fewer.'
+      return errorText(
+        'Each attribute name must be 256 characters or fewer.',
+        'Her öznitelik adı en fazla 256 karakter olabilir.'
+      )
     if (!validCrop(form.start_index, 0) || !validCrop(form.text_length, -1))
-      return 'Use whole numbers up to 1,000,000 for the start index and length.'
+      return errorText(
+        'Use whole numbers up to 1,000,000 for the start index and length.',
+        'Başlangıç ve uzunluk için en fazla 1.000.000 olacak şekilde tam sayı girin.'
+      )
     return ''
   })
   const canQueue = computed(
     () =>
       Boolean(worker.value?.available) &&
+      !statusLoading.value &&
+      !(uncertain.value && form.activeness) &&
       !inputHint.value &&
       !queueing.value &&
       !pageJob.active.value &&
@@ -90,12 +110,7 @@ export function usePocLinker() {
       ? testText.value.slice(start)
       : testText.value.slice(start, start + form.text_length)
   })
-  const readinessMessage = computed(() => {
-    if (!worker.value) return 'Windows automation availability has not been verified.'
-    if (!worker.value.configured) return 'The Windows DOORS worker is not configured.'
-    if (!worker.value.available) return 'The Windows DOORS worker is not live.'
-    return `${worker.value.active_workers} DOORS worker(s) available.`
-  })
+  const readinessMessage = computed(() => doorsReadiness(worker.value))
   const visibleGroups = computed(() => result.value?.groups.slice(0, 200) || [])
 
   onMounted(loadStatus)
@@ -107,16 +122,19 @@ export function usePocLinker() {
     { flush: 'sync' }
   )
   watch(pageJob.job, (job) => {
+    resultError.value = ''
     if (job?.status === 'succeeded' && job.id !== resultJobId.value) void loadResult(job)
   })
 
   async function loadStatus(): Promise<void> {
+    if (statusLoading.value) return
     statusLoading.value = true
+    failure.value = ''
     try {
       worker.value = await fetchDoorsStatus()
     } catch (error) {
       worker.value = null
-      showErrorMessage(formatApiErrorFeedback(error))
+      failure.value = formatApiErrorFeedback(error)
     } finally {
       statusLoading.value = false
     }
@@ -127,6 +145,7 @@ export function usePocLinker() {
     const input = normalizedInput()
     const fingerprint = JSON.stringify(input)
     queueing.value = true
+    failure.value = ''
     result.value = null
     try {
       const job = await submission.run(fingerprint, (key) =>
@@ -139,19 +158,23 @@ export function usePocLinker() {
         input.activeness ? 'Requirement linking queued.' : 'Requirement link preview queued.'
       )
     } catch (error) {
-      showErrorMessage(formatApiErrorFeedback(error))
+      failure.value = formatApiErrorFeedback(error)
     } finally {
       queueing.value = false
     }
   }
 
   async function loadResult(job: NonNullable<typeof pageJob.job.value>): Promise<void> {
+    if (resultLoading.value || job.status !== 'succeeded') return
     resultLoading.value = true
+    resultError.value = ''
     try {
-      result.value = await fetchDoorsRequirementLinkResult(job)
+      const next = await fetchDoorsRequirementLinkResult(job)
+      if (pageJob.job.value?.id !== job.id) return
+      result.value = next
       resultJobId.value = job.id
     } catch (error) {
-      pageJob.errorMessage.value = formatApiErrorFeedback(error)
+      if (pageJob.job.value?.id === job.id) resultError.value = formatApiErrorFeedback(error)
     } finally {
       resultLoading.value = false
     }
@@ -173,6 +196,10 @@ export function usePocLinker() {
 
   return {
     ...pageJob,
+    uncertain,
+    failure,
+    resultError,
+    loadResult,
     inputHint,
     previousCrop,
     worker,

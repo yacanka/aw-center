@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { showErrorMessage } from '@/shared/services/notify'
+import { errorText } from '@/shared/api/errorLanguage'
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { ref } from 'vue'
 import { formatApiErrorFeedback } from '@/shared/api/apiError'
@@ -27,7 +28,7 @@ function stage({ fileList }: { fileList: UploadFileInfo[] }) {
   const item = fileList[0]
   selected.value = undefined
   if (item && (!item.file?.size || !/\.pptx$/i.test(item.name))) {
-    msg.error('Select a non-empty PPTX file.')
+    msg.error(errorText('Select a non-empty PPTX file.', 'Boş olmayan bir PPTX dosyası seçin.'))
     return
   }
   selected.value = item

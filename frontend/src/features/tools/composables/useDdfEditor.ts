@@ -1,4 +1,5 @@
 import { computed, ref, shallowRef } from 'vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import type { FormInst } from 'naive-ui'
 import { validateForm } from '@/shared/composables/forms'
 import { useDdfController } from './ddfController'
@@ -55,7 +56,12 @@ export function useDdfEditor() {
         changes.comments_revision = record.comments_revision
       }
       if (changes.comments && !changes.comments_revision) {
-        window.$message.error('Reload this document before editing comments.')
+        window.$message.error(
+          errorText(
+            'Reload this document before editing comments.',
+            'Yorumları düzenlemeden önce belgeyi yeniden yükleyin.'
+          )
+        )
         return
       }
       if (!Object.keys(changes).length || (await store.updateDdf(record.id, changes)).ok) {

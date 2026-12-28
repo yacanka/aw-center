@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { formatApiErrorFeedback } from '@/shared/api/apiError'
+import { errorText } from '@/shared/api/errorLanguage'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
+import { fetchJobs } from '@/features/jobs/api/jobs'
 import { showErrorMessage } from '@/shared/services/notify'
 import { computed, defineAsyncComponent, h, ref, reactive, watch } from 'vue'
 import { NUpload, NUploadDragger, NButton, NCard, NDataTable } from 'naive-ui'
-import type { NotificationType, UploadFileInfo } from 'naive-ui'
+import type { NotificationType, UploadFileInfo, UploadInst } from 'naive-ui'
 import { useRouter } from 'vue-router'
 import { IAttachment, IMsg } from '@/features/tools/models/outlook'
 import { saveBlobAsFile } from '@/shared/services/download'
@@ -18,6 +21,9 @@ const EcrMailTask = defineAsyncComponent(
 )
 const inMailTask = computed(() => router.currentRoute?.value.query.task === 'ecr')
 const fileList = ref<UploadFileInfo[]>([])
+const upload = ref<UploadInst>()
+const source = ref<File>()
+const latestExtraction = ref('')
 const reading = ref(false)
 const validFile = computed(() => {
   const file = fileList.value[0]?.file
@@ -39,7 +45,28 @@ const taskStatus = ref<{
   module: ''
 })
 
-const downloads = reactive(new Map<string, 'pending' | 'downloaded' | 'expired' | 'invalid'>())
+const downloads = reactive(new Map<string, 'pending' | 'downloaded' | 'expired' | 'unavailable'>())
+const unavailable = computed(() =>
+  Array.from(downloads.values()).some((state) => state === 'unavailable' || state === 'expired')
+)
+const pendingDownload = computed(() => Array.from(downloads.values()).includes('pending'))
+
+// Parsing a message does not create a Word job. Only link to the user's actual latest extraction.
+watch(unavailable, async (needed, _, onCleanup) => {
+  latestExtraction.value = ''
+  if (!needed) return
+  let current = true
+  onCleanup(() => {
+    current = false
+  })
+  try {
+    const { results } = await fetchJobs(1, 1, { kind: 'outlook.extract_word_attachment' })
+    const job = results[0]
+    if (current && job?.kind === 'outlook.extract_word_attachment') latestExtraction.value = job.id
+  } catch {
+    // The Job Center link remains available even when this optional shortcut cannot be verified.
+  }
+})
 
 // Returning to the message must not offer to start the same consumed attachments again.
 watch(inMailTask, (active) => {
@@ -62,9 +89,14 @@ const columns = [
     render: (row: IAttachment) => {
       if (row.download_capability) {
         const state = downloads.get(row.download_capability)
-        if (state === 'downloaded') return 'Downloaded. Read the message again for another copy.'
-        if (state === 'expired') return 'Expired or already used. Read the message again.'
-        if (state === 'invalid') return 'Integrity check failed. Read the message again.'
+        if (state === 'downloaded')
+          return errorText(
+            'Downloaded. Read the message again for another copy.',
+            'İndirildi. Yeni bir kopya için iletiyi yeniden okuyun.'
+          )
+        if (state === 'expired')
+          return errorText('Expired or already used.', 'Süresi doldu veya daha önce kullanıldı.')
+        if (state === 'unavailable') return errorText('Unavailable', 'İndirilemiyor')
         return h(
           NButton,
           {
@@ -117,7 +149,10 @@ function runMailTask(message: IMsg) {
     taskStatus.value.module = classified.module
   } else {
     window.$message.warning(
-      'The message subject does not match a supported task. You can still download its attachments.'
+      errorText(
+        'The message subject does not match a supported task. You can still download its attachments.',
+        'İletinin konusu desteklenen bir işlemle eşleşmedi. Ekleri yine de indirebilirsiniz.'
+      )
     )
   }
 }
@@ -130,28 +165,20 @@ async function download(attachment: IAttachment): Promise<void> {
     saveBlobAsFile(await downloadOutlookAttachmentBlob(attachment), attachment.name)
     downloads.set(key, 'downloaded')
   } catch (error) {
-    const status = (error as { response?: { status?: number } })?.response?.status
-    if (status === 404) downloads.set(key, 'expired')
-    else if (status === 409) downloads.set(key, 'invalid')
-    else {
-      downloads.delete(key)
-      showErrorMessage(formatApiErrorFeedback(error))
-    }
+    // Even a lost response may have consumed this one-use capability.
+    const status = (error as { response?: { status?: number } } | null)?.response?.status
+    downloads.set(key, status === 404 || status === 409 ? 'expired' : 'unavailable')
+    taskStatus.value.status = ''
   }
 }
 
 async function sendFile() {
-  const file = fileList.value[0]?.file
-  if (
-    !file ||
-    !validFile.value ||
-    reading.value ||
-    Array.from(downloads.values()).includes('pending')
-  )
-    return
+  const file = fileList.value.length ? fileList.value[0]?.file : source.value
+  if (!file?.size || !/\.msg$/i.test(file.name) || reading.value || pendingDownload.value) return
+  source.value = file
   reading.value = true
   taskStatus.value.status = ''
-  msg.value = null
+  if (fileList.value.length) msg.value = null
   const fd = new FormData()
   fd.append('file', file)
 
@@ -200,7 +227,7 @@ function markConsumed(key: string) {
       <n-flex justify="center" style="margin: 8px">
         <n-button
           v-if="taskStatus.status == 'success'"
-          :disabled="Array.from(downloads.values()).includes('pending')"
+          :disabled="reading || pendingDownload"
           @click="startTask"
         >
           {{
@@ -213,18 +240,19 @@ function markConsumed(key: string) {
     </n-alert>
     <n-card title="Read Outlook message">
       <NUpload
+        ref="upload"
         v-model:file-list="fileList"
         accept=".msg"
         :max="1"
         :show-file-list="true"
-        :disabled="reading || Array.from(downloads.values()).includes('pending')"
+        :disabled="reading || pendingDownload"
         :default-upload="false"
       >
         <NUploadDragger> Choose or drop an Outlook .msg file here </NUploadDragger>
       </NUpload>
-      <n-text v-if="fileList.length && !validFile" type="error" role="alert"
-        >Choose a non-empty .msg file.</n-text
-      >
+      <n-text v-if="fileList.length && !validFile" type="error" role="alert">{{
+        errorText('Choose a non-empty .msg file.', 'Boş olmayan bir .msg dosyası seçin.')
+      }}</n-text>
       <n-button
         v-if="fileList.length"
         type="primary"
@@ -261,6 +289,28 @@ function markConsumed(key: string) {
     </n-card>
 
     <n-card v-if="msg && !fileList.length" title="Attachments">
+      <RecoveryAlert
+        v-if="unavailable"
+        :message="
+          errorText(
+            'This attachment is no longer available for download.',
+            'Ek artık indirilemiyor.'
+          )
+        "
+        :busy="reading || pendingDownload"
+        :action-label="
+          source
+            ? errorText('Read message again', 'İletiyi yeniden oku')
+            : errorText('Choose MSG file', 'MSG dosyasını seç')
+        "
+        :secondary-label="
+          latestExtraction
+            ? errorText('Open latest Word extraction', 'Son Word çıkarma işini aç')
+            : undefined
+        "
+        @secondary="router.push({ name: 'jobs', query: { job: latestExtraction } })"
+        @action="source ? sendFile() : upload?.openOpenFileDialog()"
+      />
       <NDataTable :columns="columns" :data="msg.attachments" :bordered="false" :scroll-x="720" />
     </n-card>
   </n-space>
