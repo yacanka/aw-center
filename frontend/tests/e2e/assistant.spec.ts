@@ -379,7 +379,7 @@ test('retry repeats the failed request without duplicating the user message', as
   await open(page)
   await ask(page)
   await expect(page.getByRole('alert')).toContainText('The AI service is unavailable.')
-  await page.getByRole('button', { name: 'Try again' }).click()
+  await page.getByRole('button', { name: 'Resend last message' }).click()
   await expect(page.getByRole('article', { name: 'Assistant response' })).toContainText(
     reply.answer
   )

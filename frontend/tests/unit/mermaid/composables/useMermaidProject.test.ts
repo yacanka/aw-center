@@ -117,7 +117,7 @@ describe('account-scoped Mermaid workspace', () => {
     second.editCode('pending here')
     first.flush()
     second.flush()
-    expect(second.storageError.value).toContain('Başka bir sekmede')
+    expect(second.storageError.value).toContain('another tab')
     expect(second.active.value.code).toBe('pending here')
     expect(second.otherProject.value?.diagrams[0].code).toBe('saved elsewhere')
     expect(workspace().state.active.value.code).toBe('saved elsewhere')

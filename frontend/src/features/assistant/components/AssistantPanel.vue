@@ -63,7 +63,11 @@
         >
           Connect AI Chat to send messages.
           <n-button text type="primary" class="touch-control" @click="openAiConnection">
-            Connect AI Chat
+            {{
+              store.canRetry
+                ? errorText('Reconnect AI Chat', 'AI bağlantısını yenile')
+                : errorText('Connect AI Chat', 'AI bağlantısı kur')
+            }}
           </n-button>
         </n-alert>
         <div v-if="showFallback" class="guide-search">
@@ -117,8 +121,11 @@
         <n-button v-if="newReply" @click="scrollToLatest">New reply</n-button>
         <n-alert v-if="store.error" type="warning" class="panel-alert" role="alert"
           ><span class="plain-error"><ErrorMessage :message="store.error" /></span>
-          <n-button v-if="store.canRetry && configured" class="touch-control" @click="store.retry"
-            >Try again</n-button
+          <n-button
+            v-if="store.canRetry && configured"
+            class="touch-control"
+            @click="store.retry"
+            >{{ errorText('Resend last message', 'Son mesajı tekrar gönder') }}</n-button
           ></n-alert
         >
         <form class="composer" @submit.prevent="submit">
@@ -157,6 +164,7 @@
 
 <script setup lang="ts">
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import { computed, nextTick, ref, watch } from 'vue'
 import { NDrawer, NDrawerContent, useThemeVars } from 'naive-ui'
 import { useConnectionPrompt } from '@/features/integrations/composables/useConnectionPrompt'

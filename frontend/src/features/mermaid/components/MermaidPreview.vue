@@ -35,6 +35,7 @@
 
 <script setup lang="ts">
 import { createUuid } from '@/shared/utils/uuid'
+import { errorText } from '@/shared/api/errorLanguage'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useThemeVars } from 'naive-ui'
 import rendererUrl from '../../../../.cache/mermaid/renderer.js?url'
@@ -124,7 +125,10 @@ function startTimeout() {
   timeout = setTimeout(() => {
     failed.value = true
     busy.value = false
-    error.value = 'Çizim motoru yanıt vermedi. Motoru yeniden başlatın.'
+    error.value = errorText(
+      'The renderer stopped responding. Restart it to try again.',
+      'Çizim motoru yanıt vermedi. Motoru yeniden başlatın.'
+    )
     validRevision.value = -1
   }, 20000)
 }
@@ -201,8 +205,23 @@ function onMessage(event: MessageEvent) {
   } else if (data.type === 'error') {
     clearTimeout(timeout)
     busy.value = false
-    error.value = data.message
-    errorLine.value = data.line
+    validRevision.value = -1
+    // A renderer diagnostic can quote arbitrary source text. Only expose a valid line number.
+    errorLine.value =
+      Number.isInteger(data.line) &&
+      data.line > 0 &&
+      data.line <= props.diagram.code.split('\n').length
+        ? data.line
+        : 0
+    error.value = errorLine.value
+      ? errorText(
+          `Check the Mermaid syntax on line ${errorLine.value}.`,
+          `${errorLine.value}. satırdaki Mermaid sözdizimini kontrol edin.`
+        )
+      : errorText(
+          'Check the diagram type and Mermaid syntax, then render again.',
+          'Şema türünü ve Mermaid sözdizimini kontrol edip yeniden çizin.'
+        )
   } else if (data.type === 'exported' || data.type === 'export-error') {
     const request = pending.get(data.requestId)
     if (!request || request.revision !== data.revision) return
@@ -237,7 +256,10 @@ async function fullscreen() {
     if (document.fullscreenElement) await document.exitFullscreen()
     else await panel.value?.requestFullscreen()
   } catch {
-    error.value = 'Bu ortam tam ekranı desteklemiyor.'
+    error.value = errorText(
+      'Full screen is unavailable. Use the preview controls to zoom.',
+      'Tam ekran kullanılamıyor. Önizleme kontrolleriyle yakınlaştırın.'
+    )
   }
 }
 function restart() {

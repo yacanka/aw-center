@@ -20,7 +20,13 @@ import {
   createReportRequestGuard,
   normalizeReportScope
 } from '@/features/management-reports/services/managementReportHelpers'
-import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
+import {
+  formatApiErrorFeedback,
+  getApiErrorCode,
+  RequestError,
+  type ErrorFeedback
+} from '@/shared/api/apiError'
+import { errorText } from '@/shared/api/errorLanguage'
 import { saveBlobAsFile } from '@/shared/services/download'
 
 export function useManagementReports(userId?: number) {
@@ -53,6 +59,7 @@ export function useManagementReports(userId?: number) {
   const loading = ref(false)
   const downloading = ref(false)
   const error = ref<ErrorFeedback>('')
+  const checkHistory = ref(false)
   const initialized = ref(false)
   const guard = createReportRequestGuard()
   const historyGuard = createReportRequestGuard()
@@ -110,6 +117,7 @@ export function useManagementReports(userId?: number) {
     pdfGuard.cancel()
     downloading.value = false
     loading.value = true
+    checkHistory.value = false
     error.value = ''
     // Do not retain old report data while another selection is loading or denied.
     envelope.value = null
@@ -135,13 +143,32 @@ export function useManagementReports(userId?: number) {
         await Promise.all([loadHistory(), findBaselines()])
       }
     } catch (cause) {
-      if (request.isCurrent()) error.value = formatApiErrorFeedback(cause)
+      if (!request.isCurrent()) return
+      const status =
+        cause instanceof RequestError
+          ? cause.status
+          : (cause as { response?: { status?: number } } | null)?.response?.status
+      if (
+        mode === 'save' &&
+        (!status ||
+          status >= 500 ||
+          status === 408 ||
+          getApiErrorCode(cause) === 'REPORT_CAPTURE_CONFLICT')
+      ) {
+        checkHistory.value = true
+        error.value = errorText(
+          'Saving could not be confirmed. Check the saved reports before saving again.',
+          'Kayıt doğrulanamadı. Tekrar kaydetmeden önce kayıtlı raporları kontrol edin.'
+        )
+        await loadHistory()
+      } else error.value = formatApiErrorFeedback(cause)
     } finally {
       if (request.isCurrent()) loading.value = false
     }
   }
 
   async function changeScope(value: string[]) {
+    checkHistory.value = false
     guard.cancel()
     historyGuard.cancel()
     pdfGuard.cancel()
@@ -244,6 +271,7 @@ export function useManagementReports(userId?: number) {
     loading,
     downloading,
     error,
+    checkHistory,
     initialized,
     changeScope,
     loadHistory,

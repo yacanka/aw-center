@@ -214,7 +214,7 @@ describe('assistant panel interactions', () => {
 
     expect(document.querySelector<HTMLTextAreaElement>('textarea')?.disabled).toBe(true)
     expect(button('Open Compare')).toBeTruthy()
-    button('Connect AI Chat').click()
+    button('Reconnect AI Chat').click()
     await flushPromises()
     expect(wrapper.emitted('update:show')).toBeUndefined()
     expect(router.currentRoute.value.fullPath).toBe('/home?filter=private#fragment')
@@ -254,7 +254,7 @@ describe('assistant panel interactions', () => {
     )
     expect(document.body.textContent).not.toContain('Next step')
     expect(document.body.textContent).not.toContain('request-1')
-    button('Try again').click()
+    button('Resend last message').click()
     await flushPromises()
     expect(store.messages.filter((row) => row.role === 'user')).toHaveLength(1)
   })

@@ -29,6 +29,37 @@ function setup() {
   return { wrapper, controller }
 }
 
+test.each([
+  new Error('connection lost'),
+  { response: { status: 409, data: { code: 'REPORT_CAPTURE_CONFLICT', detail: 'Conflict' } } }
+])('checks history and keeps a single key after an unconfirmed save (%#)', async (failure) => {
+  vi.mocked(api.fetchReportOptions).mockResolvedValue([{ slug: 'a', display_name: 'A' }])
+  vi.mocked(api.fetchReportHistory).mockResolvedValue({
+    count: 0,
+    next: null,
+    previous: null,
+    results: []
+  })
+  vi.mocked(api.captureReport).mockRejectedValue(failure)
+  const { wrapper, controller } = setup()
+  await flushPromises()
+  controller.title.value = 'Report'
+  controller.note.value = 'Keep this note'
+  await controller.save()
+  expect(controller.checkHistory.value).toBe(true)
+  expect(controller.note.value).toBe('Keep this note')
+  expect(api.fetchReportHistory).toHaveBeenCalledTimes(2)
+  expect(api.captureReport).toHaveBeenCalledTimes(1)
+  await controller.save()
+  const calls = vi.mocked(api.captureReport).mock.calls
+  expect(calls[0][4]).toBeTruthy()
+  expect(calls[1][4]).toEqual(calls[0][4])
+  await controller.changeScope([])
+  expect(controller.checkHistory.value).toBe(false)
+  expect(controller.report.value).toBeNull()
+  wrapper.unmount()
+})
+
 test('an options response after unmount cannot restore report scope or start more requests', async () => {
   let resolve!: (value: { slug: string; display_name: string }[]) => void
   vi.mocked(api.fetchReportOptions).mockReturnValue(

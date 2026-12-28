@@ -9,6 +9,7 @@ import { useAssistantConversation } from '@/features/assistant/composables/useAs
 import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { useMediaQuery } from '@/shared/composables/mediaQuery'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import HomeSuggestions from './HomeSuggestions.vue'
 
 defineProps<{ options: CommandSource[] }>()
@@ -96,7 +97,7 @@ async function chooseExample(question: string) {
       <n-alert v-if="store.error" type="warning" :bordered="false" role="alert">
         <ErrorMessage :message="store.error" />
         <n-button v-if="store.canRetry && configured" @click="store.retry">{{
-          t('Retry')
+          errorText('Resend last message', 'Son mesajı tekrar gönder')
         }}</n-button>
       </n-alert>
       <form class="prompt" @submit.prevent="submit">
@@ -153,7 +154,11 @@ async function chooseExample(question: string) {
           text
           type="primary"
           @click="promptConnection('ai-chat')"
-          >{{ t('Connect AI Chat') }}</n-button
+          >{{
+            store.canRetry
+              ? errorText('Reconnect AI Chat', 'AI bağlantısını yenile')
+              : t('Connect AI Chat')
+          }}</n-button
         >
         <template v-else>
           {{ t('Chat is unavailable. You can still search for tools.') }}

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import { useSessionStore } from '@/features/session/stores/session'
 import { computed, ref, watch } from 'vue'
 import { useManagementReports } from '@/features/management-reports/composables/useManagementReports'
@@ -23,6 +24,7 @@ const {
   loading,
   downloading,
   error,
+  checkHistory,
   initialized,
   changeScope,
   loadHistory,
@@ -33,6 +35,7 @@ const {
   download
 } = useManagementReports(useSessionStore().getUser.id)
 const risks = ref<string[]>([])
+const historyRegion = ref<HTMLElement>()
 watch(
   () => report.value?.id,
   () => {
@@ -74,9 +77,15 @@ const canSave = computed(
       </n-tag>
     </n-flex>
 
-    <n-alert v-if="error" type="error" title="Report request failed" role="alert"
-      ><ErrorMessage :message="error"
-    /></n-alert>
+    <RecoveryAlert
+      v-if="error"
+      :message="error"
+      :busy="loading"
+      :action-label="
+        checkHistory ? errorText('Open saved reports', 'Kayıtlı raporları aç') : undefined
+      "
+      @action="historyRegion?.focus()"
+    />
     <n-empty
       v-if="initialized && !options.length"
       description="No authorized compliance projects are available."
@@ -211,37 +220,44 @@ const canSave = computed(
         </n-flex>
       </n-form>
     </n-card>
-    <n-card v-if="initialized && selected.length" title="Saved report history" size="small">
-      <n-empty
-        v-if="!history.results.length"
-        description="No saved reports for this exact project scope."
-      />
-      <n-list v-else>
-        <n-list-item v-for="item in history.results" :key="item.id">
-          <n-flex justify="space-between" align="center" class="history-row">
-            <div>
-              <strong>{{ item.title }}</strong>
-              <div>
-                <n-text depth="3"
-                  >{{ isoToTurkishDateTime(item.captured_at) }} · Week of
-                  {{ formatTurkishDate(item.week_start) }}</n-text
-                >
-              </div>
-            </div>
-            <n-button :disabled="loading" @click="openSaved(item.id)">Open report</n-button>
-          </n-flex>
-        </n-list-item>
-      </n-list>
-      <n-flex v-if="history.count > 20" justify="end" style="margin-top: 16px">
-        <n-pagination
-          :page="page"
-          :page-size="20"
-          :item-count="history.count"
-          :disabled="loading"
-          @update:page="loadHistory"
+    <section
+      v-if="initialized && selected.length"
+      ref="historyRegion"
+      tabindex="-1"
+      aria-label="Saved report history"
+    >
+      <n-card title="Saved report history" size="small">
+        <n-empty
+          v-if="!history.results.length"
+          description="No saved reports for this exact project scope."
         />
-      </n-flex>
-    </n-card>
+        <n-list v-else>
+          <n-list-item v-for="item in history.results" :key="item.id">
+            <n-flex justify="space-between" align="center" class="history-row">
+              <div>
+                <strong>{{ item.title }}</strong>
+                <div>
+                  <n-text depth="3"
+                    >{{ isoToTurkishDateTime(item.captured_at) }} · Week of
+                    {{ formatTurkishDate(item.week_start) }}</n-text
+                  >
+                </div>
+              </div>
+              <n-button :disabled="loading" @click="openSaved(item.id)">Open report</n-button>
+            </n-flex>
+          </n-list-item>
+        </n-list>
+        <n-flex v-if="history.count > 20" justify="end" style="margin-top: 16px">
+          <n-pagination
+            :page="page"
+            :page-size="20"
+            :item-count="history.count"
+            :disabled="loading"
+            @update:page="loadHistory"
+          />
+        </n-flex>
+      </n-card>
+    </section>
   </main>
 </template>
 

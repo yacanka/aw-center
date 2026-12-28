@@ -24,6 +24,9 @@
       </n-flex>
       <n-alert v-if="storageError" type="warning" :bordered="false" class="storage-warning"
         >{{ storageError }}
+        <n-button type="primary" @click="downloadSource">{{
+          errorText('Download source', 'Kaynağı indir')
+        }}</n-button>
         <n-button v-if="otherProject" @click="saveOtherProject"
           >Diğer sürümü indir</n-button
         ></n-alert
@@ -145,7 +148,7 @@
           v-if="previewStatus.line > 0"
           size="small"
           @click="editor?.goToLine(previewStatus.line)"
-          >Hatalı satıra git</n-button
+          >{{ errorText('Go to error line', 'Hatalı satıra git') }}</n-button
         >
       </n-alert>
       <n-flex justify="space-between" class="workspace-footer">
@@ -279,6 +282,7 @@ import { createProject, serializeProject, type MermaidProject } from '../models/
 import { templates } from '../models/templates'
 import { safeName } from '../services/sourceText'
 import { saveBlobAsFile } from '@/shared/services/download'
+import { errorText } from '@/shared/api/errorLanguage'
 import { viewPreferences } from '@/shared/utils/viewPreferences'
 import { useSessionStore } from '@/features/session/stores/session'
 import licenses from '../THIRD_PARTY_NOTICES.txt?raw'
@@ -356,30 +360,40 @@ watch(
   },
   { flush: 'sync' }
 )
-function report(error: unknown) {
-  message.error(error instanceof Error ? error.message : 'İşlem tamamlanamadı.')
+function reportNameError() {
+  message.error(
+    errorText(
+      'Enter a title on one line without control characters.',
+      'Başlığı kontrol karakterleri olmadan tek satırda yazın.'
+    )
+  )
 }
 function editCode(value: string) {
   try {
     state.editCode(value)
-  } catch (error) {
-    report(error)
+  } catch {
+    message.error(
+      errorText(
+        'Shorten the code. Each diagram allows 120,000 characters and the project allows 4,000,000.',
+        'Kodu kısaltın. Her şema en fazla 120.000, proje toplam 4.000.000 karakter olabilir.'
+      )
+    )
     editor.value?.resetInput()
   }
 }
 function renameProject(value: string) {
   try {
     state.renameProject(value)
-  } catch (error) {
-    report(error)
+  } catch {
+    reportNameError()
     projectName.value = project.value.name
   }
 }
 function renameDiagram(value: string) {
   try {
     state.renameDiagram(value)
-  } catch (error) {
-    report(error)
+  } catch {
+    reportNameError()
     diagramTitle.value = active.value.title
   }
 }
@@ -420,8 +434,13 @@ function addDiagram(code = '', title?: string) {
   try {
     state.addDiagram(code, title)
     void focusActiveTab()
-  } catch (error) {
-    report(error)
+  } catch {
+    message.error(
+      errorText(
+        'Save this project and start a new one. Each project allows 200 diagrams and 4,000,000 characters.',
+        'Bu projeyi kaydedip yeni proje açın. Her proje en fazla 200 şema ve 4.000.000 karakter içerebilir.'
+      )
+    )
   }
 }
 function addTemplate(template: (typeof templates)[number]) {
@@ -502,8 +521,14 @@ async function openFile(file?: File) {
       const next = await state.readFile(file)
       if (!disposed && owner === userId.value && revision === state.revision.value)
         requestProject(next)
-    } catch (error) {
-      if (!disposed) report(error)
+    } catch {
+      if (!disposed && owner === userId.value)
+        message.error(
+          errorText(
+            'Open a valid .mmdproj or .json project up to 16 MiB. Keep the project unchanged while it loads.',
+            '16 MiB veya daha küçük, geçerli bir .mmdproj veya .json projesi açın. Yükleme sırasında değişiklik yapmayın.'
+          )
+        )
     }
   }
 }
@@ -514,6 +539,21 @@ function chooseFile(event: Event) {
 }
 function dropFile(event: DragEvent) {
   void openFile(event.dataTransfer?.files[0])
+}
+function downloadSource() {
+  try {
+    saveBlobAsFile(
+      new Blob([active.value.code], { type: 'text/plain;charset=utf-8' }),
+      safeName(active.value.title) + '.mmd'
+    )
+  } catch {
+    message.error(
+      errorText(
+        'Download failed. Copy the code from the editor.',
+        'İndirme başarısız. Kodu düzenleyiciden kopyalayın.'
+      )
+    )
+  }
 }
 function saveOtherProject() {
   const other = otherProject.value
@@ -531,8 +571,13 @@ function saveProject() {
     )
     state.markDownloaded()
     message.success('Proje dosyasının indirmesi başlatıldı.')
-  } catch (error) {
-    report(error)
+  } catch {
+    message.error(
+      errorText(
+        'Project download failed. Check download permissions or copy the source from the editor.',
+        'Proje indirilemedi. İndirme iznini kontrol edin veya kaynağı düzenleyiciden kopyalayın.'
+      )
+    )
   }
 }
 async function copyCode() {
@@ -540,11 +585,16 @@ async function copyCode() {
     await navigator.clipboard.writeText(active.value.code)
     message.success('Kod panoya kopyalandı.')
   } catch {
-    message.warning('Panoya erişilemedi. Editörde Ctrl/Cmd+A ve Ctrl/Cmd+C kullanabilirsiniz.')
+    message.warning(
+      errorText(
+        'Clipboard unavailable. Select and copy the code in the editor with Ctrl/Cmd+A and Ctrl/Cmd+C.',
+        'Panoya erişilemedi. Editörde Ctrl/Cmd+A ve Ctrl/Cmd+C kullanabilirsiniz.'
+      )
+    )
   }
 }
 async function exportDiagram() {
-  if (exporting.value || !preview.value) return
+  if (exporting.value || !preview.value || !previewStatus.value.canExport) return
   exporting.value = true
   const title = active.value.title,
     format = exportFormat.value,
@@ -555,8 +605,14 @@ async function exportDiagram() {
     saveBlobAsFile(blob, safeName(title) + '.' + format)
     exportVisible.value = false
     message.success('Görsel dosyasının indirmesi başlatıldı.')
-  } catch (error) {
-    if (!disposed && owner === userId.value) report(error)
+  } catch {
+    if (!disposed && owner === userId.value)
+      message.error(
+        errorText(
+          'Export failed. Render the diagram again, then try SVG or a smaller PNG.',
+          'Görsel aktarılamadı. Şemayı yeniden çizip SVG veya daha küçük bir PNG deneyin.'
+        )
+      )
   } finally {
     exporting.value = false
   }

@@ -86,6 +86,18 @@ describe('session-scoped assistant conversation', () => {
     expect(store.error).toContain('4,000')
   })
 
+  it('rechecks AI availability without resending the rejected chat', async () => {
+    const store = useAssistantStore()
+    vi.mocked(api.sendAssistantMessage).mockRejectedValueOnce({
+      response: { data: { detail: 'Unavailable.', code: 'AI_UNAVAILABLE' } }
+    })
+    await store.send('Help', '/home')
+    expect(api.fetchAssistantCatalog).toHaveBeenCalledOnce()
+    expect(api.sendAssistantMessage).toHaveBeenCalledOnce()
+    expect(store.messages).toEqual([{ role: 'user', content: 'Help' }])
+    expect(store.canRetry).toBe(true)
+  })
+
   it('retries the failed request without duplicating the user turn or including it in history', async () => {
     vi.mocked(api.sendAssistantMessage).mockRejectedValueOnce({
       response: { data: { detail: 'Try later.', code: 'THROTTLED', request_id: 'request-1' } }

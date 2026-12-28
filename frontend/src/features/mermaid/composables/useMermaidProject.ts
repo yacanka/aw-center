@@ -1,4 +1,5 @@
 import { createUuid } from '@/shared/utils/uuid'
+import { errorText } from '@/shared/api/errorLanguage'
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import {
   createDiagram,
@@ -87,13 +88,18 @@ export function useMermaidProject(userId: Ref<number | undefined>) {
       pendingSave = false
       storageError.value = ''
     } catch {
-      storageError.value = 'Otomatik saklama yapılamadı. Projeyi kaydet ile dosya indirin.'
+      storageError.value = errorText(
+        'Autosave failed. Download your source before leaving this page.',
+        'Otomatik saklama yapılamadı. Sayfadan ayrılmadan önce kaynağı indirin.'
+      )
     }
   }
   function detectConflict(raw: string | null) {
     otherProject.value = raw ? validateProject((JSON.parse(raw) as Draft).project) : null
-    storageError.value =
+    storageError.value = errorText(
+      'The draft changed in another tab. Save a copy of this project.',
       'Başka bir sekmede taslak değişti. Bu sekmedeki projeyi dosyaya kaydedebilirsiniz.'
+    )
   }
   function onStorage(event: StorageEvent) {
     if (!owner || (event.key !== keyFor(owner) && event.key !== null)) return
@@ -106,7 +112,10 @@ export function useMermaidProject(userId: Ref<number | undefined>) {
         detectConflict(event.newValue)
       }
     } catch {
-      storageError.value = 'Diğer sekmenin taslağı okunamadı. Bu projeyi dosyaya kaydedin.'
+      storageError.value = errorText(
+        'The draft in the other tab could not be read. Save a copy of this project.',
+        'Diğer sekmenin taslağı okunamadı. Bu projeyi dosyaya kaydedin.'
+      )
     }
   }
   function scheduleSave() {
@@ -220,8 +229,10 @@ export function useMermaidProject(userId: Ref<number | undefined>) {
             editorWidth.value = Math.max(25, Math.min(65, draft.editorWidth))
         }
       } catch {
-        storageError.value =
+        storageError.value = errorText(
+          'The local draft could not be read. Open a saved project or start a new one.',
           'Yerel taslak okunamadı. Proje dosyanızı açabilir veya yeni projeyle devam edebilirsiniz.'
+        )
       }
     }
     pendingSave = false

@@ -98,6 +98,9 @@ export const useAssistantStore = defineStore('assistant', () => {
       errorCode.value = getApiErrorCode(cause) || ''
       if (errorCode.value === 'INTEGRATION_CONNECTION_REQUIRED' && catalog.value) {
         catalog.value = { ...catalog.value, status: 'disconnected' }
+      } else if (errorCode.value === 'AI_UNAVAILABLE') {
+        // Recheck the catalog only. A lost AI reply must never replay a chat POST.
+        void loadCatalog(true)
       }
       failedRequest.value = request
     } finally {

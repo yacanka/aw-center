@@ -81,7 +81,8 @@ test('recovers from errors, prevents stale export, and retains independent tab h
   await expect(rendered(page)).toBeVisible()
   await code(page).fill('flowchart LR\n A --> [')
   await expect(page.getByRole('button', { name: 'Görsel aktar' })).toBeDisabled()
-  await expect(page.getByRole('button', { name: 'Hatalı satıra git' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Go to error line' })).toBeVisible()
+  await expect(page.locator('.render-error')).not.toContainText('A --> [')
   await expect(page.frameLocator('iframe').locator('#diagram > svg')).toBeVisible()
   await page.getByRole('button', { name: 'Geri al', exact: true }).click()
   await expect(code(page)).toHaveValue('flowchart LR\n A --> B')
@@ -162,7 +163,12 @@ test('restores account-scoped drafts and handles blocked storage without losing 
     }
   })
   await code(page).fill('flowchart LR\n Keep --> Editing')
-  await expect(page.getByText(/Otomatik saklama yapılamadı/)).toBeVisible()
+  await expect(page.getByText(/Autosave failed/)).toBeVisible()
+  const source = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Download source' }).click()
+  expect(await readFile(await (await source).path(), 'utf8')).toBe(
+    'flowchart LR\n Keep --> Editing'
+  )
   await expect(code(page)).toHaveValue('flowchart LR\n Keep --> Editing')
   await expect(page.getByRole('button', { name: 'Projeyi kaydet', exact: true })).toBeEnabled()
 })
