@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { computed, h, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { Settings20Regular } from '@vicons/fluent'
@@ -416,10 +417,15 @@ onMounted(() => {
           clearable
       /></n-form-item>
     </n-form>
-    <n-alert v-if="listError" type="error" role="alert" title="Could not load tracked issues">
+    <n-alert
+      v-if="listError"
+      type="error"
+      role="alert"
+      :title="errorText('Could not load tracked issues', 'Takip edilen görevler yüklenemedi')"
+    >
       <n-space vertical
         ><n-text><ErrorMessage :message="listError" /></n-text
-        ><n-button @click="fetchDcc">Try again</n-button></n-space
+        ><n-button @click="fetchDcc">{{ errorText('Try again', 'Tekrar dene') }}</n-button></n-space
       >
     </n-alert>
     <n-spin :show="loading">

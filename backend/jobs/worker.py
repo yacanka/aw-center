@@ -16,6 +16,7 @@ from .contracts import (
     JobExecutionFailure,
     JobExecutionUncertain,
     JobLeaseLost,
+    safe_batch_counts,
 )
 from .artifacts import (
     discard_staged_job_output,
@@ -171,7 +172,7 @@ def execute_claimed_job(
                 publish_terminal(mark_cancelled, job)
         except JobExecutionUncertain as error:
             stop_executor_process(child)
-            publish_terminal(mark_reconciliation_required, job, str(error), error.code)
+            publish_terminal(mark_reconciliation_required, job, str(error), error.code, error.batch_counts)
         except JobExecutionFailure as error:
             stop_executor_process(child)
             if external_write_cancel_requested(job):
@@ -182,7 +183,7 @@ def execute_claimed_job(
                     "RECONCILIATION_REQUIRED",
                 )
             else:
-                publish_terminal(mark_failed, job, str(error), error.code, error.retryable)
+                publish_terminal(mark_failed, job, str(error), error.code, error.retryable, error.batch_counts)
         except Exception as error:
             stop_executor_process(child)
             logger.error(
@@ -396,7 +397,7 @@ def decode_child_outcome(job, lease, envelope):
     if outcome == "lease_lost":
         raise JobLeaseLost()
     if outcome == "uncertain":
-        raise JobExecutionUncertain(str(envelope.get("message") or ""))
+        raise JobExecutionUncertain(str(envelope.get("message") or ""), batch_counts=envelope.get("batch_counts"))
     if outcome == "unhandled":
         raise worker_failure(envelope.get("code"), external_write=job.reconcile_on_lease_loss)
     if outcome == "failed":
@@ -406,6 +407,7 @@ def decode_child_outcome(job, lease, envelope):
             str(envelope.get("message") or "The executor failed."),
             str(envelope.get("code") or "JOB_EXECUTION_FAILED"),
             bool(envelope.get("retryable", False)),
+            batch_counts=envelope.get("batch_counts"),
         )
     raise worker_failure("JOB_EXECUTOR_CRASHED", external_write=job.reconcile_on_lease_loss)
 
@@ -566,7 +568,7 @@ def mark_cancelled(job_id):
         set_job_state(job, JobStatus.CANCELLED, job.progress, "Job cancelled.", "JOB_CANCELLED")
 
 
-def mark_failed(job_id, message, code, retryable=False):
+def mark_failed(job_id, message, code, retryable=False, batch_counts=None):
     """CAS-persist a sanitized terminal failure."""
 
     lease = current_execution_lease(job_id)
@@ -578,16 +580,20 @@ def mark_failed(job_id, message, code, retryable=False):
             )
             return
         job.retryable = retryable
+        if counts := safe_batch_counts(batch_counts):
+            job.result_summary = counts
         set_job_state(job, JobStatus.FAILED, job.progress, message, code)
 
 
-def mark_reconciliation_required(job_id, message, code):
+def mark_reconciliation_required(job_id, message, code, batch_counts=None):
     """Persist an ambiguous external-write outcome without allowing retries."""
 
     lease = current_execution_lease(job_id)
     with transaction.atomic():
         job = lock_active_execution(lease, allow_cancel_requested=True)
         job.retryable = False
+        if counts := safe_batch_counts(batch_counts):
+            job.result_summary = counts
         set_job_state(
             job,
             JobStatus.RECONCILIATION_REQUIRED,

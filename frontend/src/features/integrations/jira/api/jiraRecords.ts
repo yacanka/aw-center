@@ -1,4 +1,5 @@
 import { apiClient } from '@/shared/api/http'
+import { readWithRetry } from '@/shared/api/readWithRetry'
 import type { IJiraTrackedIssue } from '@/features/integrations/jira/models/records'
 import {
   compactPaginationQuery,
@@ -24,13 +25,16 @@ export interface JiraReminderDelivery {
 
 /** Load one server-authorized DCC page without retaining route state globally. */
 export async function fetchJiraTrackedIssues(
-  query: PaginationQuery = {}
+  query: PaginationQuery = {},
+  signal?: AbortSignal
 ): Promise<JiraTrackedIssuePage> {
-  const response = await apiClient.get<PaginatedResponse<IJiraTrackedIssue>>(
-    'integrations/jira/records/',
-    {
-      params: compactPaginationQuery(query)
-    }
+  const response = await readWithRetry(
+    (scope) =>
+      apiClient.get<PaginatedResponse<IJiraTrackedIssue>>('integrations/jira/records/', {
+        signal: scope,
+        params: compactPaginationQuery(query)
+      }),
+    signal
   )
   return {
     results: response.data.results,

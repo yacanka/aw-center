@@ -41,9 +41,12 @@
             </n-button>
           </n-flex>
         </div>
-        <n-text v-if="invalidUrl" type="warning" role="status"
-          >Enter a full JIRA issue URL, such as https://jira.example.com/browse/TEST-1.</n-text
-        >
+        <n-text v-if="invalidUrl" type="warning" role="status">{{
+          errorText(
+            'Enter a full JIRA issue URL, such as https://jira.example.com/browse/TEST-1.',
+            'JIRA görevinin tam bağlantısını girin. Örnek https://jira.example.com/browse/TEST-1.'
+          )
+        }}</n-text>
         <n-text v-else-if="fieldLoading" role="status">Loading fields…</n-text>
         <SubtaskFieldError
           v-else-if="fieldError"
@@ -54,7 +57,18 @@
         <n-text v-else-if="fieldsReady" type="success" role="status"
           >Fields loaded for {{ loadedIssue }}.</n-text
         >
-        <n-text v-if="fieldsReady && missing" type="warning"> {{ missing }}</n-text>
+        <RecoveryAlert
+          v-if="recovery"
+          :data-attention-job="recovery.jobId"
+          :message="recovery.message"
+          :code="recovery.code"
+          :action-label="recovery.actionLabel"
+          :secondary-label="recovery.secondaryLabel"
+          :busy="busy"
+          @action="recovery.action()"
+          @secondary="openJobCenter"
+        />
+        <n-text v-if="fieldsReady && missing" type="warning" role="status"> {{ missing }}</n-text>
         <n-text v-else-if="!fieldsReady && !fieldLoading && !fieldError && !invalidUrl" depth="3"
           >Paste a full JIRA URL or type it and press Enter.</n-text
         >
@@ -87,6 +101,8 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { errorText } from '@/shared/api/errorLanguage'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
 import SubtaskList from '@/features/integrations/jira/components/SubtaskList.vue'
 import { useSubtaskFields } from '../composables/useSubtaskFields'
 import { useSubtaskProgress } from '@/features/integrations/jira/composables/useSubtaskProgress'
@@ -107,16 +123,26 @@ const {
   pasted,
   retry
 } = useSubtaskFields(() => generator.value.url)
-const { loadingBar, busy, submit } = useSubtaskProgress('subtask_job')
+const { loadingBar, busy, submit, recovery, openJobCenter } = useSubtaskProgress('subtask_job')
 const missing = computed(() => {
-  if (!generator.value.list.length) return 'Add at least one subtask.'
+  if (!generator.value.list.length)
+    return errorText('Add at least one subtask.', 'En az bir alt görev ekleyin.')
   const row = generator.value.list.findIndex((item) => !item.summary?.trim())
-  if (row >= 0) return 'Enter a summary for subtask ' + (row + 1) + '.'
+  if (row >= 0)
+    return errorText(
+      `Enter a summary for subtask ${row + 1}.`,
+      `${row + 1}. alt görev için özet girin.`
+    )
   const required = subtaskFields.value.filter(
     (f) => f.required && !f.hasDefaultValue && f.id !== 'labels'
   )
   const unsupported = required.find((field) => field.supported === false)
-  if (unsupported) return 'Unsupported required field: ' + unsupported.name + '.'
+  if (unsupported)
+    return (
+      errorText('Unsupported required field: ', 'Desteklenmeyen zorunlu alan: ') +
+      unsupported.name +
+      '.'
+    )
   for (const [index, source] of generator.value.list.entries()) {
     const item = toSubtaskRequest(source)
     const values: Record<string, unknown> = {
@@ -132,7 +158,10 @@ const missing = computed(() => {
         (typeof value === 'string' && !value.trim()) ||
         (Array.isArray(value) && !value.length)
       )
-        return 'Fill in ' + field.name + ' for subtask ' + (index + 1) + '.'
+        return errorText(
+          `Fill in ${field.name} for subtask ${index + 1}.`,
+          `${index + 1}. alt görevde “${field.name}” alanını doldurun.`
+        )
     }
   }
   return ''

@@ -1,4 +1,5 @@
 import { apiClient as axios } from '@/shared/api/http'
+import { readWithRetry } from '@/shared/api/readWithRetry'
 import type { PersonalConnectionCapability } from './personalConnection'
 
 export type IntegrationStatus = 'ready' | 'attention'
@@ -30,9 +31,18 @@ export type IntegrationItem = {
 }
 
 /** Returns the non-secret integration capability and readiness catalog. */
-export async function fetchIntegrationCatalog(probe = false, refresh = false) {
-  const response = await axios.get<{ integrations: IntegrationItem[] }>('integrations/', {
-    params: { probe: probe || undefined, refresh: refresh || undefined }
-  })
+export async function fetchIntegrationCatalog(
+  probe = false,
+  refresh = false,
+  signal?: AbortSignal,
+  onRetry?: () => void
+) {
+  const read = (scope?: AbortSignal) =>
+    axios.get<{ integrations: IntegrationItem[] }>('integrations/', {
+      signal: scope,
+      params: { probe: probe || undefined, refresh: refresh || undefined }
+    })
+  // A live probe can contact the provider. Only repeat the cached catalog read.
+  const response = await (probe || refresh ? read(signal) : readWithRetry(read, signal, onRetry))
   return response.data.integrations
 }

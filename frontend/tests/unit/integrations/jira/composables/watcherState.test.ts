@@ -41,15 +41,21 @@ it('invalidates the list before debounce, coalesces changes and clears pending t
   expect(list.records.value).toEqual([])
   await vi.advanceTimersByTimeAsync(250)
   expect(api.list).toHaveBeenCalledTimes(2)
-  expect(api.list).toHaveBeenLastCalledWith({
-    page: 1,
-    page_size: 12,
-    issue: 'A',
-    title: 'document'
-  })
+  expect(api.list).toHaveBeenLastCalledWith(
+    {
+      page: 1,
+      page_size: 12,
+      issue: 'A',
+      title: 'document'
+    },
+    expect.any(AbortSignal)
+  )
+  expect(api.list.mock.calls[0][1].aborted).toBe(true)
+  expect(api.list.mock.calls[1][1].aborted).toBe(false)
   expect(list.records.value).toEqual([row])
   list.issueFilter.value = 'B'
   scope.stop()
+  expect(api.list.mock.calls[1][1].aborted).toBe(true)
   await vi.advanceTimersByTimeAsync(500)
   expect(api.list).toHaveBeenCalledTimes(2)
 })

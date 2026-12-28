@@ -37,23 +37,29 @@
         v-if="draft.publication_job"
         :to="{ name: 'jobs', query: { job: draft.publication_job } }"
       >
-        Open publication job
+        {{ errorText('Open publication job', 'Yayın işini aç') }}
       </router-link>
       <n-alert v-if="draft.status === 'approved'" type="warning" :bordered="false">
         This version is approved. Saving an edit will require approval again.
       </n-alert>
-      <n-alert v-if="draft.last_error_message" type="error" :bordered="false">
-        {{ draft.last_error_message }}
-        <template v-if="draft.last_error_code === 'JIRA_DRAFT_PREFLIGHT_BLOCKED'">
-          Correct and save the required fields, then approve the new version.
-        </template>
-        <template v-else-if="requiresReconciliation">
-          Verify the previous publication using its JIRA marker before starting another write.
-        </template>
-        <template v-else>
-          You can safely retry; AW Center checks the recovery marker before creating another issue.
-        </template>
-      </n-alert>
+      <RecoveryAlert
+        v-if="draft.last_error_message"
+        :message="
+          formatApiErrorFeedback({
+            code: requiresReconciliation
+              ? 'RECONCILIATION_REQUIRED'
+              : draft.last_error_code || 'JIRA_DRAFT_PUBLISH_FAILED',
+            detail: draft.last_error_message,
+            recovery_hint:
+              draft.last_error_code === 'JIRA_DRAFT_PREFLIGHT_BLOCKED'
+                ? 'Correct and save the required fields, then approve the new version.'
+                : requiresReconciliation
+                  ? 'Verify the previous publication using its JIRA marker before starting another write.'
+                  : 'Review the draft and its publication job before submitting any changes.'
+          })
+        "
+        :code="draft.last_error_code || undefined"
+      />
       <n-alert v-if="draft.status === 'published'" type="success" :bordered="false">
         Published as
         <a
@@ -263,6 +269,9 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
+import { errorText } from '@/shared/api/errorLanguage'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { useJiraIssueDraft } from '@/features/integrations/jira/composables/useJiraIssueDraft'
 import type { Job } from '@/features/jobs/api/jobs'

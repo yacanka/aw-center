@@ -1,4 +1,5 @@
 import { useJiraConnectionNavigation } from './useJiraConnectionNavigation'
+import { errorText } from '@/shared/api/errorLanguage'
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
 import { computed, onMounted, ref, watch } from 'vue'
 import type { UploadFileInfo } from 'naive-ui'
@@ -273,7 +274,10 @@ export function useEcrWorkflow() {
     if (code === 'ECR_VERSION_CONFLICT') {
       const loaded = await refreshSelectedWorkflow()
       if (current() && loaded) {
-        errors.action.value = 'The workflow changed. The latest reviewed version has been loaded.'
+        errors.action.value = errorText(
+          'The workflow changed. The latest reviewed version has been loaded.',
+          'İşlem değişti. Son incelenen sürüm yüklendi.'
+        )
       }
       return
     }

@@ -43,12 +43,71 @@
             >Analyse workbook</n-button
           >
         </n-flex>
-        <n-text v-if="fileError" type="error" role="alert">{{ fileError }}</n-text>
+        <RecoveryAlert
+          v-if="recovery"
+          :data-attention-job="recovery.jobId"
+          :message="recovery.message"
+          :code="recovery.code"
+          :action-label="recovery.actionLabel"
+          :secondary-label="recovery.secondaryLabel"
+          :busy="busy || inspecting"
+          @action="recovery.action()"
+          @secondary="openJobCenter"
+        />
+        <RecoveryAlert
+          v-if="fileError || workbookProblem"
+          :title="workbookFeedback?.detail"
+          :message="workbookFeedback?.hint || fileError"
+          :code="workbookProblem ? 'JIRA_WORKBOOK_ROWS_INVALID' : undefined"
+          :action-label="
+            workbookProblem && !showIssues
+              ? errorText('Show affected rows', 'Hatalı satırları göster')
+              : replaceLabel
+          "
+          :secondary-label="workbookProblem && !showIssues ? replaceLabel : undefined"
+          :busy="busy || inspecting"
+          @action="
+            workbookProblem && !showIssues ? (showIssues = true) : replacement?.openOpenFileDialog()
+          "
+          @secondary="replacement?.openOpenFileDialog()"
+        />
+        <n-upload
+          v-if="fileError || workbookProblem"
+          ref="replacement"
+          style="display: none"
+          :file-list="[]"
+          :show-file-list="false"
+          :max="1"
+          accept=".xlsm,.xlsx"
+          :default-upload="false"
+          @change="replaceFile"
+        />
+        <div v-if="showIssues && workbookProblem" ref="issueList" tabindex="-1">
+          <n-text v-if="workbookProblem.issues.length === 20">{{
+            errorText('Showing the first 20 affected cells.', 'İlk 20 sorunlu hücre gösteriliyor.')
+          }}</n-text>
+          <ul>
+            <li
+              v-for="issue in workbookProblem.issues"
+              :key="JSON.stringify([issue.row, issue.column])"
+            >
+              {{ errorText(`Row ${issue.row}`, `${issue.row}. satır`) }} · {{ issue.column }} ·
+              {{
+                issue.reason === 'required'
+                  ? errorText('Required value missing', 'Zorunlu bilgi eksik')
+                  : errorText('Check the value', 'Değeri kontrol edin')
+              }}
+            </li>
+          </ul>
+        </div>
       </n-grid-item>
       <n-grid-item span="6">
-        <n-text v-if="invalidUrl" type="warning" role="status"
-          >Enter a full JIRA issue URL, such as https://jira.example.com/browse/TEST-1.</n-text
-        >
+        <n-text v-if="invalidUrl" type="warning" role="status">{{
+          errorText(
+            'Enter a full JIRA issue URL, such as https://jira.example.com/browse/TEST-1.',
+            'JIRA görevinin tam bağlantısını girin. Örnek https://jira.example.com/browse/TEST-1.'
+          )
+        }}</n-text>
         <n-text v-else-if="fieldLoading" role="status">Loading fields…</n-text>
         <SubtaskFieldError v-else-if="fieldError" :error="fieldError" @retry="retry" />
         <n-text v-else-if="fieldsReady" role="status">
@@ -58,13 +117,13 @@
         <n-text v-else depth="3">Paste the parent issue URL or type it and press Enter.</n-text>
         <n-p v-if="unsupportedRequired.length" style="margin-bottom: 0">
           <n-text type="error"
-            >Unsupported required fields:
+            >{{ errorText('Unsupported required fields:', 'Desteklenmeyen zorunlu alanlar:') }}
             {{ unsupportedRequired.map((field) => field.name).join(', ') }}.</n-text
           >
         </n-p>
         <n-p v-else-if="missingRequired.length && generator.list.length" style="margin-bottom: 0">
           <n-text type="warning"
-            >Map required fields:
+            >{{ errorText('Map required fields:', 'Şu zorunlu alanları eşleştirin:') }}
             {{ missingRequired.map((field) => field.name).join(', ') }}.</n-text
           >
         </n-p>
@@ -83,6 +142,7 @@
       <n-grid-item span="6">
         <n-upload
           class="excel-upload"
+          :file-list="fileList"
           :max="1"
           accept=".xlsm,.xlsx"
           :disabled="busy || inspecting"
@@ -150,16 +210,18 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { errorText } from '@/shared/api/errorLanguage'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
+import { workbookSummary } from '../models/workbookIssues'
 import { matchFields } from '@/shared/utils/matchFields'
-import type { UploadFileInfo } from 'naive-ui'
+import type { UploadFileInfo, UploadInst } from 'naive-ui'
 import { useSubtaskFields } from '../composables/useSubtaskFields'
 import { useSubtaskProgress } from '@/features/integrations/jira/composables/useSubtaskProgress'
 import {
   createWorkbookSubtaskJob,
   inspectSubtaskWorkbook
 } from '@/features/integrations/jira/api/jiraSubtasks'
-import { notifyError } from '@/shared/services/notify'
-import { formatApiErrorFeedback } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import SubtaskFieldError from '../components/SubtaskFieldError.vue'
 import { selectedUploadFile } from '@/shared/utils/uploads'
 
@@ -167,7 +229,12 @@ type ListItem = { excel: string; jira: string | null; automatic?: boolean; sugge
 const generator = ref({ url: '', list: [] as ListItem[] })
 const fileList = ref<UploadFileInfo[]>([])
 const inspecting = ref(false)
-const fileError = ref('')
+const fileError = ref<ErrorFeedback>('')
+const replacement = ref<UploadInst>()
+const replaceLabel = computed(() => errorText('Upload corrected file', 'Düzeltilmiş dosyayı yükle'))
+const issueList = ref<HTMLElement>()
+const showIssues = ref(false)
+watch(issueList, (list) => list?.focus())
 const showAll = ref(false)
 const automaticCount = computed(() => generator.value.list.filter((item) => item.automatic).length)
 const visibleMappings = computed(() =>
@@ -183,7 +250,17 @@ const {
   pasted,
   retry
 } = useSubtaskFields(() => generator.value.url, true)
-const { loadingBar, busy, submit } = useSubtaskProgress('excel_subtask_job')
+const { loadingBar, busy, submit, workbookProblem, recovery, openJobCenter } =
+  useSubtaskProgress('excel_subtask_job')
+const workbookFeedback = computed(
+  () => workbookProblem.value && workbookSummary(workbookProblem.value)
+)
+watch([loadedIssue, () => generator.value.list.map((item) => item.jira)], () => {
+  workbookProblem.value = undefined
+})
+watch(workbookProblem, () => {
+  showIssues.value = false
+})
 let inspectionVersion = 0
 const selectedFields = computed(() => new Set(generator.value.list.map((item) => item.jira)))
 const requiredFields = computed(() =>
@@ -201,6 +278,7 @@ const unsupportedRequired = computed(() =>
 const generateDisabled = computed(
   () =>
     busy.value ||
+    Boolean(workbookProblem.value) ||
     inspecting.value ||
     !fieldsReady.value ||
     !generator.value.list.length ||
@@ -270,13 +348,23 @@ function handleFileChange(options: { fileList: UploadFileInfo[] }): void {
   fileList.value = options.fileList
   const file = selectedUploadFile(fileList.value, false)
   if (file && (!file.size || !/\.xls[mx]$/i.test(file.name)))
-    fileError.value = 'Choose a non-empty .xlsx or .xlsm workbook.'
+    fileError.value = errorText(
+      'Choose a non-empty .xlsx or .xlsm workbook.',
+      'Boş olmayan bir .xlsx veya .xlsm dosyası seçin.'
+    )
+}
+
+function replaceFile(options: { fileList: UploadFileInfo[] }) {
+  if (!options.fileList.length || inspecting.value || busy.value) return
+  handleFileChange(options)
+  if (!fileError.value) void inspect()
 }
 
 function handleFileRemove(): void {
   inspectionVersion += 1
   inspecting.value = false
   fileError.value = ''
+  workbookProblem.value = undefined
   fileList.value = []
   generator.value.list = []
 }
@@ -292,10 +380,14 @@ async function inspect(): Promise<void> {
     const columns = await inspectSubtaskWorkbook(selectedFile)
     if (version !== inspectionVersion) return
     generator.value.list = columns.map((excel) => ({ excel, jira: null }))
-    if (!columns.length) fileError.value = 'The workbook has no usable columns.'
+    if (!columns.length)
+      fileError.value = errorText(
+        'The workbook has no usable columns.',
+        'İlk sayfadaki sütun başlıklarını kontrol edin.'
+      )
   } catch (error) {
     if (version !== inspectionVersion) return
-    notifyError(formatApiErrorFeedback(error), 'Error', 5000)
+    fileError.value = formatApiErrorFeedback(error)
   } finally {
     if (version === inspectionVersion) inspecting.value = false
     window.$loadingBar.finish()
@@ -318,6 +410,9 @@ async function createSubtasks(): Promise<void> {
 }
 </script>
 <style scoped>
+.excel-actions + .n-alert {
+  margin-block-start: 12px;
+}
 .excel-parent,
 .excel-upload {
   max-width: var(--jira-entry-width);

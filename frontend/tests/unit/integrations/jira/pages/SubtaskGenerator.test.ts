@@ -23,6 +23,7 @@ vi.mock('@/features/integrations/jira/stores/jira', () => ({
 vi.mock('@/features/integrations/jira/composables/useSubtaskProgress', () => ({
   useSubtaskProgress: () => ({
     loadingBar: ref({ show: false }),
+    workbookProblem: ref(undefined),
     busy: ref(false),
     submit: vi.fn()
   })

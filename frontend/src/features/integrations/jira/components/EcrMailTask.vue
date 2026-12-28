@@ -5,6 +5,9 @@ import { useRouter } from 'vue-router'
 import type { UploadFileInfo } from 'naive-ui'
 import type { IMsg } from '@/features/tools/models/outlook'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
+import { errorText } from '@/shared/api/errorLanguage'
+import type { EcrWorkflow } from '../api/ecrWorkflows'
 import { useMailEcrTask } from '../composables/useMailEcrTask'
 import type { MailDocument } from '../composables/useMailEcrDocuments'
 import EcrMailReview from './EcrMailReview.vue'
@@ -22,6 +25,7 @@ const {
   connectionOpen,
   reconnected,
   savedTokenInvalid,
+  recoveryTarget,
   error,
   initialize,
   documents,
@@ -71,7 +75,21 @@ function upload(doc: MailDocument, info: { file: UploadFileInfo }) {
   if (!file || reading.value || doc.review) return
   doc.name = file.name
   doc.file = file.size && /\.pdf$/i.test(file.name) ? file : undefined
-  doc.error = doc.file ? '' : 'Choose a non-empty PDF file.'
+  doc.error = doc.file
+    ? ''
+    : errorText('Choose a non-empty PDF file.', 'Boş olmayan bir PDF seçin.')
+}
+function publicationProblem(workflow: EcrWorkflow) {
+  if (errors.value[workflow.id]) return errors.value[workflow.id]
+  if (workflow.status === 'reconciliation_required')
+    return errorText(
+      'JIRA did not confirm the result. Check the publication job before continuing.',
+      'Yayın sonucu JIRA’da doğrulanamadı. Devam etmeden önce yayın işini kontrol edin.'
+    )
+  const problem = workflow.publication.last_error
+  return problem
+    ? formatApiErrorFeedback(problem)
+    : errorText('Publication is waiting for confirmation.', 'Yayın onay bekliyor.')
 }
 function openReview(doc: MailDocument) {
   if (!doc.review?.rejected && doc.review?.workflow?.status !== 'approved') selected.value = doc
@@ -142,10 +160,29 @@ function openReview(doc: MailDocument) {
           }}.</n-text
         >
         <n-text v-else-if="checking">Checking your JIRA connection…</n-text>
-        <n-button v-else @click="connectionOpen = true">Connect to JIRA</n-button>
-        <n-flex v-if="error" align="center">
+        <n-button v-else @click="connectionOpen = true">{{
+          errorText('Connect to JIRA', 'JIRA’ya bağlan')
+        }}</n-button>
+        <n-flex v-if="error" align="center" role="alert">
           <ErrorMessage :message="error" />
-          <n-button size="small" @click="initialize">Retry</n-button>
+          <n-button
+            v-if="recoveryTarget === 'ecrTask'"
+            size="small"
+            @click="router.push({ name: 'ecrTask' })"
+            >{{ errorText('Review workflows', 'İşlemleri incele') }}</n-button
+          >
+          <n-button
+            v-else-if="recoveryTarget === 'acceleratorOutlook'"
+            size="small"
+            @click="router.push({ name: 'acceleratorOutlook' })"
+            >{{ errorText('Open Outlook Task', 'Outlook Task ekranını aç') }}</n-button
+          >
+          <n-button
+            v-else-if="recoveryTarget === 'retry' && jira.isJiraConnected"
+            size="small"
+            @click="initialize"
+            >{{ errorText('Retry', 'Tekrar dene') }}</n-button
+          >
         </n-flex>
       </template>
       <template v-else-if="i === 1">
@@ -160,9 +197,9 @@ function openReview(doc: MailDocument) {
           <n-text v-if="doc.skipped">Skipped</n-text>
           <template v-else-if="!reading">
             <ErrorMessage v-if="doc.error" :message="doc.error" />
-            <n-button v-if="doc.file" size="small" @click="replace(doc, doc.file)"
-              >Read PDF</n-button
-            >
+            <n-button v-if="doc.file" size="small" @click="replace(doc, doc.file)">{{
+              errorText('Read PDF', 'PDF’yi oku')
+            }}</n-button>
             <n-upload
               accept=".pdf,application/pdf"
               :default-upload="false"
@@ -171,11 +208,11 @@ function openReview(doc: MailDocument) {
               style="width: auto"
               @change="upload(doc, $event)"
             >
-              <n-button size="small">Choose PDF</n-button>
+              <n-button size="small">{{ errorText('Choose PDF', 'PDF seç') }}</n-button>
             </n-upload>
-            <n-button v-if="reviews.length" size="small" @click="doc.skipped = true"
-              >Skip file</n-button
-            >
+            <n-button v-if="reviews.length" size="small" @click="doc.skipped = true">{{
+              errorText('Skip file', 'Dosyayı atla')
+            }}</n-button>
           </template>
         </n-flex>
       </template>
@@ -215,22 +252,24 @@ function openReview(doc: MailDocument) {
       <template v-if="(i === 3 || i === 4) && step === i + 1">
         <n-flex v-for="w in blocked" :key="w.id" align="center">
           <n-text strong>{{ w.snapshot.ecr_number }}</n-text>
-          <ErrorMessage
-            :message="
-              errors[w.id] ||
-              w.publication.last_error?.detail ||
-              'Publication is waiting for confirmation.'
-            "
-          />
+          <ErrorMessage :message="publicationProblem(w)" />
+          <n-button
+            v-if="w.publication.job_id"
+            text
+            type="primary"
+            @click="router.push({ name: 'jobs', query: { job: w.publication.job_id } })"
+          >
+            {{ errorText('Open publication job', 'Yayın işini aç') }}
+          </n-button>
           <n-button size="small" :disabled="busy || !jira.isJiraConnected" @click="retry(w)">
             {{
               errors[w.id]
-                ? 'Check status'
+                ? errorText('Check status', 'Durumu kontrol et')
                 : w.status === 'approved'
-                  ? 'Publish approved ECR'
+                  ? errorText('Publish approved ECR', 'Onaylanan ECR’ı yayımla')
                   : w.status === 'reconciliation_required'
-                    ? 'Reconcile with JIRA'
-                    : 'Resume publication'
+                    ? errorText('Reconcile with JIRA', 'JIRA’daki sonucu doğrula')
+                    : errorText('Resume publication', 'Yayına devam et')
             }}
           </n-button>
         </n-flex>

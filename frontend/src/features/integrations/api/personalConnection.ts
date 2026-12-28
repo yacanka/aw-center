@@ -1,4 +1,5 @@
 import { isAxiosError } from 'axios'
+import { readWithRetry } from '@/shared/api/readWithRetry'
 import { apiClient } from '@/shared/api/http'
 
 export type PersonalProvider = 'teamcenter' | 'ai-chat' | 'numarator' | 'docproof'
@@ -36,9 +37,11 @@ function connectionPath(provider: PersonalProvider): string {
 }
 
 export async function fetchPersonalConnection(provider: PersonalProvider, signal: AbortSignal) {
-  const response = await apiClient.get<PersonalConnectionDetails>(connectionPath(provider), {
+  const response = await readWithRetry(
+    (scope) =>
+      apiClient.get<PersonalConnectionDetails>(connectionPath(provider), { signal: scope }),
     signal
-  })
+  )
   return response.data
 }
 

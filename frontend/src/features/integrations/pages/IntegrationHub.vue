@@ -19,7 +19,8 @@ import {
 } from '@vicons/fluent'
 import type { Component } from 'vue'
 import { useThemeVars } from 'naive-ui'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onScopeDispose, reactive, ref } from 'vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import { useRouter } from 'vue-router'
 import {
   fetchIntegrationCatalog,
@@ -118,15 +119,28 @@ const healthSources: Record<IntegrationHealth['source'], string> = {
   busy: 'Check in progress'
 }
 
+let catalogRead: AbortController | undefined
+const reconnecting = ref(false)
+onScopeDispose(() => catalogRead?.abort())
 async function loadIntegrations(probe = false, refresh = false) {
+  catalogRead?.abort()
+  const request = new AbortController()
+  catalogRead = request
+  reconnecting.value = false
   loading.value = true
   errorMessage.value = ''
   try {
-    integrations.value = await fetchIntegrationCatalog(probe, refresh)
+    const result = await fetchIntegrationCatalog(probe, refresh, request.signal, () => {
+      if (!request.signal.aborted) reconnecting.value = true
+    })
+    if (!request.signal.aborted) integrations.value = result
   } catch (error) {
-    errorMessage.value = formatApiErrorFeedback(error)
+    if (!request.signal.aborted) errorMessage.value = formatApiErrorFeedback(error)
   } finally {
-    loading.value = false
+    if (!request.signal.aborted) {
+      loading.value = false
+      reconnecting.value = false
+    }
   }
 }
 
@@ -149,7 +163,10 @@ async function verifyTeamcenter(refresh: () => Promise<void>) {
   try {
     const { connected } = await probeTeamcenter()
     if (!connected) {
-      verificationError.value = 'Your Teamcenter session could not be verified.'
+      verificationError.value = errorText(
+        'Your Teamcenter session could not be verified. Reconnect to Teamcenter.',
+        'Teamcenter oturumu doğrulanamadı. Teamcenter’a yeniden bağlanın.'
+      )
       return
     }
     verificationError.value = ''
@@ -185,10 +202,19 @@ onMounted(() => loadIntegrations())
       </n-button>
     </n-flex>
 
-    <n-alert v-if="errorMessage" type="error" title="Integration catalog unavailable">
+    <n-text v-if="reconnecting" role="status">{{
+      errorText('Reconnecting…', 'Bağlantı yeniden kuruluyor…')
+    }}</n-text>
+    <n-alert
+      v-if="errorMessage"
+      type="error"
+      :title="errorText('Integration catalog unavailable', 'Bağlantı listesi yüklenemedi')"
+    >
       <n-space vertical size="small">
         <n-text><ErrorMessage :message="errorMessage" /></n-text>
-        <n-button size="small" @click="loadIntegrations()">Retry</n-button>
+        <n-button size="small" @click="loadIntegrations()">{{
+          errorText('Retry', 'Tekrar dene')
+        }}</n-button>
       </n-space>
     </n-alert>
 

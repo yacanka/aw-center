@@ -18,6 +18,7 @@ from django.utils import timezone
 from PIL import Image
 
 from awcenter.job_executors import resolve_job_executor
+from jobs.child_execution import execute_in_child
 from jobs.contracts import (
     JobCancelled,
     JobExecutionFailure,
@@ -34,7 +35,10 @@ from jobs.execution import (
 )
 from jobs.models import Job, JobStatus, WorkerHeartbeat
 from jobs.services import create_job, request_cancellation, set_job_state
-from jobs.worker import claim_next_job, execute_claimed_job, recover_expired_jobs
+from jobs.worker import (
+    claim_next_job, decode_child_outcome, execute_claimed_job, mark_failed,
+    mark_reconciliation_required, recover_expired_jobs,
+)
 from jobs.artifacts import materialize_job_input, stage_job_output as real_stage_job_output
 from jobs.retention import cleanup_orphan_artifacts
 from media_tools.job_executor import run_cancellable_ffmpeg
@@ -44,6 +48,36 @@ from tests.jobs.base import JobTestCase
 
 class JobWorkerTests(JobTestCase):
     """Verify worker leasing, artifacts, cancellation, and recovery."""
+
+    @patch("jobs.child_execution.connections.close_all")
+    def test_child_and_parent_publish_only_sanitized_batch_counts(self, _close_connections):
+        counts = {"confirmed_count": 2, "failed_count": 1, "uncertain_count": 0}
+        uncertain = {"confirmed_count": 2, "failed_count": 0, "uncertain_count": 1}
+        for error, status, expected in (
+            (JobExecutionFailure("Stopped", batch_counts=counts), JobStatus.FAILED, counts),
+            (JobExecutionUncertain(batch_counts=uncertain), JobStatus.RECONCILIATION_REQUIRED, uncertain),
+            (JobExecutionFailure("Stopped", batch_counts={**counts, "raw": "private"}), JobStatus.FAILED, {}),
+            (JobExecutionUncertain(batch_counts={**uncertain, "uncertain_count": True}),
+             JobStatus.RECONCILIATION_REQUIRED, {}),
+        ):
+            with self.subTest(status=status, expected=expected):
+                job, _ = create_job(self.user, "media.convert", "Convert", {}, self.image_upload())
+                claimed = claim_next_job("worker-child")
+                pipe = Mock()
+                execute_in_child(job.id, job.kind, lambda _kind: Mock(side_effect=error), pipe)
+                envelope = pipe.send.call_args.args[0]
+                self.assertEqual(envelope.get("batch_counts", {}), expected)
+                if not expected:
+                    # The parent enforces the same contract independently of child-side checks.
+                    envelope["batch_counts"] = error.batch_counts
+
+                def decode(_job):
+                    return decode_child_outcome(claimed, ExecutionLease.from_job(claimed), envelope)
+
+                execute_claimed_job(claimed, lambda _kind: decode)
+                job.refresh_from_db()
+                self.assertEqual(job.status, status)
+                self.assertEqual(job.result_summary, expected)
 
     def test_worker_reports_specific_causes_without_saving_exception_text(self):
         marker = "sensitive-error-text"
@@ -295,8 +329,13 @@ class JobWorkerTests(JobTestCase):
         with bind_execution(stale_claim):
             with self.assertRaises(JobLeaseLost):
                 update_progress(job.id, 80, "Stale worker progress.")
+            counts = {"confirmed_count": 2, "failed_count": 1, "uncertain_count": 0}
+            for transition in (mark_failed, mark_reconciliation_required):
+                with self.assertRaises(JobLeaseLost):
+                    transition(job.id, "Stale batch.", "STALE", batch_counts=counts)
 
         job.refresh_from_db()
+        self.assertEqual(job.result_summary, {})
         self.assertEqual(job.execution_token, current_claim.execution_token)
         self.assertEqual(job.progress, 0)
         self.assertNotEqual(job.message, "Stale worker progress.")

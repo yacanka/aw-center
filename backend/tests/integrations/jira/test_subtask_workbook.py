@@ -116,6 +116,50 @@ class WorkbookMappingApiTests(CatalogTestMixin, JobTestCase):
         self.assertEqual(item["description"], '')
 
     @patch("integrations.jira.subtask_views.inspect_subtask_target")
+    def test_mixed_cell_errors_count_all_rows_and_limit_the_visible_list(self, inspect_target):
+        metadata = [field("summary", "string"), field("duedate", "date")]
+        inspect_target.return_value = (Mock(), "CHN-42", [], metadata)
+        rows = [[None, "2026-10-20"], [None, None]] + [["Review", "invalid-day"]] * 21
+        response = self.client.post("/api/integrations/jira/subtasks/jobs/", {
+            "issue": "CHN-42",
+            "mapping": json.dumps([{"column": "Title", "field": "summary"},
+                                   {"column": "Due", "field": "duedate"}]),
+            "file": workbook_upload(["Title", "Due"], rows),
+        }, format="multipart", HTTP_IDEMPOTENCY_KEY="mixed-invalid-workbook")
+        self.assertEqual(response.status_code, 400)
+        errors = response.data["errors"]
+        self.assertEqual(errors["row_count"], 22)
+        self.assertEqual(len(errors["issues"]), 20)
+        self.assertEqual(errors["issues"][0], {"row": 2, "column": "Title", "reason": "required"})
+        self.assertEqual(errors["issues"][1], {"row": 4, "column": "Due", "reason": "invalid"})
+        self.assertNotIn("invalid-day", str(response.data))
+        self.assertFalse(Job.objects.exists())
+
+    @patch("integrations.jira.subtask_views.inspect_subtask_target")
+    def test_workbook_errors_preserve_physical_rows_and_do_not_echo_values(self, inspect_target):
+        metadata = [field("summary", "string"), field("customfield_123", "string", required=True)]
+        inspect_target.return_value = (Mock(), "CHN-42", [Project.objects.get(slug="hys")], metadata)
+        for missing, column in ((0, "Title"), (1, "Category")):
+            with self.subTest(column=column):
+                bad_row = ["omitted-cell-text", "omitted-cell-text"]
+                bad_row[missing] = None
+                rows = [["Good", "Ready"], [None, None], bad_row, [None, None], bad_row]
+                response = self.client.post('/api/integrations/jira/subtasks/jobs/', {
+                    "issue": "CHN-42",
+                    "mapping": json.dumps([{"column": "Title", "field": "summary"},
+                                           {"column": "Category", "field": "customfield_123"}]),
+                    "file": workbook_upload(["Title", "Category"], rows),
+                }, format="multipart", HTTP_IDEMPOTENCY_KEY="invalid-workbook")
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.data["code"], "JIRA_WORKBOOK_ROWS_INVALID")
+                self.assertEqual(response.data["errors"]["row_count"], 2)
+                self.assertEqual(response.data["errors"]["issues"], [
+                    {"row": row, "column": column, "reason": "required"} for row in (4, 6)
+                ])
+                self.assertNotIn("omitted-cell-text", str(response.data))
+                self.assertFalse(Job.objects.exists())
+
+    @patch("integrations.jira.subtask_views.inspect_subtask_target")
     def test_changed_target_requirements_block_before_enqueue(self, inspect_target):
         metadata = [field("summary", "string"), field("customfield_123", "option", required=True)]
         inspect_target.return_value = (Mock(), "CHN-43", [Project.objects.get(slug="hys")], metadata)

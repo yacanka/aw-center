@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorText } from '@/shared/api/errorLanguage'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, ref, watch } from 'vue'
 import { useConnectionPrompt } from '@/features/integrations/composables/useConnectionPrompt'
@@ -71,7 +72,12 @@ async function copyAssessment(): Promise<void> {
     await navigator.clipboard.writeText(answer.value)
     window.$message.success('Assessment copied.')
   } catch {
-    window.$message.error('Copy was unavailable. Select the assessment text to copy it.')
+    window.$message.error(
+      errorText(
+        'Copy was unavailable. Select the assessment text to copy it.',
+        'Değerlendirme kopyalanamadı. Metni seçip Ctrl+C ile kopyalayın.'
+      )
+    )
   }
 }
 defineExpose({ open })

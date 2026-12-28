@@ -183,6 +183,25 @@ describe('original progress UI on durable subtask jobs', () => {
     expect(state.busy.value).toBe(true)
   })
 
+  it('shows confirmed outcomes in place and rejects a stale resume after a job change', async () => {
+    const state = progress()
+    job.value = {
+      ...batchJob('reconciliation_required'),
+      result_summary: { confirmed_count: 3, failed_count: 0, uncertain_count: 1 }
+    }
+    await nextTick()
+    expect(notification.error).not.toHaveBeenCalled()
+    expect(state.recovery.value?.message).toMatchObject({
+      detail: expect.stringContaining('Confirmed: 3 · Rejected: 0 · Unconfirmed: 1')
+    })
+    state.recovery.value?.action()
+    expect(mocks.post).not.toHaveBeenCalled()
+    job.value = { ...batchJob('failed'), id: 'other' }
+    await dialog.warning.mock.calls[0][0].onPositiveClick()
+    expect(mocks.post).not.toHaveBeenCalled()
+    expect(JSON.stringify(state.recovery.value?.message)).not.toContain('Confirmed:')
+  })
+
   it('uses the edited form only when a new batch is explicitly selected', async () => {
     const state = progress()
     job.value = batchJob('failed', 10)

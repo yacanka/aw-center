@@ -303,6 +303,52 @@ class JiraSubtaskJobTests(CatalogTestMixin, JobTestCase):
 
     @patch("integrations.jira.subtask_executor.require_jira_session")
     @patch("integrations.jira.subtask_executor.jira_connector_for")
+    def test_stopped_batch_counts_only_observed_outcomes(self, connector_for, _require_session):
+        for label, lookup_error, create_error, status, counts in (
+            ("timeout", None, TimeoutError(), JobStatus.RECONCILIATION_REQUIRED, (2, 0, 1)),
+            ("rejected", None, JIRAError(status_code=400), JobStatus.FAILED, (2, 1, 0)),
+            ("lookup", TimeoutError(), None, JobStatus.FAILED, (2, 0, 0)),
+        ):
+            with self.subTest(label=label):
+                job, _ = enqueue_subtask_batch(
+                    self.user, "CHN-42", [self.project],
+                    [{"summary": f"Private {i}", "fields": {}} for i in range(4)],
+                    f"subtask-stopped-{label}",
+                )
+                client = Mock()
+                client.get_subtask_fields.return_value = []
+                client.find_issue_by_label.side_effect = [SimpleNamespace(key="CHN-1"), None, lookup_error]
+                client.create_subtask_from_fields.side_effect = [SimpleNamespace(key="CHN-2"), create_error]
+                connector_for.return_value = client
+                claimed = claim_next_job("subtask-worker", eligible_kinds=(JOB_KIND,))
+                execute_claimed_job(claimed, lambda _kind: execute_jira_subtask_batch)
+                detail = self.client.get(f"/api/jobs/{job.pk}/").data
+                self.assertEqual(detail["status"], status)
+                self.assertIsNone(detail["download_url"])
+                self.assertEqual(detail["result_summary"], {
+                    "confirmed_count": counts[0], "failed_count": counts[1], "uncertain_count": counts[2],
+                })
+                self.assertEqual(client.create_subtask_from_fields.call_count, 1 if lookup_error else 2)
+
+    @patch("integrations.jira.subtask_executor.require_jira_session")
+    @patch("integrations.jira.subtask_executor.jira_connector_for")
+    def test_first_marker_lookup_failure_has_no_invented_counts(self, connector_for, _require_session):
+        job, _ = enqueue_subtask_batch(
+            self.user, "CHN-42", [self.project], [{"summary": "Private", "fields": {}}],
+            "subtask-marker-lookup",
+        )
+        client = connector_for.return_value
+        client.get_subtask_fields.return_value = []
+        client.find_issue_by_label.side_effect = TimeoutError()
+        claimed = claim_next_job("subtask-worker", eligible_kinds=(JOB_KIND,))
+        execute_claimed_job(claimed, lambda _kind: execute_jira_subtask_batch)
+        job.refresh_from_db()
+        self.assertEqual(job.error_code, "JIRA_SUBTASK_MARKER_LOOKUP_FAILED")
+        self.assertEqual(job.result_summary, {})
+        client.create_subtask_from_fields.assert_not_called()
+
+    @patch("integrations.jira.subtask_executor.require_jira_session")
+    @patch("integrations.jira.subtask_executor.jira_connector_for")
     def test_uncertain_create_is_terminal_reconciliation(self, connector_for, _require_session):
         job, _created = enqueue_subtask_batch(
             self.user,
@@ -324,6 +370,7 @@ class JiraSubtaskJobTests(CatalogTestMixin, JobTestCase):
         job.refresh_from_db()
         self.assertEqual(job.status, JobStatus.RECONCILIATION_REQUIRED)
         self.assertFalse(job.retryable)
+        self.assertEqual(job.result_summary, {"confirmed_count": 0, "failed_count": 0, "uncertain_count": 1})
         self.assertIn("did not respond in time", job.message)
         self.assertIn("subtask 1", job.message)
         self.assertNotIn("provider timeout", job.message)
@@ -347,6 +394,7 @@ class JiraSubtaskJobTests(CatalogTestMixin, JobTestCase):
         job.refresh_from_db()
         self.assertEqual(job.status, JobStatus.FAILED)
         self.assertEqual(job.error_code, "JIRA_SUBTASK_CREATE_REJECTED")
+        self.assertEqual(job.result_summary, {"confirmed_count": 0, "failed_count": 1, "uncertain_count": 0})
         self.assertIn("due date", job.message)
         self.assertIn("subtask 1", job.message)
         self.assertNotIn("private", job.message)

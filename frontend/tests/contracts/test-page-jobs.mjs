@@ -66,7 +66,11 @@ test('inline status surfaces progress, cancellation, and explicit Job Center nav
   assert.match(dccStatus, /:job="job"/)
   assert.match(dccStatus, /@cancel="\$emit\('cancel'\)"/)
   assert.match(dccCreator, /usePageJob\('dcc_job'\)/)
-  assert.match(dccCreator, /@cancel="cancel"/)
+  assert.match(dccCreator, /@cancel="cancelDocument"/)
+  assert.match(
+    dccCreator,
+    /function cancelDocument\(\) \{\s*beginAction\(\)\s*return cancel\(\)\s*\}/
+  )
   assert.match(dccCreator, /@download="download"/)
   assert.match(dccCreator, /@open="openJobCenter"/)
   assert.doesNotMatch(dccCreator, /usePolling|cancelJob\(|downloadJob\(|fetchJob\(/)

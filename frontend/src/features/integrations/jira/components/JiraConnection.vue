@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ErrorFeedback } from '@/shared/api/apiError'
+import { errorText } from '@/shared/api/errorLanguage'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, ref } from 'vue'
 import { useThemeVars } from 'naive-ui'
@@ -81,8 +82,8 @@ function handleAuthTabKeydown(event: KeyboardEvent): void {
   <n-modal
     v-model:show="show"
     preset="card"
-    title="Connect to JIRA"
-    aria-label="Connect to JIRA"
+    :title="errorText('Connect to JIRA', 'JIRA’ya bağlan')"
+    :aria-label="errorText('Connect to JIRA', 'JIRA’ya bağlan')"
     class="app-modal jira-session-card"
     :closable="!connecting"
     :mask-closable="!connecting"
@@ -157,17 +158,22 @@ function handleAuthTabKeydown(event: KeyboardEvent): void {
         />
       </n-form-item>
       <p v-if="authMethod === 'personal_access_token'">
-        AW Center saves your verified token for future visits. Disconnect from JIRA to remove it.
+        {{
+          errorText(
+            'AW Center saves your verified token for future visits. Disconnect from JIRA to remove it.',
+            'AW Center doğrulanmış anahtarınızı sonraki ziyaretlerde kullanmak üzere saklar. Kaldırmak için JIRA bağlantısını kesin.'
+          )
+        }}
       </p>
       <n-flex justify="center">
         <n-button
           attr-type="submit"
-          aria-label="Connect"
+          :aria-label="errorText('Connect', warning ? 'Yeniden bağlan' : 'Bağlan')"
           type="info"
           :loading="connecting"
           :disabled="connecting || !sessionId.trim()"
         >
-          Connect
+          {{ errorText('Connect', warning ? 'Yeniden bağlan' : 'Bağlan') }}
         </n-button>
       </n-flex>
     </form>

@@ -177,16 +177,37 @@
             type="error"
             :bordered="false"
           >
-            The previous external write has an uncertain outcome. Automatic retry is disabled.
-            Reconcile JIRA first, then use the explicit Resume action if the server permits it.
+            {{
+              errorText(
+                'The previous external write has an uncertain outcome. Automatic retry is disabled. Check the publication job and JIRA before resuming.',
+                'Yayın sonucu doğrulanamadı. Otomatik tekrar kapalı. Devam etmeden önce yayın işini ve JIRA kayıtlarını kontrol edin.'
+              )
+            }}
+            <n-button
+              v-if="selectedWorkflow.publication.job_id"
+              text
+              type="primary"
+              @click="
+                router.push({ name: 'jobs', query: { job: selectedWorkflow.publication.job_id } })
+              "
+            >
+              {{ errorText('Review publication job', 'Yayın işini incele') }}
+            </n-button>
           </n-alert>
-          <n-alert
-            v-if="selectedWorkflow.publication.last_error"
-            type="error"
-            :title="selectedWorkflow.publication.last_error.code"
-          >
-            {{ selectedWorkflow.publication.last_error.detail }}
-          </n-alert>
+          <RecoveryAlert
+            v-else-if="selectedWorkflow.publication.last_error"
+            :message="formatApiErrorFeedback(selectedWorkflow.publication.last_error)"
+            :code="selectedWorkflow.publication.last_error.code"
+            :action-label="
+              selectedWorkflow.publication.job_id
+                ? errorText('Review publication job', 'Yayın işini incele')
+                : undefined
+            "
+            @action="
+              selectedWorkflow.publication.job_id &&
+              router.push({ name: 'jobs', query: { job: selectedWorkflow.publication.job_id } })
+            "
+          />
           <n-card
             v-if="selectedWorkflow.approval.corrections"
             title="Approved changes"
@@ -451,10 +472,15 @@
                 >
                   <template #trigger>
                     <n-button type="error" :loading="acting" :disabled="!jiraStore.isJiraConnected">
-                      Resume publication
+                      {{ errorText('Resume publication', 'Yayına devam et') }}
                     </n-button>
                   </template>
-                  Confirm reconciliation is complete and start a new durable attempt?
+                  {{
+                    errorText(
+                      'Confirm reconciliation is complete and start a new durable attempt?',
+                      'JIRA’daki mevcut kayıtları kontrol ettiniz mi? Devam ederseniz eksik kayıtlar oluşturulabilir.'
+                    )
+                  }}
                 </n-popconfirm>
               </n-space>
             </n-space>
@@ -479,6 +505,9 @@
 
 <script setup lang="ts">
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
+import { formatApiErrorFeedback } from '@/shared/api/apiError'
+import { errorText } from '@/shared/api/errorLanguage'
 import { formatTurkishDateTime as formatDate } from '@/shared/utils/time'
 import { useRouter } from 'vue-router'
 import type { EcrWorkflowStatus } from '../api/ecrWorkflows'

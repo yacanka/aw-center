@@ -1,6 +1,9 @@
-import { useJiraConnectionNavigation } from './useJiraConnectionNavigation'
+import { isJiraConnectionError, useJiraConnectionNavigation } from './useJiraConnectionNavigation'
+import { errorText } from '@/shared/api/errorLanguage'
+import { workbookIssues, type WorkbookIssues } from '../models/workbookIssues'
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
+import { jobFeedback } from '@/features/jobs/jobFeedback'
 import { usePageJob } from '@/features/jobs/composables/usePageJob'
 import { isActiveJobStatus, type Job } from '@/features/jobs/api/jobs'
 import { resumeSubtaskJob } from '@/features/integrations/jira/api/jiraSubtasks'
@@ -11,8 +14,17 @@ type ProgressStatus = 'default' | 'success' | 'warning' | 'error'
 
 /** Render durable job updates in the original generator's progress bar. */
 export function useSubtaskProgress(queryKey: 'subtask_job' | 'excel_subtask_job') {
-  const { job, active, errorMessage, setJob } = usePageJob(queryKey)
+  const { job, active, errorMessage, setJob, openJobCenter } = usePageJob(queryKey)
   const submitting = ref(false)
+  const connectionError = shallowRef<unknown>()
+  const stoppedJob = computed(() => {
+    const current = job.value
+    return current?.kind === 'dcc.create_jira_subtasks' &&
+      ['failed', 'reconciliation_required'].includes(current.status)
+      ? current
+      : undefined
+  })
+  const workbookProblem = ref<WorkbookIssues>()
   const { reconnectJira } = useJiraConnectionNavigation()
   const loadingBar = ref({
     show: false,
@@ -26,7 +38,10 @@ export function useSubtaskProgress(queryKey: 'subtask_job' | 'excel_subtask_job'
 
   function notify(status: Exclude<ProgressStatus, 'default'>, description: ErrorFeedback): void {
     window.$notification[status]({
-      title: status[0].toUpperCase() + status.slice(1),
+      title: errorText(
+        status[0].toUpperCase() + status.slice(1),
+        { error: 'Hata', warning: 'Uyarı', success: 'Başarılı' }[status]
+      ),
       description: messageContent(description),
       duration: typeof description === 'string' ? 3000 : 0
     })
@@ -39,7 +54,10 @@ export function useSubtaskProgress(queryKey: 'subtask_job' | 'excel_subtask_job'
         show: true,
         status: 'error',
         percentage: 0,
-        content: 'This is not a subtask job.'
+        content: errorText(
+          'This is not a subtask job. Open the relevant job in Job Center.',
+          'Bu bir alt görev işi değil. İş Merkezi’nden ilgili işi açın.'
+        )
       }
       return
     }
@@ -59,9 +77,53 @@ export function useSubtaskProgress(queryKey: 'subtask_job' | 'excel_subtask_job'
     const result = `${current.id}:${current.status}`
     if (status !== 'default' && notifiedResult !== result) {
       notifiedResult = result
-      notify(status, errorFeedback(current.message, current.recovery_hint))
+      if (status !== 'error') notify(status, errorFeedback(current.message, current.recovery_hint))
     }
   })
+
+  async function reconnect(error: unknown) {
+    if (!isJiraConnectionError(error)) return
+    connectionError.value = error
+    if ((await reconnectJira(error)) && connectionError.value === error)
+      connectionError.value = undefined
+  }
+
+  const recovery = computed(() => {
+    const error = connectionError.value
+    if (error)
+      return {
+        message: formatApiErrorFeedback(error),
+        actionLabel: errorText('Reconnect', 'Yeniden bağlan'),
+        action: () => reconnect(error)
+      }
+    const previous = stoppedJob.value
+    if (!previous || workbookProblem.value) return
+    return {
+      message: jobFeedback(previous),
+      code: previous.error_code,
+      jobId: previous.id,
+      actionLabel: errorText('Resume previous batch', 'Önceki işleme devam et'),
+      secondaryLabel: errorText('Open job', 'İşi aç'),
+      action: () => {
+        if (busy.value || stoppedJob.value?.id !== previous.id) return
+        window.$dialog.warning({
+          title: errorText('Resume previous batch', 'Önceki işleme devam et'),
+          content: errorText(
+            'Check the original rows in JIRA and create only missing subtasks? Current edits will stay out of this batch.',
+            'JIRA’da önceki satırlar kontrol edilsin ve yalnızca eksik alt görevler oluşturulsun mu? Güncel düzenlemeleriniz bu işleme dahil edilmeyecek.'
+          ),
+          positiveText: errorText('Resume', 'Devam et'),
+          negativeText: errorText('Cancel', 'İptal'),
+          onPositiveClick: () => resume(previous)
+        })
+      }
+    }
+  })
+
+  function resume(previous: Job) {
+    if (stoppedJob.value?.id !== previous.id) return
+    return enqueue((key) => resumeSubtaskJob(previous.id, key), `resume:${previous.id}`)
+  }
 
   watch(errorMessage, (message) => {
     if (!message) return
@@ -77,6 +139,8 @@ export function useSubtaskProgress(queryKey: 'subtask_job' | 'excel_subtask_job'
   ): Promise<void> {
     if (busy.value) return
     submitting.value = true
+    connectionError.value = undefined
+    workbookProblem.value = undefined
     loadingBar.value = {
       show: true,
       status: 'default',
@@ -89,8 +153,13 @@ export function useSubtaskProgress(queryKey: 'subtask_job' | 'excel_subtask_job'
     } catch (error) {
       loadingBar.value.status = 'error'
       loadingBar.value.content = ''
-      notify('error', formatApiErrorFeedback(error))
-      void reconnectJira(error)
+      if (file) workbookProblem.value = workbookIssues(error)
+      if (workbookProblem.value) {
+        loadingBar.value.show = false
+      } else if (isJiraConnectionError(error)) {
+        loadingBar.value.show = false
+        await reconnect(error)
+      } else notify('error', formatApiErrorFeedback(error))
     } finally {
       submitting.value = false
     }
@@ -110,15 +179,23 @@ export function useSubtaskProgress(queryKey: 'subtask_job' | 'excel_subtask_job'
     ) {
       const resumable = previous.status !== 'cancelled'
       window.$dialog.warning({
-        title: 'Previous subtask batch',
+        title: errorText('Previous subtask batch', 'Önceki alt görevler'),
         content: resumable
-          ? 'The previous batch may have created subtasks. Resume checks its markers and uses the original rows, not your current edits. Creating a new batch uses the current form and may duplicate existing subtasks. Close this dialog to cancel.'
-          : 'The cancelled batch may have created subtasks. Creating a new batch uses the current form and may duplicate them. Close this dialog to cancel.',
-        positiveText: resumable ? 'Resume previous batch' : 'Create new batch',
-        negativeText: resumable ? 'Create new batch' : 'Cancel',
-        onPositiveClick: resumable
-          ? () => enqueue((key) => resumeSubtaskJob(previous.id, key), `resume:${previous.id}`)
-          : create,
+          ? errorText(
+              'The previous batch may have created subtasks. Resume checks its markers and uses the original rows, not your current edits. Creating a new batch uses the current form and may duplicate existing subtasks. Close this dialog to cancel.',
+              'Bazı alt görevler oluşturulmuş olabilir. Devam ederseniz önceki satırlar kontrol edilir ve yalnızca eksikler oluşturulur. Yeni işlem güncel formu kullanır ve aynı görevleri tekrar oluşturabilir.'
+            )
+          : errorText(
+              'The cancelled batch may have created subtasks. Creating a new batch uses the current form and may duplicate them. Close this dialog to cancel.',
+              'İptal edilen işlemde bazı görevler oluşmuş olabilir. Yeni işlem aynı görevleri tekrar oluşturabilir.'
+            ),
+        positiveText: resumable
+          ? errorText('Resume previous batch', 'Önceki işleme devam et')
+          : errorText('Create new batch', 'Yeni işlem başlat'),
+        negativeText: resumable
+          ? errorText('Create new batch', 'Yeni işlem başlat')
+          : errorText('Cancel', 'İptal'),
+        onPositiveClick: resumable ? () => resume(previous) : create,
         onNegativeClick: resumable ? create : undefined
       })
       return
@@ -126,5 +203,5 @@ export function useSubtaskProgress(queryKey: 'subtask_job' | 'excel_subtask_job'
     await create()
   }
 
-  return { loadingBar, busy, submit }
+  return { loadingBar, busy, submit, workbookProblem, recovery, openJobCenter }
 }

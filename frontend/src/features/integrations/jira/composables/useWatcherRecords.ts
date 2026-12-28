@@ -1,7 +1,7 @@
 import { useJiraConnectionNavigation } from './useJiraConnectionNavigation'
 import { showErrorMessage } from '@/shared/services/notify'
 import { useDebouncedSearch } from '@/shared/composables/useDebouncedSearch'
-import { computed, ref } from 'vue'
+import { computed, onScopeDispose, ref } from 'vue'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
 import type { PaginationMeta } from '@/shared/services/pagination'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
@@ -21,6 +21,8 @@ export function useWatcherRecords() {
   const selectedRecord = ref<IJiraTrackedIssue | null>(null)
   const status = useWatcherStatus(records, selectedRecord)
   const request = useLatestRequest()
+  let pendingRead: AbortController | undefined
+  onScopeDispose(() => pendingRead?.abort())
   const filters = ref<Record<string, unknown>>({})
   const issueFilter = computed({
     get: () => String(filters.value.issue || ''),
@@ -44,6 +46,7 @@ export function useWatcherRecords() {
 
   const cancelSearch = useDebouncedSearch([issueFilter, titleFilter], () => void fetchDcc(), {
     invalidate() {
+      pendingRead?.abort()
       request.invalidate()
       loading.value = false
       page.value = 1
@@ -59,15 +62,20 @@ export function useWatcherRecords() {
     cancelSearch()
     if (request.isDisposed()) return
     const current = request.begin()
+    pendingRead?.abort()
+    pendingRead = new AbortController()
     loading.value = true
     listError.value = ''
     try {
-      const result = await fetchJiraTrackedIssues({
-        page: page.value,
-        page_size: pageSize.value,
-        issue: issueFilter.value.trim(),
-        title: titleFilter.value.trim()
-      })
+      const result = await fetchJiraTrackedIssues(
+        {
+          page: page.value,
+          page_size: pageSize.value,
+          issue: issueFilter.value.trim(),
+          title: titleFilter.value.trim()
+        },
+        pendingRead.signal
+      )
       if (!current()) return
       status.reconcileRecords(result.results)
       records.value = result.results

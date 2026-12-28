@@ -1,4 +1,5 @@
 import { computed, ref, watch } from 'vue'
+import { errorText } from '@/shared/api/errorLanguage'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import {
@@ -71,7 +72,10 @@ export function useMailEcrReview(file: File, review: MailReview, decided: () => 
       if (!current()) return
       review.workflow = workflow
       if (workflow.status !== 'review') {
-        error.value = 'This review has already changed. Check My ECR workflows before continuing.'
+        error.value = errorText(
+          'This review has already changed. Check My ECR workflows before continuing.',
+          'Bu inceleme güncellendi. Devam etmeden önce My ECR workflows ekranını kontrol edin.'
+        )
         return
       }
       if (action === 'reject') {

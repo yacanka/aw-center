@@ -22,13 +22,13 @@ def execute_jira_subtask_batch(job):
     input_path = materialize_job_input(job)
     output_path = temporary_output(".json")
     result_ready = False
+    created_keys = []
+    reused_keys = []
     try:
         payload = load_payload(input_path, job)
         validate_authorization(job, payload)
         client = resolve_connector(job)
         encoded_fields = prepare_extra_fields(client, payload)
-        created_keys = []
-        reused_keys = []
         total = len(payload["items"])
         for index, item in enumerate(payload["items"], start=1):
             if cancellation_requested(job.id):
@@ -86,6 +86,18 @@ def execute_jira_subtask_batch(job):
             f"Confirmed {total} JIRA subtasks.",
             receipt,
         )
+    except (JobExecutionFailure, JobExecutionUncertain) as error:
+        # This attempt stops at the first error. A failed lookup is not a failed create.
+        confirmed = len(created_keys) + len(reused_keys)
+        rejected = error.code == "JIRA_SUBTASK_CREATE_REJECTED"
+        uncertain = isinstance(error, JobExecutionUncertain)
+        if confirmed or rejected or uncertain:
+            error.batch_counts = {
+                "confirmed_count": confirmed,
+                "failed_count": int(rejected),
+                "uncertain_count": int(uncertain),
+            }
+        raise
     finally:
         input_path.unlink(missing_ok=True)
         if not result_ready:

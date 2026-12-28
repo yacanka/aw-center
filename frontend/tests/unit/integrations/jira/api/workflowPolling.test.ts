@@ -428,7 +428,7 @@ describe('JIRA workflow request lifetimes', () => {
     await vi.advanceTimersByTimeAsync(2000)
     await flushPromises()
     expect(reads).toBe(2)
-    expect(wrapper.text()).toContain('succeeded')
+    expect(wrapper.get('[role="status"]').text()).toBe('Completed')
     expect(wrapper.text()).toContain('Preview unavailable')
     expect(router.currentRoute.value.query.dcc_job).toBe('old')
   })
@@ -457,7 +457,7 @@ describe('JIRA workflow request lifetimes', () => {
     expect(confirmed).toBe('integrations/jira/jobs/create-document/reviewed/confirm/')
     preview.resolve(job('new', 'awaiting_confirmation'))
     await flushPromises()
-    expect(wrapper.text()).toContain('queued')
+    expect(wrapper.get('[role="status"]').text()).toBe('Queued')
     expect(router.currentRoute.value.query.dcc_job).toBe('reviewed')
     expect(window.$notification.success).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ title: 'DCC queued' })
@@ -517,7 +517,9 @@ describe('JIRA workflow request lifetimes', () => {
       await actionButton().trigger('click')
       await flushPromises()
       expect(newActions).toBe(1)
-      expect(wrapper.text()).toContain(action === 'cancel' ? 'cancelled' : 'queued')
+      expect(wrapper.get('[role="status"]').text()).toBe(
+        action === 'cancel' ? 'Cancelled' : 'Queued'
+      )
     }
   )
 

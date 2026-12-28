@@ -1,6 +1,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useLatestRequest } from '@/shared/composables/useLatestRequest'
+import { errorText } from '@/shared/api/errorLanguage'
 import { formatApiErrorFeedback, getApiErrorCode, type ErrorFeedback } from '@/shared/api/apiError'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import type { IMsg } from '@/features/tools/models/outlook'
@@ -25,6 +26,7 @@ export function useMailEcrTask(message: IMsg | null, consumed: (key: string) => 
   const connectionOpen = ref(false)
   const savedTokenInvalid = ref(false)
   const error = ref<ErrorFeedback>('')
+  const recoveryTarget = ref<'acceleratorOutlook' | 'ecrTask' | 'retry' | 'access'>('retry')
   const selected = ref<MailDocument>()
   const finished = ref(false)
   const listBusy = ref(false)
@@ -55,6 +57,7 @@ export function useMailEcrTask(message: IMsg | null, consumed: (key: string) => 
     const current = lifecycle.begin()
     checking.value = true
     savedTokenInvalid.value = false
+    recoveryTarget.value = 'retry'
     error.value = ''
     try {
       if (!jira.isJiraConnected) await jira.restoreJiraConnection()
@@ -68,8 +71,11 @@ export function useMailEcrTask(message: IMsg | null, consumed: (key: string) => 
       await catalog.load(true)
       if (!current()) return
       if (!docs.options.value.length) {
-        error.value =
-          'A JIRA publisher role on an enabled project is required to publish ECRs from mail.'
+        recoveryTarget.value = 'access'
+        error.value = errorText(
+          'A JIRA publisher role on an enabled project is required to publish ECRs from mail. Ask your project administrator for access.',
+          'Postadan ECR yayımlamak için proje yöneticinizden etkin bir projede JIRA yayıncı yetkisi isteyin.'
+        )
         return
       }
       const batch = route.query.batch
@@ -77,7 +83,11 @@ export function useMailEcrTask(message: IMsg | null, consumed: (key: string) => 
         const restored = await restoreBatch(batch)
         if (!current()) return
         if (!restored.length) {
-          error.value = 'This batch is unavailable. Open My ECR workflows to check your reviews.'
+          recoveryTarget.value = 'ecrTask'
+          error.value = errorText(
+            'This batch is unavailable. Open My ECR workflows to check your reviews.',
+            'Bu gruba erişilemiyor. İncelemelerinizi ECR işlemlerinizden kontrol edin.'
+          )
           return
         }
         publication.follow(restored, false)
@@ -85,9 +95,13 @@ export function useMailEcrTask(message: IMsg | null, consumed: (key: string) => 
         checked.value = true
         await docs.read(message.attachments, consumed)
         if (current() && !documents.value.length)
-          documents.value.push({ name: 'No PDF attachment found' })
+          documents.value.push({ name: errorText('No PDF attachment found', 'PDF eki bulunamadı') })
       } else {
-        error.value = 'Reopen the MSG file in Outlook Task to read its private attachments.'
+        recoveryTarget.value = 'acceleratorOutlook'
+        error.value = errorText(
+          'Reopen the MSG file in Outlook Task to read its private attachments.',
+          'Ekleri okumak için MSG dosyasını Outlook Task ekranında yeniden açın.'
+        )
         return
       }
       if (current()) checked.value = true
@@ -147,6 +161,7 @@ export function useMailEcrTask(message: IMsg | null, consumed: (key: string) => 
     connectionOpen,
     reconnected,
     savedTokenInvalid,
+    recoveryTarget,
     error,
     selected,
     remaining,

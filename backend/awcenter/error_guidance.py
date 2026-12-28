@@ -66,6 +66,7 @@ _EXACT_GUIDANCE = {
     "DCC_SNAPSHOT_INVALID": ErrorGuidance(False, "Capture the JIRA task again to create a new immutable source snapshot."),
     "DCC_OUTPUT_INVALID": ErrorGuidance(False, "Ask an administrator to verify the project DOCX template before retrying."),
     "JIRA_SUBTASK_FIELDS_UNAVAILABLE": ErrorGuidance(True, "Check the parent issue and whether you can create subtasks in its project, then load the fields again."),
+    "JIRA_WORKBOOK_ROWS_INVALID": ErrorGuidance(False, "Correct the indicated cells in the first worksheet, then select the corrected workbook."),
     "JIRA_SESSION_REQUIRED": ErrorGuidance(False, "Choose Connect to JIRA. Sign in with the account that has access to this project."),
     "JIRA_SESSION_INVALID": ErrorGuidance(False, "Sign in to JIRA again. Reconnect JIRA with your current session or personal access token."),
     "JIRA_SAVED_TOKEN_INVALID": ErrorGuidance(False, "Create a new personal access token in JIRA. Choose Connect to JIRA and enter the new value."),

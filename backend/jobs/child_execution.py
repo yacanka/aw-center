@@ -2,7 +2,7 @@
 
 from django.db import connections
 
-from .contracts import JobCancelled, JobExecutionFailure, JobExecutionUncertain, JobLeaseLost
+from .contracts import JobCancelled, JobExecutionFailure, JobExecutionUncertain, JobLeaseLost, safe_batch_counts
 from .execution import bind_execution
 from .failures import worker_failure_code
 from .models import Job
@@ -35,19 +35,17 @@ def execute_in_child(job_id, kind, resolve_executor, connection):
         connection.send({"outcome": "cancelled"})
     except JobLeaseLost:
         connection.send({"outcome": "lease_lost"})
-    except JobExecutionUncertain as error:
-        connection.send(
-            {"outcome": "uncertain", "message": str(error), "code": error.code}
-        )
-    except JobExecutionFailure as error:
-        connection.send(
-            {
-                "outcome": "failed",
-                "message": str(error),
-                "code": error.code,
-                "retryable": error.retryable,
-            }
-        )
+    except (JobExecutionFailure, JobExecutionUncertain) as error:
+        envelope = {
+            "outcome": "failed" if isinstance(error, JobExecutionFailure) else "uncertain",
+            "message": str(error),
+            "code": error.code,
+        }
+        if isinstance(error, JobExecutionFailure):
+            envelope["retryable"] = error.retryable
+        if counts := safe_batch_counts(error.batch_counts):
+            envelope["batch_counts"] = counts
+        connection.send(envelope)
     except BaseException as error:
         connection.send({
             "outcome": "unhandled",

@@ -32,6 +32,48 @@ from .subtask_serializers import (
 MAX_WORKBOOK_COLUMNS = 100
 
 
+class WorkbookRowsInvalid(ValidationError):
+    """Report only source positions, never the submitted cell values."""
+
+    def __init__(self, issues):
+        self.locations = {"row_count": len({issue["row"] for issue in issues}), "issues": issues[:20]}
+        super().__init__("Check the indicated rows in the first worksheet.")
+
+
+class WorkbookSource:
+    """Keep physical positions outside the serialized batch and job input."""
+
+    def __init__(self, mapping):
+        self.columns = {item["field"]: item["column"] for item in mapping}
+        self.rows = []
+        self.issues = {}
+
+    def record(self, row, column, reason):
+        # A rejected value may look empty to later validators. Preserve the first cause.
+        self.issues.setdefault((row, column), {"row": row, "column": column, "reason": reason})
+
+    def add(self, index, field, reason):
+        column = self.columns.get("duedate" if field == "due_date" else field)
+        if column is not None and 1 <= index <= len(self.rows):
+            self.record(self.rows[index - 1], column, reason)
+
+    def check(self):
+        if self.issues:
+            raise WorkbookRowsInvalid(sorted(self.issues.values(), key=lambda issue: issue["row"]))
+
+    def check_serializer(self, errors):
+        # DRF can return sparse zero-based indices or a list with empty rows.
+        entries = errors.get("items", [])
+        indexed = entries.items() if isinstance(entries, dict) else enumerate(entries)
+        for offset, fields in indexed:
+            if not isinstance(fields, dict) or not str(offset).isdecimal():
+                continue
+            for field, messages in fields.items():
+                code = getattr(messages[0], "code", "") if isinstance(messages, list) and messages else ""
+                self.add(int(offset) + 1, field, "required" if code in ("required", "blank", "null") else "invalid")
+        self.check()
+
+
 @api_view(["POST"])
 @permission_classes([IsAuthenticated, application_access(SUBTASKS)])
 @reject_jira_credentials
@@ -81,7 +123,6 @@ def create_subtask_job(request):
             request.user, target.validated_data["issue"], include_summary=is_workbook,
         )
         _serializer, items = parse_subtask_request(request, metadata=metadata)
-        validate_item_field_contract(items, metadata)
         job, created = enqueue_subtask_batch(
             request.user,
             issue_key,
@@ -89,6 +130,10 @@ def create_subtask_job(request):
             items,
             request.headers.get("Idempotency-Key", ""),
             getattr(request, "request_id", ""),
+        )
+    except WorkbookRowsInvalid as error:
+        return error_response(
+            "Some Excel rows need correction.", "JIRA_WORKBOOK_ROWS_INVALID", errors=error.locations,
         )
     except JiraSessionError as error:
         return jira_session_error_response(error)
@@ -126,6 +171,8 @@ def parse_subtask_request(request, *, metadata=None):
     if workbook is None:
         serializer = SubtaskBatchSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        if metadata is not None:
+            validate_item_field_contract(serializer.validated_data["items"], metadata)
         return serializer, serializer.validated_data["items"]
 
     validate_request_upload(request, "file", EXCEL_POLICY)
@@ -138,11 +185,17 @@ def parse_subtask_request(request, *, metadata=None):
         data={"issue": request.data.get("issue"), "mapping": mapping}
     )
     serializer.is_valid(raise_exception=True)
-    raw_items = workbook_items(workbook, serializer.validated_data["mapping"], metadata=metadata)
+    mapping = serializer.validated_data["mapping"]
+    source = WorkbookSource(mapping)
+    raw_items = workbook_items(workbook, mapping, metadata=metadata, source=source)
     batch = SubtaskBatchSerializer(
         data={"issue": serializer.validated_data["issue"], "items": raw_items}
     )
-    batch.is_valid(raise_exception=True)
+    if not batch.is_valid():
+        source.check_serializer(batch.errors)
+        raise ValidationError(batch.errors)
+    if metadata is not None:
+        validate_item_field_contract(batch.validated_data["items"], metadata, workbook=source)
     return batch, batch.validated_data["items"]
 
 
@@ -179,7 +232,7 @@ def workbook_columns(workbook):
     return columns
 
 
-def workbook_items(workbook, mapping, *, metadata=None):
+def workbook_items(workbook, mapping, *, metadata=None, source=None):
     fields = {field["id"]: field for field in metadata or []}
     if metadata is not None:
         validate_workbook_mapping(mapping, fields)
@@ -201,15 +254,21 @@ def workbook_items(workbook, mapping, *, metadata=None):
         )
     field_by_column = {item["column"]: item["field"] for item in mapping}
     items = []
-    for _index, row in frame.iterrows():
-        values = {
-            field_by_column[column]: workbook_field_value(
-                row[column], fields.get(field_by_column[column]), row_number=_index + 2, column=column,
-            )
-            for column in requested_columns
-        }
+    for row_number, (_, row) in enumerate(frame.iterrows(), start=2):
+        values = {}
+        for column, key in field_by_column.items():
+            try:
+                values[key] = workbook_field_value(
+                    row[column], fields.get(key), row_number=row_number, column=column,
+                )
+            except ValidationError:
+                if source is None:
+                    raise
+                source.record(row_number, column, "invalid")
         if all(value in (None, "") for value in values.values()):
             continue
+        if source is not None:
+            source.rows.append(row_number)
         item = {
             "summary": values.pop("summary", ""),
             "description": values.pop("description", "") or "",

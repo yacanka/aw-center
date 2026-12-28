@@ -2,7 +2,14 @@
   <section class="meeting-actions" :aria-labelledby="headingId">
     <h3 :id="headingId">Meeting actions</h3>
     <n-space vertical>
-      <n-alert v-if="error" type="error" role="alert"><ErrorMessage :message="error" /></n-alert>
+      <RecoveryAlert
+        v-if="error"
+        :message="error"
+        :code="errorCode"
+        :busy="busy"
+        :action-label="recoveryLabel"
+        @action="recover"
+      />
       <n-space v-if="jobId" vertical>
         <router-link
           custom
@@ -13,21 +20,27 @@
             >Open subtask job</n-button
           >
         </router-link>
-        <n-text>{{ jobStatus }}</n-text>
-        <n-button
-          v-if="jobStatus === 'failed' || jobStatus === 'reconciliation_required'"
-          :loading="busy"
-          @click="resume"
-          >Resume and check existing subtasks</n-button
-        >
-        <n-button v-else-if="isActiveJobStatus(jobStatus)" :loading="busy" @click="load"
+        <n-text v-if="jobStatus">{{ jobStatusLabel(jobStatus) }}</n-text>
+        <RecoveryAlert
+          v-if="!error && resumable"
+          :message="
+            errorText(
+              'Some subtasks may already exist. Resuming checks JIRA and can create missing subtasks from the original selection.',
+              'Bazı alt görevler oluşturulmuş olabilir. Devam ederseniz JIRA kontrol edilir ve önceki seçiminizdeki eksik alt görevler oluşturulabilir.'
+            )
+          "
+          :action-label="errorText('Resume previous batch', 'Önceki işleme devam et')"
+          :busy="busy"
+          @action="resume"
+        />
+        <n-button v-else-if="!error && isActiveJobStatus(jobStatus)" :loading="busy" @click="load"
           >Refresh subtask status</n-button
         >
       </n-space>
-      <n-button v-else-if="!loaded" :loading="busy" @click="load">{{
-        busy ? 'Loading meeting actions…' : 'Retry meeting actions'
-      }}</n-button>
-      <template v-else>
+      <n-text v-else-if="!loaded && busy" role="status">{{
+        errorText('Loading meeting actions…', 'Toplantı eylemleri yükleniyor…')
+      }}</n-text>
+      <template v-else-if="loaded">
         <n-text v-if="!rows.length">No actions were found in the minutes.</n-text>
         <div v-for="(row, index) in rows" :key="index" class="action-row">
           <n-checkbox v-model:checked="row.enabled">
@@ -44,7 +57,12 @@
               :label-props="{ for: headingId + '-summary-' + index }"
               :show-feedback="!row.item.summary.trim()"
               :validation-status="row.item.summary.trim() ? undefined : 'error'"
-              feedback="Enter a summary to create this subtask."
+              :feedback="
+                errorText(
+                  'Enter a summary to create this subtask.',
+                  'Bu alt görevi oluşturmak için özet girin.'
+                )
+              "
             >
               <n-input
                 v-model:value="row.item.summary"
@@ -94,10 +112,7 @@
           <n-text depth="2" role="status">{{ items.length }} of {{ rows.length }} selected</n-text>
           <n-popconfirm @positive-click="publish">
             <template #trigger
-              ><n-button
-                type="primary"
-                :loading="busy"
-                :disabled="!items.length || items.some((item) => !item.summary.trim())"
+              ><n-button type="primary" :loading="busy" :disabled="!canPublish"
                 >Create selected subtasks</n-button
               ></template
             >
@@ -110,17 +125,24 @@
   </section>
 </template>
 <script setup lang="ts">
-import ErrorMessage from '@/shared/components/ErrorMessage.vue'
-import { computed, onMounted, ref, useId, watch } from 'vue'
+import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { usePolling } from '@/shared/composables/usePolling'
 import { useThemeVars } from 'naive-ui'
-import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
+import { formatApiErrorFeedback, getApiErrorCode, type ErrorFeedback } from '@/shared/api/apiError'
+import { errorText } from '@/shared/api/errorLanguage'
+import {
+  isJiraConnectionError,
+  useJiraConnectionNavigation
+} from '../composables/useJiraConnectionNavigation'
+import { minutesOutcomeUnknown } from '../models/meetingMinutes'
 import {
   fetchMeetingActions,
   publishMeetingActions,
   type MinutesAction
 } from '../api/meetingMinutes'
-import { isActiveJobStatus, type JobStatus } from '@/features/jobs/api/jobs'
+import { isActiveJobStatus, type JobStatus, type Job } from '@/features/jobs/api/jobs'
+import { jobStatusLabel, jobAccessLost } from '@/features/jobs/jobFeedback'
 import { resumeSubtaskJob, type JiraSubtaskItem } from '../api/jiraSubtasks'
 import type { IJiraField } from '../models/jira'
 import { formatTurkishDate } from '@/shared/utils/time'
@@ -136,6 +158,33 @@ const busy = ref(false)
 const jobId = ref('')
 const jobStatus = ref<JobStatus>()
 const error = ref<ErrorFeedback>('')
+const errorCode = ref<string>()
+const reconnect = ref(false)
+const needsCheck = ref(false)
+const accessLost = ref(false)
+const { readJira, openJiraConnection } = useJiraConnectionNavigation()
+const lifetime = new AbortController()
+onBeforeUnmount(() => lifetime.abort())
+const resumable = computed(
+  () => jobStatus.value === 'failed' || jobStatus.value === 'reconciliation_required'
+)
+const canPublish = computed(
+  () =>
+    !busy.value &&
+    !jobId.value &&
+    !needsCheck.value &&
+    !reconnect.value &&
+    items.value.length > 0 &&
+    items.value.every((item) => item.summary.trim())
+)
+const recoveryLabel = computed(() => {
+  if (accessLost.value) return undefined
+  if (reconnect.value) return errorText('Reconnect', 'Yeniden bağlan')
+  if (needsCheck.value || jobId.value)
+    return errorText('Check subtask status', 'Alt görev durumunu kontrol et')
+  if (!loaded.value) return errorText('Retry meeting actions', 'Toplantı eylemlerini tekrar yükle')
+  return undefined
+})
 const extraFields = ref<IJiraField[]>([])
 function isoDate(raw: string) {
   const value = raw.trim().replace(/^(\d{2})\.(\d{2})\.(\d{4})$/, '$3-$2-$1')
@@ -155,15 +204,62 @@ watch(
   { flush: 'sync' }
 )
 
-async function load() {
+function report(cause: unknown) {
+  reconnect.value = isJiraConnectionError(cause)
+  accessLost.value = !reconnect.value && jobAccessLost(cause)
+  if (accessLost.value) {
+    rows.value = []
+    extraFields.value = []
+    jobId.value = ''
+    jobStatus.value = undefined
+    loaded.value = false
+    needsCheck.value = false
+  }
+  errorCode.value = getApiErrorCode(cause)
+  error.value = formatApiErrorFeedback(cause)
+}
+
+async function recover() {
   if (busy.value) return
+  if (reconnect.value) {
+    busy.value = true
+    try {
+      if (!(await openJiraConnection(errorCode.value === 'JIRA_SAVED_TOKEN_INVALID', error.value)))
+        return
+      reconnect.value = false
+    } finally {
+      busy.value = false
+    }
+  }
+  await load()
+}
+
+async function load() {
+  if (busy.value || accessLost.value || lifetime.signal.aborted) return
   busy.value = true
   error.value = ''
   try {
-    const result = await fetchMeetingActions(props.draftId)
+    const result = await readJira(
+      () => fetchMeetingActions(props.draftId, lifetime.signal),
+      () => !lifetime.signal.aborted
+    )
+    if (lifetime.signal.aborted) return
+    errorCode.value = undefined
+    needsCheck.value = false
+    reconnect.value = false
     if ('job_id' in result) {
       jobId.value = result.job_id
       jobStatus.value = result.status
+      return
+    }
+    // A status check must never replace the edits in a partially reviewed batch.
+    jobId.value = ''
+    jobStatus.value = undefined
+    if (loaded.value) {
+      error.value = errorText(
+        'No subtask job was found. Review your selection before submitting again.',
+        'Alt görev işi bulunamadı. Yeniden göndermeden önce seçiminizi kontrol edin.'
+      )
       return
     }
     extraFields.value = result.fields.filter(
@@ -182,38 +278,34 @@ async function load() {
     }))
     loaded.value = true
   } catch (cause) {
-    error.value = formatApiErrorFeedback(cause)
+    report(cause)
   } finally {
     busy.value = false
   }
 }
 async function resume() {
-  if (busy.value || !jobId.value) return
-  busy.value = true
-  error.value = ''
-  try {
-    const job = await resumeSubtaskJob(jobId.value, 'meeting-resume-' + jobId.value)
-    jobId.value = job.id
-    jobStatus.value = job.status
-  } catch (cause) {
-    error.value = formatApiErrorFeedback(cause)
-  } finally {
-    busy.value = false
-  }
+  if (!jobId.value || !resumable.value) return
+  await submit(() => resumeSubtaskJob(jobId.value, 'meeting-resume-' + jobId.value))
 }
 async function publish() {
-  if (busy.value || jobId.value) return
+  if (!canPublish.value) return
+  await submit(() => publishMeetingActions(props.draftId, items.value))
+}
+async function submit(write: () => Promise<Job>) {
+  if (busy.value || needsCheck.value || reconnect.value || lifetime.signal.aborted) return
   busy.value = true
   error.value = ''
   try {
-    const job = await publishMeetingActions(props.draftId, items.value)
+    const job = await write()
     jobId.value = job.id
     jobStatus.value = job.status
   } catch (cause) {
-    error.value = formatApiErrorFeedback(cause)
+    if (!isJiraConnectionError(cause) && minutesOutcomeUnknown(cause)) needsCheck.value = true
+    else report(cause)
   } finally {
     busy.value = false
   }
+  if (needsCheck.value) await load()
 }
 </script>
 

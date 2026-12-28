@@ -849,10 +849,130 @@ for (const [theme, width] of [
     await confirm.click()
     expect((await result).suggestedFilename()).toBe('DCC-123.docx')
     await expect(page.getByRole('button', { name: 'Download DOCX' })).toBeVisible()
-    await expect(page.getByRole('status').filter({ hasText: 'succeeded' })).toBeVisible()
+    await expect(page.getByRole('status').filter({ hasText: /^Completed$/ })).toBeVisible()
     await expect(page.getByText('Waiting for a worker.')).toHaveCount(0)
   })
 }
+
+for (const language of ['en', 'tr']) {
+  test(`DCC refreshes an expired preview without carrying over prior approval (${language})`, async ({
+    page
+  }) => {
+    const tr = language === 'tr'
+    await jiraShell(page)
+    await page.route('**/api/users/preferences/', (route) =>
+      json(route, { theme: tr ? 'dark' : 'light', language })
+    )
+    const preview = {
+      id: 'dcc-original',
+      title: 'DCC document',
+      status: 'awaiting_confirmation',
+      result_summary: {
+        issue_key: 'DCC-123',
+        readiness_checks: [
+          {
+            code: 'DCC_PANEL_COVERAGE',
+            status: 'warning',
+            title: 'Panel coverage',
+            detail: 'No panel subtasks are captured.',
+            recovery_hint: 'Check the source.'
+          }
+        ],
+        readiness_warning_codes: ['DCC_PANEL_COVERAGE'],
+        requires_readiness_acknowledgement: true
+      }
+    }
+    await page.route('**/api/jobs/dcc-original/', (route) => json(route, preview))
+    let confirmations = 0
+    await page.route('**/api/integrations/jira/jobs/create-document/*/confirm/', (route) => {
+      confirmations++
+      expect(route.request().postDataJSON()).toEqual({
+        acknowledged_warning_codes: ['DCC_PANEL_COVERAGE']
+      })
+      return json(route, { detail: 'The DCC preview expired.', code: 'DCC_PREVIEW_EXPIRED' }, 410)
+    })
+    let previews = 0
+    await page.route('**/api/integrations/jira/jobs/create-document/preview/', (route) => {
+      previews++
+      expect(route.request().postDataJSON()).toEqual({ url: 'DCC-123' })
+      return json(route, { ...preview, id: 'dcc-refreshed' })
+    })
+    await page.goto('/app/jira?jira_tab=jira&dcc_job=dcc-original')
+    await expect(
+      page.getByText(tr ? /Panel alt görevi bulunamadı/ : /No panel subtasks are captured/)
+    ).toBeVisible()
+    const accept = page.getByRole('checkbox', {
+      name: tr ? /Tüm uyarıları inceledim/ : /I reviewed every readiness warning/
+    })
+    const confirm = page.getByRole('button', {
+      name: tr ? 'Onayla, oluştur ve indir' : 'Confirm, generate and download'
+    })
+    await accept.press('Space')
+    await confirm.click()
+    const refresh = page.getByRole('button', { name: tr ? 'Önizlemeyi yenile' : 'Refresh preview' })
+    await expect(refresh).toBeVisible()
+    await expect(confirm).toHaveCount(0)
+    await expect(page.getByText(/DCC_PREVIEW_EXPIRED/)).toHaveCount(0)
+    await refresh.click()
+    await expect(page).toHaveURL(/dcc_job=dcc-refreshed/)
+    await expect(accept).not.toBeChecked()
+    await expect(confirm).toBeDisabled()
+    expect(previews).toBe(1)
+    expect(confirmations).toBe(1)
+  })
+}
+
+test('DCC verifies a lost confirmation by reading the same job once', async ({ page }) => {
+  await jiraShell(page)
+  const preview = {
+    id: 'dcc-job',
+    title: 'DCC document',
+    status: 'awaiting_confirmation',
+    result_summary: { issue_key: 'DCC-123' }
+  }
+  await page.route('**/api/integrations/jira/jobs/create-document/preview/', (route) =>
+    json(route, preview)
+  )
+  let confirmations = 0
+  await page.route('**/api/integrations/jira/jobs/create-document/dcc-job/confirm/', (route) => {
+    confirmations++
+    return route.abort()
+  })
+  let reads = 0
+  await page.route('**/api/jobs/dcc-job/', (route) => {
+    reads++
+    return json(route, { ...preview, status: 'succeeded', progress: 100 })
+  })
+  await page.goto('/app/jira?jira_tab=jira')
+  await page.getByRole('textbox', { name: 'JIRA task URL or issue key' }).fill('DCC-123')
+  await page.getByRole('button', { name: 'Review document preview' }).click()
+  await page.getByRole('button', { name: 'Confirm, generate and download' }).click()
+  await expect(page.getByRole('status').filter({ hasText: /^Completed$/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Confirm, generate and download' })).toHaveCount(0)
+  expect(reads).toBe(1)
+  expect(confirmations).toBe(1)
+})
+
+test('DCC keeps the issue when a JIRA reconnect prompt is dismissed', async ({ page }) => {
+  await jiraShell(page)
+  let previews = 0
+  await page.route('**/api/integrations/jira/jobs/create-document/preview/', (route) => {
+    previews++
+    return json(route, { detail: 'Reconnect to JIRA.', code: 'DCC_SESSION_INVALID' }, 409)
+  })
+  await page.goto('/app/jira?jira_tab=jira')
+  const issue = page.getByRole('textbox', { name: 'JIRA task URL or issue key' })
+  await issue.fill('DCC-123')
+  await page.getByRole('button', { name: 'Review document preview' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Connect to JIRA' })
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(issue).toHaveValue('DCC-123')
+  await page.getByRole('button', { name: 'Reconnect JIRA' }).click()
+  await expect(dialog).toBeVisible()
+  expect(previews).toBe(1)
+})
 
 test('mobile deep link selects Excel and keeps draft rows through field lookup failures', async ({
   page
@@ -922,6 +1042,77 @@ test('mobile install suggestion leaves Jira navigation and the shell tools usabl
   await page.getByRole('button', { name: 'Connected' }).click()
   await expect(page).toHaveURL(/integrations.*connect=jira/)
 })
+
+for (const language of ['en', 'tr']) {
+  test(`Excel recovery uses physical rows and rechecks a corrected workbook without submitting (${language})`, async ({
+    page
+  }) => {
+    const tr = language === 'tr'
+    await page.setViewportSize({ width: tr ? 400 : 1366, height: 850 })
+    await jiraShell(page)
+    await page.route('**/api/users/preferences/', (route) =>
+      json(route, { theme: tr ? 'dark' : 'light', language })
+    )
+    let inspections = 0
+    let submissions = 0
+    await page.route('**/api/integrations/jira/subtasks/workbook/', (route) => {
+      inspections++
+      return json(route, { columns: ['Summary', 'Description'] })
+    })
+    await page.route('**/api/integrations/jira/subtasks/jobs/', (route) => {
+      submissions++
+      return json(
+        route,
+        {
+          code: 'JIRA_WORKBOOK_ROWS_INVALID',
+          detail: 'Check the rows.',
+          request_id: 'hidden-reference',
+          errors: {
+            row_count: 3,
+            issues: [12, 18, 24].map((row) => ({ row, column: 'Summary', reason: 'required' }))
+          }
+        },
+        400
+      )
+    })
+    await page.goto('/app/jira?jira_tab=excelSubtask')
+    const file = {
+      name: 'tasks.xlsx',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from('mocked-workbook')
+    }
+    await page.locator('.excel-upload input[type=file]').setInputFiles(file)
+    await page.getByRole('button', { name: 'Analyse workbook' }).click()
+    const parent = page.getByRole('textbox', { name: 'Parent issue URL' })
+    await parent.fill('https://jira.test/browse/CHN-42')
+    await parent.press('Enter')
+    await page.getByRole('button', { name: 'Create subtasks for CHN-42' }).click()
+    const alert = page
+      .getByRole('alert')
+      .filter({ hasText: tr ? '3 satırda' : '3 rows need correction' })
+    await expect(alert).toContainText('Summary')
+    await expect(alert).toContainText(tr ? '12, 18 ve 24' : '12, 18, and 24')
+    await expect(page.getByRole('button', { name: 'Create subtasks for CHN-42' })).toBeDisabled()
+    await expect(alert).not.toContainText('JIRA_WORKBOOK_ROWS_INVALID')
+    await alert.getByRole('button', { name: tr ? 'Teknik detaylar' : 'Technical details' }).click()
+    await expect(alert).toContainText('JIRA_WORKBOOK_ROWS_INVALID')
+    await expect(alert).not.toContainText('hidden-reference')
+    await alert
+      .getByRole('button', { name: tr ? 'Hatalı satırları göster' : 'Show affected rows' })
+      .press('Enter')
+    await expect(page.getByText(tr ? '24. satır · Summary' : 'Row 24 · Summary')).toBeVisible()
+    const chooser = page.waitForEvent('filechooser')
+    await alert
+      .getByRole('button', { name: tr ? 'Düzeltilmiş dosyayı yükle' : 'Upload corrected file' })
+      .click()
+    await (await chooser).setFiles({ ...file, name: 'corrected.xlsx' })
+    await expect.poll(() => inspections).toBe(2)
+    await expect(alert).toBeHidden()
+    await expect(parent).toHaveValue('https://jira.test/browse/CHN-42')
+    await expect(page.getByRole('button', { name: 'Create subtasks for CHN-42' })).toBeEnabled()
+    expect(submissions).toBe(1)
+  })
+}
 
 async function jiraShell(
   page: Page,

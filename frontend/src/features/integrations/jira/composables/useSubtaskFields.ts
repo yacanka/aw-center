@@ -54,7 +54,11 @@ export function useSubtaskFields(input: () => string, includeSummary = false) {
         includeSummary &&
         !result.fields.some((field) => field.id === 'summary' && field.supported !== false)
       ) {
-        fieldError.value = 'Summary is unavailable on the JIRA subtask create screen.'
+        fieldError.value = {
+          code: 'JIRA_SUBTASK_SUMMARY_UNAVAILABLE',
+          detail: 'Summary is unavailable on the JIRA subtask create screen.',
+          recovery_hint: 'Ask a JIRA administrator to enable Summary, then reload the fields.'
+        }
         return
       }
       fields.value = result.fields

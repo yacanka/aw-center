@@ -103,7 +103,7 @@ def sanitize_subtask_fields(fields, *, include_summary=False):
     return sanitized
 
 
-def validate_item_field_contract(items, metadata):
+def validate_item_field_contract(items, metadata, *, workbook=None):
     """Reject fields that were not advertised by the live JIRA create contract."""
 
     allowed = {field["id"]: field for field in metadata}
@@ -132,22 +132,29 @@ def validate_item_field_contract(items, metadata):
         for field in metadata
         if field.get("required") and not field.get("hasDefaultValue") and field["id"] != "labels"
     }
-    incomplete = [
-        index
-        for index, item in enumerate(items, start=1)
-        if any(item_field_values(item, allowed).get(key) in (None, "", []) for key in required)
-    ]
+    incomplete = []
+    invalid = []
+    for index, item in enumerate(items, start=1):
+        values = item_field_values(item, allowed)
+        missing = sorted(key for key in required if values.get(key) in (None, "", []))
+        if missing:
+            incomplete.append(index)
+            if workbook is not None:
+                for key in missing:
+                    workbook.add(index, key, "required")
+        for key, value in values.items():
+            if value not in (None, "", []) and not value_supported(value, allowed[key]):
+                invalid.append(f"row {index}: {allowed[key]['name']} ({key})")
+                if workbook is not None:
+                    workbook.add(index, key, "invalid")
+    if workbook is not None:
+        workbook.check()
     if incomplete:
         from rest_framework.exceptions import ValidationError
 
         raise ValidationError(
             {"items": f"Required JIRA fields are missing in rows: {', '.join(map(str, incomplete[:20]))}"}
         )
-    invalid = []
-    for index, item in enumerate(items, start=1):
-        for key, value in item_field_values(item, allowed).items():
-            if value not in (None, "", []) and not value_supported(value, allowed[key]):
-                invalid.append(f"row {index}: {allowed[key]['name']} ({key})")
     if invalid:
         from rest_framework.exceptions import ValidationError
 
