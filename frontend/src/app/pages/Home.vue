@@ -1,27 +1,6 @@
 <template>
   <HomeAssistant :key="userStore.getUser.id" :options="menuOptions">
     <n-button
-      v-if="single"
-      round
-      secondary
-      :title="single.title"
-      :aria-label="single.action_label + ' · ' + single.title"
-      @click="$router.push(single.action_path)"
-      >{{ single.action_label }}</n-button
-    >
-    <n-button
-      v-else-if="summary?.total"
-      round
-      quaternary
-      aria-controls="attention"
-      @click="jumpTo(attention)"
-    >
-      {{ t('Needs attention') }}
-      <n-tag round size="small" :type="summary.critical ? 'error' : 'warning'">
-        {{ summary.total }}
-      </n-tag>
-    </n-button>
-    <n-button
       round
       secondary
       aria-haspopup="dialog"
@@ -31,15 +10,18 @@
       <template #icon><n-icon :component="History24Regular" /></template>
       {{ t('Recent') }}
     </n-button>
+    <n-badge :value="attentionCount ?? 0" :show="Boolean(attentionCount)" :max="99">
+      <n-button
+        circle
+        secondary
+        :aria-label="attentionLabel"
+        :title="attentionLabel"
+        @click="$router.push({ name: 'jobs', query: { status: 'attention' } })"
+      >
+        <template #icon><n-icon :component="Alert24Regular" /></template>
+      </n-button>
+    </n-badge>
   </HomeAssistant>
-
-  <section id="attention" ref="attention" tabindex="-1" :aria-label="t('Needs attention')">
-    <n-button round quaternary @click="jumpTo(attention?.previousElementSibling)">
-      <template #icon><n-icon :component="ArrowUp24Regular" /></template>
-      {{ t('Back to assistant') }}
-    </n-button>
-    <ActionCenter @summary="summary = $event" @single="single = $event" />
-  </section>
 
   <n-drawer
     v-model:show="showRecent"
@@ -62,33 +44,59 @@
           </n-button>
         </n-space>
         <JobOverview :key="userStore.getUser.id" />
+        <ActionCenter v-if="showRecent" :key="userStore.getUser.id" />
       </n-space>
     </n-drawer-content>
   </n-drawer>
 </template>
 
 <script setup lang="ts">
-import { computed, inject, ref } from 'vue'
-import { ArrowUp24Regular, History24Regular } from '@vicons/fluent'
+import { computed, inject, ref, watch } from 'vue'
+import { NBadge } from 'naive-ui'
+import { Alert24Regular, History24Regular } from '@vicons/fluent'
 import HomeAssistant from '@/app/components/home/HomeAssistant.vue'
 import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { buildNavigationCommands, prioritizeRecentCommands } from '@/app/services/commandSearch'
 import { quickCommandStorageKey, readJson } from '@/shared/services/storage'
-import type { AttentionItem, AttentionSummary } from '@/features/attention/api/actionCenter'
+import { useJobAttentionVersion } from '@/features/attention/composables/useJobAttention'
+import { fetchJobs } from '@/features/jobs/api/jobs'
 import ActionCenter from '@/features/attention/components/ActionCenter.vue'
 import JobOverview from '@/app/components/home/JobOverview.vue'
 import { MAIN_MENU_OPTIONS_KEY, type ProjectMenuOption } from '@/app/services/mainMenu'
 import { useSessionStore } from '@/features/session/stores/session'
 
-const attention = ref<HTMLElement>()
-const single = ref<AttentionItem>()
-const summary = ref<AttentionSummary>()
+const attentionCount = ref<number>()
 const showRecent = ref(false)
 const t = useInterfaceText()
 const userStore = useSessionStore()
 const menuOptions = inject(
   MAIN_MENU_OPTIONS_KEY,
   computed<ProjectMenuOption[]>(() => [])
+)
+
+const attentionVersion = useJobAttentionVersion()
+const attentionLabel = computed(() => {
+  const label = t('Jobs needing attention')
+  return attentionCount.value ? `${label} · ${attentionCount.value}` : label
+})
+
+watch(
+  [() => userStore.getUser.id, () => attentionVersion?.value],
+  async ([id], previous, onCleanup) => {
+    if (id !== previous?.[0]) attentionCount.value = undefined
+    if (!id) return
+    let stale = false
+    onCleanup(() => {
+      stale = true
+    })
+    try {
+      const { count } = await fetchJobs(1, 1, { attention: true })
+      if (!stale) attentionCount.value = count
+    } catch {
+      // Keep the last known count if refreshing fails.
+    }
+  },
+  { immediate: true }
 )
 
 const recent = computed(() => {
@@ -106,21 +114,4 @@ const recent = computed(() => {
     return []
   }
 })
-function jumpTo(target?: Element | null) {
-  if (!(target instanceof HTMLElement)) return
-  target.focus({ preventScroll: true })
-  target.scrollIntoView({ block: 'start' })
-}
 </script>
-
-<style scoped>
-#attention {
-  padding-top: var(--app-gutter);
-}
-#attention > .n-button {
-  margin-bottom: 12px;
-}
-.n-tag {
-  margin-left: 8px;
-}
-</style>

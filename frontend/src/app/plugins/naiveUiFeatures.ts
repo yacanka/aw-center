@@ -1,4 +1,6 @@
 import {
+  NBadge,
+  NButtonGroup,
   NTable,
   NCarousel,
   NCarouselItem,
@@ -60,6 +62,8 @@ import {
 
 /** Components used only after the corresponding lazy route has been selected. */
 export const NAIVE_UI_FEATURE_COMPONENTS = [
+  NBadge,
+  NButtonGroup,
   NTable,
   NCarousel,
   NCarouselItem,

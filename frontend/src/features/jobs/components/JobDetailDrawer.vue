@@ -41,6 +41,18 @@
             <n-descriptions-item :label="errorText('Attempt', 'Deneme')">
               {{ job.attempt }}/{{ job.max_attempts }}
             </n-descriptions-item>
+            <n-descriptions-item :label="errorText('Created', 'Oluşturuldu')">
+              {{ formatDate(job.created_at) }}
+            </n-descriptions-item>
+            <n-descriptions-item v-if="job.completed_at" :label="errorText('Finished', 'Sonlandı')">
+              {{ formatDate(job.completed_at) }}
+            </n-descriptions-item>
+            <n-descriptions-item
+              v-if="job.input_name"
+              :label="errorText('Input file', 'Girdi dosyası')"
+            >
+              {{ job.input_name }}
+            </n-descriptions-item>
             <n-descriptions-item :label="errorText('Job ID', 'İş kimliği')">{{
               job.id
             }}</n-descriptions-item>

@@ -13,12 +13,9 @@ describe('JobListItem', () => {
       global: {
         stubs: {
           NListItem: { template: '<section><slot /></section>' },
-          NThing: {
-            template:
-              '<article><slot name="header-extra" /><slot /><slot name="action" /></article>'
-          },
+          NH3: { template: '<h3><slot /></h3>' },
+          NIcon: true,
           NTag: { template: '<span><slot /></span>' },
-          NSpace: { template: '<div><slot /></div>' },
           NProgress: { template: '<progress />' },
           NText: { template: '<span><slot /></span>' },
           NAlert: { template: '<aside><slot /></aside>' },

@@ -70,6 +70,7 @@ export interface JobSystemStatus {
   available: boolean
   active_workers: number
   counts: Partial<Record<JobStatus, number>>
+  attention_count?: number
 }
 
 const ACTIVE_JOB_STATUSES: ReadonlySet<JobStatus> = new Set([

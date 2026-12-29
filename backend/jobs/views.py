@@ -156,7 +156,8 @@ def job_system_status(request):
     active_workers = WorkerHeartbeat.objects.filter(
         heartbeat_at__gte=active_since
     ).exclude(worker_id__startswith="doors:").count()
-    counts = owned_jobs(request).values("status").annotate(total=Count("id"))
+    owned = owned_jobs(request)
+    counts = owned.values("status").annotate(total=Count("id"))
     queues = {}
     if request.user.is_staff:
         for queue, kinds in queue_job_kinds().items():
@@ -169,4 +170,5 @@ def job_system_status(request):
         "available": active_workers > 0,
         "active_workers": active_workers,
         "counts": {item["status"]: item["total"] for item in counts},
+        "attention_count": jobs_needing_attention(request.user, owned).count(),
     })

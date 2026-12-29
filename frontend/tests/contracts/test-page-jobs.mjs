@@ -82,7 +82,8 @@ test('Job Center shares request invalidation and polling across list and detail 
     'utf8'
   )
   assert.equal(source.match(/useLatestRequest\(\)/g)?.length, 2)
-  assert.match(source, /usePolling\(loadJobs, 3000\)/)
+  assert.match(source, /usePolling\(loadJobs, refreshIntervalMs\)/)
+  assert.match(source, /refreshAnimationDuration = `\$\{refreshIntervalMs\}ms`/)
   assert.doesNotMatch(source, /setTimeout|setInterval|clearTimeout|clearInterval/)
 })
 

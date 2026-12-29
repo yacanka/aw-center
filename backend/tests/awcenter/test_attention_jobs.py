@@ -75,12 +75,14 @@ class AttentionJobTests(CatalogTestMixin, TestCase):
         self.client.force_authenticate(self.other)
         self.assertEqual(self.changes(after=start)["items"], [])
         self.assertEqual(self.pending()["count"], 0)
+        self.assertEqual(self.client.get("/api/jobs/system/").json()["attention_count"], 0)
         self.client.force_authenticate(self.user)
         old = self.failure()
         Job.objects.filter(pk=old.pk).update(updated_at=timezone.now() - timedelta(days=15))
         self.assertEqual(self.client.get("/api/attention/").json()["items"], [])
         self.assertEqual(self.pending(page_size=1)["results"][0]["id"], str(old.pk))
         self.assertEqual(self.pending()["count"], 1)
+        self.assertEqual(self.client.get("/api/jobs/system/").json()["attention_count"], 1)
         self.assertEqual(self.client.get("/api/jobs/", {"status": "failed"}).json()["count"], 2)
 
     def test_bounded_scan_handles_more_than_one_page_and_late_event(self):
@@ -107,6 +109,7 @@ class AttentionJobTests(CatalogTestMixin, TestCase):
         create_job(self.user, "New attempt", "succeeded", retry_of=retried)
         expected = {str(attempt.pk), str(unrelated.pk)}
         self.assertEqual({job["id"] for job in self.pending()["results"]}, expected)
+        self.assertEqual(self.client.get("/api/jobs/system/").json()["attention_count"], len(expected))
         self.assertEqual({job["job_id"] for job in self.changes(after=0)["items"]}, expected)
 
     def test_snapshot_and_subtask_jobs_require_the_origin_application_and_every_project(self):

@@ -153,6 +153,132 @@ async function reconnect(page: Page) {
   await (await response).finished()
 }
 
+test('keeps the dark desktop empty state fixed during automatic refresh', async ({
+  context,
+  page
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await mockWorkspace(context, 71)
+  let releasePoll!: () => void
+  const delayedResponse = new Promise<void>((resolve) => (releasePoll = resolve))
+  let reads = 0
+  await page.route(
+    ({ pathname, searchParams }) => pathname === '/api/jobs/' && searchParams.has('attention'),
+    async (route) => {
+      if (++reads > 1) await delayedResponse
+      await route.fulfill({ json: empty })
+    }
+  )
+  try {
+    await page.goto('/app/jobs?status=attention')
+    const message = page.getByRole('heading', { name: 'Müdahale bekleyen iş yok' })
+    const refresh = page.getByRole('button', { name: 'Yenile', exact: true })
+    const fill = refresh.locator('.jobs-refresh-fill')
+    await expect(message).toBeVisible()
+    const originalPosition = await message.boundingBox()
+    await expect(fill).toHaveCSS('animation-duration', '3s')
+    await expect.poll(async () => (await fill.boundingBox())?.width ?? 0).toBeGreaterThan(10)
+    await expect.poll(() => reads).toBe(2)
+    await expect(message).toBeVisible()
+    expect(await message.boundingBox()).toEqual(originalPosition)
+    await expect(refresh).toBeEnabled()
+    await expect(fill).toHaveCSS('animation-name', 'none')
+
+    const options = page.getByRole('button', { name: 'Yenileme seçenekleri' })
+    await expect(options).toHaveText('')
+    await expect(refresh).toHaveAccessibleDescription('Otomatik yenileme açık')
+    await expect(options).toHaveAttribute('aria-expanded', 'false')
+    const appFont = await page.locator('html').evaluate((root) => getComputedStyle(root).fontFamily)
+    expect(appFont).toMatch(/^v-sans,/)
+    await expect(page.getByRole('heading', { name: 'İşlerim', exact: true })).toHaveCSS(
+      'font-family',
+      appFont
+    )
+    await expect(options).toHaveCSS('font-family', appFont)
+    await options.press('Enter')
+    await expect(page.getByText('Otomatiği duraklat', { exact: true })).toBeVisible()
+    await options.press('ArrowDown')
+    await options.press('Enter')
+    await expect(refresh).toHaveAccessibleDescription('Otomatik yenileme duraklatıldı')
+    await expect(fill).toHaveCount(0)
+    await expect(options).toHaveAttribute('aria-expanded', 'false')
+    releasePoll()
+    await expect(page.getByRole('button', { name: 'Tüm işleri göster' })).toBeVisible()
+    await page.getByRole('button', { name: 'Filtreler', exact: true }).click()
+    const clearFilters = page.getByRole('button', { name: 'Filtreleri temizle' })
+    await expect(clearFilters).toHaveText('')
+    const controlTops = await page
+      .locator('.jobs-filter-fields > *')
+      .evaluateAll((controls) => controls.map((control) => control.getBoundingClientRect().top))
+    expect(controlTops).toHaveLength(6)
+    expect(Math.max(...controlTops) - Math.min(...controlTops)).toBeLessThanOrEqual(1)
+    await clearFilters.click()
+    await expect(page).toHaveURL('/app/jobs')
+    await expect(page.getByRole('heading', { name: job(71, 101, false).title })).toBeVisible()
+  } finally {
+    releasePoll()
+  }
+})
+
+test('fits the job list, download and details in a narrow light window', async ({
+  context,
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await mockWorkspace(context, 72)
+  const finished = {
+    ...job(72, 201, false),
+    title: 'Split PDF',
+    status: 'succeeded',
+    progress: 100,
+    output_name: 'document-export.zip',
+    download_url: '/api/jobs/test-output/',
+    completed_at: timestamp
+  }
+  await page.route(
+    ({ pathname }) => pathname === '/api/jobs/',
+    (route) =>
+      route.fulfill({ json: { ...empty, count: 2, results: [finished, job(72, 101, false)] } })
+  )
+  await page.route('**/api/jobs/test-output/', (route) =>
+    route.fulfill({ body: 'fixture output', contentType: 'application/zip' })
+  )
+  await page.route('**/api/jobs/' + finished.id + '/', (route) => route.fulfill({ json: finished }))
+  await page.goto('/app/jobs')
+  const fill = page
+    .getByRole('button', { name: 'Refresh', exact: true })
+    .locator('.jobs-refresh-fill')
+  await expect(fill).toBeVisible()
+  await expect(fill).toHaveCSS('animation-name', 'none')
+  const row = page
+    .getByRole('article')
+    .filter({ has: page.getByRole('heading', { name: 'Split PDF' }) })
+  const download = row.getByRole('button', { name: 'Download' })
+  await expect(row.getByText('document-export.zip')).toBeVisible()
+  await expect(download).toBeInViewport({ ratio: 1 })
+  await expect(page.getByRole('heading', { name: 'Synthetic conversion 72-101' })).toBeVisible()
+  const geometry = await page.locator('.jobs-list').evaluate((list) => ({
+    scrollWidth: list.scrollWidth,
+    clientWidth: list.clientWidth
+  }))
+  expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth)
+  const filters = page.getByRole('button', { name: 'Filters', exact: true })
+  await filters.click()
+  const clearFilters = page.getByRole('button', { name: 'Clear filters' })
+  await expect(clearFilters).toBeInViewport({ ratio: 1 })
+  const filterTops = await page
+    .locator('.jobs-filter-fields > *')
+    .evaluateAll((controls) => controls.map((control) => control.getBoundingClientRect().top))
+  expect(filterTops[5]).toBeCloseTo(filterTops[4]!, 0)
+  await filters.click()
+  const file = page.waitForEvent('download')
+  await download.click()
+  expect((await file).suggestedFilename()).toBe('document-export.zip')
+  await row.getByRole('button', { name: 'Details' }).click()
+  await expect(page.locator('.n-drawer-content')).toContainText('Created')
+})
+
 for (const owner of [71, 72] as const) {
   const turkish = owner === 71
   const action = turkish ? 'İşi aç' : 'Open job'

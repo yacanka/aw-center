@@ -3,6 +3,7 @@ import { useSessionStore } from '@/features/session/stores/session'
 const turkish = {
   Settings: 'Ayarlar',
   Recent: 'Son etkinlikler',
+  'Jobs needing attention': 'Müdahale bekleyen işler',
   'Recent activity': 'Son etkinlikler',
   'Recently visited': 'Son ziyaret edilen sayfalar',
   'Successful outputs': 'Tamamlanan işler',

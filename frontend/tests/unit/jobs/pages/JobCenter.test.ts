@@ -5,26 +5,30 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   create,
   NAlert,
+  NBadge,
   NButton,
+  NButtonGroup,
   NCard,
   NDatePicker,
+  NDropdown,
   NEmpty,
   NFlex,
-  NGrid,
-  NGridItem,
+  NH1,
   NH2,
+  NH3,
+  NIcon,
   NInput,
   NList,
   NListItem,
-  NP,
   NPagination,
   NProgress,
+  NRadioButton,
+  NRadioGroup,
   NSelect,
+  NSkeleton,
   NSpace,
-  NSwitch,
   NTag,
-  NText,
-  NThing
+  NText
 } from 'naive-ui'
 import type { Job } from '@/features/jobs/api/jobs'
 
@@ -47,26 +51,30 @@ import JobListItem from '@/features/jobs/components/JobListItem.vue'
 const naive = create({
   components: [
     NAlert,
+    NBadge,
     NButton,
+    NButtonGroup,
     NCard,
     NDatePicker,
+    NDropdown,
     NEmpty,
     NFlex,
-    NGrid,
-    NGridItem,
+    NH1,
     NH2,
+    NH3,
+    NIcon,
     NInput,
     NList,
     NListItem,
-    NP,
     NPagination,
     NProgress,
+    NRadioButton,
+    NRadioGroup,
     NSelect,
+    NSkeleton,
     NSpace,
-    NSwitch,
     NTag,
-    NText,
-    NThing
+    NText
   ]
 })
 function deferred<T>() {
@@ -135,23 +143,97 @@ afterEach(() => {
 })
 
 describe('Job Center polling lifecycle', () => {
-  it('filters My work counts using all in-progress statuses', async () => {
+  it('keeps the empty result and refresh button steady while polling', async () => {
+    route.query.status = 'attention'
+    const empty = { count: 0, next: null, previous: null, results: [] }
+    const pending = deferred<Awaited<ReturnType<typeof api.fetchJobs>>>()
+    vi.mocked(api.fetchJobs).mockResolvedValueOnce(empty).mockReturnValueOnce(pending.promise)
+    const wrapper = center()
+    await flushPromises()
+    const emptyState = wrapper.getComponent(NEmpty).element
+    expect(emptyState.textContent).toContain('No jobs need attention')
+    const refresh = wrapper
+      .findAllComponents(NButton)
+      .find((button) => button.text() === 'Refresh')!
+    const initialFill = refresh.get('.jobs-refresh-fill--counting').element
+
+    await vi.advanceTimersByTimeAsync(2999)
+    expect(api.fetchJobs).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(api.fetchJobs).toHaveBeenCalledTimes(2)
+    expect(refresh.props('loading')).toBe(false)
+    expect(refresh.get('.jobs-refresh-fill').element).toBe(initialFill)
+    expect(refresh.find('.jobs-refresh-fill--counting').exists()).toBe(false)
+    expect(wrapper.getComponent(NEmpty).element).toBe(emptyState)
+
+    await refresh.trigger('click')
+    expect(refresh.props('loading')).toBe(true)
+    expect(refresh.find('.jobs-refresh-fill').exists()).toBe(false)
+    expect(api.fetchJobs).toHaveBeenCalledTimes(2)
+
+    pending.resolve(empty)
+    await flushPromises()
+    expect(wrapper.getComponent(NEmpty).element).toBe(emptyState)
+    expect(refresh.props('loading')).toBe(false)
+    expect(refresh.get('.jobs-refresh-fill--counting').element).not.toBe(initialFill)
+  })
+
+  it('shows manual refresh feedback while keeping the last result visible', async () => {
+    const pending = deferred<Awaited<ReturnType<typeof api.fetchJobs>>>()
+    vi.mocked(api.fetchJobs).mockReturnValueOnce(Promise.resolve(page('current')))
+    vi.mocked(api.fetchJobs).mockReturnValueOnce(pending.promise)
+    const wrapper = center()
+    await flushPromises()
+    const row = wrapper.getComponent(JobListItem).element
+    const refresh = wrapper
+      .findAllComponents(NButton)
+      .find((button) => button.text() === 'Refresh')!
+
+    await refresh.trigger('click')
+    expect(refresh.props('loading')).toBe(true)
+    expect(wrapper.getComponent(JobListItem).element).toBe(row)
+
+    pending.resolve(page('current'))
+    await flushPromises()
+    expect(refresh.props('loading')).toBe(false)
+    expect(wrapper.getComponent(JobListItem).element).toBe(row)
+  })
+
+  it('shows the quick-filter counts from their matching server scopes', async () => {
     vi.mocked(api.fetchJobSystemStatus).mockResolvedValueOnce({
       available: true,
       active_workers: 1,
-      counts: { running: 2, cancel_requested: 1 }
+      counts: { running: 2, cancel_requested: 1, failed: 7, succeeded: 6 },
+      attention_count: 2
     })
     const wrapper = center()
     await flushPromises()
-    const button = wrapper.findAll('button').find((item) => item.text().includes('In progress · 3'))
-    expect(button).toBeDefined()
-    await button!.trigger('click')
+    const counts = wrapper.findAllComponents(NBadge).map((badge) => badge.props('value'))
+    expect(counts).toEqual([2, 3, 6])
+    await wrapper.get('input[value="running,cancel_requested"]').setValue()
     await flushPromises()
     expect(api.fetchJobs).toHaveBeenLastCalledWith(
       1,
       20,
       expect.objectContaining({ status: 'running,cancel_requested' })
     )
+  })
+
+  it('opens the unfiltered list from the attention empty state', async () => {
+    route.query.status = 'attention'
+    vi.mocked(api.fetchJobs).mockResolvedValueOnce({
+      count: 0,
+      next: null,
+      previous: null,
+      results: []
+    })
+    const wrapper = center()
+    await flushPromises()
+    await wrapper.getComponent(NEmpty).get('button').trigger('click')
+    await flushPromises()
+    expect(api.fetchJobs).toHaveBeenLastCalledWith(1, 20, {})
+    expect(wrapper.getComponent(NRadioGroup).props('value')).toBe('all')
+    expect(wrapper.getComponent(JobListItem).props('job').id).toBe('current')
   })
   it('identifies a partial cover generation without hiding the available output', async () => {
     vi.mocked(api.fetchJobs).mockResolvedValueOnce({
@@ -176,7 +258,8 @@ describe('Job Center polling lifecycle', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Partially completed')
     expect(wrapper.text()).toContain('2 cover pages created')
-    expect(wrapper.text()).toContain('Download completed.zip')
+    expect(wrapper.text()).toContain('completed.zip')
+    expect(wrapper.findAll('button').some((button) => button.text() === 'Download')).toBe(true)
   })
   it('uses a dedicated server filter for actionable jobs without hiding failure history', async () => {
     route.query.status = 'attention'
@@ -253,10 +336,11 @@ describe('Job Center polling lifecycle', () => {
     const pending = deferred<Awaited<ReturnType<typeof api.fetchJobs>>>()
     vi.mocked(api.fetchJobs).mockReturnValueOnce(pending.promise)
     const wrapper = center()
-    const autoRefresh = wrapper.findComponent(NSwitch)
-    autoRefresh.vm.$emit('update:value', false)
+    const refreshMenu = wrapper.getComponent(NDropdown)
+    refreshMenu.vm.$emit('select', 'auto-refresh')
     await flushPromises()
-    autoRefresh.vm.$emit('update:value', true)
+    expect(refreshMenu.props('options')?.[0]).toMatchObject({ label: 'Resume auto refresh' })
+    refreshMenu.vm.$emit('select', 'auto-refresh')
     await flushPromises()
     await vi.advanceTimersByTimeAsync(3000)
     expect(api.fetchJobs).toHaveBeenCalledOnce()
@@ -264,10 +348,16 @@ describe('Job Center polling lifecycle', () => {
     await flushPromises()
     await vi.advanceTimersByTimeAsync(3000)
     expect(api.fetchJobs).toHaveBeenCalledTimes(2)
-    autoRefresh.vm.$emit('update:value', false)
+    refreshMenu.vm.$emit('select', 'auto-refresh')
     await flushPromises()
+    expect(wrapper.find('.jobs-refresh-fill').exists()).toBe(false)
     await vi.advanceTimersByTimeAsync(6000)
     expect(api.fetchJobs).toHaveBeenCalledTimes(2)
+    const refresh = wrapper.findAll('button').find((button) => button.text() === 'Refresh')!
+    await refresh.trigger('click')
+    await flushPromises()
+    expect(api.fetchJobs).toHaveBeenCalledTimes(3)
+    expect(wrapper.find('.jobs-refresh-fill').exists()).toBe(false)
   })
 
   it('ignores pending detail errors when the drawer is closed', async () => {

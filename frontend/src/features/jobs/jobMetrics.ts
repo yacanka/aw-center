@@ -4,16 +4,27 @@ import type { JobSystemStatus } from './api/jobs'
 export function buildWorkMetrics(systemStatus: JobSystemStatus | null) {
   const counts = systemStatus?.counts ?? {}
   return [
+    { label: 'All', turkishLabel: 'Tümü', status: 'all' },
     {
-      label: 'Waiting for review',
-      status: 'awaiting_confirmation',
-      value: counts.awaiting_confirmation ?? 0
+      label: 'Needs attention',
+      turkishLabel: 'Müdahale bekliyor',
+      status: 'attention',
+      value: systemStatus?.attention_count,
+      badge: 'warning'
     },
-    { label: 'Queued', status: 'queued', value: counts.queued ?? 0 },
     {
       label: 'In progress',
+      turkishLabel: 'Devam ediyor',
       status: 'running,cancel_requested',
-      value: (counts.running ?? 0) + (counts.cancel_requested ?? 0)
+      value: (counts.running ?? 0) + (counts.cancel_requested ?? 0),
+      badge: 'info'
+    },
+    {
+      label: 'Completed',
+      turkishLabel: 'Tamamlandı',
+      status: 'succeeded',
+      value: counts.succeeded ?? 0,
+      badge: 'success'
     }
   ] as const
 }

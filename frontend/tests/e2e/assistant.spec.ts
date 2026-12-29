@@ -211,9 +211,8 @@ test('home keeps app links, recent activity and alerts accessible with chat disc
   await page.keyboard.press('Escape')
   await expect(activity).toBeHidden()
   await expect(recent).toBeFocused()
-  await page.getByText('Needs attention').scrollIntoViewIfNeeded()
-  await expect(page.getByText('Needs attention')).toBeInViewport()
-  await page.getByRole('button', { name: 'Back to assistant' }).click()
+  await expect(page.getByRole('button', { name: 'Jobs needing attention' })).toBeInViewport()
+  await expect(page.locator('#attention')).toHaveCount(0)
   await expect(input).toBeInViewport()
   await expect(input).toHaveValue('PDF split')
   let state = 'disconnected'
@@ -238,10 +237,28 @@ test('home keeps app links, recent activity and alerts accessible with chat disc
   await expect(page.getByRole('button', { name: 'Send to assistant' })).toBeEnabled()
 })
 
+test('the notification beside Recent opens jobs that need attention', async ({ page }) => {
+  await shell(page)
+  await page.route(
+    (url) => url.pathname === '/api/jobs/' && url.searchParams.get('attention') === 'true',
+    (route) => route.fulfill({ json: { count: 3, results: [], next: null, previous: null } })
+  )
+  await page.goto('/app/home')
+  const recent = page.getByRole('button', { name: 'Recent', exact: true })
+  const notification = page.getByRole('button', { name: 'Jobs needing attention · 3' })
+  await expect(notification).toBeVisible()
+  await expectSingleRow(recent.or(notification))
+  await expect(page.locator('#attention')).toHaveCount(0)
+  await notification.click()
+  await expect(page).toHaveURL(/\/app\/jobs\?status=attention$/)
+})
+
 test('Recent can retry failed job history without leaving the home page', async ({ page }) => {
   await shell(page, 'dark', 'tr')
   let attempts = 0
   await page.route('**/api/jobs/?*', (route) => {
+    if (new URL(route.request().url()).searchParams.get('status') !== 'succeeded')
+      return route.fallback()
     attempts++
     if (attempts === 1) return route.fulfill({ status: 503, json: { detail: 'Unavailable' } })
     return route.fulfill({ json: { count: 0, results: [] } })
@@ -281,13 +298,13 @@ for (const [theme, width] of [
     const calls: string[] = []
     await page.route('**/api/jobs/**', (route) => {
       const { pathname, searchParams } = new URL(route.request().url())
-      calls.push(pathname)
+      calls.push(searchParams.get('attention') === 'true' ? 'attention' : pathname)
       if (pathname === '/api/jobs/system/')
         return route.fulfill({
           json: {
             available: true,
             active_workers: 1,
-            counts: { queued: 3, running: 2, cancel_requested: 1 }
+            counts: { queued: 3, running: 2, cancel_requested: 1, succeeded: 1 }
           }
         })
       if (pathname === '/api/jobs/' + job.id + '/') return route.fulfill({ json: job })
@@ -300,11 +317,12 @@ for (const [theme, width] of [
     await expect(
       page.getByText(/Work overview|Integration exceptions|Quick access|My work/)
     ).toHaveCount(0)
-    expect(calls).toEqual([])
+    await expect.poll(() => calls).toEqual(['attention'])
     await recent.click()
     await expect(page).toHaveURL(/\/app\/home$/)
     const drawer = page.getByRole('dialog', { name: 'Recent activity' })
     await expect(drawer).toContainText('26.12.2026 00:06')
+    expect(calls).toEqual(['attention', '/api/jobs/'])
     await expect(drawer.getByText(/Users|Home/)).toHaveCount(0)
     await drawer.getByRole('button', { name: /Split/i }).click()
     await expect(page).toHaveURL(/\/app\/pdf\/split$/)
@@ -314,12 +332,16 @@ for (const [theme, width] of [
     await expect(page).toHaveURL('/app/jobs?job=' + job.id)
     await expect(page.getByRole('dialog')).toContainText(job.id)
     await page.keyboard.press('Escape')
-    await expect(page.getByText('My work', { exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Queued · 3' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'My Jobs' })).toBeVisible()
+    const filters = page.getByRole('radiogroup', { name: 'Filter by job status' })
+    const statuses = filters.locator('.job-status-label')
+    await expect(statuses.filter({ hasText: 'Completed' })).toHaveText(/Completed\s*1/)
     const request = page.waitForRequest(
       (r) => new URL(r.url()).searchParams.get('status') === 'running,cancel_requested'
     )
-    await page.getByRole('button', { name: 'In progress · 3' }).click()
+    const running = statuses.filter({ hasText: 'In progress' })
+    await expect(running).toHaveText(/In progress\s*3/)
+    await running.click()
     await request
   })
 }

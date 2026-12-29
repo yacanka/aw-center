@@ -7,19 +7,28 @@ import {
 } from '../../src/app/services/homeDashboard.ts'
 import { buildWorkMetrics } from '../../src/features/jobs/jobMetrics.ts'
 
-test('summarizes only active owner-scoped work states', () => {
+test('counts only the owner-scoped jobs included in each quick filter', () => {
   const metrics = buildWorkMetrics({
     available: true,
     active_workers: 1,
-    counts: { awaiting_confirmation: 2, queued: 3, running: 4, cancel_requested: 1, failed: 9 }
+    counts: {
+      awaiting_confirmation: 2,
+      queued: 3,
+      running: 4,
+      cancel_requested: 1,
+      failed: 9,
+      succeeded: 6
+    },
+    attention_count: 2
   })
 
   assert.deepEqual(
     metrics.map(({ label, value, status }) => [label, value, status]),
     [
-      ['Waiting for review', 2, 'awaiting_confirmation'],
-      ['Queued', 3, 'queued'],
-      ['In progress', 5, 'running,cancel_requested']
+      ['All', undefined, 'all'],
+      ['Needs attention', 2, 'attention'],
+      ['In progress', 5, 'running,cancel_requested'],
+      ['Completed', 6, 'succeeded']
     ]
   )
 })
@@ -63,7 +72,9 @@ test('home retains attention and opens recent activity on demand, with work coun
     readFile(new URL('../../src/features/jobs/pages/JobCenter.vue', import.meta.url), 'utf8')
   ])
 
-  assert.match(home, /<ActionCenter/)
+  assert.doesNotMatch(home, /id="attention"/)
+  assert.match(home, /<n-badge[\s\S]*name: 'jobs', query: \{ status: 'attention' \}/)
+  assert.match(home, /<ActionCenter v-if="showRecent"/)
   assert.doesNotMatch(home, /QuickAccess|IntegrationExceptions|Work overview/)
   assert.match(home, /<n-drawer[^>]*placement="right"[\s\S]*<JobOverview/)
   assert.match(mainView, /provide\(MAIN_MENU_OPTIONS_KEY, menuOptions\)/)
