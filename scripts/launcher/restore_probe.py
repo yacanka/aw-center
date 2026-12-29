@@ -15,6 +15,61 @@ def _expect(value):
         raise RuntimeError("Rehearsal check failed")
 
 
+def _block_network(event, _args):
+    if event in {"socket.connect", "socket.getaddrinfo", "socket.sendto", "socket.bind"}:
+        raise PermissionError("Restore rehearsals are offline")
+
+
+def inspect_historical_source(clone, backend):
+    """Verify the historical Django app against its temporary SQLite snapshot."""
+    stage = "startup"
+    try:
+        _expect(clone == Path.cwd() and backend == clone.parent / "source" / "backend")
+        _expect(Path(os.environ["AWCENTER_ENV_FILE"]) == clone / ".env")
+        _expect((clone / ".env").stat().st_size == 0)
+        sys.path[:0] = [str(backend), str(backend.parent)]
+        sys.addaudithook(_block_network)
+
+        import django
+        django.setup()
+        from django.conf import settings
+        from django.contrib.auth import get_user_model
+        from django.core.management import call_command
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+        from django.test import Client
+        from orgs.models import Project
+
+        stage = "schema"
+        _expect(connection.vendor == "sqlite" and Path(connection.settings_dict["NAME"]).resolve() == clone / "database.sqlite3")
+        _expect(Path(settings.PRIVATE_MEDIA_ROOT).resolve() == clone / "private_media")
+        _expect(settings.AWCENTER_MAIL_TRANSPORT == "disabled")
+        executor = MigrationExecutor(connection)
+        loader = executor.loader
+        loader.check_consistent_history(connection)
+        _expect(set(loader.applied_migrations) <= set(loader.disk_migrations))
+        _expect(not loader.detect_conflicts() and not executor.migration_plan(loader.graph.leaf_nodes()))
+        call_command("check", verbosity=0, stdout=StringIO(), stderr=StringIO())
+
+        stage = "records"
+        users = get_user_model().objects
+        projects = sum(1 for _ in Project.objects.values_list("name", "slug").iterator())
+        accounts = users.count()
+        client = Client(HTTP_HOST="localhost")
+        _expect(client.get("/api/session/").json()["state"] == "anonymous")
+        user = users.filter(is_active=True).order_by("-is_superuser", "pk").first()
+        if user is not None:
+            client.force_login(user)
+            _expect(client.get("/api/session/").json()["state"] == "authenticated")
+            _expect(client.get("/api/projects/").status_code == 200)
+        connection.close()
+    except (Exception, SystemExit):
+        print(stage)
+        return 1
+    print(json.dumps({"projects": projects, "accounts": accounts, "session": user is not None}))
+    return 0
+
+
 def verify_download(client, job, outsider):
     url = f"/api/jobs/{job.pk}/download/"
     download = client.get(url, secure=True)
@@ -35,10 +90,7 @@ def main(clone):
         root = Path(__file__).resolve().parents[2]
         sys.path[:0] = [str(root / "backend"), str(root)]
 
-        def block_network(event, _args):
-            if event in {"socket.connect", "socket.getaddrinfo", "socket.sendto", "socket.bind"}:
-                raise PermissionError("Restore rehearsals are offline")
-        sys.addaudithook(block_network)
+        sys.addaudithook(_block_network)
         from scripts.launcher.installation_probe import inspect_backend
         state = inspect_backend(startup_only=True)
         from django.conf import settings
@@ -109,4 +161,7 @@ def main(clone):
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1]).resolve()))
+    clone = Path(sys.argv[1]).resolve()
+    if len(sys.argv) == 3:
+        sys.exit(inspect_historical_source(clone, Path(sys.argv[2]).resolve()))
+    sys.exit(main(clone))

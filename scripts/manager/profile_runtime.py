@@ -359,6 +359,10 @@ def _migrate_existing_database(project, profile, database, settings, notify, ask
         discard_idle_windows_locks(Path(profile['installation_home']))
         check_and_recover(database, recovery_root(), notify, profile_name=profile['name'])
 
+    def recover_schema(state, check):
+        from .database_repair import handle_schema_mismatch
+        return handle_schema_mismatch(project, profile, database, media, recovery_root, state, notify, check)
+
     def rehearse_pending(snapshot, inventory, check):
         nonlocal rehearsed
         from .database_repair import rehearse_migrations
@@ -408,7 +412,8 @@ def _migrate_existing_database(project, profile, database, settings, notify, ask
         lambda message: notify('phase', message),
         storage=(database, media), cancelled=cancelled, timeout=1800,
         maintenance_check=maintenance_check if repair else None,
-        rehearse_pending=rehearse_pending, before_migrate=confirm, restore_failed=restore_failed,
+        rehearse_pending=rehearse_pending, before_migrate=confirm, restore_failed=restore_failed, upgrade_pending=repair,
+        recover_schema=recover_schema if repair else None,
     )
     if repair and result['status'] == 'verified':
         notify('phase', 'Veritabanı ve migration denetimi tamamlandı. Profili çalıştırabilirsiniz.')
@@ -643,6 +648,11 @@ def _execute_profile(action, values, notify, ask):
     if action == 'repair' and not database.is_file():
         _check_orphan_journals(database)
         raise LauncherError('SQLite veritabanı bulunamadı. Yeni kurulum ve ilk yönetici hesabı için Çalıştır’a basın.')
+    if action == 'repair':
+        from .database_repair import inspect_schema_snapshot
+        media = project.backend / settings['PRIVATE_MEDIA_ROOT']
+        if inspect_schema_snapshot(project.root, database, media, notify):
+            return
     if action == 'reset':
         if not database.is_file():
             raise LauncherError('Veritabanı bulunamadı. İlk kurulum için Çalıştır’a basın.')

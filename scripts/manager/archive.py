@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import os
 from pathlib import Path, PureWindowsPath
@@ -18,6 +19,12 @@ from scripts.launcher.packaging import is_test_source, offline_dependency_entrie
 from scripts.launcher.process import OperationCancelled, check_cancelled, controlled_run, frontend_environment
 from .view_model import safe_text
 
+try:
+    from ntpath import isreserved as _windows_name_reserved
+except ImportError:  # Python 3.11 compatibility.
+    def _windows_name_reserved(name: str) -> bool:
+        return PureWindowsPath(name).is_reserved()
+
 ARCHIVE_ACTIONS = {'archive-project', 'archive-history', 'archive-commits', 'archive-packages'}
 PAGE_SIZE = 25
 ISTANBUL = timezone(timedelta(hours=3))
@@ -26,6 +33,7 @@ GIT_ERROR = 'Git bilgileri okunamadı. Git kurulumunu ve proje klasörünü kont
 STALE_HEAD = 'Git geçmişi değişti. Listeyi yenileyin ve commit sayısını tekrar seçin.'
 REQUIRED_SOURCE = ('launcher.py', 'backend/manage.py', 'requirements.txt',
                    'frontend/package.json', 'frontend/package-lock.json')
+DJANGO_MIGRATION_APPS = {'admin', 'auth', 'contenttypes', 'sessions'}
 
 
 def _git(root: Path, *args, required=True, timeout=20, **streams):
@@ -107,7 +115,7 @@ def _source_path(name: bytes) -> Path | None:
     except (LauncherError, UnicodeError):
         raise LauncherError('Proje, Windows ZIP arşivine aktarılamayan bir dosya yolu içeriyor.') from None
     if (any(character in '<>"|?*' for character in path)
-            or any(PureWindowsPath(part).is_reserved() for part in relative.parts)):
+            or any(_windows_name_reserved(part) for part in relative.parts)):
         raise LauncherError('Proje, Windows ZIP arşivine aktarılamayan bir dosya yolu içeriyor.')
     folded = Path(relative.as_posix().casefold())
     if not source_path_allowed(relative) or set(folded.parts) & SOURCE_EXCLUSIONS:
@@ -159,6 +167,29 @@ def _tree(root: Path, commit: str | None) -> dict[str, tuple[bytes, bytes]]:
         if path is not None:
             tree[path.as_posix()] = (mode, object_id)
     return tree
+
+
+def find_migration_source(root: Path, applied: set[tuple[str, str]]) -> str | None:
+    """Find an offline source candidate by exact first-party migration filenames."""
+    expected = {key for key in applied if key[0] not in DJANGO_MIGRATION_APPS}
+    if not expected or not git_available(root):
+        return None
+    head = _head(root)
+    if not head:
+        return None
+    changes = _git(root, 'log', '--first-parent', '--format=%P', '--max-count=64', head,
+                   '--', ':(glob)backend/**/migrations/*.py').stdout.decode('ascii').splitlines()
+    for commit in [head, *(line.split()[0] for line in changes if line)]:
+        if not COMMIT_ID.fullmatch(commit):
+            continue
+        tree = _git(root, 'ls-tree', '-r', '--name-only', '-z', commit, '--', 'backend', required=False, timeout=8)
+        if tree.returncode:
+            continue  # A shallow checkout can omit the parent of a migration change.
+        migrations = {(app.decode('ascii'), name.decode('ascii')) for app, name in re.findall(
+            rb'(?:^|\x00)backend/([a-zA-Z0-9_]+)/migrations/([a-zA-Z0-9][a-zA-Z0-9_]*)\.py(?=\x00)', tree.stdout)}
+        if migrations == expected:
+            return commit
+    return None
 
 
 def _first_parent(root: Path, commit: str) -> str | None:
@@ -361,6 +392,51 @@ def _publish(output: Path, entries: list[tuple[Path, Path]], roots: tuple[Path, 
                 os.link(staged, output)
         except FileExistsError:
             raise LauncherError('Bu ZIP zaten var. Yeni bir dosya adı seçin.') from None
+
+
+def _migration_source_tree(root: Path, commit: str):
+    tree = _tree(root, commit)
+    if not set(REQUIRED_SOURCE) <= tree.keys() or any(mode not in {b'100644', b'100755'} for mode, _ in tree.values()):
+        raise LauncherError('Eşleşen Git sürümünde kaynak eksik veya bağlantılı dosya var.')
+    _distinct_paths(Path(name) for name in tree)
+    return tree
+
+
+def archive_migration_source(root: Path, commit: str, output: Path):
+    """Export complete tracked source from a local commit without checking it out."""
+    tree = _migration_source_tree(root, commit)
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix='.blobs-') as temporary:
+        stage = Path(temporary)
+        blobs = _stage_blobs(root, stage, [object_id for _, object_id in tree.values()])
+        entries = [(blobs[object_id], Path(name)) for name, (_, object_id) in tree.items()]
+        _publish(output, entries, (stage,))
+
+
+def extract_migration_source(root: Path, commit: str, archive: Path, destination: Path, check):
+    """Verify every extracted file against the corresponding local Git blob before use."""
+    tree = _migration_source_tree(root, commit)
+    require_unlinked(archive)
+    try:
+        with ZipFile(archive) as package:
+            entries = package.infolist()
+            if len(entries) != len(tree) or {entry.filename for entry in entries} != tree.keys():
+                raise LauncherError('Kaynak ZIP’indeki dosya listesi eşleşen Git sürümünden farklı.')
+            for entry in entries:
+                check()
+                _, object_id = tree[entry.filename]
+                algorithm = 'sha1' if len(object_id) == 40 else 'sha256'
+                digest = hashlib.new(algorithm, f'blob {entry.file_size}\0'.encode('ascii'), usedforsecurity=False)
+                target = destination / entry.filename
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with package.open(entry) as incoming, target.open('xb') as outgoing:
+                    while block := incoming.read(1024 * 1024):
+                        check()
+                        outgoing.write(block)
+                        digest.update(block)
+                if digest.hexdigest().encode('ascii') != object_id:
+                    raise LauncherError('Kaynak ZIP’indeki bir dosya eşleşen Git sürümünden farklı.')
+    except BadZipFile:
+        raise LauncherError('Kaynak ZIP’i okunamadı.') from None
 
 
 def execute(action: str, root: Path, values: dict, notify) -> dict:

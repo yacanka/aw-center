@@ -24,6 +24,16 @@ def npm_cache_path(data):
             Path('_cacache/content-v2/sha512') / content[:2] / content[2:4] / content[4:])
 
 
+class ManagerArchivePathTests(unittest.TestCase):
+    def test_source_path_accepts_regular_names_and_rejects_windows_device_names(self):
+        from scripts.manager.archive import _source_path
+
+        self.assertEqual(_source_path(b'backend/manage.py'), Path('backend/manage.py'))
+        for name in ('backend/NUL.py', 'backend/COM¹/valid.py', 'backend/LPT9.txt'):
+            with self.subTest(name=name), self.assertRaises(LauncherError):
+                _source_path(name.encode('utf-8'))
+
+
 @unittest.skipUnless(shutil.which('git'), 'Git is required')
 class ManagerArchiveTests(unittest.TestCase):
     def setUp(self):
@@ -77,6 +87,49 @@ class ManagerArchiveTests(unittest.TestCase):
         self.assertTrue(self.archive.git_available(self.root))
         self.assertFalse(self.archive.git_available(self.root / 'backend'))
         self.assertFalse(self.archive.git_available(self.root.parent))
+
+    def test_migration_recovery_archives_the_latest_matching_complete_source(self):
+        from scripts.launcher.installation_state import private_directory
+        from scripts.manager.database_repair import prepare_migration_source
+
+        old = 'backend/sample/migrations/0001_old.py'
+        self.write(old, 'old migration\n')
+        self.commit('Old schema')
+        self.write('backend/manage.py', 'latest compatible source\n')
+        matching = self.commit('Application fix without migration changes')
+        self.git('rm', old)
+        self.write('backend/sample/migrations/0001_new.py', 'new migration\n')
+        current = self.commit('New baseline')
+        self.write('backend/manage.py', 'current working copy\n')
+        recovery = private_directory(self.root.parent.resolve() / 'recovery')
+        first = private_directory(recovery / 'schema-first')
+        second = private_directory(recovery / 'schema-second')
+        applied = {('sample', '0001_old'), ('auth', '0001_initial')}
+        self.assertIsNone(prepare_migration_source(self.root, first, applied, lambda: None, reuse_only=True))
+        self.assertEqual(list(recovery.rglob('AWCenter-source.zip')), [])
+        candidate, output = prepare_migration_source(self.root, first, applied, lambda: None)
+        self.assertEqual(candidate, matching)
+        self.assertEqual(output.parent.parent, recovery)
+        with ZipFile(output) as package:
+            self.assertEqual(package.read(old), b'old migration\n')
+            self.assertEqual(package.read('backend/manage.py'), b'latest compatible source\n')
+            self.assertIn('frontend/package-lock.json', package.namelist())
+        extracted = self.root.parent / 'extracted'
+        self.archive.extract_migration_source(self.root, candidate, output, extracted, lambda: None)
+        self.assertEqual((extracted / old).read_bytes(), b'old migration\n')
+        changed = self.root.parent / 'changed.zip'
+        with ZipFile(output) as original, ZipFile(changed, 'w') as modified:
+            for name in original.namelist():
+                modified.writestr(name, b'changed' if name == 'backend/manage.py' else original.read(name))
+        with self.assertRaisesRegex(LauncherError, 'Git sürümünden farklı'):
+            self.archive.extract_migration_source(self.root, candidate, changed, extracted / 'changed', lambda: None)
+        self.assertEqual(prepare_migration_source(self.root, second, applied, lambda: None), (candidate, output))
+        legacy = output.parent.rename(first / output.parent.name) / output.name
+        self.assertEqual(prepare_migration_source(self.root, second, applied, lambda: None, reuse_only=True), (candidate, legacy))
+        self.assertEqual(list(recovery.rglob('AWCenter-source.zip')), [legacy])
+        self.assertIsNone(prepare_migration_source(self.root, second, applied | {('missing', '0001_old')}, lambda: None))
+        self.assertEqual(self.git('rev-parse', 'HEAD'), current)
+        self.assertEqual((self.root / 'backend/manage.py').read_bytes(), b'current working copy\n')
 
     def test_source_only_copies_disk_versions_and_keeps_locks_without_package_tools(self):
         self.write('backend/manage.py', 'working copy\n')

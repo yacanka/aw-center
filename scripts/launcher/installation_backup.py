@@ -337,11 +337,12 @@ def _require_database_file(database, live_profile):
         require_private(database)
 
 
-def _verify_database(database, check, *, live_profile=None):
+def _verify_database(database, check, *, live_profile=None, immutable=False):
     """Require both SQLite integrity and intact relationships before trusting the file."""
     _require_database_file(database, live_profile)
     try:
-        with contextlib.closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=1)) as connection:
+        options = '?mode=ro&immutable=1' if immutable else '?mode=ro'
+        with contextlib.closing(sqlite3.connect(database.as_uri() + options, uri=True, timeout=1)) as connection:
             connection.set_progress_handler(lambda: (check() or 0), 1000)
             if connection.execute('PRAGMA integrity_check(1)').fetchone() != ('ok',):
                 raise MigrationCheckError('corrupt')
@@ -354,13 +355,13 @@ def _verify_database(database, check, *, live_profile=None):
         raise MigrationCommandError(migration_error_detail(error), code=migration_error_code(error)) from None
 
 
-def _verify_backup(directory, manifest, check):
+def _verify_backup(directory, manifest, check, *, immutable=False):
     require_private(directory)
     database = directory / 'database.sqlite3'
     require_private(database)
     if _hash(database, check) != manifest['database_sha256']:
         raise MigrationCheckError('backup')
-    _verify_database(database, check)
+    _verify_database(database, check, immutable=immutable)
     media = _media_inventory(directory / 'private_media', check)
     version = manifest.get('format_version', 1)
     if version not in (1, 2):
@@ -528,14 +529,15 @@ def _migration_inputs(project, profile, storage, check, notify):
                             environment_file, storage is not None, check, notify)
 
 
-def _migration_action(state, *, maintenance, resume, fresh):
-    """Only validated interrupted receipts can authorize a maintenance upgrade."""
+def _migration_action(state, *, maintenance, resume, fresh, upgrade_pending=False):
     schema = state['schema']
     if schema == 'ready' and state.get('auto_migrate_safe'):
         return 'verify'
     if schema == 'pending' and state.get('auto_migrate_safe'):
         if maintenance:
-            return 'repair' if resume else 'report'
+            if resume:
+                return 'repair'
+            return 'upgrade' if upgrade_pending else 'report'
         return 'upgrade'
     if schema == 'missing' and fresh and not maintenance:
         return 'initialize'
@@ -544,7 +546,7 @@ def _migration_action(state, *, maintenance, resume, fresh):
         reason = 'Django migration geçmişi okunamadı. Profilin doğru SQLite dosyasını kullandığını kontrol edin.'
     elif set(map(tuple, plan['applied'])) - set(map(tuple, plan.get('required', []))):
         reason = ('Veritabanında bu sürümün tanımadığı migration kayıtları var. '
-                  'Önce veritabanıyla eşleşen eksiksiz uygulama sürümünü kontrol edin.')
+                  'Manager’da “Veritabanını denetle ve onar” ile kurtarma kopyası hazırlayın.')
     else:
         reason = 'Migration geçmişi doğrulanamadı. Kaynak sürümünü ve migration bağımlılık sırasını kontrol edin.'
     raise LauncherError(f'Şema denetimi başarısız. {reason} Verileri korumak için sıfırlama yapmayın.')
@@ -951,7 +953,8 @@ def _check_recorded_schema(state):
 
 def run_backed_up_migrations(project, profile, inspect_backend, migrate, postcheck,
                              progress=None, *, cancelled=None, timeout=120, before_migrate=None, storage=None,
-                             maintenance_check=None, rehearse_pending=None, restore_failed=None):
+                             maintenance_check=None, rehearse_pending=None, restore_failed=None, upgrade_pending=False,
+                             recover_schema=None):
     """Prepare a verified snapshot then invoke zero-argument migration callbacks.
 
     Returns a sanitized receipt dict, with ``backup_directory`` when applicable.
@@ -962,7 +965,11 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
     Desktop profiles may pass their resolved SQLite and private media paths as ``storage``.
     Desktop profiles can supply ``restore_failed(directory, receipt)`` for caught
     live upgrade failures. Cancellation and abrupt interruption stay fenced.
+    ``upgrade_pending`` lets maintenance rehearse a new plan and ask for approval.
+    ``recover_schema(state, check)`` can finish maintenance with an isolated recovery rehearsal.
     """
+    if upgrade_pending and not (maintenance_check and rehearse_pending and before_migrate):
+        raise ValueError('Maintenance upgrades require a SQLite check, rehearsal and approval.')
     deadline = time.monotonic() + timeout
 
     def check():
@@ -984,6 +991,10 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
     with _preparation_step('Veritabanı ve migration planı denetimi'):
         _reject_journals(database, maintenance=bool(maintenance_check))
         state = inspect_backend()
+    if maintenance_check and recover_schema:
+        with _preparation_step('Şema kurtarma provası'):
+            if recover_schema(state, check):
+                return {'status': 'recovery_verified'}
     if maintenance_check or restore_failed:
         _check_recorded_schema(state)
     maintenance = bool(maintenance_check)
@@ -994,7 +1005,8 @@ def run_backed_up_migrations(project, profile, inspect_backend, migrate, postche
         resume, last_attempt = _recover_interruptions(inputs, state, binding, postcheck, maintenance=maintenance,
                                                       rehearsal_available=bool(rehearse_pending))
     fresh = state['schema'] == 'missing' and (not database.exists() or database.stat().st_size == 0)
-    action = _migration_action(state, maintenance=maintenance, resume=bool(resume), fresh=fresh)
+    action = _migration_action(state, maintenance=maintenance, resume=bool(resume), fresh=fresh,
+                               upgrade_pending=upgrade_pending)
     if action == 'verify':
         with _preparation_step('Güncel şema denetimi'):
             postcheck()

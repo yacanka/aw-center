@@ -502,6 +502,29 @@ class BackupTests(unittest.TestCase):
         self.assertIn('Bekleyen migration’ları uygula', messages[-1])
         self.assertEqual(inspect_sqlite(self.db, self.required)['schema'], 'pending')
 
+    def test_maintenance_can_rehearse_and_confirm_a_new_upgrade(self):
+        from scripts.launcher.process import OperationCancelled
+
+        events = []
+
+        def rehearse(directory, inventory, check):
+            self.assertEqual(inspect_sqlite(directory / 'database.sqlite3', self.required)['schema'], 'pending')
+            events.append('rehearsed')
+
+        def decline():
+            self.assertEqual(events, ['rehearsed'])
+            raise OperationCancelled()
+
+        options = dict(maintenance_check=lambda: None, rehearse_pending=rehearse, upgrade_pending=True)
+        with self.assertRaises(OperationCancelled):
+            self.run_migration(before_migrate=decline, **options)
+        self.assertEqual(inspect_sqlite(self.db, self.required)['schema'], 'pending')
+        events.clear()
+        receipt = self.run_migration(before_migrate=lambda: events.append('confirmed'), **options)
+        self.assertEqual(events, ['rehearsed', 'confirmed'])
+        self.assertEqual(receipt['status'], 'verified')
+        self.assertEqual(inspect_sqlite(self.db, self.required)['schema'], 'ready')
+
     def test_maintenance_handles_legacy_and_untrusted_failure_details_without_replaying_them(self):
         from unittest.mock import Mock
         with self.assertRaises(LauncherError) as failure:

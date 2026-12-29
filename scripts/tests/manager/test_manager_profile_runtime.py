@@ -1,5 +1,6 @@
 """Public desktop actions preserve selected inputs and existing SQLite data."""
 from contextlib import closing, nullcontext
+import hashlib
 import importlib.util
 import json
 import os
@@ -32,6 +33,65 @@ class ProfileRuntimeTests(unittest.TestCase):
         self.values = dict(profile='dev', source_root=str(self.root), backend_port='8200', host='localhost')
         self.ask = Mock(return_value=('A12345', 'fixture-password'))
         self.notify = Mock()
+
+    def test_repair_preserves_incompatible_database_and_media_without_applying_migrations(self):
+        runner.private_directory(self.home)
+        database, media, _ = runner.storage_paths(self.values)
+        database.parent.mkdir(parents=True, exist_ok=True)
+        media.mkdir(parents=True, exist_ok=True)
+        (media / 'document.txt').write_text('keep', encoding='utf-8')
+        with closing(sqlite3.connect(database)) as conn:
+            conn.execute('PRAGMA journal_mode=WAL')
+            conn.executescript("CREATE TABLE django_migrations(app, name);"
+                               "INSERT INTO django_migrations VALUES ('orgs', '0001_previous');"
+                               "CREATE TABLE example(value TEXT); INSERT INTO example VALUES ('keep');")
+        before = database.read_bytes()
+        state = {'schema': 'pending', 'auto_migrate_safe': False, 'migration_plan': {
+            'applied': [['orgs', '0001_previous']], 'required': [['orgs', '0001_current']]}}
+        with patch('scripts.launcher.installation.backend_inspection', return_value=state), \
+                patch.object(runner, '_identity'), patch.object(runner, '_django') as django:
+            with self.assertRaisesRegex(LauncherError, 'orgs.0001_previous'):
+                runner.execute('repair', self.values, self.notify, self.ask)
+            archive = self.root / 'source.zip'
+            with patch('scripts.manager.database_repair.prepare_migration_source', return_value=('f' * 40, archive)), \
+                    patch('scripts.manager.database_repair.rehearse_migration_source',
+                          return_value={'projects': 2, 'accounts': 1, 'session': True}) as rehearse:
+                runner.execute('repair', self.values, self.notify, self.ask)
+            rehearse.assert_called_once()
+            self.assertIn('Kurtarma provası tamamlandı.', self.notify.call_args.args[1])
+            django.assert_not_called()
+        self.ask.assert_not_called()
+        self.assertEqual(database.read_bytes(), before)
+        snapshots = list((self.home / 'recovery' / 'dev').glob('schema-*'))
+        self.assertEqual(len(snapshots), 1)
+        self.assertEqual(rehearse.call_args.args[:4], (self.project, snapshots[0], 'f' * 40, archive))
+        with closing(sqlite3.connect(snapshots[0] / 'database.sqlite3')) as backup:
+            self.assertEqual(backup.execute('SELECT value FROM example').fetchall(), [('keep',)])
+        self.assertEqual((snapshots[0] / 'private_media' / 'document.txt').read_text(encoding='utf-8'), 'keep')
+
+    def test_repair_checks_selected_recovery_pair_without_creating_a_copy(self):
+        snapshot = runner.private_directory(self.root / ('schema-' + 'a' * 64))
+        media = runner.private_directory(snapshot / 'private_media')
+        database = snapshot / 'database.sqlite3'
+        with closing(sqlite3.connect(database)) as conn:
+            conn.executescript("CREATE TABLE django_migrations(app, name);"
+                               "INSERT INTO django_migrations VALUES ('orgs', '0001_previous');")
+        secure_path(database)
+        manifest = snapshot / 'manifest.json'
+        manifest.write_text(json.dumps({'database_sha256': hashlib.sha256(database.read_bytes()).hexdigest(),
+                                        'media': {}}), encoding='utf-8')
+        secure_path(manifest)
+        env = self.root / 'verify.env'
+        env.write_text(f'DATABASE_URL={runner._sqlite_url(database)}\nPRIVATE_MEDIA_ROOT="{media.as_posix()}"\n', encoding='utf-8')
+        files = {path.name: path.read_bytes() for path in snapshot.iterdir() if path.is_file()}
+        with patch('scripts.manager.database_repair._copy_database') as copy, \
+                patch.object(runner, 'claim_storage') as claim, patch.object(runner, '_django') as django:
+            runner.execute('repair', {**self.values, 'env_file': str(env)}, self.notify, self.ask)
+            copy.assert_not_called()
+            claim.assert_not_called()
+            django.assert_not_called()
+        self.assertEqual({path.name: path.read_bytes() for path in snapshot.iterdir() if path.is_file()}, files)
+        self.notify.assert_any_call('phase', f'Mevcut kurtarma kopyası salt okunur doğrulandı. {snapshot}')
 
     def test_profile_data_directory_selects_database_and_private_files_together(self):
         for name in ('dev', 'prod'):

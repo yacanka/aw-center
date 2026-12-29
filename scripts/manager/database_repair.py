@@ -2,7 +2,9 @@
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import json
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import tempfile
@@ -10,8 +12,8 @@ import time
 import shutil
 
 from scripts.launcher.installation_backup import (
-    _copy_media, _digest_json, _hash, _identity, _media_inventory, _publish, _read_receipt, _require_database_file,
-    _verify_interrupted_backup,
+    _copy_database, _copy_media, _digest_json, _hash, _identity, _media_inventory, _publish, _read_receipt, _require_database_file,
+    _reject_journals, _verify_backup, _verify_interrupted_backup, _write_json,
 )
 from scripts.launcher.installation_permissions import (
     ensure_maintenance_private, require_private, require_unlinked, secure_path, uses_windows_data_permissions,
@@ -150,6 +152,188 @@ def _verify(database, check):
     except sqlite3.Error as error:
         check()
         raise MigrationCommandError(migration_error_detail(error), code=migration_error_code(error)) from None
+
+
+def preserve_schema_state(database, media, recovery_root, applied, *, profile_name, check):
+    """Keep a verified database and private-file pair without changing migration history."""
+    root = private_directory(recovery_root)
+    _require_database_file(database, profile_name)
+    _reject_journals(database, maintenance=True)
+    with closing(sqlite3.connect(database.as_uri() + '?mode=rw', uri=True, timeout=1)) as guard:
+        guard.execute('BEGIN IMMEDIATE')
+        recorded = set(guard.execute('SELECT app, name FROM django_migrations'))
+        if recorded != applied:
+            raise MigrationCommandError('Denetim sırasında migration geçmişi değişti. Profili kapatıp yeniden deneyin.')
+        identity = _identity(database)
+        original = _inventory(database, check)
+        inventory = _media_inventory(media, check, live_profile=profile_name)
+        with tempfile.TemporaryDirectory(dir=root, prefix='.schema-') as temporary:
+            staged = private_directory(Path(temporary) / 'snapshot')
+            copy = _copy_database(database, staged, check)
+            manifest = {'database_sha256': _hash(copy, check), 'media': inventory}
+            directory = root / ('schema-' + _digest_json([identity, manifest]))
+            require_unlinked(directory)
+            if directory.exists():
+                _verify_backup(directory, manifest, check)
+                return directory
+            _copy_media(media, staged / 'private_media', inventory, check)
+            _verify_backup(staged, manifest, check)
+            if (_identity(database) != identity or _inventory(database, check) != original
+                    or _media_inventory(media, check, live_profile=profile_name) != inventory):
+                raise MigrationCommandError('Yedekleme sırasında veri değişti. Dosyaları kullanan programları kapatın.')
+            _write_json(staged / 'manifest.json', manifest)
+            _publish(staged, directory)
+    return directory
+
+
+def prepare_migration_source(root, snapshot, applied, check, *, reuse_only=False):
+    from .archive import archive_migration_source, find_migration_source
+
+    commit = find_migration_source(root, applied)
+    if commit is None:
+        return None
+    recovery_root = snapshot.parent
+    name = 'source-' + commit
+    folder = recovery_root / name
+    if not folder.exists():
+        # Reuse archives already published inside a verified snapshot.
+        local = snapshot / name
+        folder = local if local.exists() else next(recovery_root.glob(f'schema-*/{name}'), folder)
+    archive = folder / 'AWCenter-source.zip'
+    checksum = folder / 'sha256.txt'
+    require_unlinked(folder)
+    if folder.exists():
+        require_private(folder)
+        require_private(checksum)
+        require_private(archive)
+        if checksum.stat().st_size != 64 or _hash(archive, check).encode('ascii') != checksum.read_bytes():
+            raise MigrationCommandError('Daha önce hazırlanan kaynak ZIP’i doğrulanamadı.')
+    elif reuse_only:
+        return None
+    else:
+        with tempfile.TemporaryDirectory(dir=recovery_root, prefix='.source-') as temporary:
+            staged = private_directory(Path(temporary) / 'source')
+            output = staged / archive.name
+            archive_migration_source(root, commit, output)
+            secure_path(output)
+            digest = _hash(output, check)
+            staged_checksum = staged / checksum.name
+            staged_checksum.write_text(digest, encoding='ascii')
+            secure_path(staged_checksum)
+            _publish(staged, folder)
+    return commit, archive
+
+
+def _schema_manifest(snapshot):
+    manifest_path = snapshot / 'manifest.json'
+    require_private(manifest_path)
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        if (not isinstance(manifest, dict) or not isinstance(manifest.get('database_sha256'), str)
+                or not isinstance(manifest.get('media'), dict)):
+            raise ValueError
+    except (ValueError, OSError):
+        raise MigrationCommandError('Kurtarma kopyasının manifest.json kaydı okunamadı.', code='backup') from None
+    return manifest
+
+
+def inspect_schema_snapshot(root, database, media, notify):
+    """Verify a selected Manager recovery pair without publishing or opening it for writes."""
+    snapshot = database.parent
+    if database.name != 'database.sqlite3' or not re.fullmatch(r'schema-[0-9a-f]{64}', snapshot.name):
+        return False
+    require_unlinked(media)
+    if media.resolve() != snapshot / 'private_media':
+        raise MigrationCommandError('Kurtarma kopyasıyla birlikte aynı klasördeki private_media yolunu seçin.', code='backup')
+    _reject_journals(database, maintenance=True)
+    _verify_backup(snapshot, _schema_manifest(snapshot), check_cancelled, immutable=True)
+    with closing(sqlite3.connect(database.as_uri() + '?mode=ro&immutable=1', uri=True)) as connection:
+        applied = set(connection.execute('SELECT app, name FROM django_migrations'))
+    _reject_journals(database, maintenance=True)
+    notify('phase', f'Mevcut kurtarma kopyası salt okunur doğrulandı. {snapshot}')
+    candidate = prepare_migration_source(root, snapshot, applied, check_cancelled, reuse_only=True)
+    if candidate is None:
+        notify('phase', 'Bu kopya için eşleşen hazır kaynak ZIP’i bulunamadı.')
+    else:
+        commit, archive = candidate
+        notify('phase', f'{commit[:12]} sürümünün mevcut kaynak ZIP’i doğrulandı. {archive}')
+    return True
+
+
+def rehearse_migration_source(project, snapshot, commit, archive, check):
+    """Check the matched app against disposable data without starting its workers."""
+    from scripts.launcher.process import controlled_run
+    from scripts.launcher.restore_rehearsal import rehearsal_environment
+    from .archive import extract_migration_source
+
+    manifest = _schema_manifest(snapshot)
+    _reject_journals(snapshot / 'database.sqlite3', maintenance=True)
+    _verify_backup(snapshot, manifest, check, immutable=True)
+    with tempfile.TemporaryDirectory(dir=snapshot.parent, prefix='.recovery-test-') as temp:
+        work = Path(temp)
+        secure_path(work)
+        source = work / 'source'
+        extract_migration_source(project.root, commit, archive, source, check)
+        clone = work / 'state'
+        _copy_media(snapshot, clone, {'database.sqlite3': manifest['database_sha256']}, check)
+        private_directory(clone / 'private_media')
+        probe = project.root / 'scripts' / 'launcher' / 'restore_probe.py'
+        try:
+            result = controlled_run(
+                [str(project.python), '-I', '-B', str(probe), str(clone), str(source / 'backend')],
+                cwd=clone, env=rehearsal_environment(clone), stdin=subprocess.DEVNULL, capture_output=True,
+                text=True, encoding='utf-8', errors='replace', timeout=120,
+            )
+        except subprocess.TimeoutExpired:
+            raise MigrationCommandError('Eşleşen sürümün kurtarma provası zaman aşımına uğradı.', code='timeout') from None
+        if result.returncode:
+            stages = {'startup': 'Django başlatılamadı', 'schema': 'veritabanı şeması doğrulanamadı',
+                      'records': 'uygulama kayıtları veya oturum doğrulanamadı'}
+            reason = stages.get(result.stdout.strip(), 'Django denetimi tamamlanamadı')
+            raise MigrationCommandError(f'{commit[:12]} kurtarma provası başarısız. {reason}.', code='django')
+        try:
+            report = json.loads(result.stdout)
+            if (not isinstance(report, dict) or type(report.get('session')) is not bool
+                    or any(type(report.get(key)) is not int or report[key] < 0 for key in ('projects', 'accounts'))):
+                raise ValueError
+        except ValueError:
+            raise MigrationCommandError('Kurtarma provasının sonucu doğrulanamadı.', code='result') from None
+    return report
+
+
+def handle_schema_mismatch(project, profile, database, media, recovery_root, state, notify, check):
+    plan = state.get('migration_plan', {})
+    applied = set(map(tuple, plan.get('applied', [])))
+    unknown = applied - set(map(tuple, plan.get('required', [])))
+    missing_columns = any(item.get('name') == 'schema_columns' for item in state.get('diagnostics', []))
+    if not applied or not (unknown or missing_columns):
+        return
+    notify('phase', 'Şema uyuşmazlığı bulundu. Veritabanı ve özel dosyalar yedekleniyor.')
+    snapshot = preserve_schema_state(database, media, recovery_root(), applied, profile_name=profile['name'], check=check)
+    notify('phase', f'Kurtarma kopyası doğrulandı. {snapshot}')
+    if not unknown:
+        return
+
+    names = [f'{app}.{name}' for app, name in unknown
+             if isinstance(app, str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,99}', app)
+             and isinstance(name, str) and re.fullmatch(r'[0-9][A-Za-z0-9_]{0,99}', name)]
+    detail = f'Tanınmayan migration sayısı {len(unknown)}.'
+    if names:
+        detail += ' ' + ', '.join(sorted(names)[:8]) + '.'
+    notify('phase', detail)
+    notify('phase', 'Yerel Git geçmişinde migration kayıtlarıyla eşleşen kaynak aranıyor.')
+    candidate = prepare_migration_source(project.root, snapshot, applied, check)
+    if candidate is None:
+        raise MigrationCommandError(f'{detail}\nYerel Git geçmişinde eşleşen kaynak bulunamadı. '
+                                    f'Doğrulanan kurtarma kopyası: {snapshot}', code='result')
+    commit, archive = candidate
+    notify('phase', f'{commit[:12]} sürümü kurtarma kopyasıyla geçici klasörde deneniyor.')
+    report = rehearse_migration_source(project, snapshot, commit, archive, check)
+    session = ' Oturum açılışı doğrulandı.' if report['session'] else ''
+    notify('phase', f'Kurtarma kopyası: {snapshot}\nKaynak ZIP’i: {archive}')
+    notify('phase', f'Kurtarma provası tamamlandı. {commit[:12]} sürümü {report["projects"]} proje ve '
+                    f'{report["accounts"]} kullanıcı kaydı okudu.{session} Seçili kaynakla şema uyuşmazlığı sürüyor.')
+    return True
 
 
 def rehearse_migrations(project, work, snapshot, inventory, check):
