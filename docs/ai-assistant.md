@@ -114,12 +114,12 @@ politikası kurum tarafından yönetilir ve ayrıca doğrulanır.
 
 ## Yeni bir AI tüketicisi ekleme
 
-Public girişler `complete_text(messages, *, policy, configuration=None)` ve
-`complete_json(messages, *, policy, configuration=None)` fonksiyonlarıdır.
+Public girişler `complete_text(messages, *, policy, configuration, accept_plain_text=None)` ve
+`complete_json(messages, *, policy, configuration)` fonksiyonlarıdır.
 `integrations.ai` Django request, kullanıcı, project, assessment, assistant veya
 job state'ine bağımlı değildir. Mesajlar ve frozen `AIRequestPolicy` her çağrıda
-çağıran feature tarafından üretilir. Varsayılan configuration merkezi resolver'dan
-gelir; explicit `AIConfiguration` yalnız güvenilir sunucu kodu ve testler içindir.
+çağıran feature tarafından üretilir. Sunucu, kullanıcının bağlantısı için
+çözümlenen `AIConfiguration` değerini çağrıya geçirir.
 Browser'ın sağlayıcı, model, token, timeout veya policy seçmesine izin vermeyin.
 
 Secret içermeyen servis örneği:
@@ -138,7 +138,8 @@ messages = (
     ChatMessage(role="system", content="Explain only the supplied application guide."),
     ChatMessage(role="user", content="Where can I split a PDF?"),
 )
-answer = complete_text(messages, policy=policy)
+# configuration, kullanıcının sunucu tarafında çözümlenen AI bağlantısıdır.
+answer = complete_text(messages, policy=policy, configuration=configuration)
 # Ayrı bir örnek çağrı: çıktı şemasını ilgili feature doğrular.
 structured = complete_json(
     (
@@ -146,6 +147,7 @@ structured = complete_json(
         messages[1],
     ),
     policy=policy,
+    configuration=configuration,
 )
 ```
 
@@ -156,12 +158,18 @@ ve tool calling gerektirmez, düzeltme için ikinci provider çağrısı yapmaz.
 callable/import path, çalıştırılacak kod veya yetki kararı olarak yorumlamayın.
 `AIServiceError` yalnız güvenli detail, code ve önerilen HTTP status taşır.
 
-Asistan, modelin düz metin yanıtlarını da sohbet cevabı olarak kabul eder;
-bu yanıtlarda uygulama ve kaynak kartları boş kalır. Metin yanıtlarında da
-8000 karakter ve transport'un 64 KiB sınırı korunur. Geçerli yapılandırılmış
-yanıtlarda kartlar yalnız yetkili rehberlerden çözülür. JSON nesnesi veya dizisi
-olarak başlayan bozuk yanıtlar ve şemaya uymayan JSON yanıtları reddedilir.
-Bu uyumluluk yalnız asistana aittir; ortak `complete_json` sözleşmesi değişmez.
+Varsayılan olarak servis `application/json` içinde `choices[0].message.content`
+döndürür. `complete_text` yalnızca çağıran kod bir `accept_plain_text` doğrulayıcısı
+verirse HTTP 200 ile gelen UTF-8 `text/plain` gövdesini de kabul eder. Bağlantı
+kontrolünde bu gövde boşluklar ayıklandığında tam olarak `OK` olmalıdır.
+Değerlendirmeler ve `complete_json` standart JSON yanıtını gerektirir.
+
+Ana sayfa ve yan panel aynı asistan API'sini kullanır. Düz metin yanıtlarında
+uygulama ve kaynak kartları boş kalır. Model yanıt nesnesini bir açıklamanın
+ardından, kod bloğunda veya JSON dizesi olarak gönderirse asistan tek nesneyi
+ayrıştırıp şemayı doğrular. Kartlar yalnız kullanıcının yetkili rehberlerinden
+oluşturulur. Bozuk veya birden fazla yanıt nesnesi sohbet metni olarak gösterilmez.
+Her iki biçimde de yanıt metni 8.000 karakterle, HTTP gövdesi 64 KiB ile sınırlıdır.
 
 Yeni tüketicinin testinde transport sınırını mock edin; mesaj/policy izolasyonu,
 başarılı sonuç, hatalı girdi, bozuk çıktı ve güvenli hata eşlemesini doğrulayın.

@@ -1,5 +1,6 @@
 """Stateless, read-only application assistance grounded in authorized guides."""
 import json
+import re
 
 from integrations.ai import AIRequestPolicy, AIServiceError, ChatMessage, complete_text
 from integrations.ai.transport import invalid_response, parse_json
@@ -15,6 +16,7 @@ ASSISTANT_POLICY = AIRequestPolicy(
     purpose="assistant", max_request_bytes=1024 * 1024, max_response_bytes=64 * 1024,
     connect_timeout=5, read_timeout=25,
 )
+_REPLY_FIELD = re.compile(r'"(?:answer|application_ids|source_ids)"\s*:')
 SYSTEM_PROMPT = (
     'You are the AW Center application guide. Answer in the user\'s language. '
     'Use only the authorized guide below to explain documented capabilities, '
@@ -44,7 +46,7 @@ def _validate_result(result):
     if not isinstance(result, dict) or set(result) != {"answer", "application_ids", "source_ids"}:
         raise invalid_response()
     answer = result["answer"]
-    if not isinstance(answer, str) or not answer.strip() or len(answer) > 8000:
+    if not isinstance(answer, str) or not answer.strip() or len(answer) > 8000 or "\x00" in answer:
         raise invalid_response()
     try:
         answer.encode("utf-8")
@@ -71,11 +73,33 @@ def _unwrap_json_block(content: str) -> str:
     return body
 
 
-def _parse_reply(content):
-    """Accept prose without cards; keep structured replies strictly validated."""
+def _reply_payload(content: str) -> str:
+    """Isolate a single assistant object when the model adds introductory prose."""
     payload = _unwrap_json_block(content)
+    if payload != content or content.lstrip().startswith(("{", "[")):
+        return payload
+    # Keep ordinary Markdown examples intact. Never cherry-pick one of several
+    # objects or treat a malformed assistant envelope as displayable prose.
+    start = content.find("{")
+    if start < 0 or not _REPLY_FIELD.search(content, start):
+        return content
+    end = content.rfind("}") + 1
+    if end <= start or any(char in "{}[]" for char in content[:start] + content[end:]):
+        raise invalid_response()
+    return content[start:end]
+
+
+def _parse_reply(content: str):
+    """Accept prose without cards; keep structured replies strictly validated."""
+    content = content.removeprefix("\ufeff")
+    payload = _reply_payload(content)
     try:
-        return parse_json(payload)
+        result = parse_json(payload)
+        if isinstance(result, str) and result.lstrip().startswith("{"):
+            # Some models encode the entire object as a JSON string.
+            payload = result
+            return parse_json(payload)
+        return result
     except (ValueError, TypeError, RecursionError, OverflowError):
         # A broken structured reply must not bypass schema validation as prose.
         if payload != content or content.lstrip().startswith(("{", "[")):
@@ -120,7 +144,11 @@ def answer_question(user, *, message: str, history: list[dict[str, str]], curren
     messages.extend(ChatMessage(row["role"], row["content"]) for row in data["history"])
     messages.append(ChatMessage("user", data["message"]))
     with owner_configuration(user) as configuration:
-        result = _parse_reply(complete_text(messages, policy=ASSISTANT_POLICY, configuration=configuration))
+        content = complete_text(
+            messages, policy=ASSISTANT_POLICY, configuration=configuration,
+            accept_plain_text=lambda text: not text.lstrip().lower().startswith(("<!doctype html", "<html")),
+        )
+    result = _parse_reply(content)
     _validate_result(result)
     return {
         "answer": result["answer"],

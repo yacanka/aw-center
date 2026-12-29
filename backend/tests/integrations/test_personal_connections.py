@@ -89,6 +89,23 @@ class PersonalConnectionTests(TestCase):
         self.assertEqual([message.content for message in messages], ["Reply with OK only."])
         self.assertEqual(complete.call_args.kwargs["configuration"].token, "owner-token")
 
+    @patch("integrations.ai.transport.tls_post")
+    def test_plain_text_connection_check_requires_the_requested_acknowledgement(self, post):
+        provider = post.return_value.__enter__.return_value
+        provider.status_code = 200
+        provider.headers = {"Content-Type": "text/plain"}
+        url = BASE + "ai-chat/connection/"
+        provider.iter_content.return_value = [b"private upstream error"]
+        response = self.client.post(url, {"token": "owner-token"}, format="json")
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.json()["code"], "AI_RESPONSE_INVALID")
+        self.assertNotIn(b"private", response.content)
+        self.assertEqual(self.client.get(url).json()["state"], "disconnected")
+        provider.iter_content.return_value = [b"OK\r\n"]
+        response = self.client.post(url, {"token": "owner-token"}, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["state"], "connected")
+
     @override_settings(AWCENTER_DEPLOYMENT_MODE="development")
     def test_master_key_derives_separate_provider_and_environment_ciphers(self):
         providers = ("jira", "ai-chat", "docproof", "numarator")

@@ -74,7 +74,7 @@ class AssistantServiceTests(TestCase):
     def test_invalid_model_schema_fails_safely(self):
         valid = {"answer": "Help", "application_ids": [], "source_ids": []}
         invalid = [None, [], {}, {**valid, "answer": 2}, {**valid, "answer": " "},
-                   {**valid, "answer": "x" * 8001}, {**valid, "answer": "\ud800"},
+                   {**valid, "answer": "x" * 8001}, {**valid, "answer": "\ud800"}, {**valid, "answer": "x\x00"},
                    {**valid, "application_ids": "compare"}, {**valid, "source_ids": None},
                    {**valid, "application_ids": [1]}, {**valid, "source_ids": [{}]}]
         for result in invalid:
@@ -84,6 +84,19 @@ class AssistantServiceTests(TestCase):
                     self.call()
                 self.assertEqual(raised.exception.code, "AI_RESPONSE_INVALID")
                 self.assertEqual(raised.exception.response_status, 502)
+
+    def test_wrapped_reply_does_not_expose_the_model_schema(self):
+        payload = json.dumps({
+            "answer": "Dosyaları {seçin}.", "application_ids": ["compare", "users"], "source_ids": [],
+        })
+        for content in (f"Yanıtım:\n{payload}", f"İşte yanıt:\n```json\n{payload}\n```",
+                        f"```json {payload}```", f"\ufeff{payload}", json.dumps(payload)):
+            with self.subTest(content=content[:20]):
+                self.post.return_value = provider_response(content=content)
+                result = self.call()
+                self.assertEqual(result["answer"], "Dosyaları {seçin}.")
+                self.assertEqual([item["id"] for item in result["applications"]], ["compare"])
+                self.assertEqual(result["sources"], [])
 
     def test_plain_text_is_returned_without_navigation_cards(self):
         for content in ('Merhaba, nasıl yardımcı olabilirim?', 'broken', 'x' * 8000,
@@ -101,7 +114,11 @@ class AssistantServiceTests(TestCase):
             self.assertEqual(raised.exception.code, "AI_RESPONSE_INVALID")
 
     def test_malformed_provider_json_is_rejected(self):
-        for content in ('{"answer":', '{"answer":"one","answer":"two"}',
+        for content in ('{"answer":', '{"answer":"one","answer":"two"}', json.dumps('{"answer":'),
+                        'Yanıt: [{"answer":"one","application_ids":[],"source_ids":[]}]',
+                        'Yanıt: {"answer":"one","application_ids":[],"source_ids":[]} {"answer":',
+                        'Yanıt:\n{"answer":"private","source_ids":', 'Yanıt: {"application_ids":true}',
+                        'Yanıt: {"answer":"one","answer":"two","application_ids":[],"source_ids":[]}',
                         '```json\n{"answer":\n```', '```json\n{}', '‘’’json\n{}\n‘’’',
                         '```json\n{}\n```\n```json\n{}\n```'):
             self.post.return_value = provider_response(content=content)

@@ -2,6 +2,7 @@
 
 import json
 import math
+from collections.abc import Callable
 from typing import Any
 
 import requests
@@ -66,10 +67,16 @@ def read_bounded_body(response, maximum_bytes: int) -> bytes:
     return bytes(body)
 
 
-def read_chat_content(response, maximum_bytes: int) -> str:
-    """Require completed chat JSON and nonempty UTF-8 text; hide provider details."""
+def read_chat_content(response, maximum_bytes: int, *,
+                      accept_plain_text: Callable[[str], bool] | None = None) -> str:
+    """Require a chat envelope unless the caller explicitly accepts plain UTF-8."""
     try:
         content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if content_type == "text/plain" and accept_plain_text is not None:
+            text = read_bounded_body(response, maximum_bytes).decode("utf-8-sig")
+            if not text.strip() or "\x00" in text or not accept_plain_text(text):
+                raise invalid_response()
+            return text
         if content_type != "application/json":
             raise ValueError("Expected JSON")
         result = parse_json(read_bounded_body(response, maximum_bytes).decode("utf-8"))
@@ -87,16 +94,18 @@ def read_chat_content(response, maximum_bytes: int) -> str:
         raise invalid_response() from None
 
 
-def request_text(payload: dict[str, Any], *, policy: AIRequestPolicy, configuration: AIConfiguration) -> str:
+def request_text(payload: dict[str, Any], *, policy: AIRequestPolicy, configuration: AIConfiguration,
+                 accept_plain_text: Callable[[str], bool] | None = None) -> str:
     """Post the validated payload once, enforcing the stricter caller/provider limits."""
     timeout = (min(policy.connect_timeout, configuration.connect_timeout),
                min(policy.read_timeout, configuration.read_timeout))
     maximum_bytes = min(policy.max_response_bytes, configuration.max_response_bytes)
+    accept = "application/json, text/plain;q=0.9" if accept_plain_text is not None else "application/json"
     try:
         with tls_post(
             configuration.url,
             json=payload,
-            headers={"Accept": "application/json", "Content-Type": "application/json; charset=utf-8",
+            headers={"Accept": accept, "Content-Type": "application/json; charset=utf-8",
                      "Authorization": f"Bearer {configuration.token}"},
             timeout=timeout, stream=True, allow_redirects=False,
             auth=_BearerAuth(configuration.token),
@@ -107,7 +116,7 @@ def request_text(payload: dict[str, Any], *, policy: AIRequestPolicy, configurat
                 raise AIServiceError(
                     "The AI service rejected the request.", "AI_UPSTREAM_REJECTED", 502,
                 )
-            return read_chat_content(response, maximum_bytes)
+            return read_chat_content(response, maximum_bytes, accept_plain_text=accept_plain_text)
     except requests.RequestException:
         raise AIServiceError(
             "The AI service is unavailable.", "AI_UNAVAILABLE", 503,

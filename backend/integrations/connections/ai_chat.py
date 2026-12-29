@@ -32,6 +32,7 @@ def validate_connection(credential: str) -> None:
             [ChatMessage("user", "Reply with OK only.")],
             policy=AIRequestPolicy("connection-check", 2048, 64 * 1024, 3, 6),
             configuration=resolve_configuration(credential),
+            accept_plain_text=lambda text: text.strip() == "OK",
         )
     except AIServiceError as error:
         if error.code == "AI_AUTH_REJECTED":

@@ -223,7 +223,7 @@ class AIClientTests(SimpleTestCase):
 
     @patch("integrations.ai.transport.tls_post")
     def test_wrong_content_type_is_rejected(self, post):
-        for content_type in ("text/html", "text/event-stream", ""):
+        for content_type in ("text/plain", "text/html", "text/event-stream", ""):
             post.return_value = self.response(content_type=content_type)
             with self.subTest(content_type=content_type), self.assertRaises(AIServiceError) as raised:
                 self.call()

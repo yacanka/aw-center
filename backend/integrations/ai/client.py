@@ -1,6 +1,6 @@
 """Stateless AI queries; domain prompts and result schemas remain with callers."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -48,11 +48,13 @@ def _copied_messages(messages: Sequence[ChatMessage]) -> list[dict[str, str]]:
 
 
 def complete_text(messages: Sequence[ChatMessage], *, policy: AIRequestPolicy,
-                  configuration: AIConfiguration) -> str:
+                  configuration: AIConfiguration,
+                  accept_plain_text: Callable[[str], bool] | None = None) -> str:
     """Return completed text from one request with caller-owned immutable limits.
 
     Invalid input/configuration fails before network access. Only model/messages/
     stream are sent. No history, credentials or mutable session survives this call.
+    A caller may explicitly validate a text/plain body in lieu of the chat envelope.
     """
     policy = _validated_policy(policy)
     copied_messages = _copied_messages(messages)
@@ -62,7 +64,8 @@ def complete_text(messages: Sequence[ChatMessage], *, policy: AIRequestPolicy,
     encoded_payload = request_json.dumps(payload, allow_nan=False).encode("utf-8")
     if len(encoded_payload) > policy.max_request_bytes:
         raise invalid_input()
-    return request_text(payload, policy=policy, configuration=configuration)
+    return request_text(payload, policy=policy, configuration=configuration,
+                        accept_plain_text=accept_plain_text)
 
 
 def complete_json(messages: Sequence[ChatMessage], *, policy: AIRequestPolicy,

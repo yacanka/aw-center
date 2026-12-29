@@ -55,6 +55,45 @@ class AssistantAPITests(CatalogTestMixin, TestCase):
             "answer": "Merhaba, nasıl yardımcı olabilirim?", "applications": [], "sources": [],
         })
 
+    def test_plain_http_body_is_normalized_for_home_chat(self):
+        answer = "İlk adım\n**Dosyayı seçin.**"
+        provider = self.post.return_value.__enter__.return_value
+        provider.headers = {"Content-Type": "Text/Plain; charset=UTF-8"}
+        body = answer.encode("utf-8")
+        provider.iter_content.return_value = [body[:1], body[1:]]
+        response = self.send({"message": "Help", "current_path": "/home"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"answer": answer, "applications": [], "sources": []})
+        self.post.assert_called_once()
+        self.assertIn("text/plain", self.post.call_args.kwargs["headers"]["Accept"])
+
+    @override_settings(AI_API_MAX_RESPONSE_BYTES=1024)
+    def test_plain_http_body_obeys_lower_provider_byte_limit(self):
+        provider = self.post.return_value.__enter__.return_value
+        provider.headers = {"Content-Type": "text/plain"}
+        body = ("ğ" * 512).encode("utf-8")
+        provider.iter_content.return_value = [body]
+        self.assertEqual(self.send().status_code, 200)
+        provider.iter_content.return_value = [body, b"!"]
+        self.assertEqual(self.send().json()["code"], "AI_RESPONSE_INVALID")
+
+    def test_unusable_provider_bodies_are_not_returned_as_chat_text(self):
+        for mime, body in (
+            ("text/plain", b"  "), ("text/plain", b"\xff"), ("text/plain", b"x" * 8001),
+            ("text/plain", b"<html>private</html>"), ("text/plain", b'{"error":"private"}'),
+            ("text/plain", b"private\x00"),
+            ("text/html", b"<html>private</html>"), ("text/event-stream", b"data: private"),
+            ("application/json", b"private"),
+        ):
+            with self.subTest(mime=mime, size=len(body)):
+                provider = self.post.return_value.__enter__.return_value
+                provider.headers = {"Content-Type": mime}
+                provider.iter_content.return_value = [body]
+                response = self.send()
+                self.assertEqual(response.status_code, 502)
+                self.assertEqual(response.json()["code"], "AI_RESPONSE_INVALID")
+                self.assertNotIn(b"private", response.content)
+
     def test_missing_credential_requires_connection_without_a_provider_request(self):
         from integrations.connections.service import ConnectionsError
 
