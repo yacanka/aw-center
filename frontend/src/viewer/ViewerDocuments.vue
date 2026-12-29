@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { NButton, NInput, NModal, type DataTableColumns } from 'naive-ui'
 import { compdocDashboardFilters } from '@/features/compliance/api/compdocQuickFilters'
 import { workflowHolder } from '@/features/compliance/api/compdocStatus'
+import CertificationEmptyState from '@/features/compliance/components/CertificationEmptyState.vue'
 import {
   deliveryFilterLabel,
   humanizeCompdocStatus
@@ -150,7 +151,7 @@ function closeDocument() {
 </script>
 
 <template>
-  <n-card title="Proje dokümanları">
+  <n-card size="small" title="Proje dokümanları">
     <template #header-extra
       ><n-button :loading="loading" @click="revision++">{{
         error ? 'Kaynağı yenile' : 'Yenile'
@@ -167,12 +168,14 @@ function closeDocument() {
     >
     <n-flex class="tools" align="center">
       <NInput
+        size="small"
         v-model:value="search"
         clearable
         placeholder="Ad, numara veya şirket ara"
         :input-props="{ 'aria-label': 'Ad, numara veya şirket ara' }"
       />
       <NInput
+        size="small"
         v-model:value="companyFilter"
         clearable
         placeholder="Şirkete göre filtrele"
@@ -185,6 +188,7 @@ function closeDocument() {
     </n-flex>
     <n-data-table
       :data="scoped"
+      :theme-overrides="{ emptyPadding: '0' }"
       :columns="columns"
       :loading="loading"
       :row-key="(row: ViewerDocument) => row.id"
@@ -192,7 +196,14 @@ function closeDocument() {
       :pagination="{ pageSize: 25 }"
       size="small"
       striped
-    />
+    >
+      <template #empty>
+        <CertificationEmptyState
+          v-if="!loading && !error"
+          :description="documents.length ? 'Filtrelerle eşleşen doküman yok' : 'Henüz doküman yok'"
+        />
+      </template>
+    </n-data-table>
     <NModal
       :show="!!selected"
       preset="card"

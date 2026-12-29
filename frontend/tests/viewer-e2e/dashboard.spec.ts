@@ -281,6 +281,9 @@ for (const [width, theme] of [
     await expect(family).toBeVisible()
     await expect(family.getByText('TC Sertifikası')).toHaveCount(0)
     await expect(family).toHaveCSS('color-scheme', theme)
+    const appFont = await page.locator('html').evaluate((root) => getComputedStyle(root).fontFamily)
+    expect(appFont).toMatch(/^v-sans,/)
+    await expect(family).toHaveCSS('font-family', appFont)
     await family.hover()
     await expect(family.getByText('Özgür', { exact: true })).toHaveCSS(
       'text-decoration-line',

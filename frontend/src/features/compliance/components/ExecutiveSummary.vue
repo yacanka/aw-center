@@ -1,7 +1,12 @@
 <template>
-  <section class="executive">
-    <n-text strong>{{ t('Panel Health', 'Panel durumu') }}</n-text>
-    <div class="scroll" tabindex="0" role="region" :aria-label="t('Panel Health', 'Panel durumu')">
+  <n-card class="executive" size="small" :title="t('Panel Health', 'Panel durumu')">
+    <div
+      v-if="rows.length"
+      class="scroll"
+      tabindex="0"
+      role="region"
+      :aria-label="t('Panel Health', 'Panel durumu')"
+    >
       <n-table size="small" :single-line="false">
         <thead>
           <tr>
@@ -39,20 +44,21 @@
           </tr>
         </tbody>
       </n-table>
-      <n-empty v-if="!rows.length" :description="t('No panel data', 'Panel verisi yok')" />
     </div>
-    <n-text depth="3">{{
+    <CertificationEmptyState v-else :description="t('No panel data', 'Panel verisi yok')" />
+    <n-text v-if="rows.length" depth="3">{{
       t(
         'On track at 0% delayed · Attention up to 10% · Critical above 10%. Select a panel to filter metrics and risks.',
         '%0 gecikme planla uyumlu · %10 dahil dikkat · %10 üzeri kritik. Ölçümleri ve riskleri filtrelemek için panel seçin.'
       )
     }}</n-text>
-  </section>
+  </n-card>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import { NTable, useThemeVars } from 'naive-ui'
+import CertificationEmptyState from './CertificationEmptyState.vue'
 import { errorText as t } from '@/shared/api/errorLanguage'
 import type { CompDocDashboardSummary, DashboardPanel } from '../models/compdocDashboard'
 import { delayedCount, panelHealth } from '../models/executive'
@@ -99,8 +105,6 @@ function panelLink(row: DashboardPanel, slice: string) {
 
 <style scoped>
 .executive {
-  display: grid;
-  gap: 14px;
   margin-bottom: 16px;
   min-width: 0;
 }
@@ -110,6 +114,7 @@ function panelLink(row: DashboardPanel, slice: string) {
 .scroll {
   overflow: auto;
   max-height: 340px;
+  margin-block-end: 12px;
 }
 .scroll table {
   min-width: 780px;

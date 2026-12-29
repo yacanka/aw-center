@@ -12,20 +12,10 @@
   </n-alert>
 
   <n-spin :show="loading" content-style="container: certification-dashboard / inline-size">
-    <n-empty v-if="!summary && !loading && !error" description="No dashboard data is available." />
+    <n-card v-if="!summary && !loading && !error" size="small">
+      <CertificationEmptyState description="No dashboard data is available." />
+    </n-card>
     <template v-else-if="summary && focusedAnalytics">
-      <n-flex justify="space-between" align="center" class="views">
-        <n-tabs v-model:value="view" type="segment" class="view-tabs">
-          <n-tab name="detailed">{{ errorText('Detailed Dashboard', 'Detaylı pano') }}</n-tab>
-          <n-tab name="executive">{{ errorText('Executive Summary', 'Yönetici özeti') }}</n-tab>
-        </n-tabs>
-        <GeneratePresentation
-          v-if="loadPresentation"
-          :project="project"
-          :summary="summary"
-          :load-presentation="loadPresentation"
-        />
-      </n-flex>
       <DashboardSummary
         :scope="focusedAnalytics"
         :panels="summary.panel_groups"
@@ -34,7 +24,20 @@
         :updated="formattedGeneratedAt"
         :slice-route="sliceRoute"
         @focus="focusScope"
-      />
+      >
+        <n-flex justify="space-between" align="center" :size="8">
+          <n-tabs v-model:value="view" type="segment" size="small" class="view-tabs">
+            <n-tab name="detailed">{{ errorText('Detailed Dashboard', 'Detaylı pano') }}</n-tab>
+            <n-tab name="executive">{{ errorText('Executive Summary', 'Yönetici özeti') }}</n-tab>
+          </n-tabs>
+          <GeneratePresentation
+            v-if="loadPresentation"
+            :project="project"
+            :summary="summary"
+            :load-presentation="loadPresentation"
+          />
+        </n-flex>
+      </DashboardSummary>
       <template v-if="view === 'executive'">
         <n-alert
           v-if="qualityRows.length"
@@ -109,6 +112,7 @@ import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { errorText } from '@/shared/api/errorLanguage'
 import { computed, ref } from 'vue'
 import GeneratePresentation from './GeneratePresentation.vue'
+import CertificationEmptyState from './CertificationEmptyState.vue'
 import DashboardSummary from './DashboardSummary.vue'
 import ExecutiveSummary from './ExecutiveSummary.vue'
 import { qualityRules } from '../models/qualityRules'
@@ -220,9 +224,6 @@ function sliceRoute(query: Record<string, string>): RouteLocationRaw {
 </script>
 
 <style scoped>
-.views {
-  margin-bottom: 16px;
-}
 .view-tabs {
   width: min(100%, 420px);
 }

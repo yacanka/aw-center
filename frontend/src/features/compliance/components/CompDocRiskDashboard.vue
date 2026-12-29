@@ -1,9 +1,9 @@
 <template>
-  <n-card class="risk-card" :bordered="false">
+  <n-card class="risk-card" size="small">
     <template #header>
       <n-flex justify="space-between" align="center">
         <div>
-          <div class="card-title">Risky documents</div>
+          <div>Risky documents</div>
           <n-text depth="3" class="card-subtitle">
             Ranked by target dates, release age and missing metadata
           </n-text>
@@ -41,7 +41,7 @@
       <n-button size="small" @click="retry++">Retry</n-button>
     </n-alert>
     <n-spin v-else-if="loading" aria-label="Loading risky documents" />
-    <n-empty v-else-if="!result?.results.length" :description="emptyDescription" size="small" />
+    <CertificationEmptyState v-else-if="!result?.results.length" :description="emptyDescription" />
     <n-scrollbar v-else style="max-height: 470px; height: auto">
       <n-collapse accordion>
         <n-collapse-item
@@ -146,6 +146,7 @@
 
 <script setup lang="ts">
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import CertificationEmptyState from './CertificationEmptyState.vue'
 import { ChevronRight20Regular } from '@vicons/fluent'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRouter, type RouteLocationRaw } from 'vue-router'

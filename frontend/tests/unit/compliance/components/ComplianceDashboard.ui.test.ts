@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('naive-ui', () => ({
   NTable: { template: '<table><slot /></table>' },
+  NEmpty: { name: 'NEmpty', template: '<div />' },
   useMessage: () => ({ warning: mocks.warning }),
   useThemeVars: () => ({
     value: { textColor3: '#888', cardColor: '#fff', errorColor: '#d03050', successColor: '#18a058' }

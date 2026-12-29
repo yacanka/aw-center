@@ -61,33 +61,40 @@ function choose(id: string | null) {
 
 <template>
   <section class="summary">
-    <n-flex align="center" justify="space-between" :size="8">
-      <n-select
-        class="scope"
-        size="small"
-        clearable
-        filterable
-        :value="selected?.id ?? null"
-        :placeholder="t('All panels', 'Tüm paneller')"
-        :input-props="{ 'aria-label': t('Panel or ATA', 'Panel veya ATA') }"
-        :options="options"
-        @update:value="choose"
-      />
-      <n-flex align="center" :size="8">
-        <n-text
-          >{{ t('Planned', 'Planlanan') }}
-          <strong>{{ scope.performance.scheduled.filled }}</strong></n-text
-        >
-        <n-tag
-          size="small"
-          :type="variance < 0 ? 'error' : variance > 0 ? 'success' : 'info'"
-          :bordered="false"
-        >
-          {{ varianceLabel }}
-        </n-tag>
-        <n-text depth="3" class="updated">{{ t('Updated', 'Güncellendi') }} {{ updated }}</n-text>
+    <n-card size="small" class="dashboard-toolbar" :content-style="{ padding: '12px' }">
+      <n-flex vertical :size="12">
+        <slot />
+        <n-flex align="center" justify="space-between" :size="8">
+          <n-select
+            class="scope"
+            size="small"
+            clearable
+            filterable
+            :value="selected?.id ?? null"
+            :placeholder="t('All panels', 'Tüm paneller')"
+            :input-props="{ 'aria-label': t('Panel or ATA', 'Panel veya ATA') }"
+            :options="options"
+            @update:value="choose"
+          />
+          <n-flex align="center" :size="8">
+            <n-text
+              >{{ t('Planned', 'Planlanan') }}
+              <strong>{{ scope.performance.scheduled.filled }}</strong></n-text
+            >
+            <n-tag
+              size="small"
+              :type="variance < 0 ? 'error' : variance > 0 ? 'success' : 'info'"
+              :bordered="false"
+            >
+              {{ varianceLabel }}
+            </n-tag>
+            <n-text depth="3" class="updated"
+              >{{ t('Updated', 'Güncellendi') }} {{ updated }}</n-text
+            >
+          </n-flex>
+        </n-flex>
       </n-flex>
-    </n-flex>
+    </n-card>
     <div class="metrics">
       <router-link
         v-for="item in metrics"
@@ -106,6 +113,9 @@ function choose(id: string | null) {
 .summary {
   margin-bottom: 12px;
 }
+.dashboard-toolbar {
+  margin-block-end: 12px;
+}
 .scope {
   width: min(100%, 300px);
 }
@@ -116,7 +126,6 @@ function choose(id: string | null) {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
-  margin-top: 8px;
 }
 .metric {
   display: flex;

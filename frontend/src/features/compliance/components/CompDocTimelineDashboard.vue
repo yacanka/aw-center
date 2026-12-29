@@ -1,10 +1,10 @@
 <template>
-  <div class="timeline-stack">
-    <n-card class="chart-card burndown-card" :bordered="false">
+  <div class="timeline-stack" :class="{ 'timeline-stack--empty': !documentCount && !hasTimeline }">
+    <n-card class="chart-card burndown-card" size="small">
       <template #header>
         <n-flex align="center" justify="space-between" :size="[12, 8]">
           <div class="burndown-heading">
-            <div class="card-title">Schedule and delivery burndown</div>
+            <div>Schedule and delivery burndown</div>
             <n-text depth="3" class="card-subtitle">Remaining documents over time</n-text>
           </div>
           <div v-if="remaining" class="remaining-today" role="group" aria-label="Remaining today">
@@ -41,40 +41,43 @@
         <n-tag v-if="tc" size="small" type="success">TC · {{ formatTurkishDate(tc.date) }}</n-tag>
         <n-tag v-if="stc" size="small" type="info">STC · {{ formatTurkishDate(stc.date) }}</n-tag>
       </n-flex>
-      <div class="timeline-surface">
+      <div v-if="hasTimeline" class="timeline-surface">
         <!-- Panel changes can replace a horizontal annotation with Today at the same index. -->
-        <Line v-if="hasTimeline" :data="chartData" :options="chartOptions" update-mode="none" />
-        <n-empty v-else description="No schedule or delivery events" size="small" />
+        <Line :data="chartData" :options="chartOptions" update-mode="none" />
       </div>
+      <CertificationEmptyState v-else description="No schedule or delivery events" />
     </n-card>
 
-    <n-card class="metric-card" title="Document release status" :bordered="false">
-      <div v-for="item in metrics" :key="item.key" class="metric">
-        <n-flex justify="space-between" align="center">
-          <span>{{ item.label }}</span>
-          <strong>{{ item.value.percentage }}%</strong>
-        </n-flex>
-        <n-progress
-          type="line"
-          :percentage="item.value.percentage"
-          :show-indicator="false"
-          :height="10"
-          :border-radius="8"
-          :color="item.color"
-          :rail-color="themeVars.railColor"
-        />
-        <n-text depth="3" class="metric-caption">
-          {{ item.value.filled }} of {{ documentCount }} documents
-          <template v-if="item.key === 'planned'"> · Current target due by today</template>
-          <template v-else-if="item.key === 'actual'"> · Delivery date recorded</template>
-        </n-text>
-      </div>
+    <n-card class="metric-card" size="small" title="Document release status">
+      <CertificationEmptyState v-if="!documentCount" description="No document release data" />
+      <template v-else>
+        <div v-for="item in metrics" :key="item.key" class="metric">
+          <n-flex justify="space-between" align="center">
+            <span>{{ item.label }}</span>
+            <strong>{{ item.value.percentage }}%</strong>
+          </n-flex>
+          <n-progress
+            type="line"
+            :percentage="item.value.percentage"
+            :show-indicator="false"
+            :height="10"
+            :border-radius="8"
+            :color="item.color"
+            :rail-color="themeVars.railColor"
+          />
+          <n-text depth="3" class="metric-caption">
+            {{ item.value.filled }} of {{ documentCount }} documents
+            <template v-if="item.key === 'planned'"> · Current target due by today</template>
+            <template v-else-if="item.key === 'actual'"> · Delivery date recorded</template>
+          </n-text>
+        </div>
+      </template>
     </n-card>
 
-    <n-card v-if="SHOW_PENDING_DAYS" class="chart-card" :bordered="false">
+    <n-card v-if="SHOW_PENDING_DAYS" class="chart-card" size="small">
       <template #header>
         <div>
-          <div class="card-title">Accumulated pending days</div>
+          <div>Accumulated pending days</div>
           <n-text depth="3" class="card-subtitle">Time spent in each workflow stage</n-text>
         </div>
       </template>
@@ -89,6 +92,7 @@
 import { computed } from 'vue'
 import { useThemeVars } from 'naive-ui'
 import { Bar, Line } from 'vue-chartjs'
+import CertificationEmptyState from './CertificationEmptyState.vue'
 import type {
   CertificationTargets,
   DashboardMetric,
@@ -231,21 +235,19 @@ const metrics = computed(() => [
   gap: 16px;
   min-width: 0;
 }
+.timeline-stack--empty {
+  grid-template-rows: auto auto;
+  align-content: start;
+}
 
 .chart-card,
 .metric-card {
   min-width: 0;
-  background: linear-gradient(145deg, rgba(37, 99, 235, 0.04), transparent 44%);
-}
-
-.card-title {
-  font-size: 16px;
-  font-weight: 650;
 }
 
 .card-subtitle,
 .metric-caption {
-  font-size: 12px;
+  font-size: v-bind('themeVars.fontSizeSmall');
 }
 
 .burndown-heading {

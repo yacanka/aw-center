@@ -141,6 +141,7 @@ async function download() {
 }
 .png-surface.transparent :deep(.n-card) {
   background: transparent;
+  border-color: transparent;
 }
 .chart-actions {
   margin-bottom: 8px;

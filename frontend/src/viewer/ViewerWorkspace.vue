@@ -217,7 +217,6 @@ onBeforeUnmount(() => sourceRequest?.abort())
 }
 .viewer.documents {
   max-width: none;
-  padding-inline: min(12px, var(--app-gutter));
 }
 .viewer > .n-alert {
   margin-bottom: 16px;

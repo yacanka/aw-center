@@ -1,5 +1,5 @@
 <template>
-  <n-card title="Panel breakdown" class="dashboard-card">
+  <n-card title="Panel breakdown" class="dashboard-card" size="small">
     <n-tabs
       v-model:value="mode"
       type="line"
@@ -40,6 +40,7 @@
     </n-tabs>
     <n-data-table
       size="small"
+      :theme-overrides="{ emptyPadding: '0' }"
       striped
       :loading="loading"
       :columns="columns"
@@ -48,8 +49,12 @@
       :max-height="250"
       :row-key="(row: DashboardPanel) => row.id"
       :row-props="rowProps"
-    />
-    <n-text depth="3" class="panel-hint">
+    >
+      <template #empty>
+        <CertificationEmptyState v-if="!loading" description="No panel data" />
+      </template>
+    </n-data-table>
+    <n-text v-if="panels.length" depth="3" class="panel-hint">
       <template v-if="mode !== 'ata'">
         Each {{ mode === 'cover' ? 'cover page number' : 'document name' }} counts once per panel.
         Blank values count separately. Each group uses its least advanced status.
@@ -62,6 +67,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import CertificationEmptyState from './CertificationEmptyState.vue'
 import { humanizeCompdocStatus } from '@/features/compliance/api/compdocWorkspace'
 import type { CompdocOption } from '@/features/compliance/api/compdocCatalog'
 import type { DataTableColumns } from 'naive-ui'

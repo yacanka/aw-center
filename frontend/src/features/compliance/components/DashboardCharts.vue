@@ -1,5 +1,8 @@
 <template>
-  <div class="dashboard-grid" :class="{ capturing: capture }">
+  <div
+    class="dashboard-grid"
+    :class="{ capturing: capture, 'dashboard-grid--empty': !focusedAnalytics.total }"
+  >
     <div class="dashboard-column">
       <CompDocStatusDashboard
         :scale="capture"
@@ -44,10 +47,10 @@
             >
           </n-tabs>
         </template>
-        <template v-if="categoryFilter !== 'issued'" #distribution-extra>
+        <template v-if="categoryFilter !== 'issued' && mocRows.length" #distribution-extra>
           <section class="moc-distribution">
             <h3 class="distribution-heading">Not issued by MoC</h3>
-            <n-text v-if="mocRows.length" depth="3">{{
+            <n-text depth="3">{{
               errorText(
                 'Each method counts once per document. Shares can exceed 100% in total.',
                 'Her yöntem belge başına bir kez sayılır. Oranların toplamı %100’ü aşabilir.'
@@ -58,7 +61,6 @@
               <strong>{{ item.count }}</strong>
               <n-text depth="3">{{ item.percentage }}%</n-text>
             </div>
-            <n-text v-if="!mocRows.length" depth="3">No unissued documents</n-text>
           </section>
         </template>
       </CompDocStatusDashboard>
@@ -226,6 +228,9 @@ const mocRows = computed(() =>
   gap: 16px;
   min-width: 0;
 }
+.dashboard-grid--empty .dashboard-column {
+  align-content: start;
+}
 
 @container certification-dashboard (min-width: 960px) {
   .dashboard-grid {
@@ -235,10 +240,5 @@ const mocRows = computed(() =>
 
 .dashboard-grid.capturing {
   margin: 0;
-}
-
-/* Live cards blend a translucent gradient into the surrounding dashboard. */
-.dashboard-grid.capturing :deep(.n-card) {
-  background-color: v-bind('themeVars.cardColor');
 }
 </style>

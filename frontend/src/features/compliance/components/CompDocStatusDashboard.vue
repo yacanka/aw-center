@@ -1,27 +1,33 @@
 <template>
-  <n-card class="dashboard-card" :bordered="false">
+  <n-card class="dashboard-card" size="small">
     <template #header>
       <n-flex align="center" justify="space-between">
         <div>
-          <div class="card-title">{{ title }}</div>
+          <div>{{ title }}</div>
           <n-text depth="3" class="card-subtitle">{{ subtitle }}</n-text>
         </div>
         <slot name="filter" />
       </n-flex>
     </template>
-    <div class="status-layout">
+    <CertificationEmptyState v-if="!total" :description="emptyDescription" />
+    <div
+      v-if="
+        total || displayGroups.some((group) => group.rows.length) || $slots['distribution-extra']
+      "
+      class="status-layout"
+      :class="{ 'status-layout--empty': !total }"
+    >
       <div
+        v-if="total"
         class="chart-stage"
         :style="layout && { paddingTop: layout.above + 'px', paddingBottom: layout.below + 'px' }"
       >
         <div class="chart-surface">
           <Doughnut
-            v-if="total"
             :data="chartData"
             :options="chartOptions"
             :plugins="[centerTextPlugin, labelPlugin]"
           />
-          <n-empty v-else :description="emptyDescription" size="small" />
         </div>
         <svg v-if="layout" class="slice-labels" aria-hidden="true" :style="{ font: labelFont }">
           <g :transform="`translate(0 ${layout.above})`">
@@ -103,6 +109,7 @@
 
 <script setup lang="ts">
 import { workflowHolder } from '../api/compdocStatus'
+import CertificationEmptyState from './CertificationEmptyState.vue'
 import { ChevronRight20Regular } from '@vicons/fluent'
 import { useThemeVars } from 'naive-ui'
 import type { CompdocOption } from '@/features/compliance/api/compdocCatalog'
@@ -252,16 +259,10 @@ const chartOptions = computed<ChartOptions<'doughnut'>>(() => {
 .dashboard-card {
   width: 100%;
   min-width: 0;
-  background: linear-gradient(145deg, rgba(59, 130, 246, 0.045), transparent 45%);
-}
-
-.card-title {
-  font-size: 16px;
-  font-weight: 650;
 }
 
 .card-subtitle {
-  font-size: 12px;
+  font-size: v-bind('themeVars.fontSizeSmall');
 }
 
 .status-layout {
@@ -269,6 +270,9 @@ const chartOptions = computed<ChartOptions<'doughnut'>>(() => {
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
   gap: 24px;
   align-items: center;
+}
+.status-layout--empty {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .chart-stage {

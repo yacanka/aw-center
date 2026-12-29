@@ -366,11 +366,9 @@ for (const theme of ['light', 'dark'] as const) {
       expect(riskBox.width).toBeCloseTo(health.width, 0)
       await page.getByText('Detailed Dashboard', { exact: true }).click()
       await expect(labels).toHaveText(['7 (%100)', '7 (%100)'])
-      // Distribution cards use a transparent gradient over the inherited theme surface.
-      const cardTheme = await card.evaluate((node) =>
-        getComputedStyle(node).getPropertyValue('--n-color')
-      )
-      await expect(catCard).toHaveCSS('--n-color', cardTheme)
+      const cardBackground = await card.evaluate((node) => getComputedStyle(node).backgroundColor)
+      await expect(catCard).toHaveCSS('background-color', cardBackground)
+      await expect(distributions.first()).toHaveCSS('background-color', cardBackground)
       const statusBox = await distributions.first().boundingBox()
       const catBox = await catCard.boundingBox()
       const graphBox = await page.locator('.dashboard-grid').boundingBox()
