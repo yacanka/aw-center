@@ -192,7 +192,8 @@ jobs:
         run: find dist -type f -print0 | sort -z | xargs -0 sha256sum > frontend.sha256
 
       - name: Run browser smoke tests against the release build
-        run: npm run test:e2e
+        # Keep the full suite inside the job budget while preserving order within each spec.
+        run: npm run test:e2e -- --workers=2
         env:
           AWCENTER_TEST_BUILT_DIST: '1'
 
@@ -383,7 +384,8 @@ jobs:
           tests.awcenter.test_mail_settings
           tests.users.test_password_reset_delivery
           tests.integrations.jira.test_reminder_notifications
-          tests.compliance.test_notifications
+          tests.integrations.test_notification_worker
+          tests.compliance.test_follows
           tests.releases.test_acknowledgements
           tests.awcenter.test_safe_logging
 
