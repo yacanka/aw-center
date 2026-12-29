@@ -1,8 +1,16 @@
 """Standard-library project fixture shared by launcher and Manager tests."""
 import json
 from pathlib import Path
+import socket
 
 from scripts.launcher.model import Project
+
+
+def unused_loopback_port() -> int:
+    """Let the OS choose a free port for a test that validates a manual port setting."""
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        return probe.getsockname()[1]
 
 
 def create_project(root: Path) -> Project:

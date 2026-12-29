@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from scripts.launcher import installation, installation_profiles as profiles
 from scripts.launcher import installation_readiness as readiness
-from scripts.tests.launcher_test_support import create_project
+from scripts.tests.launcher_test_support import create_project, unused_loopback_port
 from scripts.manager import operations
 
 
@@ -87,9 +87,11 @@ class LocalConfigurationFlowTests(unittest.TestCase):
         return self.launches[-1]
 
     def test_main_action_applies_manager_override_then_falls_back_when_cleared(self):
-        content = 'PORT=18001\nDEV_FRONTEND_PORT=15173\nLOG_LEVEL=DEBUG\n'
+        frontend_port = unused_loopback_port()
+        content = f'PORT=18001\nDEV_FRONTEND_PORT={frontend_port}\nLOG_LEVEL=DEBUG\n'
         self.source_env.write_text(content)
         first, values = self.run_manager(backend_port='18002')
+        self.assertEqual(first['frontend_port'], frontend_port)
         self.assertEqual(first['backend_port'], 18002)
         self.assertEqual(values['PORT'], '18002')
         self.assertEqual(values['LOG_LEVEL'], 'DEBUG')

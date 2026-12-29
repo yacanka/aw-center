@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.launcher import installation, installation_profiles as profiles
-from scripts.tests.launcher_test_support import create_project
+from scripts.tests.launcher_test_support import create_project, unused_loopback_port
 from scripts.manager import ensure, operations
 
 
@@ -62,17 +62,18 @@ class OneClickStartTests(unittest.TestCase):
 
     def test_updated_connection_uses_start_when_current_environment_is_ready(self):
         original = profiles.provision_profile(self.project, 'dev', self.home)
+        frontend_port = unused_loopback_port()
         ready = [{'status': 'ready'}]
         with patch.object(operations, '_project_for', return_value=self.project), \
              patch.object(installation, '_core_checks', return_value=ready), \
              patch('scripts.launcher.toolchain.inspect_toolchain', return_value=ready), \
              patch.object(installation, 'provision') as provision, patch.object(installation, 'start_profile') as start:
-            events = self.execute(frontend_port='15173')
+            events = self.execute(frontend_port=str(frontend_port))
             self.assertEqual(events[-1], {'type': 'done', 'ok': True}, events)
             provision.assert_not_called()
             start.assert_called_once()
         current = profiles.load_profile(self.project, 'dev', self.home)
-        self.assertEqual(current['frontend_port'], 15173)
+        self.assertEqual(current['frontend_port'], frontend_port)
         self.assertEqual(current['source_root'], original['source_root'])
 
     def test_changed_connection_still_prepares_when_another_requirement_is_missing(self):
@@ -81,7 +82,7 @@ class OneClickStartTests(unittest.TestCase):
              patch.object(installation, '_core_checks', return_value=[{'status': 'missing'}]), \
              patch('scripts.launcher.toolchain.inspect_toolchain', return_value=[]), \
              patch.object(installation, 'provision') as provision, patch.object(installation, 'start_profile') as start:
-            events = self.execute(frontend_port='15173')
+            events = self.execute(frontend_port=str(unused_loopback_port()))
             self.assertEqual(events[-1], {'type': 'done', 'ok': True}, events)
             provision.assert_called_once()
             start.assert_called_once()
