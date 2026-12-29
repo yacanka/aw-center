@@ -12,7 +12,7 @@ from orgs.models import ROLE_PERMISSIONS, Project, ProjectRoleAssignment
 from users.dashboard_role import is_dashboard_user
 
 from .artwork import image_response
-from .configuration import domains, field_states, selection
+from .configuration import domains, field_states, issue_check_providers, selection
 from .constants import ALLOWED_PROJECT_CAPABILITIES
 from .tc_certificates import has_project_certificate
 
@@ -70,7 +70,7 @@ def project_catalog(request):
     projects = accessible_projects(request.user)
     if capability:
         projects = projects.filter(pk__in=authorized_project_ids(request.user, capability, "viewer"))
-    projects = list(projects.select_related("group", "certificate").prefetch_related("module_links"))
+    projects = list(projects.select_related("group", "certificate", "configuration").prefetch_related("module_links"))
     roles = catalog_roles(request.user, projects)
     permissions = catalog_permissions(request.user, projects)
     payload = []
@@ -82,6 +82,13 @@ def project_catalog(request):
         role = item["roles"]["compliance"]
         if role and permissions.get(project.pk, set()) != set(ROLE_PERMISSIONS[role]):
             item["compliance_permissions"] = sorted(permissions.get(project.pk, ()))
+        if role and "integrate" in permissions.get(project.pk, ()):
+            providers = [
+                provider for provider in issue_check_providers(project)
+                if not dashboard_only or provider == "docproof"
+            ]
+            if providers:
+                item["issue_check_providers"] = providers
         if role and has_project_certificate(project):
             item["has_tc_certificate"] = True
         payload.append(item)

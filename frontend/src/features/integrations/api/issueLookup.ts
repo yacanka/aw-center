@@ -5,7 +5,8 @@ import { getApiErrorCode } from '@/shared/api/apiError'
 const MAX_PAGES = 20
 const issueOrder = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 
-export type IssueProvider = 'docproof' | 'teamcenter'
+export const ISSUE_PROVIDER_LABELS = { docproof: 'DocProof', teamcenter: 'Teamcenter' } as const
+export type IssueProvider = keyof typeof ISSUE_PROVIDER_LABELS
 export type IssueSource = IssueProvider | 'both'
 export interface IssueResult {
   issue: string | null
@@ -41,7 +42,7 @@ async function docproofIssue(number: string, signal: AbortSignal, project?: stri
     if (
       signal.aborted ||
       failureReason(error) !== 'Lookup failed' ||
-      getApiErrorCode(error) === 'DOCPROOF_ACCESS_DENIED'
+      ['DOCPROOF_ACCESS_DENIED', 'PROJECT_ROLE_REQUIRED'].includes(getApiErrorCode(error) ?? '')
     )
       throw error
     await new Promise((resolve) => setTimeout(resolve, 600))

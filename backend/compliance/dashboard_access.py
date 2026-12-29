@@ -5,6 +5,7 @@ from rest_framework.exceptions import PermissionDenied
 
 from orgs.access_policy import authorized_compliance_project_ids, authorized_project_ids
 from orgs.models import Project, ProjectRoleAssignment
+from projects.configuration import issue_check_providers
 
 from .models import ComplianceDocument, DoorsImportMapping
 
@@ -50,7 +51,7 @@ def dashboard_doors_modules(user):
     )
 
 
-def dashboard_can_search_document(user, raw_number, document_number, project_slug=None):
+def dashboard_can_search_document(user, raw_number, document_number, project_slug=None, *, provider):
     """Scope manual document and cover checks to projects with integration access."""
 
     if not document_number or len(document_number) > 64:
@@ -58,6 +59,9 @@ def dashboard_can_search_document(user, raw_number, document_number, project_slu
     projects = integration_projects(user)
     if project_slug is not None:
         projects = projects.filter(slug=project_slug)
+        project = projects.select_related("configuration").first()
+        if project is None or provider not in issue_check_providers(project):
+            return False
     return ComplianceDocument.objects.filter(project__in=projects).filter(
         Q(document_no__iexact=raw_number) | Q(document_no__iexact=document_number)
         | Q(document_no__istartswith=f"{document_number}/")

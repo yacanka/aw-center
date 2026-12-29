@@ -4,8 +4,9 @@ import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
 import { errorText } from '@/shared/api/errorLanguage'
 import { getApiErrorCode } from '@/shared/api/apiError'
 import { computed, ref } from 'vue'
-import { useThemeVars, type UploadFileInfo } from 'naive-ui'
+import { NCheckboxGroup, useThemeVars, type UploadFileInfo } from 'naive-ui'
 import CertificationTargetsEditor from '@/features/compliance/components/CertificationTargetsEditor.vue'
+import { ISSUE_PROVIDER_LABELS } from '@/features/integrations/api/issueLookup'
 import ProjectArtworkPicker from './ProjectArtworkPicker.vue'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { formatTurkishDateTime } from '@/shared/utils/time'
@@ -340,6 +341,28 @@ async function upload() {
               <n-form-item label="Numaratör formatları" :show-feedback="false"
                 ><n-dynamic-tags v-model:value="form.numarator_formats" :max="100"
               /></n-form-item>
+            </n-card>
+            <n-card
+              v-if="form.capabilities.includes('compliance')"
+              size="small"
+              class="integration"
+              title="Revizyon kontrolü"
+            >
+              <n-form-item label="Sağlayıcılar">
+                <NCheckboxGroup
+                  v-model:value="form.issue_check_providers"
+                  aria-label="Revizyon kontrolü sağlayıcıları"
+                >
+                  <n-space>
+                    <n-checkbox
+                      v-for="(label, provider) in ISSUE_PROVIDER_LABELS"
+                      :key="provider"
+                      :value="provider"
+                      :label="label"
+                    />
+                  </n-space>
+                </NCheckboxGroup>
+              </n-form-item>
             </n-card>
             <n-card
               v-if="form.capabilities.includes('jira')"

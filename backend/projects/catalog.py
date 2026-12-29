@@ -17,7 +17,7 @@ from .artwork import validate_artwork
 from .configuration import (
     CONFIGURATION_FIELDS, catalog_queryset, domains, integration_values, normalize_component,
 )
-from .constants import ALLOWED_PROJECT_CAPABILITIES
+from .constants import ALLOWED_PROJECT_CAPABILITIES, ISSUE_CHECK_PROVIDERS
 from .tc_certificates import has_project_certificate
 
 
@@ -80,6 +80,10 @@ class ProjectInput(StrictSerializer):
     numarator_formats = serializers.ListField(
         child=serializers.RegexField(r"^[A-Za-z0-9._-]{1,100}\Z"), max_length=100, default=list,
     )
+    issue_check_providers = serializers.ListField(
+        child=serializers.ChoiceField(choices=ISSUE_CHECK_PROVIDERS),
+        max_length=len(ISSUE_CHECK_PROVIDERS), default=list,
+    )
     dcc_controller = serializers.ChoiceField(
         choices=("flight_manuals_dcc", "gokbey_dcc", "gokbey_variant_dcc", "hurkus_dcc"),
         allow_blank=True, default="",
@@ -105,10 +109,13 @@ class ProjectInput(StrictSerializer):
             raise ValidationError({"enabled": "Boolean bekleniyor."})
         if type(self.initial_data.get("order", 0)) is not int:
             raise ValidationError({"order": "Tam sayı bekleniyor."})
-        for key in ("capabilities", "numarator_formats"):
+        for key in ("capabilities", "numarator_formats", "issue_check_providers"):
             if len(attrs[key]) != len(set(attrs[key])):
                 raise ValidationError({key: "Yinelenen kayıt."})
         attrs["capabilities"] = [d for d in ("jira", "compliance", "organization") if d in attrs["capabilities"]]
+        attrs["issue_check_providers"] = [
+            provider for provider in ISSUE_CHECK_PROVIDERS if provider in attrs["issue_check_providers"]
+        ]
         names = component_keys(attrs)
         if "" in names or len(names) != len(set(names)):
             raise ValidationError({"aliases": "Bileşen ve takma adlar benzersiz olmalıdır."})

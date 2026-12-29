@@ -198,6 +198,35 @@ class ProjectManagementTests(TestCase):
             self.assertEqual(self.client.patch(url + "settings/", payload, format="json").status_code, status)
         self.assertEqual(list(dashboard_shares()), payload["dashboard_shares"])
 
+    def test_issue_check_providers_are_validated_versioned_and_exported(self):
+        root = "/api/projects/management/"
+        created = self.client.post(root, {
+            "name": "Example", "slug": "example", "capabilities": ["compliance"],
+        }, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertEqual(created.data["issue_check_providers"], [])
+        item = root + "items/example/"
+        for invalid in (["both"], ["docproof", "docproof"], "teamcenter"):
+            response = self.client.patch(item, {
+                "version": 1, "issue_check_providers": invalid,
+            }, format="json")
+            self.assertEqual(response.status_code, 400, response.data)
+        response = self.client.patch(item, {
+            "version": 1, "issue_check_providers": ["teamcenter", "docproof"],
+        }, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["issue_check_providers"], ["docproof", "teamcenter"])
+        self.assertEqual(self.client.get(item + "history/").data[0]["fields"], ["issue_check_providers"])
+        catalog = self.client.get("/api/projects/").data
+        self.assertEqual(catalog[0]["issue_check_providers"], ["docproof", "teamcenter"])
+        exported = self.client.get("/api/projects/export/").json()
+        self.assertEqual(exported["projects"][0]["issue_check_providers"], ["docproof", "teamcenter"])
+        row = {"slug": "example", "issue_check_providers": ["teamcenter"]}
+        upload = {"schema_version": 1, "projects": [row]}
+        token = self.upload(upload).data["confirmation_token"]
+        self.assertEqual(self.upload(upload, token, ["example"]).status_code, 200)
+        self.assertEqual(self.client.get(item).data["issue_check_providers"], ["teamcenter"])
+
     def test_expired_wrong_actor_and_changed_upload_require_new_preview(self):
         data = sample_catalog()
         codes = [data["projects"][0]["slug"]]

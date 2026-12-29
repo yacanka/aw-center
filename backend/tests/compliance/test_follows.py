@@ -10,13 +10,14 @@ from django.core import mail
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from requests.exceptions import Timeout
+from rest_framework.response import Response
 from rest_framework.test import APIClient
 
 from compliance.models import ComplianceDocument, CoverPage, DocumentFollow, RevisionCheck
 from integrations.connections.models import PersonalIntegrationConnection
 from integrations.connections.service import seal_credential
 from integrations.teamcenter.revisions import _published
-from orgs.models import Project, ProjectRoleAssignment
+from orgs.models import Project, ProjectConfiguration, ProjectRoleAssignment
 from tests.fixtures.workflow import CatalogTestMixin
 from users.dashboard_role import DASHBOARD_USER_GROUP
 
@@ -263,6 +264,26 @@ class FollowTests(CatalogTestMixin, TestCase):
             result = self.client.get("/api/integrations/docproof/search/", {"document_no": "T-1", "project_slug": "hrj"})
             self.assertEqual(result.status_code, 403)
             service.assert_not_called()
+
+    @patch("integrations.teamcenter.views.execute", return_value=Response({"results": []}))
+    @patch("integrations.docproof_views.search_response", return_value=Response(3))
+    def test_scoped_lookup_uses_only_the_project_enabled_provider(self, docproof, teamcenter):
+        scope = {"project_slug": self.project.slug}
+        tc_url = "/api/integrations/teamcenter/document-issue/"
+        dp_url = "/api/integrations/docproof/search/"
+        self.assertEqual(self.client.get(dp_url, {**scope, "document_no": "T-1"}).status_code, 403)
+        docproof.assert_not_called()
+        ProjectConfiguration.objects.update_or_create(
+            project=self.project, defaults={"issue_check_providers": ["docproof"]},
+        )
+        self.assertEqual(self.client.get(dp_url, {**scope, "document_no": "T-1"}).status_code, 200)
+        self.assertEqual(self.client.post(tc_url, {**scope, "document_number": "T-1"}, format="json").status_code, 403)
+        teamcenter.assert_not_called()
+        ProjectConfiguration.objects.filter(project=self.project).update(issue_check_providers=["teamcenter"])
+        self.assertEqual(self.client.post(tc_url, {**scope, "document_number": "T-1"}, format="json").status_code, 200)
+        self.assertEqual(self.client.get(dp_url, {**scope, "document_no": "T-1"}).status_code, 403)
+        docproof.assert_called_once()
+        teamcenter.assert_called_once()
 
     def test_same_number_only_checked_for_projects_with_integration_access(self):
         follow_id = self.follow()

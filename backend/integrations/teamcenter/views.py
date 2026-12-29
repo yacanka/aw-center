@@ -98,7 +98,9 @@ def document_issue(request):
     values = validate(DocumentIssueSerializer, request.data)
     project_slug = values.pop("project_slug", None)
     number = values["document_number"]
-    if project_slug is not None and not dashboard_can_search_document(request.user, number, number, project_slug):
+    if project_slug is not None and not dashboard_can_search_document(
+        request.user, number, number, project_slug, provider="teamcenter",
+    ):
         return error_response("Document check is unavailable.", "PROJECT_ROLE_REQUIRED", response_status=403)
     return execute(request, lambda client: document_issues(client, **values))
 

@@ -83,7 +83,7 @@ for (const [width, theme] of [
     const refreshButton = page.getByRole('button', { name: 'Yenile', exact: true })
     for (const button of [importButton, exportButton, refreshButton]) {
       await expect(button).toHaveText('')
-      await expect(button.locator('svg')).toBeVisible()
+      await expect(button.locator('svg:not(.n-base-loading__icon)')).toBeVisible()
     }
     await refreshButton.focus()
     await expect(page.getByText('Yenile', { exact: true })).toBeVisible()
@@ -128,8 +128,11 @@ for (const [width, theme] of [
     await selected.locator('img').evaluate((element: HTMLImageElement) => element.decode())
     await form.locator('.n-select').filter({ hasText: 'Modül seçin' }).click()
     await page.locator('.n-base-select-option').filter({ hasText: 'JIRA' }).click()
+    await page.locator('.n-base-select-option').filter({ hasText: 'Uyumluluk dokümanları' }).click()
     await form.getByText('Entegrasyonlar', { exact: true }).click()
     await expect(form.getByText('Numaratör', { exact: true })).toBeVisible()
+    await form.getByRole('checkbox', { name: 'DocProof' }).check()
+    await expect(form.getByRole('checkbox', { name: 'Teamcenter' })).not.toBeChecked()
     await form.getByLabel('DOORS modül yolu').fill('/Project/Register')
     await form.getByRole('button', { name: 'Kaydet' }).click()
     await expect(page.getByRole('button', { name: 'Düzenle New project' })).toBeVisible()
@@ -139,7 +142,8 @@ for (const [width, theme] of [
       enabled: false,
       artwork: projectImageKey,
       doors_module_path: '/Project/Register',
-      capabilities: ['jira']
+      capabilities: ['jira', 'compliance'],
+      issue_check_providers: ['docproof']
     })
     await exportButton.hover()
     await expect(page.getByText('Tümünü dışa aktar', { exact: true })).toBeVisible()

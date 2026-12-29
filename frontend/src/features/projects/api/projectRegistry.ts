@@ -46,6 +46,12 @@ function isProjectRegistryItem(item: unknown): item is ProjectRegistryItem {
     (item.compliance_permissions !== undefined &&
       (!Array.isArray(item.compliance_permissions) ||
         !item.compliance_permissions.every((key) => COMPLIANCE_PERMISSIONS.includes(key)))) ||
+    (item.issue_check_providers !== undefined &&
+      (!Array.isArray(item.issue_check_providers) ||
+        new Set(item.issue_check_providers).size !== item.issue_check_providers.length ||
+        !item.issue_check_providers.every(
+          (provider) => provider === 'docproof' || provider === 'teamcenter'
+        ))) ||
     !isProjectCapabilityArray(capabilities) ||
     !isProjectRoles(roles)
   ) {

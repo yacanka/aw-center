@@ -1,3 +1,5 @@
+import type { IssueProvider } from '@/features/integrations/api/issueLookup'
+
 /**
  * Allowed project capabilities shared with the backend registry contract.
  * Adding a capability is a backend/frontend contract change: update
@@ -33,6 +35,7 @@ export function hasCompliancePermission(
 
 export interface ProjectRegistryItem {
   compliance_permissions?: CompliancePermission[]
+  issue_check_providers?: IssueProvider[]
   slug: string
   name: string
   capabilities: ProjectCapability[]

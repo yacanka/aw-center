@@ -1,5 +1,6 @@
 import { apiClient, API_BASE_URL } from '@/shared/api/http'
 import type { ProjectCapability, ProjectSelection } from '../models/projectRegistry'
+import type { IssueProvider } from '@/features/integrations/api/issueLookup'
 
 export interface ManagedProject extends ProjectSelection {
   slug: string
@@ -12,6 +13,7 @@ export interface ManagedProject extends ProjectSelection {
   aliases: string[]
   doors_module_path: string
   numarator_formats: string[]
+  issue_check_providers: IssueProvider[]
   dcc_label: string
   dcc_template_name: string
   mail_template_name: string

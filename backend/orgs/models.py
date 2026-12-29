@@ -85,6 +85,7 @@ class ProjectConfiguration(models.Model):
         max_length=MAX_DOORS_PATH_LENGTH, blank=True, validators=[validate_doors_module_path],
     )
     numarator_formats = models.JSONField(default=list, blank=True)
+    issue_check_providers = models.JSONField(default=list, blank=True)
 
 
 class DoorsExportTarget(models.Model):

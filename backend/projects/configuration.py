@@ -63,13 +63,18 @@ def selection(project):
 PROJECT_FIELDS = ("jira_component", "aliases", "dcc_label", "dcc_template_name", "mail_template_name")
 CONFIGURATION_FIELDS = (
     "dcc_controller", "dcc_label", "dcc_template_name", "mail_template_name", "numarator_formats",
-    "doors_module_path",
+    "doors_module_path", "issue_check_providers",
 )
 
 
 def doors_defaults(project):
     config = getattr(project, "configuration", None)
     return {"default_module_path": config.doors_module_path} if config and config.doors_module_path else {}
+
+
+def issue_check_providers(project):
+    config = getattr(project, "configuration", None)
+    return config.issue_check_providers if config else []
 
 
 def integration_values(project):
