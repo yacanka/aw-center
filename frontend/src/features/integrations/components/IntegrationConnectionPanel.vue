@@ -36,7 +36,7 @@ const healthIcons = {
   <div class="connection-panel" :class="{ 'hub-panel': hub }">
     <div role="status">
       <component :is="hub ? 'div' : NCard" :class="{ 'hub-status': hub }" size="small" embedded>
-        <n-flex align="center" :size="[8, 8]">
+        <n-flex align="center" :size="[hub ? 4 : 8, 8]">
           <n-tag
             v-if="hub && (state || !hub.configured || hub.health?.type !== 'success')"
             :type="hub.configured ? 'success' : 'warning'"
@@ -125,6 +125,9 @@ const healthIcons = {
 .hub-status {
   gap: var(--card-gap);
   font-size: v-bind('themeVars.fontSizeSmall');
+}
+.hub-status .n-tag {
+  padding-inline: 4px;
 }
 .connection-info {
   gap: 8px;
