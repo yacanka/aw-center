@@ -432,8 +432,7 @@ class ProfileRuntimeTests(unittest.TestCase):
 
     def test_selected_migration_precedes_checks_and_server_in_both_profiles(self):
         steps = Mock()
-        tls = self.home / 'tls/prod'
-        tls.mkdir(parents=True)
+        tls = runner.private_directory(self.home / 'tls/prod')
         (tls / 'server.crt').touch()
         (tls / 'server.key').touch()
         with patch.object(runner.runtime, 'require_port'), \
@@ -488,7 +487,7 @@ class ProfileRuntimeTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == 'nt', 'Windows ACL inheritance')
     def test_new_local_database_keeps_windows_inheritance_and_prod_is_private(self):
-        from scripts.launcher.installation_permissions import PermissionCheckError, require_private
+        from scripts.launcher.installation_permissions import _WindowsAcl, require_private
 
         with patch.object(runner, '_django'), patch.object(runner, '_command'):
             for name in ('dev', 'prod'):
@@ -498,9 +497,17 @@ class ProfileRuntimeTests(unittest.TestCase):
                 if name == 'prod':
                     require_private(database)
                 else:
-                    with self.assertRaises(PermissionCheckError) as failure:
-                        require_private(database)
-                    self.assertEqual(failure.exception.permission_code, 'acl_inheritance')
+                    # Local uses the token's default owner, which can be a group
+                    # on elevated runners. Inspect the actual inherited grants.
+                    acl = _WindowsAcl(configuration_file=False, maintenance=False)
+                    with acl.open(database, apply=False, repair_inheritance=False, file_descriptor=None):
+                        dacl, protected = acl.read_acl(initializing=True)
+                        self.assertFalse(protected)
+                        count = acl.ace_count(dacl)
+                        self.assertGreater(count, 0)
+                        for index in range(count):
+                            ace, _ = acl.read_ace(dacl, index)
+                            self.assertTrue(ace.flags & 0x10)  # INHERITED_ACE
 
     def test_failed_first_admin_keeps_final_database_absent_and_retryable(self):
         database = self.project.backend / 'new.sqlite3'

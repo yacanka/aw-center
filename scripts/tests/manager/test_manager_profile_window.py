@@ -300,7 +300,7 @@ class ProfileWindowTests(unittest.TestCase):
 
     def test_data_folder_is_profile_specific_and_explicit_env_wins(self):
         self.window.select('dev')
-        folder = self.source / 'custom'
+        folder = (self.source / 'custom').resolve()
         folder.mkdir()
         with patch('tkinter.filedialog.askdirectory', return_value=str(folder)):
             self.window.current.buttons['change-folder'].invoke()
