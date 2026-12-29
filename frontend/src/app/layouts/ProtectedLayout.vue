@@ -245,22 +245,8 @@ async function loadProjectRegistry() {
   width: 1.35em;
   height: 1.35em;
 }
-.register-shell .protected-main {
-  background: color-mix(
-    in srgb,
-    v-bind('themeVars.infoColor') 3%,
-    v-bind('themeVars.tableHeaderColor')
-  );
-}
 .register-shell .protected-page {
   max-width: none;
-}
-.register-shell .protected-content :deep(.protected-scroll) {
-  padding: 10px min(12px, var(--app-gutter));
-}
-.register-shell .protected-footer {
-  background: transparent;
-  border-top: 0;
 }
 .protected-sider {
   height: 100%;

@@ -92,7 +92,6 @@ async function logout(): Promise<void> {
 
 .certification-content.documents {
   max-width: none;
-  padding-inline: min(12px, var(--app-gutter));
 }
 
 @media (max-width: 640px) {

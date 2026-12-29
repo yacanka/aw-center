@@ -216,18 +216,33 @@ for (const theme of ['light', 'dark'] as const) {
         expect(Math.abs(selectionBounds.y - documentsBounds.y)).toBeLessThanOrEqual(1)
       }
       await expect(page.getByText('Panel breakdown', { exact: true })).toBeVisible()
+      const dashboardTitle = page.getByRole('heading', { name: 'HYS · Certification Dashboard' })
+      const headingSize = await dashboardTitle.evaluate((node) => getComputedStyle(node).fontSize)
+      const toolbarStyle = await page.locator('.dashboard-toolbar').evaluate((node) => {
+        const style = getComputedStyle(node)
+        return { background: style.backgroundColor, radius: style.borderRadius }
+      })
       await page.screenshot({
         path: testInfo.outputPath('certification-project-navigation.png'),
         animations: 'disabled'
       })
       await projectDocuments.click()
       await expect(page).toHaveURL(/compdocs\/hys$/)
-      const projectCharts = page.getByRole('link', { name: 'Project charts' })
+      const projectCharts = page.getByRole('link', { name: 'Project Dashboard' })
       await expect(projectCharts).toBeVisible()
       if (width === 390) {
         expect((await projectCharts.boundingBox())!.height).toBeGreaterThanOrEqual(44)
       }
-      await expect(page.getByText('No Data', { exact: true })).toBeVisible()
+      const registerTitle = page.getByRole('heading', {
+        name: 'HYS · Compliance Docs',
+        exact: true
+      })
+      await expect(registerTitle).toHaveCSS('font-size', headingSize)
+      for (const surface of ['.register-card', '.compdoc-grid']) {
+        await expect(page.locator(surface)).toHaveCSS('background-color', toolbarStyle.background)
+        await expect(page.locator(surface)).toHaveCSS('border-radius', toolbarStyle.radius)
+      }
+      await expect(page.locator('.certification-empty')).toHaveText('No documents yet')
       await page.screenshot({
         path: testInfo.outputPath('certification-documents-navigation.png'),
         animations: 'disabled'
@@ -261,7 +276,7 @@ for (const [slug, name] of newComplianceProjects) {
     await expect(page.getByText('Panel breakdown', { exact: true })).toBeVisible()
     await page.getByRole('link', { name: 'Proje dokümanları' }).click()
     await expect(page).toHaveURL(`/app/compdocs/${slug}`)
-    await expect(page.getByText('No Data', { exact: true })).toBeVisible()
+    await expect(page.getByText('No documents yet', { exact: true })).toBeVisible()
   })
 }
 
@@ -420,7 +435,7 @@ test('language preference, system theme and reduced motion update the active she
   await page.reload()
   await expect(page.getByRole('button', { name: 'Hızlı komut' })).toBeVisible()
   await page.goto('/app/compdocs/aesa')
-  await expect(page.getByRole('link', { name: 'Proje grafikleri' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Proje panosu' })).toBeVisible()
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' })
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
 })

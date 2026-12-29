@@ -15,6 +15,7 @@ import { saveBlobAsFile } from '@/shared/services/download'
 const project = vi.hoisted(() => ({
   slug: 'hys',
   capabilities: ['compliance'],
+  issue_check_providers: ['docproof'],
   roles: { compliance: 'manager' },
   compliance_permissions: undefined as CompliancePermission[] | undefined
 }))
@@ -25,7 +26,7 @@ vi.mock('@/shared/services/notify', () => ({ notifyError, notifySuccess: vi.fn()
 vi.mock('@/features/projects/stores/projectCatalog', () => ({
   useProjectCatalogStore: () => ({
     status: 'ready',
-    projects: [project],
+    projects: [project, { ...project, slug: 'other' }],
     load: async () => {}
   })
 }))
@@ -72,6 +73,8 @@ async function mountTable(
           ]
         }
       }
+    if (url.endsWith('/numbering-options/'))
+      return { data: { provider: 'numarator', configured: true, available: false, formats: [] } }
     if (url.endsWith('/options/')) return page([])
     if (url.endsWith('/a/')) return detail
     return page([row], 9)
@@ -117,7 +120,7 @@ it.each([
       expect(wrapper.getComponent(CompDocTableToolbar).props()).toMatchObject({
         canCreate: add,
         canImport: add,
-        canIntegrate: integrate,
+        issueProviders: integrate ? ['docproof'] : [],
         canImportDoors: doors,
         canOpenAllocations: doors,
         canNumberExisting: integrate && edit
@@ -143,6 +146,39 @@ it.each([
     }
   }
 )
+
+it('hides numbering on project change and ignores the previous project response', async () => {
+  const { wrapper, router } = await mountTable({})
+  try {
+    const canOpenAllocations = () =>
+      wrapper.getComponent(CompDocTableToolbar).props('canOpenAllocations')
+    expect(canOpenAllocations()).toBe(true)
+
+    const lookup = get.getMockImplementation()!
+    const otherOptions = Promise.withResolvers<{ data: { configured: boolean } }>()
+    get.mockImplementation((url, config) =>
+      url === 'projects/other/compliance-documents/numbering-options/'
+        ? otherOptions.promise
+        : lookup(url, config)
+    )
+    await router.push('/other')
+    await flushPromises()
+    expect(canOpenAllocations()).toBe(false)
+    const request = get.mock.calls.find(
+      ([url]) => url === 'projects/other/compliance-documents/numbering-options/'
+    )
+    expect(request?.[1].signal.aborted).toBe(false)
+
+    await router.push('/hys')
+    await flushPromises()
+    expect(request?.[1].signal.aborted).toBe(true)
+    otherOptions.resolve({ data: { configured: false } })
+    await flushPromises()
+    expect(canOpenAllocations()).toBe(true)
+  } finally {
+    wrapper.unmount()
+  }
+})
 
 it('downloads only the selected document cover and cancels pending downloads on exit', async () => {
   const { wrapper } = await mountTable({}, undefined, ['read'])

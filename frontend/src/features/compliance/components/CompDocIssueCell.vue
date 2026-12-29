@@ -1,53 +1,59 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
-import { useThemeVars } from 'naive-ui'
+import { computed, nextTick, ref, watch } from 'vue'
+import { useThemeVars, type PopoverInst } from 'naive-ui'
 import { ArrowClockwise16Regular, ChevronDown16Regular, Dismiss16Regular } from '@vicons/fluent'
 import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import { accessibleTagColors } from '../api/compdocStatusColors'
 import type { IssueValues } from '../composables/issueChecks'
-import type { IssueProvider, IssueResult } from '../api/issueLookup'
+import { ISSUE_PROVIDER_LABELS, type IssueProvider, type IssueResult } from '../api/issueLookup'
 
 const props = defineProps<{
   number: string
   expected: string
+  providers: readonly IssueProvider[]
   results?: IssueValues
   connecting: boolean
 }>()
 const emit = defineEmits<{
-  check: []
+  check: [provider: IssueProvider]
   connect: [provider: IssueProvider]
   dblclick: [event: MouseEvent]
 }>()
 const t = useInterfaceText()
 const theme = useThemeVars()
 const open = ref(false)
+const popover = ref<PopoverInst>()
 const trigger = ref<HTMLButtonElement>()
 const details = ref<HTMLElement>()
 const inWorkColors = computed(() =>
   accessibleTagColors(theme.value.infoColor, theme.value.popoverColor)
 )
-const sources = [
-  { key: 'docproof', name: 'DocProof', short: 'DP' },
-  { key: 'teamcenter', name: 'Teamcenter', short: 'TC' }
-] as const
 const rows = computed(() =>
-  sources.flatMap((source) => {
-    const result = props.results?.[source.key]
-    if (result === undefined) return []
-    const status = describe(source.key, result)
-    const color = status.type === 'default' ? undefined : theme.value[`${status.type}Color`]
-    return [
-      {
-        ...source,
-        result,
-        ...status,
-        colors: (color && accessibleTagColors(color, theme.value.cardColor)) || undefined
-      }
-    ]
+  props.providers.map((key) => {
+    const result = props.results?.[key]
+    const status = result === undefined ? undefined : describe(key, result)
+    const color =
+      status && status.type !== 'default' ? theme.value[`${status.type}Color`] : undefined
+    return {
+      key,
+      name: ISSUE_PROVIDER_LABELS[key],
+      short: key === 'docproof' ? 'DP' : 'TC',
+      result,
+      status,
+      colors: color ? accessibleTagColors(color, theme.value.cardColor) : undefined
+    }
   })
 )
+const checkedRows = computed(() => rows.value.filter((row) => row.status))
 const busy = computed(() => rows.value.some((row) => row.result === null))
+watch(
+  rows,
+  () => {
+    if (open.value) popover.value?.syncPosition()
+  },
+  { flush: 'post' }
+)
 
 function describe(
   provider: IssueProvider,
@@ -74,7 +80,9 @@ function show(event: MouseEvent) {
     })
   }
   open.value = true
-  if (!props.results) emit('check')
+  const provider = props.providers[0]
+  if (provider && props.providers.length === 1 && props.results?.[provider] === undefined)
+    emit('check', provider)
   void nextTick(() => details.value?.focus({ preventScroll: true }))
 }
 function close() {
@@ -84,6 +92,7 @@ function close() {
 </script>
 <template>
   <n-popover
+    ref="popover"
     trigger="manual"
     :show="open"
     placement="bottom"
@@ -118,15 +127,15 @@ function close() {
       >
         <strong>{{ expected || '—' }}</strong>
         <n-tag
-          v-for="row in rows"
+          v-for="row in checkedRows"
           :key="row.key"
           size="tiny"
           :bordered="false"
-          :type="row.type"
+          :type="row.status?.type"
           :color="row.colors"
-          :title="row.name + ' · ' + row.label"
+          :title="row.name + ' · ' + row.status?.label"
         >
-          {{ row.icon }} {{ row.short }} {{ row.result?.issue }}
+          {{ row.status?.icon }} {{ row.short }} {{ row.result?.issue }}
         </n-tag>
         <n-icon :size="12" :component="ChevronDown16Regular" />
       </button>
@@ -155,8 +164,13 @@ function close() {
         <div class="issue-line issue-header">
           <strong>{{ row.name }}</strong>
           <strong>{{ row.result?.issue }}</strong>
-          <n-tag :type="row.type" :color="row.colors" size="small" :bordered="false"
-            >{{ row.icon }} {{ row.label }}</n-tag
+          <n-tag
+            v-if="row.status"
+            :type="row.status.type"
+            :color="row.colors"
+            size="small"
+            :bordered="false"
+            >{{ row.status.icon }} {{ row.status.label }}</n-tag
           >
         </div>
         <n-text v-if="row.key === 'teamcenter' && row.result?.issue" class="issue-time">
@@ -167,22 +181,31 @@ function close() {
           <strong>{{ issue }}</strong>
           <n-tag type="info" :color="inWorkColors" size="small" :bordered="false">In Work</n-tag>
         </div>
-        <n-button
-          v-if="row.result?.error === 'Connection required'"
-          :disabled="connecting"
-          size="small"
-          @click="emit('connect', row.key)"
-        >
-          {{ t('Connect') }} · {{ row.name }}
-        </n-button>
-        <n-text v-if="row.result" depth="3" class="issue-time"
-          >{{ t('Last checked') }} {{ formatTurkishDateTime(row.result.checkedAt) }}</n-text
-        >
-      </div>
-      <div class="issue-line">
-        <n-button size="small" :loading="busy" :disabled="connecting" @click="emit('check')"
-          ><template #icon><ArrowClockwise16Regular /></template>{{ t('Refresh') }}</n-button
-        >
+        <div class="issue-line">
+          <n-text v-if="row.result" depth="3" class="issue-time issue-check-time"
+            >{{ t('Last checked') }} {{ formatTurkishDateTime(row.result.checkedAt) }}</n-text
+          >
+          <n-button
+            v-if="row.result?.error === 'Connection required'"
+            :disabled="connecting"
+            size="small"
+            @click="emit('connect', row.key)"
+          >
+            {{ t('Connect') }} · {{ row.name }}
+          </n-button>
+          <n-button
+            v-else
+            size="small"
+            :circle="Boolean(row.result)"
+            :loading="row.result === null"
+            :disabled="busy || connecting"
+            :aria-label="t(row.result ? 'Refresh' : 'Check Issues') + ' · ' + row.name"
+            @click="emit('check', row.key)"
+          >
+            <template v-if="row.result" #icon><ArrowClockwise16Regular /></template>
+            <span v-if="!row.result">{{ t('Check Issues') }}</span>
+          </n-button>
+        </div>
       </div>
     </section>
   </n-popover>
@@ -253,5 +276,8 @@ function close() {
 }
 .issue-time {
   font-size: 0.86em;
+}
+.issue-check-time {
+  margin-inline-end: auto;
 }
 </style>

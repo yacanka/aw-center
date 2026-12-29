@@ -33,9 +33,13 @@ function allocationPath(project: string, allocationId = ''): string {
   return `${compdocCollectionPath(project)}number-allocations/${allocationId ? `${encodeURIComponent(allocationId)}/` : ''}`
 }
 
-export async function fetchNumberingOptions(project: string): Promise<NumberingOptions> {
+export async function fetchNumberingOptions(
+  project: string,
+  signal?: AbortSignal
+): Promise<NumberingOptions> {
   const response = await apiClient.get<NumberingOptions>(
-    `${compdocCollectionPath(project)}numbering-options/`
+    `${compdocCollectionPath(project)}numbering-options/`,
+    { signal }
   )
   return response.data
 }

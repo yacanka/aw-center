@@ -7,7 +7,6 @@ const issueOrder = new Intl.Collator('en', { numeric: true, sensitivity: 'base' 
 
 export const ISSUE_PROVIDER_LABELS = { docproof: 'DocProof', teamcenter: 'Teamcenter' } as const
 export type IssueProvider = keyof typeof ISSUE_PROVIDER_LABELS
-export type IssueSource = IssueProvider | 'both'
 export interface IssueResult {
   issue: string | null
   releasedAt?: string | null

@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { errorText } from '@/shared/api/errorLanguage'
 import { showErrorMessage } from '@/shared/services/notify'
 import { saveBlobAsFile } from '@/shared/services/download'
 import { downloadCoverPage } from '../api/compdocFiles'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
-import { computed, h, ref, watch, nextTick, shallowRef, onBeforeUnmount } from 'vue'
+import { computed, h, ref, watch, shallowRef, onBeforeUnmount } from 'vue'
 import {
   NButton,
   NCheckbox,
@@ -26,6 +25,7 @@ import UploadPopup from '@/features/compliance/components/UploadPopup.vue'
 import DoorsImportPopup from '@/features/compliance/components/DoorsImportPopup.vue'
 import DoorsExportPopup from '@/features/compliance/components/DoorsExportPopup.vue'
 import CompDocTableToolbar from '@/features/compliance/components/CompDocTableToolbar.vue'
+import CertificationEmptyState from '../components/CertificationEmptyState.vue'
 import CompDocSavedViews from '@/features/compliance/components/CompDocSavedViews.vue'
 import CompDocMailDraft from '@/features/compliance/components/CompDocMailDraft.vue'
 import type { MailTarget } from '../api/mailDraft'
@@ -53,6 +53,7 @@ import { useCompdocRemoteTable } from '@/features/compliance/composables/remoteT
 import { useCompdocWorkspace } from '@/features/compliance/composables/workspace'
 import { formatApiErrorFeedback } from '@/shared/api/apiError'
 import { getDoorsExportAvailability, type DoorsExportAvailability } from '../api/compdocDoorsExport'
+import { fetchNumberingOptions } from '../api/compdocNumbering'
 import './CompDocTable.css'
 
 const theme = useThemeVars()
@@ -62,13 +63,23 @@ const router = useRouter()
 const store = provideCompdocController()
 const projectCatalog = useProjectCatalogStore()
 const project = computed(() => String(route.params.project || ''))
+const activeProject = computed(() =>
+  projectCatalog.projects.find((item) => item.slug === project.value)
+)
 const canView = permission('read')
 const canAdd = permission('add')
 const canChange = permission('edit')
 const canDelete = permission('delete')
 const canIntegrate = permission('integrate')
-const canImportDoors = computed(() => canIntegrate.value && (canAdd.value || canChange.value))
-const canNumberExisting = computed(() => canIntegrate.value && canChange.value)
+const canWriteWithIntegration = computed(
+  () => canIntegrate.value && (canAdd.value || canChange.value)
+)
+const canImportDoors = canWriteWithIntegration
+const numberingConfigured = ref(false)
+const canOpenAllocations = computed(
+  () => numberingConfigured.value && canWriteWithIntegration.value
+)
+const canNumberExisting = computed(() => canOpenAllocations.value && canChange.value)
 const canViewAudits = canView
 const catalogReady = computed(() => projectCatalog.status === 'ready')
 const dashboardFilters = computed<Record<string, string>>(() => {
@@ -129,27 +140,6 @@ const upload = ref()
 const toolbar = ref<InstanceType<typeof CompDocTableToolbar>>()
 const doorsImport = ref()
 const doorsExport = ref<InstanceType<typeof DoorsExportPopup>>()
-type SummaryComponent = (typeof import('../components/Graph.vue'))['default']
-const GraphComponent = shallowRef<SummaryComponent>()
-const graph = ref<InstanceType<SummaryComponent>>()
-const loadingSummary = ref(false)
-async function openSummary() {
-  if (loadingSummary.value) return
-  const scope = store.scopeVersion
-  loadingSummary.value = true
-  try {
-    GraphComponent.value ??= (await import('../components/Graph.vue')).default
-    await nextTick()
-    if (scope === store.scopeVersion) graph.value?.openModal(store.getCompdocs)
-  } catch {
-    if (scope === store.scopeVersion)
-      window.$message.error(
-        errorText('Could not load the summary. Please retry.', 'Özet yüklenemedi. Tekrar deneyin.')
-      )
-  } finally {
-    if (scope === store.scopeVersion) loadingSummary.value = false
-  }
-}
 const followMonitor = useFollowMonitor()
 const qualityOpen = ref(false)
 const qualitySelection = ref(new Set<string>())
@@ -224,6 +214,22 @@ function rowProps(document: ICompDoc) {
   }
 }
 const session = useSessionStore()
+watch(
+  [project, canView, canWriteWithIntegration],
+  async ([slug, readable, allowed], _, onCleanup) => {
+    numberingConfigured.value = false
+    if (!slug || !readable || !allowed) return
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    try {
+      const options = await fetchNumberingOptions(slug, controller.signal)
+      if (!controller.signal.aborted) numberingConfigured.value = options.configured === true
+    } catch {
+      // Keep numbering hidden until the server confirms it is configured for this project.
+    }
+  },
+  { immediate: true }
+)
 const doorsAvailability = shallowRef<DoorsExportAvailability>()
 const exportAvailabilityRefresh = ref(0)
 watch(
@@ -245,16 +251,21 @@ watch(
   },
   { immediate: true }
 )
-const allowTeamcenter = computed(() => !session.getUser.dashboard_only)
+const issueProviders = computed(() =>
+  canIntegrate.value
+    ? (activeProject.value?.issue_check_providers ?? []).filter(
+        (provider) => provider !== 'teamcenter' || !session.getUser.dashboard_only
+      )
+    : []
+)
 const issueChecks = useCompdocIssueChecks(
   computed(() => store.getCompdocs),
-  () => allowTeamcenter.value,
+  () => issueProviders.value,
   followMonitor?.manual,
   useConnectionPrompt(),
-  () => project.value,
-  () => canIntegrate.value
+  () => project.value
 )
-watch(canIntegrate, () => issueChecks.reset())
+watch(issueProviders, issueChecks.reset)
 const overrides = useCompdocColumnOverrides(store, issueChecks, () => dashboardFilters.value)
 const table = useCompdocRemoteTable({
   userId: session.getUser.id,
@@ -291,34 +302,36 @@ const displayColumns = computed<DataTableColumns<ICompDoc>>(() => {
     })
   if (!columns.length) return []
   return [
+    {
+      key: 'quality-selection',
+      title: '',
+      width: 48,
+      align: 'center',
+      render: renderQualitySelection
+    },
     ...columns,
-    { key: 'actions', title: '', width: 80, align: 'center', render: renderActions }
+    { key: 'actions', title: '', width: 48, align: 'center', render: renderRowMenu }
   ]
 })
-function renderActions(row: ICompDoc) {
+function renderQualitySelection(row: ICompDoc) {
   if (!row.id) return null
   const documentId = row.id
   const label = t('Select for quality check') + ' · ' + row.document_name
   const selected = qualitySelection.value.has(documentId)
-  return h(
-    'div',
-    { class: 'register-row-actions', onDblclick: (event: MouseEvent) => event.stopPropagation() },
-    [
-      h(NCheckbox, {
-        'aria-label': label,
-        title: label,
-        checked: selected,
-        disabled: !selected && qualitySelection.value.size >= 10000,
-        onUpdateChecked: (checked: boolean) => {
-          if (checked) qualitySelection.value.add(documentId)
-          else qualitySelection.value.delete(documentId)
-        }
-      }),
-      renderRowMenu(row)
-    ]
-  )
+  return h(NCheckbox, {
+    'aria-label': label,
+    title: label,
+    checked: selected,
+    disabled: !selected && qualitySelection.value.size >= 10000,
+    onDblclick: (event: MouseEvent) => event.stopPropagation(),
+    onUpdateChecked: (checked: boolean) => {
+      if (checked) qualitySelection.value.add(documentId)
+      else qualitySelection.value.delete(documentId)
+    }
+  })
 }
 function renderRowMenu(row: ICompDoc) {
+  if (!row.id) return null
   return h(
     RowDropdown,
     {
@@ -357,7 +370,6 @@ function resetWorkspace() {
   coverRequest.value?.abort()
   coverRequest.value = undefined
   mailTarget.value = undefined
-  loadingSummary.value = false
   issueChecks.reset()
   closeWorkspace()
 }
@@ -475,22 +487,20 @@ void projectCatalog.load().catch(() => undefined)
         :project="project"
         :can-import="canAdd"
         :can-import-doors="canImportDoors"
-        :can-integrate="canIntegrate"
-        :can-edit="canChange"
+        :issue-providers="issueProviders"
         :can-number-existing="canNumberExisting"
         :can-export-doors="doorsAvailability?.allowed"
         :exporting-excel="store.exporting"
         :can-create="canAdd"
-        :can-open-allocations="canImportDoors"
+        :can-open-allocations="canOpenAllocations"
         :numbering-disabled="store.isLoading"
         :can-view-audits="canViewAudits"
         :count="store.pagination.count"
-        :project-label="projectCatalog.projects.find((p) => p.slug === project)?.name || project"
+        :project-label="activeProject?.name || project"
         :search-value="table.search.value"
         :checking="issueChecks.checking.value || issueChecks.connecting.value"
         :missing-providers="issueChecks.missingProviders.value"
         @connect="issueChecks.connect"
-        :allow-teamcenter="allowTeamcenter"
         :progress="issueChecks.progress.value"
         @import="upload.setActive(true)"
         @import-doors="doorsImport.setActive(true)"
@@ -499,8 +509,6 @@ void projectCatalog.load().catch(() => undefined)
         @check-export-availability="exportAvailabilityRefresh++"
         @create="createDocument"
         @number-missing="bulkNumbering?.open()"
-        :loading-summary="loadingSummary"
-        @summary="openSummary"
         @check="issueChecks.checkAll"
         @quality="qualityOpen = true"
         @settings="router.push({ name: 'compdocsSettings', query: { project } })"
@@ -518,7 +526,7 @@ void projectCatalog.load().catch(() => undefined)
           >
         </template>
       </CompDocTableToolbar>
-      <div class="compdoc-grid">
+      <n-card size="small" class="compdoc-grid" :content-style="{ padding: 0 }">
         <n-flex
           v-if="dashboardFilterLabel || qualitySelection.size"
           class="register-scope"
@@ -539,11 +547,18 @@ void projectCatalog.load().catch(() => undefined)
         <n-data-table
           :bordered="false"
           :theme-overrides="{
+            emptyPadding: '0',
+            thColor: 'var(--compdoc-header-color)',
+            thColorHover:
+              'color-mix(in srgb, var(--compdoc-focus) 9%, var(--compdoc-header-color))',
+            thColorSorting:
+              'color-mix(in srgb, var(--compdoc-focus) 14%, var(--compdoc-header-color))',
+            thButtonColorHover: 'color-mix(in srgb, var(--compdoc-focus) 16%, transparent)',
             tdColorHover: 'color-mix(in srgb, var(--compdoc-focus) 9%, var(--register-surface))'
           }"
           :loading="store.isLoading"
           remote
-          size="medium"
+          size="small"
           max-height="max(320px, calc(100dvh - 425px))"
           :columns="displayColumns"
           :data="store.getCompdocs"
@@ -556,8 +571,20 @@ void projectCatalog.load().catch(() => undefined)
           @update:sorter="table.handleSorter"
           @update:page="table.handlePage"
           @update:page-size="table.handlePageSize"
-        />
-      </div>
+        >
+          <template #empty>
+            <CertificationEmptyState
+              v-if="!store.isLoading"
+              :description="
+                Object.keys(table.filterDraft().filters).length ||
+                Object.keys(dashboardFilters).length
+                  ? t('No documents match the current filters')
+                  : t('No documents yet')
+              "
+            />
+          </template>
+        </n-data-table>
+      </n-card>
       <CompDocTableOptions ref="tableOptions" :table="table" :fields="store.fields" />
       <n-dropdown
         v-if="rowMenu"
@@ -572,7 +599,7 @@ void projectCatalog.load().catch(() => undefined)
         @select="selectRowAction($event)"
       />
       <CompDocMailDraft v-if="mailTarget" :target="mailTarget" @close="mailTarget = undefined" />
-      <n-text depth="2" class="compdoc-table-hint">
+      <n-text v-if="store.getCompdocs.length" depth="2" class="compdoc-table-hint">
         <n-icon :size="20"><Keyboard20Regular /></n-icon> Select a document name or press Enter or
         Space to open <span>·</span> Right-click or Shift + F10 for document actions
       </n-text>
@@ -631,6 +658,5 @@ void projectCatalog.load().catch(() => undefined)
       :available="doorsAvailability.available"
       :default-path="doorsAvailability.default_module_path"
     />
-    <component :is="GraphComponent" v-if="GraphComponent" ref="graph" />
   </template>
 </template>

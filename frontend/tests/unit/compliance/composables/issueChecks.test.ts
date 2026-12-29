@@ -4,6 +4,7 @@ import { createEmptyCompdoc } from '@/features/compliance/api/compdocCatalog'
 import { useCompdocIssueChecks } from '@/features/compliance/composables/issueChecks'
 import { findDocumentIssues } from '@/features/integrations/api/teamcenter'
 import { searchDocproof } from '@/features/integrations/api/docproof'
+import type { IssueProvider } from '@/features/integrations/api/issueLookup'
 
 vi.mock('@/features/integrations/api/teamcenter', () => ({ findDocumentIssues: vi.fn() }))
 vi.mock('@/features/integrations/api/docproof', () => ({ searchDocproof: vi.fn() }))
@@ -19,7 +20,8 @@ const hit = (issue: string, status = 'Released', document_number = number) => ({
 const rows = ref(
   [1, 2].map(() => ({ ...createEmptyCompdoc(), document_no: number, cover_page_no: 'CP-1' }))
 )
-const checks = (allow = true) => useCompdocIssueChecks(rows, () => allow)
+const bothProviders: IssueProvider[] = ['docproof', 'teamcenter']
+const checks = (providers = bothProviders) => useCompdocIssueChecks(rows, () => providers)
 beforeEach(() => {
   vi.resetAllMocks()
   dp.mockResolvedValue(3)
@@ -42,34 +44,35 @@ it('checks the highest exact released issue across pages and keeps all distinct 
       next_start: null
     })
   const c = checks()
-  await c.checkOne(number)
+  await c.checkOne(number, 'teamcenter')
   expect(tc.mock.calls.map((call) => call[1])).toEqual([0, 5, 10])
   expect(c.values.get(number)?.teamcenter).toMatchObject({
     issue: '10',
     releasedAt: '2026-12-31T22:15:00+01:00',
     inWork: ['12', '11']
   })
-  expect(c.values.get(number)?.docproof?.issue).toBe('3')
+  expect(dp).not.toHaveBeenCalled()
 })
 
 it('does not promote a draft or an unstated status to Released', async () => {
   tc.mockResolvedValue({ results: [hit('A', ''), hit('B', 'In Work')], next_start: null })
   const c = checks()
-  await c.checkOne(number)
+  await c.checkOne(number, 'teamcenter')
   expect(c.values.get(number)?.teamcenter).toMatchObject({ issue: null, inWork: ['B'] })
 })
 
 it('does not publish partial results when paging stalls or fails', async () => {
   tc.mockResolvedValue({ results: [hit('5')], next_start: 5 })
   const c = checks()
-  await c.checkOne(number)
+  await c.checkOne(number, 'docproof')
+  await c.checkOne(number, 'teamcenter')
   expect(c.values.get(number)?.teamcenter?.error).toBeTruthy()
   expect(c.values.get(number)?.teamcenter?.issue).toBeFalsy()
   expect(c.values.get(number)?.docproof?.issue).toBe('3')
   tc.mockRejectedValue({
     response: { data: { code: 'INTEGRATION_CONNECTION_REQUIRED', detail: 'Connect' } }
   })
-  await c.checkOne(number)
+  await c.checkOne(number, 'teamcenter')
   expect(c.values.get(number)?.teamcenter?.error).toBe('Connection required')
   expect(c.values.get(number)?.docproof?.issue).toBe('3')
 })
@@ -77,7 +80,7 @@ it('does not publish partial results when paging stalls or fails', async () => {
 it('bounds requests without labeling a partial release as the latest', async () => {
   tc.mockImplementation(async (_, start) => ({ results: [hit('1')], next_start: start + 5 }))
   const c = checks()
-  await c.checkOne(number)
+  await c.checkOne(number, 'teamcenter')
   expect(tc).toHaveBeenCalledTimes(20)
   expect(c.values.get(number)?.teamcenter).toMatchObject({
     issue: null,
@@ -91,7 +94,8 @@ it('keeps a valid Teamcenter result when DocProof has no published issue', async
   })
   tc.mockResolvedValue({ results: [hit('B2'), hit('B10')], next_start: null })
   const c = checks()
-  await c.checkOne(number)
+  await c.checkOne(number, 'docproof')
+  await c.checkOne(number, 'teamcenter')
   expect(c.values.get(number)?.docproof?.error).toBe('Not published')
   expect(c.values.get(number)?.teamcenter?.issue).toBe('B10')
   expect(dp).toHaveBeenCalledTimes(1)
@@ -112,10 +116,11 @@ it('deduplicates bulk document and cover numbers, preserving results for the uns
   expect(c.progress.value).toMatchObject({ completed: 2, total: 2 })
 })
 
-it('never requests Teamcenter for a dashboard-only session', async () => {
-  const c = checks(false)
-  await c.checkOne(number)
-  await c.checkAll()
+it('never requests a provider outside the project selection', async () => {
+  const c = checks(['docproof'])
+  await c.checkOne(number, 'teamcenter')
+  await c.checkAll('teamcenter')
+  await c.checkOne(number, 'docproof')
   expect(tc).not.toHaveBeenCalled()
   expect(dp).toHaveBeenCalled()
 })
@@ -129,9 +134,9 @@ it('shares pending lookups and prevents late results or further pages after scop
       })
   )
   const c = checks()
-  const calls = [c.checkOne(number), c.checkOne(number)]
+  const calls = [c.checkOne(number, 'teamcenter'), c.checkOne(number, 'teamcenter')]
   expect(tc).toHaveBeenCalledTimes(1)
-  expect(dp).toHaveBeenCalledTimes(1)
+  expect(dp).not.toHaveBeenCalled()
   c.reset()
   finish({ results: [hit('A')], next_start: 5 })
   await Promise.all(calls)
@@ -145,7 +150,7 @@ it('routes followed numbers through a personal check and keeps ordinary manual l
   )
   const c = useCompdocIssueChecks(
     rows,
-    () => true,
+    () => bothProviders,
     personal,
     undefined,
     () => 'sample'
@@ -161,33 +166,34 @@ const required = {
   response: { data: { code: 'INTEGRATION_CONNECTION_REQUIRED', detail: 'Connect' } }
 }
 it('uses the available source and resumes only missing reads after a manual connection', async () => {
-  const connect = vi.fn(async () => true)
+  const connect = vi.fn(async () => true).mockResolvedValueOnce(false)
   tc.mockRejectedValueOnce(required).mockResolvedValue({ results: [hit('B')], next_start: null })
-  const c = useCompdocIssueChecks(rows, () => true, undefined, connect)
-  await c.checkOne(number)
-  expect(connect).not.toHaveBeenCalled()
+  const c = useCompdocIssueChecks(rows, () => bothProviders, undefined, connect)
+  await c.checkOne(number, 'docproof')
+  await c.checkOne(number, 'teamcenter')
+  expect(connect).toHaveBeenCalledExactlyOnceWith('teamcenter')
   await c.connect('teamcenter', number)
   expect(tc).toHaveBeenCalledTimes(2)
   expect(dp).toHaveBeenCalledTimes(1)
   expect(c.values.get(number)?.teamcenter?.issue).toBe('B')
 })
 
-it('prompts only once for DocProof when both sources fail a bulk check and never loops', async () => {
+it('prompts only once for the selected bulk provider and never loops', async () => {
   const connect = vi.fn(async () => true)
   tc.mockRejectedValue(required)
   dp.mockRejectedValue(required)
-  const c = useCompdocIssueChecks(rows, () => true, undefined, connect)
-  await c.checkAll()
+  const c = useCompdocIssueChecks(rows, () => bothProviders, undefined, connect)
+  await c.checkAll('docproof')
   expect(connect).toHaveBeenCalledExactlyOnceWith('docproof')
-  expect(tc).toHaveBeenCalledTimes(2)
+  expect(tc).not.toHaveBeenCalled()
   expect(dp).toHaveBeenCalledTimes(4)
-  expect(c.missingProviders.value).toEqual(['docproof', 'teamcenter'])
+  expect(c.missingProviders.value).toEqual(['docproof'])
 })
 
 it('does not retry a disconnected lookup when its scope changes during connection', async () => {
   const c = useCompdocIssueChecks(
     rows,
-    () => false,
+    () => ['docproof'],
     undefined,
     async () => {
       c.reset()
@@ -195,7 +201,7 @@ it('does not retry a disconnected lookup when its scope changes during connectio
     }
   )
   dp.mockRejectedValue(required)
-  await c.checkOne(number)
+  await c.checkOne(number, 'docproof')
   expect(dp).toHaveBeenCalledTimes(1)
   expect(tc).not.toHaveBeenCalled()
   expect(c.values.size).toBe(0)

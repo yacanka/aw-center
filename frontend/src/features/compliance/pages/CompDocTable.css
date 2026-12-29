@@ -2,45 +2,22 @@
   min-width: 0;
   color: var(--register-ink);
 }
-.compdoc-register .n-button,
-.compdoc-register .n-input {
-  border-radius: 6px;
-}
 .compdoc-grid {
-  background: var(--register-surface);
-  border: 1px solid var(--register-border);
-  border-radius: 0 0 10px 10px;
+  --compdoc-header-color: color-mix(in srgb, var(--register-head) 97%, var(--compdoc-focus));
   overflow: hidden;
 }
 .register-scope {
-  padding: 8px 16px;
-}
-.register-row-actions {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
+  padding: 8px 12px;
 }
 .compdoc-grid .compdoc-filter-icon {
   width: 17px;
   height: 17px;
 }
-.compdoc-grid .n-data-table .n-data-table-th {
-  background: color-mix(in srgb, var(--register-head) 97%, var(--compdoc-focus));
-  color: var(--register-ink);
-  font-weight: 650;
-  padding: 11px 12px;
-  white-space: nowrap;
+.compdoc-grid .n-data-table-filter:hover {
+  color: var(--compdoc-focus);
 }
 .compdoc-grid .n-data-table .n-data-table-td {
-  padding: 8px 12px;
-  height: 56px;
-  font-size: 15px;
-  color: var(--register-ink);
   font-variant-numeric: tabular-nums;
-}
-.compdoc-grid .n-data-table :is(.n-data-table-th, .n-data-table-td):first-child {
-  padding-left: 20px;
 }
 .compdoc-grid .n-data-table .n-data-table-td:last-child {
   padding-inline: 6px;
@@ -62,12 +39,10 @@
   overflow-wrap: anywhere;
 }
 .compdoc-identity strong {
-  font-weight: 650;
-  font-size: 16px;
   min-width: 0;
 }
 .compdoc-number {
-  font: 14px/1.25 var(--register-code);
+  font-family: var(--register-code);
   color: color-mix(in srgb, var(--register-muted) 80%, var(--register-ink));
   min-width: 0;
 }
@@ -79,10 +54,6 @@
   display: grid;
   justify-items: start;
   gap: 2px;
-}
-.compdoc-grid .compdoc-status {
-  border-radius: 7px;
-  font-weight: 600;
 }
 .compdoc-status-dot {
   display: inline-block;
@@ -108,7 +79,7 @@
 }
 .compdoc-grid .n-data-table__pagination {
   margin: 0;
-  padding: 15px 18px;
+  padding: 12px;
   border-top: 1px solid var(--register-border);
 }
 .compdoc-grid .n-pagination {
@@ -124,8 +95,7 @@
   display: flex;
   gap: 10px;
   align-items: center;
-  margin: 14px 2px 0;
-  font-size: 13px;
+  margin: 12px 0 0;
 }
 @media (max-width: 760px) {
   .compdoc-grid .n-data-table__pagination {
@@ -137,8 +107,5 @@
   .compdoc-table-hint {
     font-size: 12px;
     gap: 5px;
-  }
-  .compdoc-grid .n-data-table :is(.n-data-table-th, .n-data-table-td):first-child {
-    padding-left: 12px;
   }
 }

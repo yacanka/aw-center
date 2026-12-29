@@ -844,7 +844,7 @@ test('Numarator groups both numbering actions and keeps unfinished allocations a
   })
   await page.route(`${collection}number-allocations/?*`, (route) => json(route, emptyPage))
   await page.route(`${collection}numbering-options/`, (route) =>
-    json(route, { provider: 'numarator', configured: false, available: false, formats: [] })
+    json(route, { provider: 'numarator', configured: true, available: true, formats: [] })
   )
 
   await page.goto('/app/compdocs/aesa')
@@ -1093,7 +1093,7 @@ async function routeAuthenticatedShell(page: Page): Promise<void> {
 
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [320, 390, 1440]) {
-    test(`compliance toolbar and lazy summary in ${theme} at ${width}px`, async ({ page }) => {
+    test(`compliance toolbar in ${theme} at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
       await page.emulateMedia({ colorScheme: theme })
       await routeAuthenticatedShell(page)
@@ -1101,10 +1101,6 @@ for (const theme of ['light', 'dark'] as const) {
       await page.route('**/api/users/preferences/', (route) =>
         json(route, { theme, has_particles: false })
       )
-      const scripts: string[] = []
-      page.on('request', (request) => {
-        if (request.resourceType() === 'script') scripts.push(request.url())
-      })
       await page.goto('/app/compdocs/aesa?archived=true')
       const search = page.getByRole('textbox', { name: 'Search documents' })
       await expect(search).toBeVisible()
@@ -1117,12 +1113,8 @@ for (const theme of ['light', 'dark'] as const) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width
       )
-      expect(scripts.some((url) => url.includes('/Graph-'))).toBe(false)
-      await page.getByRole('button', { name: 'Summary', exact: true }).press('Enter')
-      await expect(page.getByText('Document Summary', { exact: true })).toBeVisible()
-      expect(scripts.some((url) => url.includes('/Graph-'))).toBe(true)
-      await page.keyboard.press('Escape')
-      await expect(page.getByText('Document Summary', { exact: true })).toBeHidden()
+      await expect(page.getByRole('button', { name: 'Summary', exact: true })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Numarator', exact: true })).toHaveCount(0)
     })
   }
 }
@@ -1196,7 +1188,7 @@ test('leaving an unsaved compliance draft requires confirmation', async ({ page 
     json(route, dashboardRiskPage(dashboardSummary('aesa').risk.priorities))
   )
   await page.goto('/app/compdocs/aesa')
-  await page.getByRole('link', { name: 'Project charts' }).click()
+  await page.getByRole('link', { name: 'Project Dashboard' }).click()
   await expect(page).toHaveURL(/aesa\/dashboard$/)
   await page.goBack()
   await page.getByRole('button', { name: 'New document', exact: true }).click()
@@ -1402,14 +1394,14 @@ test('Numarator validates in the allocation dialog and refreshes options only af
   await routeAuthenticatedShell(page)
   await routeComplianceImportProject(page, 'editor')
   let state = 'disconnected'
-  let optionReads = 0
+  const optionReads: string[] = []
   let allocations = 0
   const collection = '**/api/projects/aesa/compliance-documents/'
   await page.route(collection + '?*', (route) =>
     json(route, { count: 0, results: [], next: null, previous: null })
   )
   await page.route(collection + 'numbering-options/', (route) => {
-    optionReads++
+    optionReads.push(state)
     return json(route, {
       provider: 'numarator',
       configured: true,
@@ -1433,14 +1425,15 @@ test('Numarator validates in the allocation dialog and refreshes options only af
   })
   await page.goto('/app/compdocs/aesa')
   await page.getByRole('button', { name: 'Numarator', exact: true }).click()
+  expect(optionReads).toEqual(['disconnected'])
   await page.getByRole('menuitem', { name: 'Assign missing numbers' }).click()
   const modal = page.getByRole('dialog', { name: 'Connect to Numarator' })
   await modal.locator('input').fill('fixture-only')
   await modal.getByRole('button', { name: 'Connect', exact: true }).click()
   await expect(modal).toContainText('Validating credentials.')
-  expect(optionReads).toBe(1)
+  expect(optionReads).toEqual(['disconnected', 'disconnected'])
   await expect(modal).toBeHidden()
-  await expect.poll(() => optionReads).toBe(2)
+  await expect.poll(() => optionReads).toEqual(['disconnected', 'disconnected', 'connected'])
   await expect(page.getByText('Assign cover page numbers', { exact: true })).toBeVisible()
   expect(allocations).toBe(0)
 })

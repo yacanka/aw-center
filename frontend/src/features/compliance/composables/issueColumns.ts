@@ -9,15 +9,17 @@ export function useCompdocIssueColumns(checks: IssueChecks): DataTableColumns<IC
   function issueCell(documentNumber: string, expectedIssue: string) {
     const number = String(documentNumber || '').trim()
     const expected = String(expectedIssue ?? '').trim()
-    if (!number || !checks.enabled()) return expected || null
+    const providers = checks.providers()
+    if (!number || !providers.length) return expected || null
     return h(CompDocIssueCell, {
       key: number,
       number,
       expected,
+      providers,
       results: checks.values.get(number),
       connecting: checks.connecting.value,
       onConnect: (provider) => void checks.connect(provider, number),
-      onCheck: () => void checks.checkOne(number),
+      onCheck: (provider) => void checks.checkOne(number, provider),
       // The rest of the row opens the document workspace.
       onDblclick: (event: MouseEvent) => event.stopPropagation()
     })

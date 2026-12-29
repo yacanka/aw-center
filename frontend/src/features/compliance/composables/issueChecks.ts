@@ -2,12 +2,7 @@ import type { Connect } from '@/features/integrations/composables/useConnectionP
 import { computed, reactive, ref, type Ref } from 'vue'
 import { mapWithConcurrencyLimit } from '@/shared/utils/concurrency'
 import type { ICompDoc } from '../models/compdocs'
-import {
-  lookupIssue,
-  type IssueProvider,
-  type IssueResult,
-  type IssueSource
-} from '../api/issueLookup'
+import { lookupIssue, type IssueProvider, type IssueResult } from '../api/issueLookup'
 import { collectUniqueTechDocumentNumbers } from './table'
 
 export type IssueValues = Partial<Record<IssueProvider, IssueResult | null>>
@@ -16,15 +11,14 @@ export type IssueChecks = ReturnType<typeof useCompdocIssueChecks>
 /** Shared page and cell checks. A null entry means pending, an absent key means unchecked. */
 export function useCompdocIssueChecks(
   rows: Ref<ICompDoc[]>,
-  allowTeamcenter: () => boolean,
+  providers: () => readonly IssueProvider[],
   checkFollowed?: (
     provider: IssueProvider,
     number: string,
     signal: AbortSignal
   ) => Promise<IssueResult | undefined>,
   prompt?: Connect,
-  project?: () => string,
-  enabled: () => boolean = () => true
+  project?: () => string
 ) {
   const values = reactive(new Map<string, IssueValues>())
   const checking = ref(false)
@@ -32,21 +26,19 @@ export function useCompdocIssueChecks(
   const pending = new Map<string, Promise<void>>()
   let scope = new AbortController()
   const connecting = ref(false)
-  const batch = ref<{ numbers: string[]; providers: IssueProvider[] }>({
-    numbers: [],
-    providers: []
-  })
+  const batch = ref<{ numbers: string[]; provider: IssueProvider }>()
   const missing = (number: string, provider: IssueProvider) =>
     values.get(number)?.[provider]?.error === 'Connection required'
-  const missingProviders = computed(() =>
-    batch.value.providers.filter((provider) =>
-      batch.value.numbers.some((number) => missing(number, provider))
-    )
-  )
+  const missingProviders = computed(() => {
+    const current = batch.value
+    return current?.numbers.some((number) => missing(number, current.provider))
+      ? [current.provider]
+      : []
+  })
 
   function reset() {
     connecting.value = false
-    batch.value = { numbers: [], providers: [] }
+    batch.value = undefined
     scope.abort()
     scope = new AbortController()
     values.clear()
@@ -83,80 +75,60 @@ export function useCompdocIssueChecks(
     return request
   }
 
-  function sources(source: IssueSource) {
-    const providers: IssueProvider[] = []
-    if (source !== 'teamcenter') providers.push('docproof')
-    if (source !== 'docproof' && allowTeamcenter()) providers.push('teamcenter')
-    return providers
-  }
-
   async function connect(provider: IssueProvider, number?: string) {
-    if (!enabled()) return
-    if (!prompt || connecting.value || (provider === 'teamcenter' && !allowTeamcenter())) return
+    if (!prompt || connecting.value || !providers().includes(provider)) return
     const { signal } = scope
     const target = batch.value
-    const numbers = number ? [number] : target.numbers
+    const numbers = number ? [number] : target?.provider === provider ? target.numbers : []
+    if (!numbers.length) return
     connecting.value = true
     try {
       if (!(await prompt(provider)) || signal.aborted || (!number && target !== batch.value)) return
       await mapWithConcurrencyLimit(numbers, 4, async (item) => {
         if (!signal.aborted && missing(item, provider)) await checkProvider(item, provider)
       })
-      if (signal.aborted || target !== batch.value) return
-      progress.value.failed = target.numbers.filter((item) =>
-        target.providers.some((key) => values.get(item)?.[key]?.error)
+      if (signal.aborted || !target || target !== batch.value || target.provider !== provider)
+        return
+      progress.value.failed = target.numbers.filter(
+        (item) => values.get(item)?.[provider]?.error
       ).length
     } finally {
       if (!signal.aborted) connecting.value = false
     }
   }
 
-  async function checkOne(number: string, source: IssueSource = 'both') {
-    if (!enabled()) return false
-    const providers = sources(source)
+  async function checkOne(number: string, provider: IssueProvider) {
+    if (!providers().includes(provider)) return false
     const { signal } = scope
-    await Promise.all(providers.map((provider) => checkProvider(number, provider)))
-    if (
-      !signal.aborted &&
-      !checking.value &&
-      providers.length &&
-      providers.every((key) => missing(number, key))
-    )
-      await connect(providers[0], number)
-    return providers.some((provider) => values.get(number)?.[provider]?.error)
+    await checkProvider(number, provider)
+    if (!signal.aborted && !checking.value && missing(number, provider))
+      await connect(provider, number)
+    return !signal.aborted && Boolean(values.get(number)?.[provider]?.error)
   }
 
-  async function checkAll(source: IssueSource = 'both') {
-    if (!enabled()) return
-    if (checking.value || connecting.value) return
+  async function checkAll(provider: IssueProvider) {
+    if (!providers().includes(provider) || checking.value || connecting.value) return
     const numbers = collectUniqueTechDocumentNumbers(rows.value)
     const { signal } = scope
-    const providers = sources(source)
-    batch.value = { numbers, providers }
+    batch.value = { numbers, provider }
     checking.value = true
     progress.value = { completed: 0, total: numbers.length, failed: 0 }
     const run = progress.value
     try {
-      // Two parallel providers per document, at most four requests at once.
-      await mapWithConcurrencyLimit(numbers, source === 'both' ? 2 : 4, async (number) => {
+      await mapWithConcurrencyLimit(numbers, 4, async (number) => {
         if (signal.aborted) return
-        if (await checkOne(number, source)) run.failed++
+        if (await checkOne(number, provider)) run.failed++
         run.completed++
       })
-      if (
-        !signal.aborted &&
-        numbers.length &&
-        providers.length &&
-        providers.every((key) => numbers.every((number) => missing(number, key)))
-      )
-        await connect(providers[0])
+      if (!signal.aborted && numbers.length && numbers.every((number) => missing(number, provider)))
+        await connect(provider)
     } finally {
       if (!signal.aborted) checking.value = false
     }
   }
 
   return {
-    enabled,
+    providers,
     values,
     checking,
     connecting,

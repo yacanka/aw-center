@@ -95,7 +95,7 @@ test('opens workspaces from the name, keyboard, double-click and row menu', () =
   assert.match(workspaceController, /onDblclick: \(\) => openWorkspace\(document\)/)
   assert.doesNotMatch(workspaceController, /onClick: \(\) => openWorkspace\(document\)/)
   assert.match(tableSource, /Select a document name/)
-  assert.match(tableSource, /key: 'actions'.*render: renderActions/)
+  assert.match(tableSource, /key: 'actions'.*render: renderRowMenu/)
   assert.match(tableSource, /key === 'open'\) workspace\.openWorkspace\(row\)/)
   assert.match(overridesSource, /RouterLink/)
   assert.match(workspaceController, /event\.key === 'Enter'/)
@@ -429,12 +429,17 @@ test('CompDoc UI gates every mutation with independent project permissions', asy
   assert.match(table, /canIntegrate\.value && \(canAdd\.value \|\| canChange\.value\)/)
   assert.match(
     table,
-    /canNumberExisting = computed\(\(\) => canIntegrate\.value && canChange\.value\)/
+    /canOpenAllocations = computed\(\s*\(\) => numberingConfigured\.value && canWriteWithIntegration\.value/
+  )
+  assert.match(
+    table,
+    /canNumberExisting = computed\(\(\) => canOpenAllocations\.value && canChange\.value\)/
   )
   assert.doesNotMatch(table, /hasEffectiveRole|_compdoc/)
   assert.match(table, /<UploadPopup\s+v-if="canAdd"/)
   assert.match(table, /<DoorsImportPopup\s+v-if="canImportDoors"/)
-  assert.match(toolbar, /v-if="canIntegrate"/)
+  assert.match(table, /canIntegrate\.value\s*\? \(activeProject\.value\?\.issue_check_providers/)
+  assert.match(toolbar, /v-if="issueOptions.length"/)
   assert.match(table, /:can-delete="canDelete"/)
   assert.match(table, /compdocDashboardFilters\(route\.query\)/)
   assert.doesNotMatch(toolbar, /quickFilter|Archived/)
@@ -632,11 +637,7 @@ test('adapts canonical workflow and history activity envelopes', async () => {
 })
 
 test('CompDoc charts use responsive modern Chart.js rendering paths', async () => {
-  const [graph, status, timeline, legacyStore] = await Promise.all([
-    readFile(
-      new URL('../../src/features/compliance/components/Graph.vue', import.meta.url),
-      'utf8'
-    ),
+  const [status, timeline, legacyStore] = await Promise.all([
     readFile(
       new URL(
         '../../src/features/compliance/components/CompDocStatusDashboard.vue',
@@ -654,8 +655,6 @@ test('CompDoc charts use responsive modern Chart.js rendering paths', async () =
     readFile(new URL('../../src/shared/stores/chartStore.js', import.meta.url), 'utf8')
   ])
 
-  assert.match(graph, /display-directive="if"/)
-  assert.match(graph, /buildClientCompdocSummary/)
   assert.match(status, /createStatusChartData/)
   assert.match(timeline, /createTimelineChartData/)
   assert.doesNotMatch(legacyStore, /Outlabels|\$compdocStore/)

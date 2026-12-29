@@ -74,6 +74,7 @@ for (const theme of ['light', 'dark']) {
       'document register layout, filters and custom number placement ' + theme + ' ' + width,
       async ({ page }) => {
         await page.setViewportSize({ width, height: 900 })
+        await page.emulateMedia({ reducedMotion: theme === 'dark' ? 'reduce' : 'no-preference' })
         const errors: string[] = []
         page.on('pageerror', (e) => errors.push(e.message))
         const queries: URLSearchParams[] = []
@@ -94,6 +95,13 @@ for (const theme of ['light', 'dark']) {
             ]
           else if (path.endsWith('/fields/')) json = { schema_version: 5, project: 'atlas', fields }
           else if (path.endsWith('/statuses/')) json = []
+          else if (path.endsWith('/numbering-options/'))
+            json = {
+              provider: 'numarator',
+              configured: width === 1440,
+              available: false,
+              formats: []
+            }
           else if (path === '/api/projects/atlas/compliance-documents/doc-0/cover-page/')
             return route.fulfill({
               contentType:
@@ -106,10 +114,33 @@ for (const theme of ['light', 'dark']) {
           } else if (path.startsWith('/api/releases/')) return route.fulfill({ status: 204 })
           await route.fulfill({ json })
         })
+        const numberingOptions = page.waitForResponse((response) =>
+          response.url().endsWith('/numbering-options/')
+        )
         await page.goto('/app/compdocs/atlas')
+        await numberingOptions
         const number = page.locator('.compdoc-number').first()
         await expect(number).toHaveText('ATL-027-001')
-        await expect(page.getByRole('heading', { name: 'Compliance Docs 128' })).toBeVisible()
+        await expect(
+          page.getByRole('heading', { name: 'Atlas X1 · Compliance Docs', exact: true })
+        ).toBeVisible()
+        const count = page.locator('.register-count')
+        await expect(count.getByRole('status')).toHaveText('Filtered documents: 128')
+        await expect(count.locator('[aria-hidden="true"]')).toHaveText('128')
+        await expect(page.getByRole('button', { name: 'Summary', exact: true })).toHaveCount(0)
+        await expect(page.getByRole('link', { name: 'Project Dashboard' })).toBeVisible()
+        const numbering = page.getByRole('button', { name: 'Numarator', exact: true })
+        if (width === 1440) {
+          await numbering.click()
+          await expect(page.getByRole('menuitem', { name: 'Unfinished allocations' })).toBeVisible()
+          await expect(page.getByRole('menuitem', { name: 'Assign missing numbers' })).toBeVisible()
+          await page.keyboard.press('Escape')
+        } else await expect(numbering).toHaveCount(0)
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+        await expect(page.locator('.protected-main')).toHaveCSS(
+          'background-color',
+          'rgba(0, 0, 0, 0)'
+        )
         await expect(page.locator('.page-range')).toContainText('1–8 of 128')
         const holders = page.locator('.status-with-holder small')
         await expect(holders.first()).toHaveText('Airworthiness')
@@ -123,6 +154,7 @@ for (const theme of ['light', 'dark']) {
           await page.setViewportSize({ width, height: 900 })
         }
         await expect(page.locator('th')).toHaveText([
+          '',
           'Document',
           'Panel',
           'ATA',
@@ -131,6 +163,20 @@ for (const theme of ['light', 'dark']) {
           'Target date',
           ''
         ])
+        for (const { document_name: name } of documents.slice(0, 2)) {
+          const row = page
+            .getByRole('row')
+            .filter({ has: page.getByRole('link', { name: new RegExp(name) }) })
+          const checkbox = row
+            .getByRole('cell')
+            .first()
+            .getByRole('checkbox', { name: 'Select for quality check · ' + name })
+          await checkbox.press('Space')
+          await expect(checkbox).toBeChecked()
+        }
+        await expect(page.getByText('Selected documents · 2')).toBeVisible()
+        await page.getByRole('button', { name: 'Clear selection' }).click()
+        await expect(page.getByText('Selected documents · 2')).toHaveCount(0)
         await expect(page.getByRole('link', { name: 'Select project · Atlas X1' })).toBeVisible()
         expect(
           await page.locator('.protected-scroll').evaluate((el) => el.scrollWidth - el.clientWidth)
@@ -144,6 +190,45 @@ for (const theme of ['light', 'dark']) {
                 .map((label) => label.textContent)
             )
           expect(clipped).toEqual([])
+
+          const header = page.getByRole('columnheader', { name: /^Document\b/ })
+          const filterTrigger = header.locator('.n-data-table-filter')
+          const pageTitle = page.getByRole('heading', {
+            name: 'Atlas X1 · Compliance Docs',
+            exact: true
+          })
+          const background = (target = header) =>
+            target.evaluate(async (element) => {
+              await new Promise((resolve) =>
+                requestAnimationFrame(() => requestAnimationFrame(resolve))
+              )
+              await Promise.allSettled(
+                element.getAnimations().map((animation) => animation.finished)
+              )
+              return getComputedStyle(element).backgroundColor
+            })
+          await pageTitle.hover()
+          const restingHeader = await background()
+          const restingFilter = await background(filterTrigger)
+          await header.hover({ position: { x: 30, y: 15 } })
+          const hoveredHeader = await background()
+          expect(hoveredHeader).not.toBe(restingHeader)
+          await filterTrigger.hover()
+          expect(await background()).toBe(hoveredHeader)
+          expect(await background(filterTrigger)).not.toBe(restingFilter)
+
+          await header.click({ position: { x: 30, y: 15 } })
+          await expect
+            .poll(() => queries.at(-1)?.get('ordering') ?? '')
+            .toMatch(/^-?document_name$/)
+          await pageTitle.hover()
+          const sortedHeader = await background()
+          expect(sortedHeader).not.toBe(restingHeader)
+          expect(sortedHeader).not.toBe(hoveredHeader)
+          await page.getByRole('button', { name: 'Clear filters and sort' }).click()
+          await pageTitle.hover()
+          expect(await background()).toBe(restingHeader)
+
           await page.locator('.compdoc-document').nth(1).hover()
         }
         await page.screenshot({
