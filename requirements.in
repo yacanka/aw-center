@@ -37,7 +37,7 @@ openpyxl
 pandas
 pdfplumber
 Pillow
-pypdf>=6.21.4,<7
+pypdf>=7.2.0,<8
 reportlab
 python-dateutil
 python-docx
