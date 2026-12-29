@@ -577,6 +577,116 @@ test('PoC Linker queues a durable preview and renders the verified result', asyn
 
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [390, 1440]) {
+    test(`fixed compliance fields for Excel and DOORS in ${theme} at ${width}px`, async ({
+      page
+    }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await routeAuthenticatedShell(page)
+      await routeComplianceImportProject(page, 'editor')
+      await page.route('**/api/users/preferences/', (route) =>
+        json(route, { theme, language: 'tr', has_particles: false })
+      )
+      const imports = '**/api/projects/aesa/compliance-documents/imports/'
+      const module_path = '/Demo/Sertifikasyon/Belgeler'
+      const base = importPreview('reviewed', 1)
+      const preview = {
+        ...base,
+        invalid_documents: [],
+        rejected_count: 0,
+        warning_count: 0,
+        warnings: [],
+        panel_changes: [],
+        unchanged_count: 3
+      }
+      const calls: string[] = []
+      await page.route(imports + 'preview/', (route) => {
+        calls.push(route.request().postData() || '')
+        return json(route, preview)
+      })
+      await page.route(imports + 'confirm/', (route) => {
+        calls.push(route.request().postData() || '')
+        return json(route, { ...preview, status: 'success' })
+      })
+      await page.route(imports + 'doors/settings/', (route) =>
+        json(route, { default_module_path: module_path })
+      )
+      let moduleLoads = 0
+      await page.route('**/api/integrations/doors/module-export-jobs/', (route) => {
+        moduleLoads++
+        return json(route, { id: 'test-module', status: 'succeeded', progress: 100 })
+      })
+      await page.route(imports + 'doors/sources/test-module/', (route) =>
+        json(route, {
+          module_path,
+          row_count: 4,
+          columns: ['Doc Title', 'Other', 'Vendor'],
+          column_summaries: {
+            'Doc Title': { populated_count: 4, examples: ['Uçuş Test Planı'] },
+            Other: { populated_count: 0, examples: [] },
+            Vendor: { populated_count: 2, examples: ['Demo'] }
+          },
+          default_mapping: { Vendor: 'company' },
+          target_fields: base.target_fields
+        })
+      )
+      const doorsRequests: Record<string, unknown>[] = []
+      for (const action of ['preview', 'confirm']) {
+        await page.route(imports + 'doors/' + action + '/', (route) => {
+          doorsRequests.push(route.request().postDataJSON())
+          return json(route, { ...preview, status: 'success', module_path })
+        })
+      }
+      await page.goto('/app/compdocs/aesa')
+      const open = page.getByRole('button', { name: 'İçe aktar', exact: true })
+      await open.click()
+      await page.getByRole('menuitem', { name: 'Excel’den içe aktar' }).click()
+      await page.locator('input[type="file"]').setInputFiles({
+        name: 'Belgeler.xlsx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        buffer: Buffer.from('test')
+      })
+      await page.getByRole('button', { name: 'Yükle ve incele' }).click()
+      const row = page.locator('.mapping-table tbody tr').first()
+      const select = async (name: string) => {
+        await row.locator('.n-select').click()
+        await page.locator('.n-base-select-option:visible').filter({ hasText: name }).click()
+      }
+      const validate = page.getByRole('button', { name: 'Doğrula ve önizle' })
+      const confirm = page.getByRole('button', { name: '1 belgeyi içe aktar' })
+      await expect(row).toContainText('Document Name *')
+      await select('Legacy title')
+      await expect(row.locator('.n-select')).toContainText('Legacy title')
+      await validate.click()
+      await confirm.click()
+      await expect(page.locator('.transfer-steps')).toHaveCount(0)
+      expect(calls).toHaveLength(3)
+      for (const body of calls.slice(1)) expect(body).toContain('{"Legacy title":"document_name"}')
+      await open.click()
+      await page.getByRole('menuitem', { name: 'DOORS’tan içe aktar' }).click()
+      await page.getByRole('button', { name: 'Modül alanlarını yükle' }).click()
+      await expect(validate).toBeDisabled()
+      await select('Other')
+      await expect(row).toContainText('0 / 4')
+      await select('Doc Title')
+      await expect(row).toContainText('Uçuş Test Planı')
+      await expect(row).toContainText('4 / 4')
+      await expect(row).not.toContainText('0 / 4')
+      await page.getByRole('button', { name: 'Önerileri uygula' }).click()
+      await expect(page.locator('.mapping-table tbody tr').nth(1)).toContainText('2 / 4')
+      await page.screenshot({
+        path: `test-results/doors-links-${theme}-${width}.png`,
+        animations: 'disabled'
+      })
+      await validate.click()
+      await confirm.click()
+      await expect(page.locator('.transfer-steps')).toHaveCount(0)
+      expect(doorsRequests).toHaveLength(2)
+      expect(moduleLoads).toBe(1)
+      for (const body of doorsRequests)
+        expect(body.mapping).toEqual({ 'Doc Title': 'document_name', Vendor: 'company' })
+      expect(doorsRequests[1].confirmation_token).toBe('reviewed')
+    })
+
     test(`stale compliance import refreshes the preview in ${theme} at ${width}px`, async ({
       page
     }) => {
@@ -670,6 +780,16 @@ for (const theme of ['light', 'dark'] as const) {
       await page.keyboard.press('Escape')
       await expect(progress).toBeVisible()
       finishPreview()
+      await expect(page.getByText('Map Excel columns')).toBeVisible()
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+      const name = page.locator('.mapping-table tbody tr').first()
+      await expect(name).toContainText('Document Name *')
+      await expect(name.locator('.n-select')).toContainText('Name')
+      await page.screenshot({
+        path: `test-results/excel-links-${theme}-${width}.png`,
+        animations: 'disabled'
+      })
+      await page.getByRole('button', { name: 'Validate import' }).click()
       await expect(page.getByText('Confirm Excel Import')).toBeVisible()
       await expect(page.getByText('Source rows: 4', { exact: true })).toBeVisible()
       await expect(page.getByText('ATA: 190 → 0190 (01-90)', { exact: true })).toBeVisible()
@@ -1165,6 +1285,11 @@ function completedLinkerJob() {
 
 function importPreview(confirmationToken: string, updatedCount: number) {
   return {
+    source_columns: ['Name', 'Legacy title'],
+    target_fields: [
+      { key: 'company', label: 'Company', required: false },
+      { key: 'document_name', label: 'Document Name', required: true }
+    ],
     total_rows: 4,
     header_row: 1,
     mapped_columns: [{ source: 'Name', target: 'document_name' }],

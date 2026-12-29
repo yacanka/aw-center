@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, h, onScopeDispose, ref, watch } from 'vue'
-import { NSelect, type DataTableColumns } from 'naive-ui'
+import TransferSteps from './TransferSteps.vue'
+import { NTag, NSelect, NStatistic, NFlex, type DataTableColumns } from 'naive-ui'
 import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { fetchJob, isActiveJobStatus, type Job } from '@/features/jobs/api/jobs'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
@@ -39,6 +40,22 @@ const labels = {
   conflict: 'Conflict'
 } as const satisfies Record<DoorsExportAction, Parameters<typeof t>[0]>
 
+const actionTypes = {
+  unchanged: 'default',
+  update: 'info',
+  remove: 'error',
+  create: 'success',
+  protected: 'default',
+  conflict: 'warning'
+} as const
+const resultLabels = computed(() => ({
+  unchanged: errorText('Unchanged', 'Değişmedi'),
+  update: errorText('Updated', 'Güncellendi'),
+  remove: errorText('Removed', 'Silindi'),
+  create: errorText('Created', 'Oluşturuldu'),
+  protected: errorText('Protected', 'Korundu'),
+  conflict: t('Conflict')
+}))
 const show = ref(false)
 const path = ref('')
 const preview = ref<DoorsExportPreview>()
@@ -137,7 +154,15 @@ function matchSelector(row: DoorsExportRow) {
 }
 
 const columns = computed<DataTableColumns<DoorsExportRow>>(() => [
-  { title: t('Action'), key: 'action', width: 118, render: (row) => t(labels[row.action]) },
+  {
+    title: t('Action'),
+    key: 'action',
+    width: 152,
+    render: (row) =>
+      h(NTag, { type: actionTypes[row.action], size: 'small', bordered: false }, () =>
+        t(labels[row.action])
+      )
+  },
   { title: t('Document'), key: 'document', width: 220 },
   {
     title: t('DOORS object'),
@@ -341,19 +366,24 @@ async function acceptJob(next: Job, request: number) {
     :show="show"
     preset="card"
     :title="t('Export to DOORS')"
-    class="app-modal app-modal--xlarge"
+    class="app-modal"
+    :class="{ 'app-modal--large': preview && !result }"
     :closable="!busy"
     :mask-closable="false"
     :close-on-esc="!busy"
     @update:show="setActive"
   >
     <n-space vertical size="large">
+      <TransferSteps
+        kind="export"
+        :current="result ? 3 : preview ? 2 : 1"
+        :source="!result ? preview?.module_path : undefined"
+      />
       <n-alert v-if="!available" type="warning">{{
         t('DOORS export requires an approved destination and an available worker.')
       }}</n-alert>
-      <template v-if="!result">
-        <n-text>{{ t('Export includes all active documents in this project.') }}</n-text>
-        <n-form-item :label="t('DOORS module path')">
+      <template v-if="!result && !preview">
+        <n-form-item :label="t('DOORS module path')" :show-feedback="false">
           <n-input
             :value="path"
             :disabled="pathLocked"
@@ -361,6 +391,12 @@ async function acceptJob(next: Job, request: number) {
             @update:value="updatePath"
           />
         </n-form-item>
+        <n-alert type="info" :bordered="false"
+          >{{ t('Export includes all active documents in this project.') }}
+          {{
+            errorText('Previewing leaves the module unchanged.', 'Önizleme modülü değiştirmez.')
+          }}</n-alert
+        >
       </template>
 
       <n-alert v-if="error" type="error" role="alert"><ErrorMessage :message="error" /></n-alert>
@@ -381,8 +417,12 @@ async function acceptJob(next: Job, request: number) {
         <n-progress type="line" :percentage="job?.progress ?? 0" processing />
       </n-space>
 
-      <n-space v-if="counts" align="center">
-        <n-tag v-for="action in doorsExportActions" :key="action"
+      <n-space v-if="counts && !result" align="center" size="small">
+        <n-tag
+          v-for="action in doorsExportActions"
+          :key="action"
+          size="small"
+          :type="counts[action] ? actionTypes[action] : 'default'"
           >{{ t(labels[action]) }} · {{ counts[action] }}</n-tag
         >
       </n-space>
@@ -394,7 +434,7 @@ async function acceptJob(next: Job, request: number) {
         >
           {{ preview.module_path }}
         </n-alert>
-        <n-text v-else strong>{{ preview.module_path }}</n-text>
+
         <n-alert
           v-if="preview.attributes_to_create?.length"
           type="info"
@@ -413,17 +453,30 @@ async function acceptJob(next: Job, request: number) {
               : t('There are no changes to apply.')
           }}
         </n-alert>
-        <n-form-item :label="t('Action')">
-          <n-select v-model:value="filter" :options="filterOptions" />
-        </n-form-item>
+        <n-flex justify="space-between" align="center">
+          <n-text strong>{{ errorText('Changes', 'Değişiklikler') }}</n-text>
+          <n-select
+            style="width: min(180px, 100%)"
+            :aria-label="t('Action')"
+            v-model:value="filter"
+            :options="filterOptions"
+            size="small"
+          />
+        </n-flex>
         <n-data-table
           :columns="columns"
           :data="rows"
           :row-key="rowKey"
-          :pagination="{ pageSize: 15 }"
+          :pagination="rows.length > 15 ? { pageSize: 15 } : false"
           :scroll-x="845"
+          size="small"
+          max-height="34vh"
         />
-        <n-alert v-if="preview.can_apply && preview.counts.remove && !writeAccepted" type="warning">
+        <n-alert
+          v-if="preview.can_apply && preview.counts.remove && !writeAccepted"
+          type="warning"
+          :title="t('Remove') + ' · ' + preview.counts.remove"
+        >
           <n-checkbox
             v-model:checked="acknowledgedRemovals"
             :disabled="busy || submissionUnconfirmed"
@@ -433,58 +486,75 @@ async function acceptJob(next: Job, request: number) {
         </n-alert>
       </template>
 
-      <n-space justify="end">
+      <div v-if="result" class="export-summary">
+        <n-statistic
+          v-for="action in doorsExportActions"
+          :key="action"
+          :label="resultLabels[action]"
+          :value="result.counts[action]"
+        />
+      </div>
+      <n-flex justify="space-between">
         <n-button :disabled="busy" @click="setActive(false)">{{ t('Close') }}</n-button>
-        <n-button v-if="monitorFailed" type="primary" :disabled="busy" @click="refreshJob">
-          {{ t('Check job status') }}
-        </n-button>
-        <n-button
-          v-else-if="submissionUnconfirmed"
-          type="primary"
-          :disabled="busy"
-          @click="refreshJob"
-        >
-          {{ t('Check export submission') }}
-        </n-button>
-        <template v-else-if="!result && !requiresReconciliation">
+        <n-space justify="end">
+          <n-button v-if="monitorFailed" type="primary" :disabled="busy" @click="refreshJob">
+            {{ t('Check job status') }}
+          </n-button>
           <n-button
-            v-if="preview && !submissionUnconfirmed"
+            v-else-if="submissionUnconfirmed"
+            type="primary"
             :disabled="busy"
-            @click="clearReview()"
+            @click="refreshJob"
           >
-            {{ t('Create a new preview') }}
+            {{ t('Check export submission') }}
           </n-button>
-          <n-button
-            v-if="canReviewMatches && !writeAccepted"
-            type="primary"
-            :disabled="busy || !available"
-            @click="submit('preview')"
-          >
-            {{ t('Preview selected matches') }}
-          </n-button>
-          <n-button
-            v-if="!preview"
-            type="primary"
-            :disabled="busy || !available || !path.trim()"
-            @click="submit('preview')"
-          >
-            {{ t('Preview export') }}
-          </n-button>
-          <n-button
-            v-else-if="!writeAccepted && !canReviewMatches"
-            type="primary"
-            :disabled="busy || !available || !canApply"
-            @click="submit('apply')"
-          >
-            {{ t('Apply to DOORS') }}
-          </n-button>
-        </template>
-      </n-space>
+          <template v-else-if="!result && !requiresReconciliation">
+            <n-button
+              v-if="preview && !submissionUnconfirmed"
+              :disabled="busy"
+              @click="clearReview()"
+            >
+              {{ t('Create a new preview') }}
+            </n-button>
+            <n-button
+              v-if="canReviewMatches && !writeAccepted"
+              type="primary"
+              :disabled="busy || !available"
+              @click="submit('preview')"
+            >
+              {{ t('Preview selected matches') }}
+            </n-button>
+            <n-button
+              v-if="!preview"
+              type="primary"
+              :disabled="busy || !available || !path.trim()"
+              @click="submit('preview')"
+            >
+              {{ t('Preview export') }}
+            </n-button>
+            <n-button
+              v-else-if="!writeAccepted && !canReviewMatches"
+              type="primary"
+              :disabled="busy || !available || !canApply"
+              @click="submit('apply')"
+            >
+              {{ t('Apply to DOORS') }}
+            </n-button>
+          </template>
+        </n-space>
+      </n-flex>
     </n-space>
   </n-modal>
 </template>
 
 <style scoped>
+.export-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+  gap: 12px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
 :deep(.doors-export-differences) {
   overflow-wrap: anywhere;
   white-space: pre-wrap;

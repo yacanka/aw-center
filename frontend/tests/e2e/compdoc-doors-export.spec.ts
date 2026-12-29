@@ -86,6 +86,8 @@ async function openRegister(page: Page, theme: 'dark' | 'light', allowed = true,
 
 for (const { theme, width } of [
   { theme: 'light', width: 1440 },
+  { theme: 'dark', width: 1440 },
+  { theme: 'light', width: 390 },
   { theme: 'dark', width: 390 }
 ] as const) {
   test(`reviews and applies a DOORS export in ${theme} at ${width}px`, async ({ page }) => {
@@ -97,6 +99,13 @@ for (const { theme, width } of [
     await exportButton.click()
     const menu = page.getByRole('menu', { name: 'Export', exact: true })
     await expect(menu.getByRole('menuitem')).toHaveText(['Export Excel', 'Export DOORS'])
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+    expect((await menu.boundingBox())!.width).toBeLessThan(260)
+    expect((await menu.getByRole('menuitem').first().boundingBox())!.height).toBeLessThan(48)
+    await page.screenshot({
+      path: `test-results/export-menu-${theme}-${width}.png`,
+      animations: 'disabled'
+    })
     await exportButton.press('Tab')
     await expect(menu).toBeHidden()
     await exportButton.click()
@@ -119,6 +128,10 @@ for (const { theme, width } of [
     await expect(page.getByText(/01\.04\.2026.*01\.05\.2026/)).toBeAttached()
     const apply = page.getByRole('button', { name: 'Apply to DOORS' })
     await expect(apply).toBeDisabled()
+    await page.screenshot({
+      path: `test-results/doors-review-${theme}-${width}.png`,
+      animations: 'disabled'
+    })
     await page
       .getByRole('checkbox', { name: 'I reviewed and approve the removals shown above.' })
       .check()
@@ -127,6 +140,11 @@ for (const { theme, width } of [
       page.getByRole('status').filter({ hasText: 'Applying changes to DOORS…' })
     ).toBeVisible()
     await expect(page.getByText('DOORS export completed')).toBeVisible()
+    await expect(page.locator('.export-summary .n-statistic')).toHaveCount(6)
+    await page.screenshot({
+      path: `test-results/doors-result-${theme}-${width}.png`,
+      animations: 'disabled'
+    })
     expect(submissions.map(({ action, body }) => ({ action, body }))).toEqual([
       { action: 'preview', body: { module_path: modulePath } },
       { action: 'apply', body: { preview_job_id: 'preview' } }

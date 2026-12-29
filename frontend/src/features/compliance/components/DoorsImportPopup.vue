@@ -3,140 +3,122 @@
     :show="show"
     @update:show="setActive"
     preset="card"
-    title="Import from DOORS"
+    :title="errorText('Import from DOORS', 'DOORS’tan içe aktar')"
     :mask-closable="!busy"
     :close-on-esc="!busy"
     :closable="!busy"
-    class="app-modal app-modal--xlarge"
+    class="app-modal"
+    :class="{ 'app-modal--large': source }"
   >
     <n-space vertical size="large">
-      <n-alert type="info" :bordered="false">
-        The module is read by the Windows DOORS worker. Data is validated with the same identity,
-        required-field, project, version, and concurrency checks as Excel imports. Use one company
-        per object. All documents in that object share the same company. List all panels for one
-        document in the same field. Different panel sets distinguish documents that share a number
-        or, for unnumbered documents, a name.
-      </n-alert>
-
-      <n-form-item label="DOORS module path">
-        <n-input
-          v-model:value="modulePath"
-          :disabled="busy || !!pendingReceipt"
-          placeholder="/Project/Folder/Module"
-          @update:value="clearLoadedSource"
-        />
-      </n-form-item>
-      <n-space>
+      <TransferSteps
+        kind="doors"
+        :current="preview ? 3 : source ? 2 : 1"
+        :source="
+          source
+            ? source.module_path + ' · ' + source.row_count + errorText(' objects', ' obje')
+            : undefined
+        "
+      />
+      <template v-if="!source">
+        <n-form-item
+          :label="errorText('DOORS module path', 'DOORS modül yolu')"
+          :show-feedback="false"
+        >
+          <n-input
+            v-model:value="modulePath"
+            :disabled="busy"
+            placeholder="/Project/Folder/Module"
+            @update:value="clearLoadedSource"
+          />
+        </n-form-item>
         <n-button
           v-if="suggestedPath && !modulePath"
           :disabled="busy"
           @click="modulePath = suggestedPath"
-          >Use last module · {{ suggestedPath }}</n-button
+          >{{ errorText('Use last module', 'Son modülü kullan') }} · {{ suggestedPath }}</n-button
         >
-        <n-button
-          type="primary"
-          :loading="loadingSource"
-          :disabled="!modulePath.trim() || busy || !!pendingReceipt"
-          @click="loadModule"
-        >
-          Load module fields
-        </n-button>
-      </n-space>
-      <ImportProgressIndicator v-if="loadingSource" :progress="sourceProgress" />
-
-      <template v-if="source">
-        <n-alert type="success" :bordered="false">
-          {{ source.row_count }} objects and {{ source.columns.length }} fields loaded from
-          {{ source.module_path }}. {{ selectedTargets.length }} fields linked. Populated counts and
-          examples reflect this export; a linked field may still be empty on individual objects.
-        </n-alert>
-
-        <n-flex>
-          <n-button
-            v-if="hasSuggestions"
-            :disabled="busy || !!pendingReceipt"
-            @click="applySuggestions"
-            >Apply suggested links</n-button
-          >
-          <n-button v-if="selectedTargets.length" @click="showAll = !showAll">{{
-            showAll ? 'Show unlinked fields' : 'Review all fields'
+        <n-alert type="info" :bordered="false">{{
+          errorText(
+            'This step only reads the module. Use one company per object and list all panels for a document in the same field.',
+            'Bu adımda modül yalnızca okunur. Her obje için tek şirket belirtin. Belgenin tüm panellerini aynı alana yazın.'
+          )
+        }}</n-alert>
+        <ImportProgressIndicator v-if="loadingSource" :progress="sourceProgress" />
+        <!-- NSpace flattens conditional fragments. Keep each step’s button handlers separate. -->
+        <n-space key="module-actions" justify="space-between">
+          <n-button :disabled="busy" @click="setActive(false)">{{
+            errorText('Cancel', 'Vazgeç')
           }}</n-button>
-        </n-flex>
-        <n-data-table
-          v-if="visibleRows.length"
-          class="doors-link-table"
-          :columns="linkColumns"
-          :data="visibleRows"
-          :pagination="false"
-          :scroll-x="1060"
-          table-layout="fixed"
-          size="small"
-        />
-        <n-alert v-if="mappingProblem" type="warning">{{ mappingProblem }}</n-alert>
-
-        <ImportProgressIndicator v-if="previewing" :progress="progress" />
-        <n-space justify="end">
           <n-button
             type="primary"
-            v-if="!preview"
+            :loading="loadingSource"
+            :disabled="!modulePath.trim() || busy"
+            @click="loadModule"
+            >{{ errorText('Load module fields', 'Modül alanlarını yükle') }}</n-button
+          >
+        </n-space>
+      </template>
+      <template v-else-if="!preview">
+        <ImportFieldMapping
+          v-model:mapping="mapping"
+          :doors="source"
+          :columns="source.columns"
+          :fields="source.target_fields"
+          :disabled="busy || !!pendingReceipt"
+        />
+        <n-alert v-if="mappingProblem" type="warning">{{ mappingProblem }}</n-alert>
+        <ImportProgressIndicator v-if="previewing" :progress="progress" />
+        <n-space key="mapping-actions" justify="space-between">
+          <n-button :disabled="busy || !!pendingReceipt" @click="clearLoadedSource">{{
+            errorText('Back to module', 'Modüle dön')
+          }}</n-button>
+          <n-button
+            type="primary"
             :loading="previewing"
             :disabled="Boolean(mappingProblem) || busy"
             @click="loadPreview()"
+            >{{ errorText('Validate import', 'Doğrula ve önizle') }}</n-button
           >
-            Validate import
-          </n-button>
         </n-space>
       </template>
-
-      <template v-if="preview">
-        <n-divider />
-        <n-alert type="info" :bordered="false">
-          Review the shared compliance validation result. Confirmation is bound to this DOORS
-          artifact, field mapping, user, project, and current database state.
-        </n-alert>
-        <n-alert v-if="previewNotice" type="warning" style="margin-top: 12px">
-          {{ previewNotice }}
-        </n-alert>
+      <template v-else>
+        <n-alert v-if="previewNotice" type="warning">{{ previewNotice }}</n-alert>
         <ImportPreviewNotices :preview="preview" />
-        <n-alert v-if="preview.unknown_status_rows?.length" type="info" title="Unknown status">
-          Rows {{ preview.unknown_status_rows.join(', ') }} will use Unknown, including existing
-          documents.
-        </n-alert>
-
         <ImportValidationErrors
           :errors="preview.invalid_documents"
           :total="preview.rejected_count"
         />
-        <ImportProgressIndicator v-if="confirming && !previewing" :progress="progress" />
-        <n-space justify="end" style="margin-top: 16px">
+        <ImportProgressIndicator v-if="confirming" :progress="progress" />
+        <n-space key="preview-actions" justify="space-between">
           <n-button
             v-if="pendingReceipt && canViewAudits"
             :disabled="busy"
             @click="emit('history')"
+            >{{ errorText('Open import history', 'Aktarım geçmişini aç') }}</n-button
           >
-            {{ errorText('Open import history', 'Aktarım geçmişini aç') }}
-          </n-button>
-          <n-button v-if="!pendingReceipt" :disabled="busy" @click="preview = null"
-            >Back to mapping</n-button
-          >
+          <n-button v-if="!pendingReceipt" :disabled="busy" @click="preview = null">{{
+            errorText('Back to mapping', 'Eşleştirmeye dön')
+          }}</n-button>
           <n-button
             type="primary"
             :loading="confirming"
             :disabled="busy || !preview.confirmation_token"
             @click="confirmImport"
-          >
-            {{
+            >{{
               pendingReceipt
                 ? errorText('Check import status', 'Aktarım durumunu kontrol et')
-                : 'Confirm import'
-            }}
-          </n-button>
+                : errorText(
+                    'Confirm import',
+                    preview.created_count + preview.updated_count + ' belgeyi içe aktar'
+                  )
+            }}</n-button
+          >
         </n-space>
       </template>
     </n-space>
   </n-modal>
 </template>
-
 <script setup lang="ts">
 import { matchFields } from '@/shared/utils/matchFields'
 import { errorText } from '@/shared/api/errorLanguage'
@@ -145,8 +127,9 @@ import ImportPreviewNotices from './ImportPreviewNotices.vue'
 import ImportProgressIndicator from './ImportProgressIndicator.vue'
 import ImportValidationErrors from './ImportValidationErrors.vue'
 import { notifyImportResult } from '../composables/importNotification'
-import { computed, h, ref } from 'vue'
-import { NSelect, type DataTableColumns } from 'naive-ui'
+import { computed, ref } from 'vue'
+import ImportFieldMapping from './ImportFieldMapping.vue'
+import TransferSteps from './TransferSteps.vue'
 import { notifyError } from '@/shared/services/notify'
 import { errorFeedback, formatApiErrorFeedback } from '@/shared/api/apiError'
 import {
@@ -167,22 +150,16 @@ import {
 } from '@/features/compliance/api/compdocImports'
 import { useCompdocController } from '@/features/compliance/composables/compdocController'
 
-interface LinkRow {
-  source: string
-  target: string | null
-}
-
 const props = defineProps<{ collectionPath: string; project: string; canViewAudits?: boolean }>()
 const emit = defineEmits<{ history: [] }>()
 const store = useCompdocController()
 const show = ref(false)
 const modulePath = ref('')
 const suggestedPath = ref('')
-const showAll = ref(false)
 const moduleExport = useIdempotentAction()
 const job = ref<Job | null>(null)
 const source = ref<DoorsImportSource | null>(null)
-const mapping = ref<Record<string, string | null>>({})
+const mapping = ref<Record<string, string>>({})
 const preview = ref<DoorsImportPreview | null>(null)
 const previewNotice = ref('')
 const loadingSource = ref(false)
@@ -194,94 +171,17 @@ const sourceProgress = computed<ImportProgress>(() => {
   if (job.value.status === 'succeeded') return { phase: 'doors_fields', percentage: 98 }
   return { phase: 'doors_export', percentage: Math.floor(job.value.progress * 0.95) }
 })
-const linkRows = computed<LinkRow[]>(() =>
-  (source.value?.columns || []).map((column) => ({
-    source: column,
-    target: mapping.value[column] || null
-  }))
-)
-const selectedTargets = computed(() => Object.values(mapping.value).filter(Boolean))
-const visibleRows = computed(() =>
-  showAll.value ? linkRows.value : linkRows.value.filter((row) => !row.target)
-)
-function suggestion(row: LinkRow) {
-  if (row.target || !source.value) return
-  const key = source.value.default_mapping[row.source]
-  return source.value.target_fields.find(
-    (field) => field.key === key && !selectedTargets.value.includes(key)
-  )
-}
-const hasSuggestions = computed(() => linkRows.value.some((row) => suggestion(row)))
-function applySuggestions() {
-  if (busy.value) return
-  for (const row of linkRows.value) {
-    const next = suggestion(row)
-    if (next) mapping.value[row.source] = next.key
-  }
-  showAll.value = true
-  preview.value = null
-}
-const mappingProblem = computed(() => {
-  if (!source.value) return ''
-  const duplicates = selectedTargets.value.filter(
-    (target, index, values) => values.indexOf(target) !== index
-  )
-  if (duplicates.length) return 'Each compliance field can be linked only once.'
-  const required = source.value.target_fields
-    .filter((field) => field.required)
-    .map((field) => field.key)
-  const missing = required.filter((field) => !selectedTargets.value.includes(field))
-  return missing.length ? `Link required fields: ${missing.join(', ')}` : ''
-})
 
-const linkColumns: DataTableColumns<LinkRow> = [
-  { title: 'DOORS field', key: 'source', width: 240 },
-  {
-    title: 'Compliance field',
-    key: 'target',
-    width: 320,
-    render(row) {
-      return h(NSelect, {
-        value: row.target,
-        clearable: true,
-        filterable: true,
-        placeholder: suggestion(row)
-          ? 'Suggested · ' + suggestion(row)?.label
-          : 'Ignore this field',
-        options: (source.value?.target_fields || []).map((field) => ({
-          label: `${field.label}${field.required ? ' (required)' : ''}`,
-          value: field.key,
-          disabled: field.key !== row.target && selectedTargets.value.includes(field.key)
-        })),
-        disabled: busy.value || !!pendingReceipt.value,
-        'onUpdate:value': (value: string | null) => {
-          mapping.value[row.source] = value
-          preview.value = null
-        }
-      })
-    }
-  },
-  {
-    title: 'Populated objects',
-    key: 'populated',
-    width: 180,
-    align: 'center',
-    render: (row) => {
-      const summary = source.value?.column_summaries?.[row.source]
-      return h(
-        'span',
-        { class: 'doors-object-count' },
-        summary ? `${summary.populated_count} / ${source.value?.row_count}` : '—'
-      )
-    }
-  },
-  {
-    title: 'Exported examples',
-    key: 'examples',
-    width: 320,
-    render: (row) => source.value?.column_summaries?.[row.source]?.examples.join(' · ') || '—'
-  }
-]
+const mappingProblem = computed(() => {
+  const selected = new Set(Object.values(mapping.value))
+  const missing = source.value?.target_fields.filter(
+    (field) => field.required && !selected.has(field.key)
+  )
+  return missing?.length
+    ? errorText('Link required fields: ', 'Zorunlu alanları eşleştirin: ') +
+        missing.map((field) => field.label).join(', ')
+    : ''
+})
 
 const requests = useImportRequests(() => props.collectionPath, reset)
 const { progress, pendingReceipt } = requests
@@ -307,7 +207,7 @@ function clearLoadedSource() {
   requests.cancel()
   pendingReceipt.value = undefined
   source.value = null
-  showAll.value = false
+  previewNotice.value = ''
   mapping.value = {}
   preview.value = null
   job.value = null
@@ -340,8 +240,10 @@ async function loadModule() {
     source.value = loaded
     const fields = loaded.target_fields.map((field) => ({ label: field.label, value: field.key }))
     const matches = matchFields(loaded.columns, fields)
-    mapping.value = Object.fromEntries(matches.map((item) => [item.source, item.value ?? null]))
-    if (!mappingProblem.value && !visibleRows.value.length) {
+    mapping.value = Object.fromEntries(
+      matches.flatMap(({ source, value }) => (value ? [[source, value]] : []))
+    )
+    if (!mappingProblem.value && loaded.columns.length === Object.keys(mapping.value).length) {
       loadingSource.value = false
       await loadPreview()
     }
@@ -375,7 +277,7 @@ async function loadPreview(refreshed = false) {
     const result = await previewDoorsImport(
       props.collectionPath,
       job.value.id,
-      activeMapping(),
+      { ...mapping.value },
       report,
       signal
     )
@@ -401,7 +303,8 @@ async function confirmImport() {
     const id = job.value.id
     const token = preview.value.confirmation_token
     const result = await requests.confirm(
-      () => confirmDoorsImport(props.collectionPath, id, activeMapping(), token, report, signal),
+      () =>
+        confirmDoorsImport(props.collectionPath, id, { ...mapping.value }, token, report, signal),
       signal
     )
     if (signal.aborted) return
@@ -431,12 +334,6 @@ async function confirmImport() {
   }
 }
 
-function activeMapping(): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(mapping.value).filter((entry): entry is [string, string] => Boolean(entry[1]))
-  )
-}
-
 function reset() {
   show.value = false
   loadingSource.value = false
@@ -445,7 +342,6 @@ function reset() {
   modulePath.value = ''
   suggestedPath.value = ''
   clearLoadedSource()
-  previewNotice.value = ''
 }
 
 function delay(milliseconds: number, signal: AbortSignal) {
@@ -462,16 +358,3 @@ function delay(milliseconds: number, signal: AbortSignal) {
 
 defineExpose({ setActive })
 </script>
-
-<style scoped>
-.doors-link-table :deep(.n-data-table-td) {
-  overflow-wrap: anywhere;
-  word-break: normal;
-  vertical-align: top;
-}
-
-.doors-link-table :deep(.doors-object-count) {
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-</style>

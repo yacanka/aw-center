@@ -303,11 +303,28 @@ describe('DOORS import field linking', () => {
         .trigger('click')
       await flushPromises()
       expect(mocks.preview).not.toHaveBeenCalled()
+      const rows = wrapper.findAll('tr')
+      expect(rows.map((row) => row.get('td').text())).toEqual(['Document Name *', 'Notes'])
+      expect(rows[0].text()).not.toContain('Document title')
+      await rows[0].get('select').setValue('Other')
+      expect(rows[0].text()).toContain('0 / 2')
+      await rows[0].get('select').setValue(' Başlık ')
+      expect(rows[0].text()).toContain('1 / 2')
+      expect(rows[0].text()).toContain('Document title')
+      await rows[0].get('select').setValue('')
+      expect(rows[0].text()).not.toContain('Document title')
+      expect(rows[0].text()).not.toContain('1 / 2')
+      expect(
+        wrapper
+          .findAll('button')
+          .find((item) => item.text() === 'Validate import')!
+          .attributes('disabled')
+      ).toBeDefined()
       await click(wrapper, 'Apply suggested links')
       expect(wrapper.text()).toContain('1 / 2')
       expect(wrapper.text()).toContain('Document title')
       expect(
-        wrapper.findAll('select')[1].find('option[value="document_name"]').attributes('disabled')
+        wrapper.findAll('select')[1].find('option[value=" Başlık "]').attributes('disabled')
       ).toBeDefined()
       await wrapper
         .findAll('button')
@@ -340,8 +357,17 @@ describe('DOORS import field linking', () => {
       expect(wrapper.text()).toContain('Old name')
       expect(wrapper.text()).toContain('Flight Controls')
       expect(wrapper.text()).toContain('Confirm import')
-      await wrapper.findAll('select')[1].setValue('notes')
+      await click(wrapper, 'Back to mapping')
+      await wrapper.findAll('select')[1].setValue('Other')
       expect(wrapper.text()).not.toContain('Confirm import')
+      await click(wrapper, 'Validate import')
+      expect(mocks.preview).toHaveBeenLastCalledWith(
+        'projects/ozgur/compliance-documents/',
+        'job-1',
+        { ' Başlık ': 'document_name', Other: 'notes' },
+        expect.any(Function),
+        expect.any(AbortSignal)
+      )
     } finally {
       wrapper.unmount()
     }

@@ -95,7 +95,10 @@ export function useCompdocImport(uploadUrl: () => string) {
       if (validating.value) window.$loadingBar.finish()
       validating.value = false
       preview.value = null
-      previewNotice.value = 'Linking changed. Validate the import to review the updated preview.'
+      previewNotice.value = errorText(
+        'Linking changed. Validate the import to review the updated preview.',
+        'Eşleştirme değişti. Önizlemeyi yenilemek için tekrar doğrulayın.'
+      )
     },
     { deep: true, flush: 'sync' }
   )
@@ -256,6 +259,7 @@ export function useCompdocImport(uploadUrl: () => string) {
     mode,
     mapping,
     source,
+    pendingFile,
     validating,
     busy,
     canConfirm,

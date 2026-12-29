@@ -37,21 +37,26 @@ function problem(error: ImportDiagnostic) {
 }
 
 const columns: DataTableColumns<ImportDiagnostic> = [
-  { title: 'Source', key: 'row', minWidth: 170, render: (error) => diagnosticSource(error) || '—' },
   {
-    title: 'Document',
+    title: errorText('Source', 'Kaynak'),
+    key: 'row',
+    minWidth: 170,
+    render: (error) => diagnosticSource(error) || '—'
+  },
+  {
+    title: errorText('Document', 'Belge'),
     key: 'document_name',
     minWidth: 160,
     render: (error) => diagnosticDocument(error) || '—'
   },
   {
-    title: 'Problem',
+    title: errorText('Problem', 'Sorun'),
     key: 'code',
     minWidth: 200,
     render: problem
   },
   {
-    title: 'Validation error',
+    title: errorText('Validation error', 'Doğrulama hatası'),
     key: 'fields',
     minWidth: 260,
     render: (error) => diagnosticDetails(error).join(' · ')
@@ -68,19 +73,19 @@ const columns: DataTableColumns<ImportDiagnostic> = [
     <n-table v-if="errors.length && isNarrow" class="import-errors-compact" size="small">
       <tbody v-for="(error, index) in errors" :key="index">
         <tr>
-          <th scope="row">Source</th>
+          <th scope="row">{{ errorText('Source', 'Kaynak') }}</th>
           <td>{{ diagnosticSource(error) || '—' }}</td>
         </tr>
         <tr>
-          <th scope="row">Document</th>
+          <th scope="row">{{ errorText('Document', 'Belge') }}</th>
           <td>{{ diagnosticDocument(error) || '—' }}</td>
         </tr>
         <tr>
-          <th scope="row">Problem</th>
+          <th scope="row">{{ errorText('Problem', 'Sorun') }}</th>
           <td>{{ problem(error) }}</td>
         </tr>
         <tr>
-          <th scope="row">Validation error</th>
+          <th scope="row">{{ errorText('Validation error', 'Doğrulama hatası') }}</th>
           <td>{{ diagnosticDetails(error).join(' · ') }}</td>
         </tr>
       </tbody>
