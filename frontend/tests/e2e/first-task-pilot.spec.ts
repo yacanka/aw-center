@@ -131,7 +131,9 @@ for (const persona of ['viewer', 'editor'] as const) {
   test(`revision alerts open personal tracking for ${persona}`, async ({ page }) => {
     const { attention, checks } = await syntheticSession(page, persona)
     await page.goto('/app/home')
-    const entry = page.getByRole('button', { name: attention.action_label, exact: true })
+    await page.getByRole('button', { name: 'Recent', exact: true }).click()
+    const recent = page.getByRole('dialog', { name: 'Recent activity' })
+    const entry = recent.getByRole('button', { name: attention.action_label, exact: true })
     await expect(entry).toBeVisible()
     expect(checks.map((row) => [row.number, row.provider, row.manual]).sort()).toEqual([
       ['TEST-79', 'docproof', false],

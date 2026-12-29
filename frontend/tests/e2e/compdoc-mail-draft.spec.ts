@@ -44,7 +44,8 @@ for (const [width, theme] of [
               permissions: []
             }
           }
-        else if (path === '/api/users/preferences/') json = { theme, has_particles: false }
+        else if (path === '/api/users/preferences/')
+          json = { theme, language: 'tr', has_particles: false }
         else if (path.startsWith('/api/releases/')) return route.fulfill({ status: 204 })
         else if (path === '/api/projects/')
           json = [
@@ -97,7 +98,9 @@ for (const [width, theme] of [
         await route.fulfill({ json })
       })
       await page.goto('/app/home')
-      await page.getByRole('button', { name: 'E-posta hazırla' }).click()
+      await page.getByRole('button', { name: 'Son etkinlikler', exact: true }).click()
+      const recent = page.getByRole('dialog', { name: 'Son etkinlikler' })
+      await recent.getByRole('button', { name: 'E-posta hazırla' }).click()
       const link = page.getByRole('link', { name: 'E-posta uygulamasında aç' })
       await expect(link).toBeVisible()
       const url = new URL((await link.getAttribute('href'))!)
