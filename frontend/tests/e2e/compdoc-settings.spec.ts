@@ -118,6 +118,15 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(
         page.getByRole('heading', { name: 'Compliance document settings' })
       ).toBeVisible()
+      const brand = page.getByRole('link', { name: 'AW Center', exact: true })
+      await expect(brand).toHaveAttribute('href', '/app/home')
+      const brandIcon = brand.locator('img')
+      await expect(brandIcon).toHaveJSProperty('complete', true)
+      await expect(brandIcon).toHaveJSProperty('naturalWidth', 192)
+      await expect(brand.getByText('AW Center', { exact: true })).toHaveCSS(
+        'opacity',
+        width === 1440 ? '1' : '0'
+      )
       const statusCard = page
         .locator('.n-card')
         .filter({ has: page.getByText('Statuses', { exact: true }) })
@@ -147,31 +156,21 @@ for (const theme of ['light', 'dark'] as const) {
       await page.getByRole('button', { name: 'Confirm', exact: true }).click()
       await expect(statusCard.getByText('Custom Review', { exact: true })).toHaveCount(0)
       const editor = page.locator('.column-editor')
-      await expect(editor).toBeVisible()
-      await expect(editor.locator('.column-row').first()).toHaveCSS(
-        'background-color',
-        theme === 'dark' ? 'rgb(24, 24, 28)' : 'rgb(255, 255, 255)'
-      )
-      await page.locator('[aria-label="Rows per page"] input').fill('25')
-      await page.locator('[aria-label="Rows per page"] input').blur()
-      await page.getByRole('button', { name: 'Remove Status', exact: true }).click()
-      await page.getByRole('button', { name: 'Move Document No up', exact: true }).click()
+      await expect(editor).toHaveCount(0)
+      const pageSize = page.locator('[aria-label="Rows per page"] input')
+      await pageSize.fill('25')
+      await pageSize.blur()
       page.once('dialog', (dialog) => dialog.dismiss())
       await page.getByRole('button', { name: 'Back to compliance documents' }).click()
       await expect(page).toHaveURL(/compdocs\/settings/)
       await page.getByRole('button', { name: 'Save settings', exact: true }).click()
       await expect(page.getByRole('button', { name: 'Save settings', exact: true })).toBeDisabled()
       await page.reload()
-      await expect(page.locator('[aria-label="Rows per page"] input')).toHaveValue('25')
-      await expect(editor.locator('.column-row')).toHaveCount(2)
-      await expect(editor.locator('.column-row').first()).toHaveAttribute(
-        'aria-label',
-        'Document No'
-      )
-      await page.getByRole('button', { name: 'Recommended columns' }).click()
-      await expect(editor.locator('.column-row')).toHaveCount(3)
+      await expect(pageSize).toHaveValue('25')
+      await pageSize.fill('40')
+      await pageSize.blur()
       await page.getByRole('button', { name: 'Discard changes', exact: true }).click()
-      await expect(editor.locator('.column-row')).toHaveCount(2)
+      await expect(pageSize).toHaveValue('25')
       const dimensions = await page.evaluate(() => ({
         width: document.documentElement.clientWidth,
         scroll: document.documentElement.scrollWidth
@@ -187,24 +186,9 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(
         page.getByText("You do not have permission to view this project's compliance documents.")
       ).toBeVisible()
-      await expect(editor).toHaveCount(0)
-      await page.route(
-        '**/api/projects/aesa/compliance-documents/fields/',
-        (route) =>
-          route.fulfill({
-            status: 503,
-            json: { detail: 'Schema temporarily unavailable.', code: 'unavailable' }
-          }),
-        { times: 1 }
-      )
-      await page.goto('/app/compdocs/settings?project=aesa')
-      await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
-      await expect(statusCard.getByText('In Review', { exact: true })).toBeVisible()
-      await expect(editor).toHaveCount(0)
-      await page.getByRole('button', { name: 'Retry', exact: true }).click()
-      await expect(editor.locator('.column-row')).toHaveCount(2)
+      await expect(pageSize).toHaveCount(0)
       complianceRole = 'viewer'
-      await page.reload()
+      await page.goto('/app/compdocs/settings?project=aesa')
       await expect(statusCard.getByText('In Review', { exact: true })).toBeVisible()
       await expect(stage).toHaveCount(0)
       await expect(statusCard.getByText('Published', { exact: true })).toBeVisible()
