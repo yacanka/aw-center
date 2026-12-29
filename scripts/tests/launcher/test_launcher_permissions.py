@@ -3,6 +3,7 @@ import ctypes
 from ctypes import wintypes
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -478,6 +479,12 @@ class PrivateStorageTests(unittest.TestCase):
         nested.mkdir(parents=True)
         artifact = nested / 'artifact'
         artifact.write_bytes(b'fixture')
+        # Elevated runners can default the owner to Administrators. Give the
+        # fixture the user's ownership, then restore its inherited DACL.
+        icacls = Path(os.environ['SystemRoot']) / 'System32/icacls.exe'
+        for path in (nested.parent, nested, artifact):
+            permissions.secure_path(path)
+            subprocess.run([icacls, path, '/reset'], capture_output=True, check=True, timeout=30)
         permissions.require_private(root)
         for path in (nested.parent, nested, artifact):
             permissions.require_private_media_entry(path)
