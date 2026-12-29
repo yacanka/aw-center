@@ -38,7 +38,7 @@ class Card(ttk.Frame):
 class ScrollPanel(ttk.Frame):
     """Keep form fields reachable with system text scaling and smaller displays."""
 
-    def __init__(self, parent):
+    def __init__(self, parent, *, padding=(28, 27)):
         super().__init__(parent, style="Manager.TFrame")
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=1)
@@ -54,7 +54,7 @@ class ScrollPanel(ttk.Frame):
         # every card off the reference's symmetric 30px alignment.
         scrollbar.place(relx=1, x=-5, y=0, anchor="ne", relheight=1,
                         width=int(ttk.Style(self).lookup("Manager.Vertical.TScrollbar", "arrowsize")))
-        self.body = ttk.Frame(self.canvas, padding=(28, 27), style="Manager.TFrame")
+        self.body = ttk.Frame(self.canvas, padding=padding, style="Manager.TFrame")
         self._window = self.canvas.create_window(0, 0, anchor="nw", window=self.body)
         self.body.bind("<Configure>", self._content_changed)
         self.canvas.bind("<Configure>", self._resized)

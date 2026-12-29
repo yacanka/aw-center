@@ -6,6 +6,8 @@ import tkinter as tk
 from tkinter import ttk
 from typing import TYPE_CHECKING
 
+from .view_widgets import ScrollPanel
+
 if TYPE_CHECKING:
     from .profile_window import ProfilePane
 
@@ -74,10 +76,34 @@ def build_server_form(window: ProfilePane, frame):
         ttk.Checkbutton(optional, text='Canlı yenileme (Django ve Vite)',
                         variable=window.variables['live_reload']).grid(row=3, column=0, columnspan=3, sticky='w', pady=3)
         return
-    deployment = ttk.Frame(window.tabs, padding=(12, 10))
-    deployment.columnconfigure(0, weight=1)
+    deployment = ScrollPanel(window.tabs, padding=(12, 10))
+    deployment.body.columnconfigure(0, weight=1)
     window.tabs.insert(1, deployment, text='Dağıtım')
-    _production_settings(window, deployment)
+    _production_settings(window, deployment.body)
+
+
+def _storage_path_field(window: ProfilePane, frame, variable):
+    """Wrap long Windows paths without inserting line breaks into copied text."""
+    field = tk.Text(frame, height=1, width=1, wrap='char', font=window.owner._body_font,
+                    background=window.owner._palette['surface'], foreground=window.owner._palette['foreground'],
+                    relief='flat', padx=8, pady=5)
+
+    def fit(_event=None):
+        if field.winfo_width() > 1:
+            lines = field.count('1.0', 'end-1c', 'displaylines')
+            field.configure(height=1 + (lines[0] if lines else 0))
+
+    def update(name, *_):
+        field.configure(state='normal')
+        field.delete('1.0', 'end')
+        field.insert('1.0', field.getvar(name))
+        field.configure(state='disabled')
+        fit()
+
+    field.bind('<Configure>', fit)
+    trace = variable.trace_add('write', update)
+    field.bind('<Destroy>', lambda _: variable.trace_remove('write', trace))
+    return field
 
 
 def build_database_form(window: ProfilePane, frame):
@@ -88,7 +114,7 @@ def build_database_form(window: ProfilePane, frame):
     for row, (title, variable) in enumerate((('SQLite veritabanı', window.data_path),
                                              ('Özel dosyalar', window.private_path))):
         ttk.Label(frame, text=title).grid(row=row * 2, column=0, sticky='w', pady=(6, 3))
-        ttk.Entry(frame, textvariable=variable, state='readonly').grid(row=row * 2 + 1, column=0, sticky='ew')
+        _storage_path_field(window, frame, variable).grid(row=row * 2 + 1, column=0, sticky='ew')
     controls = ttk.Frame(frame)
     controls.grid(row=4, column=0, sticky='w', pady=(10, 6))
     for index, (key, label, command) in enumerate((
@@ -188,17 +214,19 @@ def build_resources_form(window: ProfilePane, frame):
         button = ttk.Button(window.archive_actions, text=label, command=lambda kind=key: window._open_archive(kind))
         button.grid(row=0, column=column, padx=(6 if column else 0, 0), sticky='w')
         window.buttons['archive-' + key] = button
-    ttk.Label(frame, text='İşlem çıktısı').grid(row=5, column=0, sticky='w', pady=(10, 4))
-    result = ttk.Frame(frame)
-    result.grid(row=6, column=0, columnspan=3, sticky='nsew')
-    frame.rowconfigure(6, weight=1)
-    result.rowconfigure(0, weight=1)
-    result.columnconfigure(0, weight=1)
-    window.log = tk.Text(result, height=6, width=30, wrap='word', state='disabled',
+    window._resource_mode()
+
+
+def build_operation_output(window: ProfilePane, parent):
+    panel = ttk.Frame(parent, padding=(0, 6, 0, 0))
+    panel.rowconfigure(1, weight=1)
+    panel.columnconfigure(0, weight=1)
+    ttk.Label(panel, text='İşlem çıktısı').grid(row=0, column=0, sticky='w', pady=(0, 4))
+    window.log = tk.Text(panel, height=5, width=30, wrap='word', state='disabled',
                          font=window.owner._mono_font, background=window.owner._palette['surface'],
                          foreground=window.owner._palette['foreground'], relief='flat', padx=8, pady=6)
-    scrollbar = ttk.Scrollbar(result, orient='vertical', command=window.log.yview)
+    scrollbar = ttk.Scrollbar(panel, orient='vertical', command=window.log.yview)
     window.log.configure(yscrollcommand=scrollbar.set)
-    window.log.grid(row=0, column=0, sticky='nsew')
-    scrollbar.grid(row=0, column=1, sticky='ns')
-    window._resource_mode()
+    window.log.grid(row=1, column=0, sticky='nsew')
+    scrollbar.grid(row=1, column=1, sticky='ns')
+    return panel

@@ -93,6 +93,18 @@ class ProfileRuntimeTests(unittest.TestCase):
         self.assertEqual({path.name: path.read_bytes() for path in snapshot.iterdir() if path.is_file()}, files)
         self.notify.assert_any_call('phase', f'Mevcut kurtarma kopyası salt okunur doğrulandı. {snapshot}')
 
+    def test_run_rejects_storage_changes_after_desktop_reservation(self):
+        options = runner.run_options(self.values)
+        values = dict(self.values, run_storage=[str(options.database), str(options.media)],
+                      data_dir=str(self.root / 'different'))
+        with patch.object(runner.runtime, 'require_port'), patch.object(runner, 'claim_storage') as claim, \
+                patch.object(runner, '_identity'), patch.object(runner, '_first_database'), \
+                patch.object(runner, '_serve') as serve:
+            with self.assertRaisesRegex(LauncherError, 'veri yolları değişti'):
+                runner.execute('run', values, self.notify, self.ask)
+            claim.assert_not_called()
+            serve.assert_not_called()
+
     def test_profile_data_directory_selects_database_and_private_files_together(self):
         for name in ('dev', 'prod'):
             folder = self.root.parent / ('Data + ' + name)
@@ -167,6 +179,74 @@ class ProfileRuntimeTests(unittest.TestCase):
                 session.result()
         with profile_locks(self.home, path_claims(self.root, write=True)):
             pass
+
+    def test_profile_actions_can_use_their_own_outputs_while_the_other_profile_is_running(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from scripts.launcher.resource_locks import path_claims
+        from scripts.manager.profile_tasks import execute_profile, profile_locks
+
+        with ThreadPoolExecutor(max_workers=1) as pool, \
+                patch('scripts.manager.profile_tasks.worker_directory', return_value=self.root), \
+                patch.object(runner, 'execute') as dispatch:
+            for active, profile, action in (('dev', 'prod', 'build'), ('prod', 'dev', 'reset'),
+                                            ('prod', 'dev', 'run'), ('dev', 'prod', 'run')):
+                with self.subTest(active=active, action=action):
+                    claims = {**path_claims(self.root), 'runtime': False, 'profile:' + active: True}
+                    if active == 'prod':
+                        claims.update(path_claims(self.project.frontend / 'dist', write=True))
+                    messages = []
+                    request = {'profile_action': action, 'values': {'profile': profile}}
+                    with profile_locks(self.home, claims):
+                        job = pool.submit(execute_profile, request, messages.append, self.ask, Event())
+                        job.result(timeout=10)
+                    self.assertEqual(messages, [{'type': 'done', 'ok': True}])
+                    self.assertEqual(dispatch.call_args.args[:2], (action, {'profile': profile, 'source_root': str(self.root)}))
+
+    def test_run_waits_for_a_shared_package_update_and_can_be_cancelled(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from scripts.launcher.resource_locks import path_claims
+        from scripts.manager.profile_tasks import execute_profile, profile_locks
+
+        request = {'profile_action': 'run', 'values': {'profile': 'prod'}}
+        claims = {**path_claims(self.root, write=True), 'profile:dev': True, 'runtime': True}
+        with ThreadPoolExecutor(max_workers=1) as pool, \
+                patch('scripts.manager.profile_tasks.worker_directory', return_value=self.root), \
+                patch.object(runner, 'execute') as dispatch:
+            for cancel in (True, False):
+                with self.subTest(cancel=cancel):
+                    messages = []
+                    stop, waiting = Event(), Event()
+
+                    def emit(event):
+                        messages.append(event)
+                        if event['type'] == 'status':
+                            waiting.set()
+
+                    with profile_locks(self.home, claims):
+                        job = pool.submit(execute_profile, request, emit, self.ask, stop)
+                        self.assertTrue(waiting.wait(5))
+                        dispatch.assert_not_called()
+                        if cancel:
+                            stop.set()
+                            job.result(timeout=5)
+                    job.result(timeout=5)
+                    done = {'type': 'done', 'ok': True}
+                    if cancel:
+                        done['cancelled'] = True
+                        dispatch.assert_not_called()
+                    else:
+                        dispatch.assert_called_once()
+                    self.assertEqual(messages[-1], done)
+            dispatch.reset_mock()
+            duplicate = []
+            with profile_locks(self.home, {'profile:prod': True}):
+                job = pool.submit(execute_profile, request, duplicate.append, self.ask, Event())
+                job.result(timeout=5)
+            dispatch.assert_not_called()
+            self.assertIn('Prod profilini kullanıyor', duplicate[0]['message'])
+            self.assertEqual(duplicate[-1], {'type': 'done', 'ok': False})
 
     def _reset_fixture(self):
         db = self.project.backend / 'db.sqlite3'

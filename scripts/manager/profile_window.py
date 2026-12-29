@@ -16,13 +16,14 @@ from scripts.launcher.installation_profiles import installation_home
 from scripts.launcher.model import LauncherError
 from .tk_callbacks import WindowCallbacks
 from . import preferences
-from .profile_forms import action_button, build_database_form, build_resources_form, build_server_form
+from .profile_forms import action_button, build_database_form, build_operation_output, build_resources_form, build_server_form
 from .profile_resources import python_choices
 from .profile_runtime import env_fields, run_options, storage_paths
 from .profile_state import require_separate_storage
 from .profile_tasks import start_task
 from .view_theme import configure_manager_styles
 from .view_model import FormError, _ready_url, safe_text, validate_admin
+from .view_widgets import ScrollPanel
 
 
 PROFILES = {'dev': 'Local', 'prod': 'Prod'}
@@ -296,20 +297,24 @@ class ProfilePane:
         self.error_details = ttk.Button(self.body, text='Hata ayrıntıları', command=self._show_error)
         self.error_details.grid(row=0, column=0, sticky='e', pady=(0, 6))
         self.error_details.grid_remove()
-        self.tabs = tabs = ttk.Notebook(self.body, style='Manager.TNotebook')
-        tabs.grid(row=1, column=0, sticky='nsew')
+        layout = ttk.Panedwindow(self.body, orient='vertical')
+        layout.grid(row=1, column=0, sticky='nsew')
         self.body.rowconfigure(1, weight=1)
-        server = ttk.Frame(tabs, padding=(12, 10))
-        server.columnconfigure(1, weight=1)
+        self.tabs = tabs = ttk.Notebook(layout, style='Manager.TNotebook')
+        layout.add(tabs, weight=1)
+        server = ScrollPanel(tabs, padding=(12, 10))
+        server.body.columnconfigure(1, weight=1)
         tabs.add(server, text='Sunucu')
-        self.resources_tab = resources = ttk.Frame(tabs, padding=(12, 10))
-        resources.columnconfigure(1, weight=1)
+        self.resources_tab = resources = ScrollPanel(tabs, padding=(12, 10))
+        resources.body.columnconfigure(1, weight=1)
         tabs.add(resources, text='Kaynaklar')
-        data = ttk.Frame(tabs, padding=(12, 10))
+        data = ScrollPanel(tabs, padding=(12, 10))
         tabs.add(data, text='Veritabanı')
-        build_database_form(self, data)
-        build_server_form(self, server)
-        build_resources_form(self, resources)
+        build_database_form(self, data.body)
+        data.bind('<Map>', lambda _: self._refresh_storage())
+        build_server_form(self, server.body)
+        build_resources_form(self, resources.body)
+        layout.add(build_operation_output(self, layout), weight=0)
         self._show_archive_tools()
         ttk.Label(self.body, textvariable=self.status, width=1, style='Manager.Muted.TLabel').grid(
             row=2, column=0, sticky='ew', pady=(6, 0))
@@ -439,6 +444,12 @@ class ProfilePane:
         self._refresh_storage()
 
     def _refresh_storage(self):
+        if self.run_options:
+            self.data_path.set(str(self.run_options.database))
+            self.private_path.set(str(self.run_options.media))
+            self.storage_note.set('Bu oturumun veri yolları gösteriliyor. Ayar değişiklikleri sonraki başlatmada uygulanır.')
+            self._update_buttons()
+            return
         draft = self.forms[self.profile]
         try:
             db, media, locked = storage_paths({**draft, 'profile': self.profile, 'source_root': str(self.source)})
@@ -479,7 +490,11 @@ class ProfilePane:
         self.owner.save()
 
     def _open_folder(self):
-        folder = Path(self.data_path.get()).parent
+        self._refresh_storage()
+        database = self.data_path.get()
+        if not database:
+            return
+        folder = Path(database).parent
         try:
             if not folder.is_dir():
                 raise FileNotFoundError
@@ -513,8 +528,6 @@ class ProfilePane:
                 self.status.set('Local ve Prod veri yollarının ayrı olduğunu doğrulayın. Sıfırlama durduruldu.')
                 return
             values['reset_target'] = self.data_path.get()
-        if action in ('repair', 'reset'):
-            self.tabs.select(self.resources_tab)
         self._start_task(action, values)
 
     def _reserve_run(self, values):
@@ -522,10 +535,14 @@ class ProfilePane:
         other = self.owner.panels['prod' if self.profile == 'dev' else 'dev']
         active = other.run_options
         if active:
-            if options.ports & active.ports:
-                raise LauncherError('Local ve Prod için farklı portlar seçin.')
+            ports = options.overlapping_ports(active)
+            if ports:
+                numbers = ', '.join(map(str, sorted(ports)))
+                raise LauncherError(f'{PROFILES[other.profile]} çakışan adreste şu portları kullanıyor: {numbers}.')
             require_separate_storage(options.database, options.media, active.database, active.media)
         self.run_options = options
+        values['run_storage'] = [str(options.database), str(options.media)]
+        self._refresh_storage()
         self.owns_doors = options.doors and not other.owns_doors
         # A later ENV edit must never promote the second worker to DOORS.
         values['exclude_doors'] = not self.owns_doors
@@ -542,6 +559,7 @@ class ProfilePane:
         self.warning_label.grid_remove()
         self.address.set(self.service)
         self.ready_url = ''
+        self._refresh_storage()
 
     def _start_task(self, action, values):
         self.log.configure(state='normal')
@@ -652,7 +670,9 @@ class ProfilePane:
                        if key == 'python-refresh' else not self.task)
             if key in ('change-folder', 'default-folder'):
                 enabled = enabled and not self.storage_locked
-            if key in ('reset', 'open-folder'):
+            if key == 'open-folder':
+                enabled = bool(self.data_path.get()) and (not self.task or self.run_options is not None)
+            if key == 'reset':
                 enabled = enabled and bool(self.data_path.get())
             button.state(['!disabled'] if enabled and not self.stopping and not self.owner.closing else ['disabled'])
 

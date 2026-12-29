@@ -21,6 +21,7 @@ class ResourceLockError(LauncherError):
 
     def __init__(self, *, busy=False, system_error):
         self.code = 'resource_busy' if busy else 'storage_lock_failed'
+        self.resource = None
         message = ('Başka bir işlem aynı profil veya kaynakları kullanıyor; işlem başlatılmadı.' if busy else
                    'Özel kurulum işlem kilidi alanına erişilemedi veya kilit oluşturulamadı.')
         self.remedy = ('İlgili profili kullanan diğer Manager / launcher görevini durdurun veya tamamlanmasını bekleyip yeniden deneyin.' if busy else
@@ -151,6 +152,9 @@ def resource_locks(home: Path, claims: dict[str, bool]):
             filename = hashlib.sha256(name.encode('utf-8')).hexdigest() + '.lock'
             try:
                 lease = _Lease(directory / filename, write)
+            except ResourceLockError as error:
+                error.resource = name
+                raise
             except OSError as error:
                 raise ResourceLockError(system_error=error) from None
             held[identity] = lease

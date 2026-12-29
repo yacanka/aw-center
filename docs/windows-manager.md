@@ -2,9 +2,9 @@
 
 ZIP’in tamamını aynı klasöre çıkarın ve `AWCenterManager.exe` dosyasını açın. `backend`, `frontend`, `launcher.py` ve `_internal` EXE’nin yanında bulunur. Kaynak checkout’unda giriş noktası `AWCenterManager.pyw` dosyasıdır.
 
-Üstte **Local** ve **Prod** durumları birlikte görünür. Her profilin kendi **Çalıştır**, **Durdur** ve **Tarayıcıda aç** düğmeleri vardır. Profil adına tıklayınca alt bölüm o profilin ayarlarını, işlem çıktısını ve hata ayrıntılarını gösterir. Profil değiştirdiğinizde çalışan işlemler ve seçili sekmeler korunur. İlk açılışta Local, sonraki açılışlarda son seçili profil gösterilir. Sunucular kendiliğinden başlamaz.
+Üstte **Local** ve **Prod** durumları birlikte görünür. Her profilin kendi **Çalıştır**, **Durdur** ve **Tarayıcıda aç** düğmeleri vardır. Profil adına tıklayınca alt bölüm o profilin ayarlarını ve hata ayrıntılarını gösterir. **İşlem çıktısı** sekmelerin altında görünür. Ayırıcıyı sürükleyerek çıktı alanının yüksekliğini değiştirebilirsiniz. Profil değiştirdiğinizde çalışan işlemler, seçili sekmeler ve her profilin çıktısı korunur. İlk açılışta Local, sonraki açılışlarda son seçili profil gösterilir. Sunucular kendiliğinden başlamaz.
 
-İki profili aynı anda çalıştırmak için farklı portlar, ayrı SQLite dosyaları ve ayrı özel dosya klasörleri kullanın. İlk yönetici, migration ve sıfırlama onaylarında pencere başlığındaki profili kontrol edin. Paket kurulumu, elle frontend derleme ve veritabanı sıfırlama ortak kaynağı kilitlediğinden bu işlemlerden önce iki profili de durdurun.
+Local ve Prod birbirinden bağımsız başlatılıp durdurulabilir. Her profil ayrı SQLite dosyası ve özel dosya klasörü kullanır. Aynı adreste port çakışmaları engellenir. Farklı IPv4 adresleri aynı port numarasını kullanabilir. İlk yönetici, migration ve sıfırlama onaylarında pencere başlığındaki profili kontrol edin. Prod frontend derlemesi ve profilin veritabanı bakımı diğer profil çalışırken yapılabilir. Paket kurulumu ortak bağımlılıkları günceller ve bu bağımlılıklar boşta olduğunda başlar. Kurulum sürerken bekleyen başlatma işlemi kurulum bitince otomatik devam eder.
 
 Her iki profilde de \`DOORS_EXECUTABLE\` veya \`DOORS_DATABASE\` ayarlıysa ilk başlattığınız profil DOORS bağlantısını kullanır. İkinci profil DOORS kapalı olarak açılır. Kartında uyarı, işlem çıktısında ayrıntı görünür. DOORS’u diğer profile geçirmek için iki profilin de durmasını bekleyin ve DOORS kullanacak profili önce başlatın. Bu seçim \`.env\` dosyalarını değiştirmez.
 
@@ -22,7 +22,9 @@ Her profil kendi `.env` dosyasını seçebilir. Seçili dosyadaki bağlantı de�
 
 ## Veritabanı bakımı
 
-**Veritabanı** sekmesi seçili profilin SQLite dosyasını ve özel dosya klasörünü gösterir. **Klasörü aç** veritabanının bulunduğu dizini açar. **Klasörü değiştir** ile seçtiğiniz yerel klasörde Manager `db.sqlite3` ve `private_media` kullanır. Bu seçim Local ve Prod için ayrı kaydedilir. Prod için proje dizini dışında, OneDrive ile eşitlenmeyen bir yerel NTFS klasörü seçin. Klasör seçmek mevcut verileri taşımaz. **Varsayılana dön** profilin önceki yapılandırmasını kullanır. Seçili `.env` içinde `DATABASE_URL` veya `PRIVATE_MEDIA_ROOT` varsa dosya önceliklidir ve klasör seçimi kilitlenir.
+**Veritabanı** sekmesi profil çalışırken oturumun kullandığı SQLite dosyasının ve özel dosya klasörünün tam yollarını gösterir. **Klasörü aç** profil çalışırken de bu SQLite dosyasının bulunduğu dizini açar. Profil durduğunda sekmede bir sonraki başlatmada kullanılacak yollar görünür.
+
+**Klasörü değiştir** ile seçtiğiniz yerel klasörde Manager `db.sqlite3` ve `private_media` kullanır. Bu seçim Local ve Prod için ayrı kaydedilir. Prod için proje dizini dışında, OneDrive ile eşitlenmeyen bir yerel NTFS klasörü seçin. Klasör seçmek mevcut verileri taşımaz. **Varsayılana dön** profilin önceki yapılandırmasını kullanır. Seçili `.env` içinde `DATABASE_URL` veya `PRIVATE_MEDIA_ROOT` varsa dosya önceliklidir ve klasör seçimi kilitlenir.
 
 **Veritabanını sıfırla** için profili durdurun ve SQLite araçlarını kapatın. Manager önce seçili SQLite dosyasını `%LOCALAPPDATA%\AWCenter\reset-backups\<dev veya prod>\` altında kullanıcıya özel bir klasöre kopyalar. SHA-256 ve SQLite bütünlüğünü doğruladıktan sonra profil, dosya ve yedek yollarını göstererek onay ister. İptal ederseniz doğrulanan yedek kalır. Onaydan sonra yeni yöneticiyi tanımlayın. Manager yeni şemayı ve hesabı geçici bir dosyada hazırlar. Kaynak ve yedek yeniden doğrulanırsa eski veritabanını tek adımda değiştirir. Ardından **Çalıştır** düğmesine basın.
 

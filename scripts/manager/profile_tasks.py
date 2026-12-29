@@ -1,6 +1,7 @@
 """Desktop profile actions over the Manager's existing private worker pipe."""
 from contextlib import ExitStack, contextmanager
 import threading
+import time
 
 from scripts.launcher.model import LauncherError
 from scripts.launcher.process import OperationCancelled, check_cancelled, operation_control
@@ -58,9 +59,33 @@ def profile_locks(home, claims):
         yield
 
 
+@contextmanager
+def _action_leases(home, claims, *, waiting_for, notify, stop):
+    from scripts.launcher.resource_locks import ResourceLockError
+
+    deadline = time.monotonic() + 3600
+    reported = False
+    with ExitStack() as leases:
+        while True:
+            check_cancelled()
+            try:
+                leases.enter_context(profile_locks(home, claims))
+                break
+            except ResourceLockError as error:
+                if error.code != 'resource_busy' or error.resource not in waiting_for:
+                    raise
+                if time.monotonic() >= deadline:
+                    raise LauncherError('Ortak kaynak güncellemesi için başlatma bekleme süresi doldu.') from None
+                if not reported:
+                    notify('phase', 'Ortak kaynaklar güncelleniyor. Güncelleme bitince profil otomatik başlatılacak.')
+                    reported = True
+                stop.wait(0.25)
+        yield
+
+
 def execute_profile(request, emit, ask, stop):
     from scripts.launcher.installation_profiles import installation_home
-    from scripts.launcher.resource_locks import path_claims
+    from scripts.launcher.resource_locks import ResourceLockError, path_claims
     from . import archive
     from .operations import _system_failure
 
@@ -85,10 +110,16 @@ def execute_profile(request, emit, ask, stop):
             from .profile_runtime import execute
         else:
             raise LauncherError('Geçersiz Manager işlemi.')
-        claims = path_claims(source, write=action in {'install', 'build', 'reset'})
-        claims.update({'runtime': action == 'install',
-                       'profile:' + profile: action != 'check' and not archive_action})
-        with operation_control(stop, hide_server_window=True), profile_locks(installation_home(), claims):
+        claims = path_claims(source, write=action == 'install')
+        claims['runtime'] = action == 'install'
+        # A launch can wait for shared dependencies. The profile and compiled UI
+        # have separate owners, so an actual conflict on either still fails fast.
+        waiting_for = set(claims) if action == 'run' else set()
+        if action == 'build' or action == 'run' and profile == 'prod':
+            claims.update(path_claims(source / 'frontend' / 'dist', write=True))
+        claims['profile:' + profile] = action != 'check' and not archive_action
+        with operation_control(stop, hide_server_window=True), _action_leases(
+                installation_home(), claims, waiting_for=waiting_for, notify=notify, stop=stop):
             check_cancelled()
             if archive_action:
                 result = execute(action, source, values, notify)
@@ -102,7 +133,11 @@ def execute_profile(request, emit, ask, stop):
         emit({'type': 'done', 'ok': True, 'cancelled': True})
         return
     except Exception as error:
-        if isinstance(error, LauncherError):
+        if (isinstance(error, ResourceLockError) and error.code == 'resource_busy'
+                and error.resource in {'profile:dev', 'profile:prod'}):
+            name = 'Local' if error.resource == 'profile:dev' else 'Prod'
+            reason = f'Bir Manager veya launcher işlemi zaten {name} profilini kullanıyor.'
+        elif isinstance(error, LauncherError):
             reason = str(error)
         elif isinstance(error, OSError):
             reason = _system_failure(error)[1]

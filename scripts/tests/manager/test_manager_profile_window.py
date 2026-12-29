@@ -194,6 +194,37 @@ class ProfileWindowTests(unittest.TestCase):
         self.assertIn('ayrı', prod.last_error)
         self.run_task.assert_called_once()
 
+    def test_same_port_can_be_used_on_distinct_addresses_in_either_start_order(self):
+        local, prod = self.window.panels.values()
+        local.variables['host'].set('127.0.0.1')
+        prod.variables['host'].set('127.0.0.2')
+        prod.variables['backend_port'].set(local.variables['backend_port'].get())
+        for first, second in ((local, prod), (prod, local)):
+            with self.subTest(first=first.profile):
+                self.run_task.reset_mock()
+                first.action('run')
+                second.action('run')
+                for pane in (first, second):
+                    if pane.task:
+                        pane._notify('done', '')
+                self.window.drain()
+                self.assertEqual(self.run_task.call_count, 2)
+
+    def test_wildcard_and_loopback_aliases_still_conflict_on_the_same_port(self):
+        local, prod = self.window.panels.values()
+        prod.variables['host'].set('127.0.0.1')
+        prod.variables['backend_port'].set(local.variables['backend_port'].get())
+        for address in ('0.0.0.0', 'localhost'):
+            with self.subTest(address=address):
+                self.run_task.reset_mock()
+                local.variables['host'].set(address)
+                local.action('run')
+                prod.action('run')
+                self.run_task.assert_called_once()
+                self.assertIn('8000', prod.last_error)
+                local._notify('done', '')
+                self.window.drain()
+
     def test_concurrent_admin_prompts_are_serialized_and_cancelled_on_close(self):
         from queue import Queue
         dev, prod = self.window.panels.values()
@@ -292,6 +323,39 @@ class ProfileWindowTests(unittest.TestCase):
         self.assertEqual(self.run_task.call_args.args[0], 'reset')
         self.assertTrue(self.window.current.buttons['reset'].instate(['disabled']))
 
+    def test_running_profile_shows_and_opens_reserved_storage_until_stop(self):
+        pane = self.window.current
+        active = self.source.resolve() / 'backend' / 'local-transfers' / ('a' * 32)
+        active.mkdir(parents=True)
+        database = active / 'database.sqlite3'
+        database.touch()
+        env = self.source / 'local.env'
+        env.write_text(f'DATABASE_URL=sqlite:///local-transfers/{active.name}/database.sqlite3\n'
+                       f'PRIVATE_MEDIA_ROOT=local-transfers/{active.name}/private_media\n', encoding='utf-8')
+        pane.set_env(str(env))
+        pane.action('run')
+        self.assertEqual(self.run_task.call_args.args[1]['run_storage'], [str(database), str(active / 'private_media')])
+        pane.set_env('')
+        self.assertEqual(pane.data_path.get(), str(database))
+        self.assertEqual(pane.private_path.get(), str(active / 'private_media'))
+        self.assertTrue(pane.buttons['reset'].instate(['disabled']))
+        with patch('os.startfile', create=True) as open_folder:
+            pane.buttons['open-folder'].invoke()
+            open_folder.assert_called_once_with(str(active))
+        pane._handle_event('done', '')
+        self.assertEqual(pane.data_path.get(), str(self.source.resolve() / 'backend' / 'db.sqlite3'))
+
+    def test_open_folder_never_opens_stale_or_working_directory_on_resolution_error(self):
+        from scripts.launcher.model import LauncherError
+
+        pane = self.window.current
+        with patch('scripts.manager.profile_window.storage_paths', side_effect=LauncherError('unavailable')), \
+                patch('os.startfile', create=True) as open_folder:
+            pane.buttons['open-folder'].invoke()
+            open_folder.assert_not_called()
+        self.assertFalse(pane.data_path.get())
+        self.assertTrue(pane.buttons['open-folder'].instate(['disabled']))
+
     def test_reset_confirmation_names_target_and_backup_and_defaults_to_no(self):
         from queue import Queue
         self.window.select('dev')
@@ -335,18 +399,25 @@ class ProfileWindowTests(unittest.TestCase):
     def test_repair_shows_output_and_blocks_concurrent_start_for_either_profile(self):
         for profile in ('dev', 'prod'):
             self.window.select(profile)
-            self.window.current.buttons['repair'].invoke()
+            pane = self.window.current
+            database_tab = pane.tabs.tabs()[-1]
+            pane.tabs.select(database_tab)
+            pane.buttons['repair'].invoke()
             action, values, *_ = self.run_task.call_args.args
             self.assertEqual((action, values['profile']), ('repair', profile))
-            self.assertEqual(self.window.current.tabs.select(), str(self.window.current.resources_tab))
-            self.assertTrue(self.window.current.buttons['run'].instate(['disabled']))
-            summary = 'Bekleyen migration sayısı 1. SQLite yedeği için boş disk alanını kontrol edin.'
-            self.window.current.events.put(('status', summary))
-            self.window.current.events.put(('done', 'Tamamlandı.'))
+            self.assertEqual(pane.tabs.select(), database_tab)
+            self.assertTrue(pane.buttons['run'].instate(['disabled']))
+            summary = 'Kurtarma provası tamamlandı.'
+            pane.events.put(('status', summary))
+            pane.events.put(('done', 'Tamamlandı.'))
             self.window.drain()
-            self.assertFalse(self.window.current.buttons['run'].instate(['disabled']))
-            self.assertEqual(self.window.current.status.get(), summary)
-            self.assertIn(summary, self.window.current.log.get('1.0', 'end'))
+            self.assertFalse(pane.buttons['run'].instate(['disabled']))
+            self.assertEqual(pane.status.get(), summary)
+            for tab in pane.tabs.tabs():
+                pane.tabs.select(tab)
+                self.root.update()
+                self.assertTrue(pane.log.winfo_ismapped())
+                self.assertIn(summary, pane.log.get('1.0', 'end'))
 
     def test_env_overlay_never_replaces_manual_draft(self):
         self.window.select('dev')

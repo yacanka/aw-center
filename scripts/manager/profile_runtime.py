@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
+from ipaddress import IPv4Address
 import json
 import os
 from pathlib import Path
@@ -155,6 +156,13 @@ class RunOptions:
     database: Path
     media: Path
     doors: bool
+    address: IPv4Address | None
+
+    def overlapping_ports(self, other):
+        if (self.address is not None and other.address is not None and self.address != other.address
+                and not self.address.is_unspecified and not other.address.is_unspecified):
+            return frozenset()
+        return self.ports & other.ports
 
 
 def run_options(values):
@@ -165,9 +173,14 @@ def run_options(values):
     ports = {connection['backend_port']}
     if values['profile'] == 'dev':
         ports.add(connection['frontend_port'])
+    host = connection['host']
+    try:
+        address = IPv4Address('127.0.0.1' if host.casefold() == 'localhost' else host)
+    except ValueError:
+        address = None
     return RunOptions(frozenset(ports), _sqlite_path(root / 'backend', settings['DATABASE_URL']),
                       (root / 'backend' / settings['PRIVATE_MEDIA_ROOT']).resolve(),
-                      any(settings[key].strip() for key in ('DOORS_EXECUTABLE', 'DOORS_DATABASE')))
+                      any(settings[key].strip() for key in ('DOORS_EXECUTABLE', 'DOORS_DATABASE')), address)
 
 
 def _settings(project, values, connection, selected):
@@ -638,6 +651,11 @@ def _execute_profile(action, values, notify, ask):
         _django(project, settings, ['collectstatic', '--noinput'])
         return
     if action == 'run':
+        # The worker re-reads the environment after waiting for the profile lock.
+        if 'run_storage' in values:
+            media = (project.backend / settings['PRIVATE_MEDIA_ROOT']).resolve()
+            if values['run_storage'] != [str(database), str(media)]:
+                raise LauncherError('Başlatma sırasında veri yolları değişti. Yolları kontrol edip yeniden çalıştırın.')
         runtime.require_port(connection['host'], connection['backend_port'])
         if values['profile'] == 'prod':
             _prepare_tls(project, connection, notify)
