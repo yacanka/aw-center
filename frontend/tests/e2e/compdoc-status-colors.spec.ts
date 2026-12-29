@@ -18,7 +18,7 @@ const documents = statuses.map((status, index) => ({
   cover_page: { number: `CP-${index}`, issue: 'A', version: 1 },
   document_no: `TD-${index}`,
   document_issue: 'B',
-  target_date: null,
+  target_date: status === 'to_be_issued' ? '2099-01-01' : null,
   revised_target_date: null,
   release_date: null,
   signature_panel: [],
@@ -105,6 +105,18 @@ for (const theme of ['light', 'dark'] as const) {
       const tableTags = page.locator('.n-data-table-td .n-tag')
       await expect(tableTags).toHaveCount(statuses.length)
       for (const tag of await tableTags.all()) await assertContrast(tag)
+      const dots = tableTags.locator('.compdoc-status-dot')
+      const colors = [
+        'rgb(255, 192, 0)',
+        'rgb(145, 234, 210)',
+        'rgb(233, 137, 96)',
+        'rgb(146, 208, 80)',
+        'rgb(255, 192, 0)',
+        'rgb(255, 192, 0)'
+      ]
+      for (const [index, color] of colors.entries()) {
+        await expect(dots.nth(index)).toHaveCSS('background-color', color)
+      }
       const search = page.getByPlaceholder('Search documents')
       await search.fill('TD-1')
       await search.press('Enter')

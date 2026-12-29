@@ -322,6 +322,18 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(catCard.locator('.moc-row')).toHaveCount(1)
       await expect(page.getByText('Accumulated pending days', { exact: true })).toHaveCount(0)
       await expect(page.getByText('Document release status', { exact: true })).toBeVisible()
+      const bars = page.locator('.metric-card .n-progress')
+      await expect(bars).toHaveCount(3)
+      for (const bar of await bars.all()) {
+        await expect(bar.locator('.n-progress-graph-line-fill')).toHaveCSS(
+          'background-color',
+          'rgb(146, 208, 80)'
+        )
+        await expect(bar.locator('.n-progress-graph-line-rail')).toHaveCSS(
+          'background-color',
+          'rgb(255, 0, 0)'
+        )
+      }
       await expect(page.getByText('12 days late', { exact: true })).toBeVisible()
       await expect(page.getByText('Revised plan · 10.07.2026', { exact: true })).toBeVisible()
       const categoryTabs = catCard.getByRole('tablist', { name: 'Document CAT' })

@@ -293,7 +293,7 @@ describe('compliance dashboard scope', () => {
     expect(wrapper.findComponent({ name: 'DoughnutChart' }).exists()).toBe(false)
   })
 
-  it('matches Excel status fills in the dashboard doughnut and distribution', async () => {
+  it('uses shared document status colors in the dashboard doughnut and distribution', async () => {
     const summary = dashboardSummary()
     summary.publication.issued = {
       total: 6,
@@ -312,15 +312,15 @@ describe('compliance dashboard scope', () => {
     const status = wrapper.findComponent(CompDocStatusDashboard)
     expect(
       status.findComponent({ name: 'DoughnutChart' }).props('data').datasets[0].backgroundColor
-    ).toEqual(['#E2F2E8', '#FFF0CA', '#FCE8DA', '#E4EEFC', '#E4EEFC', '#888', '#FFC7CE'])
+    ).toEqual(['#92d050', '#e98960', '#91ead2', '#ffc000', '#ffc000', '#888', '#FFC7CE'])
     expect(
       status.findAll('.status-dot').map(({ element }) => (element as HTMLElement).style.background)
     ).toEqual([
-      'rgb(226, 242, 232)',
-      'rgb(255, 240, 202)',
-      'rgb(252, 232, 218)',
-      'rgb(228, 238, 252)',
-      'rgb(228, 238, 252)',
+      'rgb(146, 208, 80)',
+      'rgb(233, 137, 96)',
+      'rgb(145, 234, 210)',
+      'rgb(255, 192, 0)',
+      'rgb(255, 192, 0)',
       'rgb(136, 136, 136)',
       'rgb(255, 199, 206)'
     ])
@@ -331,6 +331,12 @@ describe('compliance dashboard scope', () => {
     const timeline = wrapper.findComponent(CompDocTimelineDashboard)
     expect(timeline.text()).toContain('Schedule and delivery burndown')
     expect(timeline.find('.metric-card').text()).toContain('Document release status')
+    const bars = timeline.findAll('n-progress-stub')
+    expect(bars).toHaveLength(3)
+    for (const bar of bars) {
+      expect(bar.attributes('color')).toBe('#92d050')
+      expect(bar.attributes('rail-color')).toBe('#ff0000')
+    }
     expect(timeline.text()).not.toContain('Accumulated pending days')
     expect(timeline.findComponent({ name: 'BarChart' }).exists()).toBe(false)
     expect(timeline.props('pendingDays')).toEqual({ authority: 0, ubm: 20, aw: 0 })

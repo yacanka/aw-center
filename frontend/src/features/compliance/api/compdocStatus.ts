@@ -10,9 +10,12 @@ export function workflowHolder(status: string) {
     case 'expected':
     case 'delayed':
     case 'to_be_updated':
+    case 'to_be_updated_to_be_re-submitted':
     case 'to_be_re-submitted':
       return t('Design', 'Tasarım')
     case 'missing_target':
+    case 'aw-review':
+    case 'aw_review':
     case 'airworthiness_review':
     case 'unknown':
       return t('Airworthiness', 'Uçuşa elverişlilik')

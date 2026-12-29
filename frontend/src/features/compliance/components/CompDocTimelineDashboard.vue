@@ -43,7 +43,12 @@
       </n-flex>
       <div v-if="hasTimeline" class="timeline-surface">
         <!-- Panel changes can replace a horizontal annotation with Today at the same index. -->
-        <Line :data="chartData" :options="chartOptions" update-mode="none" />
+        <Line
+          :data="chartData"
+          :options="chartOptions"
+          :plugins="[plannedContrast]"
+          update-mode="none"
+        />
       </div>
       <CertificationEmptyState v-else description="No schedule or delivery events" />
     </n-card>
@@ -62,8 +67,8 @@
             :show-indicator="false"
             :height="10"
             :border-radius="8"
-            :color="item.color"
-            :rail-color="themeVars.railColor"
+            :color="releaseColors.filled"
+            :rail-color="releaseColors.missing"
           />
           <n-text depth="3" class="metric-caption">
             {{ item.value.filled }} of {{ documentCount }} documents
@@ -92,6 +97,7 @@
 import { computed } from 'vue'
 import { useThemeVars } from 'naive-ui'
 import { Bar, Line } from 'vue-chartjs'
+import type { Plugin } from 'chart.js'
 import CertificationEmptyState from './CertificationEmptyState.vue'
 import type {
   CertificationTargets,
@@ -103,6 +109,7 @@ import type { ThemeName } from '@/app/services/theme'
 import {
   compareRevisedSchedule,
   remainingToday,
+  releaseColors,
   createPendingChartData,
   createTimelineChartData
 } from '@/features/compliance/api/compdocChartData'
@@ -160,13 +167,20 @@ const hasTimeline = computed(
     props.timeline.actual.length > 1 ||
     props.timeline.last_actual !== null
 )
-const chartData = computed(() =>
-  createTimelineChartData(props.timeline, props.documentCount, {
-    planned: themeVars.value.textColor3,
-    actual: themeVars.value.infoColor,
-    revised: themeVars.value.warningColor
-  })
-)
+// Keep the original plan black while separating its dashes from dark chart surfaces.
+const plannedContrast: Plugin<'line'> = {
+  id: 'plannedContrast',
+  beforeDatasetDraw({ ctx }, { index }) {
+    if (index !== 0 || props.themeName !== 'dark') return
+    ctx.save()
+    ctx.shadowColor = themeVars.value.textColor1
+    ctx.shadowBlur = 3
+  },
+  afterDatasetDraw({ ctx }, { index }) {
+    if (index === 0 && props.themeName === 'dark') ctx.restore()
+  }
+}
+const chartData = computed(() => createTimelineChartData(props.timeline, props.documentCount))
 const scheduleComparison = computed(() =>
   compareRevisedSchedule(props.timeline, props.documentCount)
 )
@@ -210,20 +224,17 @@ const metrics = computed(() => [
   {
     key: 'planned',
     label: 'Planned',
-    value: props.performance.scheduled,
-    color: themeVars.value.textColor3
+    value: props.performance.scheduled
   },
   {
     key: 'actual',
     label: 'Actual',
-    value: props.performance.actual,
-    color: themeVars.value.infoColor
+    value: props.performance.actual
   },
   {
     key: 'approved',
     label: 'Authority approved',
-    value: props.performance.approved,
-    color: themeVars.value.successColor
+    value: props.performance.approved
   }
 ])
 </script>

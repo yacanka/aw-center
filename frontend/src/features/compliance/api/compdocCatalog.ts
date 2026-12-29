@@ -12,16 +12,22 @@ export interface StatusColorSet {
   color75: string
 }
 
+const design = colorSet('#ffc000')
+const awReview = colorSet('#91ead2')
+
 export const statusColors: Record<string, StatusColorSet> = {
-  to_be_issued: colorSet('#94a3b8'),
+  to_be_issued: design,
   expected: colorSet('#94a3b8'),
   unknown: colorSet('#94a3b8'),
   missing_target: colorSet('#64748b'),
-  airworthiness_review: colorSet('#c2410c'),
-  'to_be_re-submitted': colorSet('#3b82f6'),
-  to_be_updated: colorSet('#3b82f6'),
-  authority_review: colorSet('#e8cd67'),
-  authority_approved: colorSet('#C6EFCE'),
+  airworthiness_review: awReview,
+  'aw-review': awReview,
+  aw_review: awReview,
+  'to_be_re-submitted': design,
+  to_be_updated: design,
+  'to_be_updated_to_be_re-submitted': design,
+  authority_review: colorSet('#e98960'),
+  authority_approved: colorSet('#92d050'),
   delayed: colorSet('#FFC7CE')
 }
 

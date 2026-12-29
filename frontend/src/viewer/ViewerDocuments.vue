@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { NButton, NInput, NModal, type DataTableColumns } from 'naive-ui'
 import { compdocDashboardFilters } from '@/features/compliance/api/compdocQuickFilters'
 import { workflowHolder } from '@/features/compliance/api/compdocStatus'
+import CompDocStatusTag from '@/features/compliance/components/CompDocStatusTag.vue'
 import CertificationEmptyState from '@/features/compliance/components/CertificationEmptyState.vue'
 import {
   deliveryFilterLabel,
@@ -110,7 +111,12 @@ const columns: DataTableColumns<ViewerDocument> = [
   },
   { title: 'Doküman no', key: 'document_no' },
   { title: 'Şirket', key: 'company', minWidth: 140, render: (row) => row.company || '—' },
-  { title: 'Durum', key: 'status', render: (row) => humanizeCompdocStatus(row.status) },
+  {
+    title: 'Durum',
+    key: 'status',
+    minWidth: 180,
+    render: (row) => h(CompDocStatusTag, { status: row.status })
+  },
   {
     title: 'Doküman kimde',
     key: 'holder',

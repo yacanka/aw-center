@@ -2,13 +2,12 @@ import { formatTurkishDate, formatTurkishDateTime } from '@/shared/utils/time'
 import { RouterLink } from 'vue-router'
 import { h, ref } from 'vue'
 import { Document20Regular } from '@vicons/fluent'
-import { NIcon, NEllipsis, NTag, useThemeVars, type DataTableColumns } from 'naive-ui'
+import { NIcon, NEllipsis, useThemeVars, type DataTableColumns } from 'naive-ui'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
 import { chapterLabel, documentPanels } from '../models/documentPanels'
 import { methodLabel } from '../models/moc'
-import { accessibleTagColors, statusTagColors } from '@/features/compliance/api/compdocStatusColors'
+import CompDocStatusTag from '../components/CompDocStatusTag.vue'
 import { workflowHolder } from '../api/compdocStatus'
-import { humanizeCompdocStatus } from '@/features/compliance/api/compdocWorkspace'
 import { useCompdocIssueColumns } from '@/features/compliance/composables/issueColumns'
 import type { IssueChecks } from './issueChecks'
 import type { CompdocController } from '@/features/compliance/composables/compdocController'
@@ -79,25 +78,8 @@ export function useCompdocColumnOverrides(
 function renderStatus(row: ICompDoc, theme: ReturnType<typeof useThemeVars>['value']) {
   const status =
     row.status_label === 'In Design (date missing)' ? 'missing_target' : row.status || 'unknown'
-  const accents: Record<string, string> = {
-    to_be_issued: theme.infoColor,
-    airworthiness_review: theme.warningColor,
-    authority_approved: theme.successColor,
-    delayed: theme.errorColor
-  }
-  const accent = accents[status]
-  const color = accent
-    ? accessibleTagColors(accent, theme.cardColor)
-    : statusTagColors(status, theme.cardColor)
-  const tag = h(NTag, { color, bordered: false, class: 'compdoc-status' }, () => [
-    h('span', {
-      class: 'compdoc-status-dot',
-      style: { backgroundColor: accent || 'currentColor' }
-    }),
-    row.status_label || humanizeCompdocStatus(status)
-  ])
   return h('div', { class: 'status-with-holder' }, [
-    tag,
+    h(CompDocStatusTag, { status, label: row.status_label }),
     h('small', { style: { color: theme.textColor2 } }, workflowHolder(row.status || 'unknown'))
   ])
 }

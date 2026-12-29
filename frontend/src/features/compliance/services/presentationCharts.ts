@@ -5,6 +5,7 @@ import {
   createTimelineChartData,
   createStatusChartRows,
   createCatChartRows,
+  createDistributionRows,
   type StatusChartRow
 } from '../api/compdocChartData'
 import type { CompDocDashboardSummary, DashboardAnalytics } from '../models/compdocDashboard'
@@ -183,7 +184,7 @@ export function distributions(
 export function methods(layout: PresentationLayout, title: string, analytics: DashboardAnalytics) {
   const { pptx, t, page } = layout
   const slide = page(title)
-  const rows = createCatChartRows(analytics.unissued_moc_counts, colors, print.muted)
+  const rows = createDistributionRows(analytics.unissued_moc_counts, colors, print.muted)
   if (!rows.length) {
     label(
       slide,

@@ -502,6 +502,9 @@ for (const [width, theme] of [
     await expect(page).toHaveURL(/dashboard_ata=27/)
     const firstDocument = page.getByRole('button', { name: first.document_name })
     await expect(firstDocument).toBeVisible()
+    await expect(
+      page.locator('tr').filter({ has: firstDocument }).locator('.compdoc-status-dot')
+    ).toHaveCSS('background-color', 'rgb(255, 192, 0)')
     await expect(page.getByRole('button', { name: 'Other ATA' })).toHaveCount(0)
     const search = page.getByRole('textbox', { name: 'Ad, numara veya şirket ara' })
     const company = page.getByRole('textbox', { name: 'Şirkete göre filtrele' })

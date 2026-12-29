@@ -136,6 +136,11 @@ describe('daily burndown comparison', () => {
     }
     const data = createTimelineChartData(timeline, 160)
     expect(data.datasets.map((row) => row.label)).toEqual(['Planned', 'Actual', 'Revised plan'])
+    expect(data.datasets.map((row) => [row.borderColor, row.borderDash ?? []])).toEqual([
+      ['#000000', [7, 5]],
+      ['#92d050', []],
+      ['#ff0000', [2, 4]]
+    ])
     const points = data.datasets.map((row) => row.data as Array<{ x: number; y: number }>)
     expect(points[0].map((point) => point.y)).toEqual([160, 156, 156, 156, 156, 152, 152])
     expect(points[1].map((point) => point.y)).toEqual([160, 160, 160, 158, 158])

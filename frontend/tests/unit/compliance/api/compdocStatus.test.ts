@@ -11,6 +11,9 @@ it.each([
   ['delayed', 'Design'],
   ['to_be_updated', 'Design'],
   ['airworthiness_review', 'Airworthiness'],
+  ['aw-review', 'Airworthiness'],
+  ['aw_review', 'Airworthiness'],
+  ['to_be_updated_to_be_re-submitted', 'Design'],
   ['to_be_re-submitted', 'Design'],
   ['authority_review', 'Authority'],
   ['authority_approved', 'None'],
@@ -86,11 +89,12 @@ it('uses the requested default labels and colors consistently in tables and char
   expect(rows.find((row) => row.value === 'expected')?.label).toBe('In design')
   expect(rows.find((row) => row.value === 'missing_target')?.label).toBe('In Design (date missing)')
   expect(rows.find((row) => row.value === 'airworthiness_review')?.label).toBe('Aw Review')
-  expect(statusColors.airworthiness_review.color).toBe('#c2410c')
-  expect(statusColors.authority_review.color).toBe('#e8cd67')
-  expect(statusColors['to_be_re-submitted'].color).toBe('#3b82f6')
-  expect(statusColors.to_be_updated.color).toBe('#3b82f6')
-  expect(statusColors.to_be_issued.color).toBe('#94a3b8')
+  expect(statusColors.airworthiness_review.color).toBe('#91ead2')
+  expect(statusColors.authority_review.color).toBe('#e98960')
+  expect(statusColors['to_be_re-submitted'].color).toBe('#ffc000')
+  expect(statusColors.to_be_updated.color).toBe('#ffc000')
+  expect(statusColors.to_be_issued.color).toBe('#ffc000')
+  expect(statusColors.authority_approved.color).toBe('#92d050')
   expect(statusColors.missing_target.color).toBe('#64748b')
   for (const row of rows) expect(row.color).toBe(statusColors[row.value].color)
 })

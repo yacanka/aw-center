@@ -52,8 +52,27 @@ export interface StatusChartRow {
   percentage: number
 }
 
-/** Show positive CAT counts, including unspecified CAT, in stable category order. */
+export const releaseColors = { filled: statusColors.authority_approved.color, missing: '#ff0000' }
+const catColors = new Map([
+  ['1', '#5b9bd5'],
+  ['2', '#ed7d31'],
+  ['3', '#a5a5a5']
+])
+
+/** CAT colors follow the category, even when a filter removes earlier slices. */
 export function createCatChartRows(
+  counts: Record<string, number>,
+  colors: string[],
+  neutralColor: string
+): StatusChartRow[] {
+  return createDistributionRows(counts, colors, neutralColor).map((row) => {
+    const category = /^(?:cat[\s_-]*)?([123])$/i.exec(row.value.trim())?.[1]
+    return { ...row, color: catColors.get(category ?? '') ?? row.color }
+  })
+}
+
+/** Common ordering and percentages for CAT and MoC, including unspecified values. */
+export function createDistributionRows(
   counts: Record<string, number>,
   colors: string[],
   neutralColor: string
@@ -97,7 +116,7 @@ export function createStatusChartRows(
   return [...vocabulary]
     .filter(([value]) => safeNumber(counts[value]) > 0)
     .map(([value, label]) => {
-      const color = STATUS_PRESENTATION.find((item) => item.value === value)?.color || neutralColor
+      const color = statusColors[value]?.color ?? neutralColor
       const defaultLabels: Record<string, string[]> = {
         to_be_issued: ['to be issued', 'in design'],
         airworthiness_review: ['airworthiness review', 'aw review'],
@@ -135,7 +154,7 @@ export function createStatusChartData(rows: StatusChartRow[]): ChartData<'doughn
 export function createTimelineChartData(
   timeline: DashboardTimeline,
   total: number,
-  colors = { planned: '#64748b', actual: '#2563eb', revised: '#8b5cf6' }
+  colors = { planned: '#000000', actual: releaseColors.filled, revised: releaseColors.missing }
 ): ChartData<'line'> {
   const source = [timeline.scheduled, timeline.actual]
   if (timeline.revised_scheduled?.length) source.push(timeline.revised_scheduled)
