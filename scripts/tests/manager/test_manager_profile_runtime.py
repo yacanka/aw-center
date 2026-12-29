@@ -93,6 +93,24 @@ class ProfileRuntimeTests(unittest.TestCase):
         self.assertEqual({path.name: path.read_bytes() for path in snapshot.iterdir() if path.is_file()}, files)
         self.notify.assert_any_call('phase', f'Mevcut kurtarma kopyası salt okunur doğrulandı. {snapshot}')
 
+    def test_approved_transfer_selection_overrides_only_its_original_local_paths(self):
+        original, private, _ = runner.storage_paths(self.values)
+        config = runner.private_directory(self.home / 'config')
+        target = runner.private_directory(self.home / 'state' / 'local-transfers' / ('a' * 32))
+        media = runner.private_directory(target / 'private_media')
+        database = target / 'database.sqlite3'
+        database.touch()
+        marker = config / 'dev-transfer.json'
+        marker.write_text(json.dumps({'original': str(original), 'media': str(private), 'id': target.name}),
+                          encoding='utf-8')
+        secure_path(marker)
+        self.assertEqual(runner.storage_paths(self.values)[:2], (database, media))
+        other = self.root / 'different-local-data'
+        self.assertEqual(runner.storage_paths({**self.values, 'data_dir': str(other)})[0], other / 'db.sqlite3')
+        with self.assertRaisesRegex(LauncherError, 'ayrı'):
+            runner.claim_storage(self.project, 'prod', database, self.root / 'prod-media')
+        self.assertFalse(original.exists())
+
     def test_run_rejects_storage_changes_after_desktop_reservation(self):
         options = runner.run_options(self.values)
         values = dict(self.values, run_storage=[str(options.database), str(options.media)],

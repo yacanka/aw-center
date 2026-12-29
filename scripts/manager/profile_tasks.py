@@ -22,13 +22,19 @@ def start_task(action, values, notify, ask):
         elif kind == 'input' and message.get('kind') == 'migration':
             answer = action in ('run', 'repair') and ask(migration=message['migration']) is True
             session.send({'type': 'migration', 'value': answer})
+        elif kind == 'input' and message.get('kind') == 'transfer':
+            answer = action == 'transfer' and ask(transfer=message['transfer']) is True
+            session.send({'type': 'transfer', 'value': answer})
         elif kind == 'input':
             session.send({'type': 'admin', 'value': ask()})
         elif kind == 'done':
             completion = 'Durduruldu.' if message.get('cancelled') else (
                 'Tamamlandı.' if message.get('ok') else 'İşlem başarısız.')
         elif kind == 'profile':
-            notify('tls', message['paths'])
+            if message.get('storage'):
+                notify('storage', '')
+            else:
+                notify('tls', message['paths'])
         elif kind in {'archive-history', 'archive-result'}:
             notify(kind, message['result'])
         else:
@@ -106,7 +112,7 @@ def execute_profile(request, emit, ask, stop):
             execute = archive.execute
         elif action in {'check', 'install'}:
             from .profile_resources import execute
-        elif action in {'run', 'build', 'tls', 'repair', 'reset'}:
+        elif action in {'run', 'build', 'tls', 'repair', 'reset', 'transfer'}:
             from .profile_runtime import execute
         else:
             raise LauncherError('Geçersiz Manager işlemi.')
@@ -129,6 +135,9 @@ def execute_profile(request, emit, ask, stop):
                 result = execute(action, values, notify, ask)
                 if action == 'tls' and result:
                     emit({'type': 'profile', 'paths': result})
+                if action == 'transfer':
+                    emit({'type': 'status', 'message': result})
+                    emit({'type': 'profile', 'storage': True})
     except OperationCancelled:
         emit({'type': 'done', 'ok': True, 'cancelled': True})
         return

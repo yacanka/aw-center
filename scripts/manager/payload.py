@@ -39,12 +39,12 @@ MANAGER_SOURCE_FILES = (
     'scripts/launcher/resource_locks.py', 'scripts/launcher/windows_security.py',
     'scripts/launcher/production_build.py',
     'scripts/launcher/installation_backup.py', 'scripts/launcher/installation_connection.py',
-    'scripts/launcher/migration_diagnostics.py',
+    'scripts/launcher/migration_diagnostics.py', 'scripts/launcher/legacy_local_transfer.py',
     *(f'scripts/manager/{name}.py' for name in (
         '__init__', 'main', 'controller', 'worker', 'transport', 'payload', 'view', 'view_model', 'view_theme',
         'profile_diagnostics', 'profile_state', 'profile_tasks', 'profile_window', 'profile_runtime', 'profile_resources',
         'tk_callbacks', 'view_layout', 'view_widgets', 'profile_forms',
-        'archive', 'archive_window', 'database_repair',
+        'archive', 'archive_window', 'database_repair', 'local_transfer',
         'paths', 'task_policy', 'operations', 'project_setup', 'source_checks', 'source_probe', 'source_packages',
         'preferences', 'desktop', 'desktop_startup', 'distribution', 'bundle_preparation', 'inspection', 'ensure')),
 )

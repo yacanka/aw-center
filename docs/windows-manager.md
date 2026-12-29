@@ -22,7 +22,7 @@ Her profil kendi `.env` dosyasını seçebilir. Seçili dosyadaki bağlantı de�
 
 ## Veritabanı bakımı
 
-**Veritabanı** sekmesi profil çalışırken oturumun kullandığı SQLite dosyasının ve özel dosya klasörünün tam yollarını gösterir. **Klasörü aç** profil çalışırken de bu SQLite dosyasının bulunduğu dizini açar. Profil durduğunda sekmede bir sonraki başlatmada kullanılacak yollar görünür.
+**Veritabanı** sekmesi profil çalışırken oturumun kullandığı SQLite dosyasının ve özel dosya klasörünün tam yollarını gösterir. **Klasörü aç** profil çalışırken de bu SQLite dosyasının bulunduğu dizini açar. Profil durduğunda sekmede bir sonraki başlatmada kullanılacak yollar görünür. Local aktarımından sonra seçili dosya `%LOCALAPPDATA%\AWCenter\state\local-transfers\<aktarım kimliği>\database.sqlite3` olabilir.
 
 **Klasörü değiştir** ile seçtiğiniz yerel klasörde Manager `db.sqlite3` ve `private_media` kullanır. Bu seçim Local ve Prod için ayrı kaydedilir. Prod için proje dizini dışında, OneDrive ile eşitlenmeyen bir yerel NTFS klasörü seçin. Klasör seçmek mevcut verileri taşımaz. **Varsayılana dön** profilin önceki yapılandırmasını kullanır. Seçili `.env` içinde `DATABASE_URL` veya `PRIVATE_MEDIA_ROOT` varsa dosya önceliklidir ve klasör seçimi kilitlenir.
 
@@ -90,6 +90,8 @@ Bekleyen migration’lar seçili kaynakla uyumluysa Manager bir yedek alır, ad�
 Migration geçmişinde tanınmayan kayıtlar veya fiziksel şemada eksik tablo ya da sütun varsa Manager veritabanını ve özel dosyaları `%LOCALAPPDATA%\AWCenter\recovery\<profil>\schema-…` altında birlikte saklar. Tanınmayan kayıtlar için yerel Git geçmişindeki birinci ebeveyn zincirinde migration adları birebir eşleşen bir sürüm arar. Bulursa o sürümün tam kaynak ZIP’ini profilin kurtarma alanında bir kez hazırlar ve sonraki kurtarma kopyalarıyla kullanır. Manager ZIP’i Git içeriğiyle karşılaştırarak geçici klasöre açar. Ayrı bir veritabanı kopyasında Django şemasını, proje ve kullanıcı kayıtlarını ve etkin bir hesap varsa uygulama oturumunu doğrular. Sonucu işlem çıktısına yazar ve geçici prova klasörünü temizler. Kurtarma kopyası inceleme için saklanır. Eski baseline’lar arasında otomatik veri geçişi uygulanmaz.
 
 Profilde seçili `.env` bir kurtarma klasöründeki `database.sqlite3` ve `private_media` çiftini gösteriyorsa **Veritabanını denetle ve onar** bu kopyayı salt okunur açar. Veritabanı ve özel dosyaları manifest ile karşılaştırır ve eşleşen hazır kaynak ZIP’ini doğrular.
+
+**Local → Veritabanı → Kurtarma kopyasını aktar** daha önce doğrulanmış bir `database.sqlite3` ve ona ait hazır kaynak ZIP’iyle çalışır. Manager ayrı bir güncel SQLite veritabanı hazırlar; proje ve kullanıcı kayıtlarını, grupları, doğrudan yetkileri, proje rollerini ve ilişkilerini doğrular. Özel dosyalar doğrulanmış kopyadan aktarılır. Önceki oturumlar ve worker kayıtları çalışma zamanı verisidir. Eşlenemeyen dolu iş tablosu varsa işlem durur. Manager doğrulama özetini gösterir ve ancak onaydan sonra Local veri yollarını değiştirir. Kaynak `.env` ve asıl veritabanı korunur.
 
 Yarım kalan güncellemede **Veritabanını denetle ve onar** önce uygulanmış adımları, kayıtlı planı, yedeği ve fiziksel şemayı doğrular. Kalan migration’lar atomikse mevcut veritabanının ve özel dosyaların yeni yedeğini alır. Kalan adımları ayrı kopyada dener ve başarılı provadan sonra yeniden onay ister. Son doğrulamadan sonra profili **Çalıştır** ile açabilirsiniz. Prova hatasının ayrıntısı işlem çıktısında görünür.
 

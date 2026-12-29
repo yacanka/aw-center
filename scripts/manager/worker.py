@@ -81,16 +81,18 @@ def main(argv=None):
         except Exception:
             stop.set()  # Loss of the owning GUI never leaves a running server.
     threading.Thread(target=controls, daemon=True).start()
-    def admin_provider(rejection=None, *, reset=None, migration=None):
+    def admin_provider(rejection=None, *, reset=None, migration=None, transfer=None):
         nonlocal awaiting
         awaiting = 'admin'
         if reset is not None:
             awaiting = 'reset'
         elif migration is not None:
             awaiting = 'migration'
+        elif transfer is not None:
+            awaiting = 'transfer'
         prompt = {'type': 'input', 'kind': awaiting}
         if awaiting != 'admin':
-            prompt[awaiting] = reset if reset is not None else migration
+            prompt[awaiting] = {'reset': reset, 'migration': migration, 'transfer': transfer}[awaiting]
         if rejection:
             prompt['rejection'] = rejection
         emit(prompt)

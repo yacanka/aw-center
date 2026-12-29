@@ -133,6 +133,8 @@ def build_database_form(window: ProfilePane, frame):
     actions.grid(row=8, column=0, sticky='w', pady=10)
     action_button(window, actions, 'repair', 'Veritabanını denetle ve onar', 0)
     action_button(window, actions, 'reset', 'Veritabanını sıfırla', 1)
+    if window.profile == 'dev':
+        action_button(window, actions, 'transfer', 'Kurtarma kopyasını aktar…', 2)
 
 
 def _python_selector(window: ProfilePane, required):

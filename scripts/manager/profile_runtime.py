@@ -28,7 +28,7 @@ from scripts.launcher.installation_readiness import probe_http
 from scripts.launcher.installation_state import installation_lock, private_directory, process_environment
 from scripts.launcher.job_worker import start_job_workers, worker_has_startup_marker
 from scripts.launcher.model import LauncherError
-from .profile_state import claim_storage, sqlite_path as _sqlite_path, sqlite_url as _sqlite_url
+from .profile_state import claim_storage, sqlite_path as _sqlite_path, sqlite_url as _sqlite_url, transfer_selection
 
 
 def _selected(values):
@@ -132,6 +132,15 @@ def _configuration(root, values, connection, selected):
             raise LauncherError('Veri klasörü Manager ayarları ve yedeklerinden ayrı olmalıdır.')
         settings.update(DATABASE_URL=_sqlite_url(folder / 'db.sqlite3'),
                         PRIVATE_MEDIA_ROOT=(folder / 'private_media').as_posix())
+    if name == 'dev' and (transfer := transfer_selection(home)):
+        original, private, database, media = transfer
+        if (original == _sqlite_path(root / 'backend', settings['DATABASE_URL'])
+                and private == (root / 'backend' / settings['PRIVATE_MEDIA_ROOT']).resolve()):
+            require_unlinked(database)
+            require_unlinked(media)
+            if not database.is_file() or not media.is_dir():
+                raise LauncherError('Local aktarımının seçili veri dosyaları bulunamadı.')
+            settings.update(DATABASE_URL=_sqlite_url(database), PRIVATE_MEDIA_ROOT=str(media))
     return settings, base, stored
 
 
@@ -641,9 +650,14 @@ def _execute_profile(action, values, notify, ask):
         raise LauncherError('Proje Python ortamı bulunamadı. Kaynaklar sekmesinden bağımlılıkları kurun.')
     if action == 'tls':
         return _create_tls(project, connection)
-    if action not in ('build', 'run', 'repair', 'reset'):
+    if action not in ('build', 'run', 'repair', 'reset', 'transfer'):
         raise LauncherError('Geçersiz profil işlemi.')
     settings, database, stored = _settings(project, values, connection, selected)
+    if action == 'transfer' and values['profile'] == 'dev':
+        from .local_transfer import execute_transfer
+        return execute_transfer(project, values, settings, database, notify, ask)
+    if action == 'transfer':
+        raise LauncherError('Kurtarma kopyası aktarımı yalnız Local profilinde kullanılabilir.')
     if action == 'build':
         _build_frontend(project, notify)
         _identity(project, profiles.installation_home(), database, settings, stored)

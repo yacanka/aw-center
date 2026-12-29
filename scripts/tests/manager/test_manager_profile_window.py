@@ -345,6 +345,35 @@ class ProfileWindowTests(unittest.TestCase):
         pane._handle_event('done', '')
         self.assertEqual(pane.data_path.get(), str(self.source.resolve() / 'backend' / 'db.sqlite3'))
 
+    def test_database_tab_and_open_folder_refresh_changed_transfer_selection(self):
+        from scripts.manager import profile_runtime
+
+        pane = self.window.current
+        original, media = Path(pane.data_path.get()), Path(pane.private_path.get())
+        target = self.source.resolve() / ('long-path-' * 6) / 'state' / 'local-transfers' / ('a' * 32)
+        private = target / 'private_media'
+        private.mkdir(parents=True)
+        database = target / 'database.sqlite3'
+        database.touch()
+        with patch.object(profile_runtime, 'transfer_selection', return_value=(original, media, database, private)):
+            pane.tabs.select(pane.tabs.tabs()[-1])
+            self.root.update()
+            self.assertEqual(pane.data_path.get(), str(database))
+            self.assertEqual(pane.private_path.get(), str(private))
+            frame = pane.tabs.nametowidget(pane.tabs.select()).body
+            field = frame.grid_slaves(row=1, column=0)[0]
+            self.assertEqual(field.get('1.0', 'end-1c'), str(database))
+            self.assertEqual(field.yview(), (0.0, 1.0))
+            self.assertIsNotNone(field.bbox('end-2c'))
+            with patch('os.startfile', create=True) as open_folder:
+                pane.buttons['open-folder'].invoke()
+                open_folder.assert_called_once_with(str(target))
+        original.parent.mkdir(exist_ok=True)
+        with patch('os.startfile', create=True) as open_folder:
+            pane.buttons['open-folder'].invoke()
+            open_folder.assert_called_once_with(str(original.parent))
+        self.assertEqual(pane.data_path.get(), str(original))
+
     def test_open_folder_never_opens_stale_or_working_directory_on_resolution_error(self):
         from scripts.launcher.model import LauncherError
 
@@ -385,6 +414,25 @@ class ProfileWindowTests(unittest.TestCase):
         self.assertEqual(dialog.call_args.kwargs['default'], 'no')
         for text in ('Local', prompt['database'], prompt['backup'], '12'):
             self.assertIn(text, dialog.call_args.args[1])
+
+    def test_local_transfer_selects_existing_snapshot_and_requires_explicit_confirmation(self):
+        from queue import Queue
+
+        pane = self.window.panels['dev']
+        snapshot = str(self.source / 'recovery/database.sqlite3')
+        with patch('tkinter.filedialog.askopenfilename', return_value=snapshot):
+            pane.action('transfer')
+        self.assertNotIn('transfer', self.window.panels['prod'].buttons)
+        action, values, _, _ = self.run_task.call_args.args
+        self.assertEqual((action, values['snapshot']), ('transfer', snapshot))
+        prompt = {'profile': 'dev', 'database': pane.data_path.get(), 'backup': snapshot,
+                  'target': 'new.sqlite3', 'summary': '1 kullanıcı doğrulandı.'}
+        answer = Queue()
+        with patch('tkinter.messagebox.askyesno', return_value=False) as confirm:
+            pane._handle_event('transfer', (prompt, answer))
+        self.assertFalse(answer.get_nowait())
+        self.assertEqual(confirm.call_args.kwargs['default'], 'no')
+        self.assertIn(prompt['target'], confirm.call_args.args[1])
 
     def test_folder_reserved_by_other_form_is_refused_before_either_profile_runs(self):
         folder = self.source.parent / (self.source.name + '-data')

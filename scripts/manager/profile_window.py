@@ -222,7 +222,7 @@ class ProfileWindow:
                     kind, value = panel.events.get_nowait()
                 except Empty:
                     break
-                if kind in ('admin', 'reset', 'migration'):
+                if kind in ('admin', 'reset', 'migration', 'transfer'):
                     self.prompts.append((panel, kind, value))
                 else:
                     panel._handle_event(kind, value)
@@ -506,7 +506,7 @@ class ProfilePane:
         if self.task or self.owner.closing:
             return
         self.set_env(self.variables['env_file'].get())
-        if self.env_error and action in ('run', 'tls', 'build', 'repair', 'reset'):
+        if self.env_error and action in ('run', 'tls', 'build', 'repair', 'reset', 'transfer'):
             self._show_message('error', self.env_error)
             return
         self.owner.save()
@@ -528,6 +528,12 @@ class ProfilePane:
                 self.status.set('Local ve Prod veri yollarının ayrı olduğunu doğrulayın. Sıfırlama durduruldu.')
                 return
             values['reset_target'] = self.data_path.get()
+        if action == 'transfer':
+            selected = filedialog.askopenfilename(parent=self.root, title='Local kurtarma kopyasını seç',
+                initialdir=installation_home() / 'recovery' / 'dev', filetypes=[('SQLite kurtarma kopyası', 'database.sqlite3')])
+            if not selected:
+                return
+            values['snapshot'] = selected
         self._start_task(action, values)
 
     def _reserve_run(self, values):
@@ -569,7 +575,7 @@ class ProfilePane:
         self.error_details.grid_remove()
         self.last_error = ''
         self.archive_summary = ''
-        self.repair_summary = '' if action == 'repair' else None
+        self.repair_summary = '' if action in ('repair', 'transfer') else None
         try:
             if action == 'run':
                 self._reserve_run(values)
@@ -589,12 +595,14 @@ class ProfilePane:
     def _show_error(self):
         messagebox.showerror(f'{PROFILES[self.profile]} · İşlem başarısız', self.last_error, parent=self.root)
 
-    def _ask(self, *, reset=None, migration=None):
+    def _ask(self, *, reset=None, migration=None, transfer=None):
         answer = Queue(maxsize=1)
         if reset is not None:
             self.events.put(('reset', (reset, answer)))
         elif migration is not None:
             self.events.put(('migration', (migration, answer)))
+        elif transfer is not None:
+            self.events.put(('transfer', (transfer, answer)))
         else:
             self.events.put(('admin', answer))
         return answer.get()
@@ -607,7 +615,12 @@ class ProfilePane:
                 return
             name = PROFILES[self.profile]
             paths = f'{prompt["database"]}\n\nDoğrulanan yedek\n{prompt["backup"]}\n\n'
-            if kind == 'migration':
+            if kind == 'transfer':
+                title = 'Local profilini yeni veritabanına geçir'
+                message = (f'{prompt["summary"]}\n\nMevcut Local veritabanı\n{paths}'
+                           f'Yeni veritabanı\n{prompt["target"]}\n\n'
+                           'Local profili doğrulanan yeni veritabanını kullansın mı?')
+            elif kind == 'migration':
                 title = f'{name} veritabanını güncelle'
                 message = (f'{name} profilinde {prompt["count"]} migration ayrı bir kopyada başarıyla denendi.\n\n'
                            f'Asıl veritabanı\n{paths}'
@@ -707,7 +720,7 @@ class ProfilePane:
             self._handle_archive(kind, value)
         elif kind == 'admin':
             self._prompt_admin(value)
-        elif kind in ('reset', 'migration'):
+        elif kind in ('reset', 'migration', 'transfer'):
             self._confirm_database_change(kind, *value)
         elif kind == 'ready' and not self.stopping and not self.owner.closing:
             self._show_ready(value)
@@ -715,6 +728,8 @@ class ProfilePane:
             self.activity.set('Hazır' if value == 'ready' else 'Hizmet hazır değil')
         elif kind == 'tls' and isinstance(value, dict):
             self._apply_tls(value)
+        elif kind == 'storage':
+            self._refresh_storage()
         elif kind == 'done':
             self._finish_task(value)
         elif kind in ('status', 'error'):
