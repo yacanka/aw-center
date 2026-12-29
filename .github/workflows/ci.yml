@@ -121,7 +121,10 @@ jobs:
           scripts.tests.launcher.test_launcher_venv_repair.VenvRepairTests.test_backup_parent_link_is_rejected_without_touching_environment
 
       - name: Scan Python dependencies
-        run: python -m pip install pip-audit==2.9.0 && pip-audit -r requirements.txt
+        run: |
+          python -m pip install pip-audit==2.9.0
+          python -m unittest scripts.tests.release.test_python_audit
+          python scripts/check_python_audit.py
 
       - name: Restore browser-tested frontend artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
