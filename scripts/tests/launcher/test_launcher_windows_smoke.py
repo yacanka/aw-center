@@ -17,7 +17,7 @@ import unittest
 from unittest import mock
 
 from scripts.launcher.installation_permissions import require_private, secure_path
-from scripts.launcher.installation_sources import load_catalog
+from scripts.launcher.installation_sources import SourceSettings, fetch_artifact, load_catalog
 from scripts.launcher.model import LauncherError
 
 
@@ -277,17 +277,16 @@ class WindowsCommandSmokeTests(unittest.TestCase):
         # Python bootstraps, then the Python launcher must refuse absent profile.
         self.assertNotEqual(result.returncode, 0)
         python = self.home / 'runtimes' / ('python-' + catalog['python'].version) / catalog['python'].executable
-        archive = self.home / 'cache/runtimes' / catalog['python'].filename
         self.assertTrue(python.is_file(), result.stdout + result.stderr)
-        self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), catalog['python'].sha256)
+        self.assertFalse((self.home / 'cache/runtimes' / catalog['python'].filename).exists())
         version = subprocess.run([str(python), '-I', '--version'], env=self.environment,
                                  capture_output=True, text=True, check=False, timeout=30)
         self.assertEqual(version.stdout.strip(), 'Python ' + catalog['python'].version)
         # Force the public-source transport to fail, then authenticate the same
         # archive from an explicit offline directory. No unreviewed bytes execute.
         offline = self.local / 'offline packages'
-        offline.mkdir()
-        shutil.copyfile(archive, offline / catalog['python'].filename)
+        archive = fetch_artifact(catalog['python'], offline, SourceSettings())
+        self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), catalog['python'].sha256)
         fallback_local = self.local / 'fallback user'
         fallback_local.mkdir()
         with mock.patch.dict(self.environment, {'LOCALAPPDATA': str(fallback_local),
@@ -296,6 +295,8 @@ class WindowsCommandSmokeTests(unittest.TestCase):
                                     f'"{offline}"', timeout=120)
         fallback_python = fallback_local / 'AWCenter/runtimes' / ('python-' + catalog['python'].version) / catalog['python'].executable
         self.assertTrue(fallback_python.is_file(), fallback.stdout + fallback.stderr)
+        self.assertFalse((fallback_local / 'AWCenter/cache/runtimes' / archive.name).exists())
+        self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), catalog['python'].sha256)
         rejected_local = self.local / 'rejected user'
         rejected_archive = rejected_local / 'AWCenter/cache/runtimes' / catalog['python'].filename
         rejected_archive.parent.mkdir(parents=True)
