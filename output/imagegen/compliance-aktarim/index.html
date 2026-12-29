@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AW Center · Aktarım akışları</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f7f9;color:#24282d;font:16px/1.45 system-ui,"Segoe UI",sans-serif}
+main{max-width:1500px;margin:auto;padding:18px 3vw}
+header,nav,footer,section{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+header,footer{justify-content:space-between}
+header{margin-bottom:14px}
+h1{font-size:18px;margin:0}small{color:#626970}
+button,a{font:inherit;color:inherit;cursor:pointer}
+button{background:white;border:1px solid #d5d9de;padding:7px 14px;border-radius:5px;font-size:14px}
+button:hover,a:hover{color:#087441}
+button[aria-pressed=true],#next{color:white;background:#087944;border-color:#087944}
+button:disabled{opacity:.4;cursor:default}
+a{font-size:14px;text-underline-offset:3px}
+section{padding:14px 0;border-top:1px solid #dde1e5}
+h2{font-size:18px;margin:0 8px 0 0}
+#caption{color:#4e575e;font-size:15px}
+#frame{margin:0 auto;position:relative;overflow:hidden;max-width:100%;border-radius:6px;box-shadow:0 1px 5px #18223721}
+img{position:absolute;display:block;width:100%;left:0}
+footer{margin-top:16px}
+nav{gap:5px}
+@media(max-width:780px){main{padding:12px}button{font-size:13px;padding:7px 9px}#caption{font-size:14px}footer{justify-content:center}}
+</style>
+<main>
+<header><div><h1>AW Center · Compliance Docs</h1><small>Aktarım taslakları · Örnek veriler</small></div><nav aria-label="Akış seçimi"></nav></header>
+<section aria-live="polite"><h2></h2><span id="caption"></span></section>
+<div id="frame"><img alt=""></div>
+<footer><button id="previous">← Önceki</button><a id="original" target="_blank" rel="noopener">Görseli tam boy aç</a><button id="next">Sonraki →</button></footer>
+</main>
+<script>
+const files=["excel-onizleme","doors-eslestirme","excel-indirme","doors-onay","kaynak-secimi","excel-eslestirme-doors-onizleme","doors-hedef-sonuc"]
+const flows=['Excel’den içe aktar','DOORS’tan içe aktar','Excel’e aktar','DOORS’a aktar']
+const screens=[
+ [0,'Dosya seçimi','Bir .xlsx veya .xlsm dosyası seçin. Bu adımda kayıtlar değişmez.',4,1536,1024,0,528],
+ [0,'Sütun eşleştirme','Otomatik eşleşmeleri inceleyin. Gerekirse sütunları elle eşleştirin veya atlayın.',5,1199,1312,0,721],
+ [0,'Önizleme ve onay','Hatalı grubu düzeltmek için dosyayı değiştirin veya yalnızca geçerli değişiklikleri onaylayın.',0],
+ [1,'Kaynak modül','Modül yolunu bu işlem için seçin. Proje ayarı değişmez.',4,1536,1024,528,1024],
+ [1,'Alan eşleştirme','Örnek değerleri ve doluluk oranlarını inceleyin. Her hedef alanı yalnızca bir kez seçin.',1],
+ [1,'Önizleme ve onay','Uyarıları inceleyin. Eşleştirme değişirse onaydan önce yeniden doğrulayın.',5,1199,1312,721,1312],
+ [2,'Doğrudan indirme','Excel’e aktar seçeneği projenin tüm aktif belgelerini indirir. Tablo filtreleri kapsamı değiştirmez.',2],
+ [3,'Hedef modül','İzin verilen modül yolunu kontrol edin. Önizleme DOORS’a yazmaz.',6,1536,1024,0,510],
+ [3,'Değişiklikleri inceleme','Çakışmalar çözülünce yeniden önizleyin. Silme varsa ayrıca onaylayın.',3],
+ [3,'Sonuç','İş tamamlandığında hedef modülü ve işlem sayılarını kontrol edin.',6,1536,1024,510,1024]
+]
+const find=selector=>document.querySelector(selector)
+let index=0
+function show(n){
+ if(n<0||n>=screens.length)return
+ index=n
+ const [flow,title,description,file,w=1586,h=992,top=0,end=h]=screens[n]
+ document.querySelectorAll('nav button').forEach((button,i)=>button.setAttribute('aria-pressed',String(i===flow)))
+ find('h2').textContent=(n+1)+' / '+screens.length+' · '+title
+ find('#caption').textContent=description
+ const ratio=w/(end-top)
+ const frame=find('#frame')
+ frame.style.aspectRatio=String(ratio)
+ frame.style.width='min('+w+'px, calc(max(320px, 100vh - 220px) * '+ratio+'))'
+ const img=find('img')
+ img.alt=flows[flow]+' · '+title
+ img.style.top=(-100*top/(end-top))+'%'
+ img.src=find('#original').href=files[file]+'.png'
+ find('#previous').disabled=n===0
+ find('#next').textContent=n===screens.length-1?'Başa dön ↺':screens[n+1][0]===flow?'Sonraki →':'Sonraki akış →'
+}
+flows.forEach((name,i)=>{
+ const button=document.createElement('button')
+ button.textContent=name
+ button.onclick=()=>show(screens.findIndex(screen=>screen[0]===i))
+ find('nav').append(button)
+})
+find('#previous').onclick=()=>show(index-1)
+find('#next').onclick=()=>show((index+1)%screens.length)
+document.addEventListener('keydown',event=>{
+ if(event.altKey||event.ctrlKey||event.metaKey)return
+ if(event.key==='ArrowLeft')show(index-1)
+ if(event.key==='ArrowRight')show(index+1)
+})
+show(0)
+</script>
+</html>
