@@ -299,6 +299,15 @@ class DeploymentContractTests(SimpleTestCase):
         self.assertNotIn("needs", jobs["windows-manager"])
         self.assertNotIn("needs", jobs["manager-contracts"])
 
+    def test_container_canary_uses_a_process_local_mailbox(self):
+        steps = yaml.safe_load(self.read(".github/workflows/ci.yml"))["jobs"]["container"]["steps"]
+        smoke = next(step["run"] for step in steps if "AWCENTER_MAIL_TRANSPORT=django" in step.get("run", ""))
+        self.assertNotIn("-e EMAIL_BACKEND=", smoke)
+        self.assertIn('with override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")', smoke)
+        self.assertIn('call_command("run_release_smoke", stage="notification"', smoke)
+        self.assertIn("len(mail.outbox) != 1", smoke)
+        self.assertIn("mail.outbox[0].recipients() != [recipient]", smoke)
+
     def test_ci_uses_strict_read_only_and_container_quality_gates(self):
         """CI cannot mutate sources or bypass type and artifact checks."""
 

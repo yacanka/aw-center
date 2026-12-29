@@ -692,7 +692,21 @@ jobs:
           }), actor)
           PY
           docker run --rm --network host "${runtime_env[@]}" "${runtime_volumes[@]}" awcenter:ci python manage.py run_release_smoke --stage core --project ci_probe --operator-username ci-release-operator --confirm-fresh-install
-          docker run --rm --network host "${runtime_env[@]}" "${runtime_volumes[@]}" -e AWCENTER_MAIL_TRANSPORT=django -e EMAIL_BACKEND=django.core.mail.backends.locmem.EmailBackend -e DEFAULT_FROM_EMAIL=no-reply@example.invalid awcenter:ci python manage.py run_release_smoke --stage notification --operator-username ci-release-operator --notification-recipient ci-release-canary@example.invalid --confirm-fresh-install
+          # Production pins SMTP. Scope the in-memory mailbox to this disposable notification process.
+          docker run --rm -i --network host "${runtime_env[@]}" "${runtime_volumes[@]}" -e AWCENTER_MAIL_TRANSPORT=django -e DEFAULT_FROM_EMAIL=no-reply@example.invalid awcenter:ci python - <<'PY'
+          import django
+          from django.core import mail
+          from django.core.management import call_command
+          from django.test import override_settings
+
+          django.setup()
+          recipient = "ci-release-canary@example.invalid"
+          with override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"):
+              call_command("run_release_smoke", stage="notification", operator_username="ci-release-operator",
+                           notification_recipient=recipient, confirm_fresh_install=True)
+              if len(mail.outbox) != 1 or mail.outbox[0].recipients() != [recipient]:
+                  raise SystemExit("Expected exactly one notification to the release canary.")
+          PY
           docker run -d --name awcenter-web --network host "${runtime_env[@]}" "${runtime_volumes[@]}" awcenter:ci
           for attempt in {1..30}; do
             if curl -fsS -H 'Host: 127.0.0.1' -H 'X-Forwarded-Proto: https' http://127.0.0.1:8000/health/ready/; then break; fi
