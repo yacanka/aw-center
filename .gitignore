@@ -125,6 +125,7 @@ frontend/.vite/
 frontend/.vite-inspect/
 frontend/playwright-report/
 frontend/test-results/
+/test-results/
 .vite/
 .vite-inspect/
 
