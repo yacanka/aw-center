@@ -96,6 +96,9 @@ class ManagerWindow:
         for key in (self._advanced_fields | {'assets', 'feature_catalog'}) - {'profile', 'source_root', 'validation_policy'}:
             self.variables[key].trace_add('write', lambda *_: self._update_controls())
         self._update_controls()
+        # Some Tk versions defer ttk::ThemeChanged until idle. Finish it while
+        # this interpreter is alive, even if the window closes before mainloop.
+        root.update_idletasks()
         self._callbacks.after(1000, self._tick_progress)
 
     def _schedule_inspection(self):
