@@ -7,7 +7,7 @@ import 'vfonts/Inter.css'
 import './styles/main.css'
 import { useSessionStore } from '@/features/session/stores/session'
 import { registerAuthenticationFailureHandler } from '@/shared/api/http'
-import { applyPreferredTheme } from './services/theme'
+import { applyAppFontFamily, applyPreferredTheme } from './services/theme'
 import { naiveUi } from './plugins/naiveUi'
 import { registerSessionScopedStore } from '@/features/session/stores/sessionScope'
 import { registerServiceWorker } from './pwa/registerServiceWorker'
@@ -49,6 +49,7 @@ registerAuthenticationFailureHandler(() => {
 })
 session.$subscribe((_mutation, state) => applyPreferredTheme(state.user?.preferences))
 startStartupPerformanceMeasurements()
+applyAppFontFamily()
 applyPreferredTheme(session.getPreferences)
 app.mount('#app')
 registerServiceWorker()

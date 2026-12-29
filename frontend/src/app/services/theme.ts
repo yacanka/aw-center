@@ -3,6 +3,14 @@ import type { IPreferences } from '@/features/session/models/auth'
 
 export type ThemeName = 'dark' | 'light'
 const THEME_STORAGE_KEY = 'aw-center.theme'
+const APP_FONT_FAMILY =
+  "v-sans, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif, " +
+  "'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol'"
+
+/** Apply the shared family to native elements before either application mounts. */
+export function applyAppFontFamily(): void {
+  document.documentElement.style.setProperty('--app-font-family', APP_FONT_FAMILY)
+}
 
 /** Returns the operating system's current color scheme. */
 export function getSystemTheme(): ThemeName {
@@ -48,6 +56,6 @@ export function applyPreferredTheme(
 
 export const themeOverrides: GlobalThemeOverrides = {
   common: {
-    fontFamily: "v-sans, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+    fontFamily: APP_FONT_FAMILY
   }
 }

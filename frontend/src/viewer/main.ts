@@ -27,10 +27,12 @@ import {
   NText
 } from 'naive-ui'
 import '@/app/styles/main.css'
+import { applyAppFontFamily } from '@/app/services/theme'
 import { registerErrorLanguage } from '@/shared/api/errorLanguage'
 import ViewerApp from './ViewerApp.vue'
 import ViewerWorkspace from './ViewerWorkspace.vue'
 
+applyAppFontFamily()
 registerErrorLanguage(() => 'tr')
 const router = createRouter({
   history: createWebHashHistory(),

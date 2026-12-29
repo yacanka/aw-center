@@ -24,6 +24,7 @@
 
 - Mevcut arayüz Naive UI temelli, ortak uygulama kabuğu içinde sade, okunabilir ve responsive iş ekranlarından oluşur. Yeni veya güncellenen sayfalar bu görsel bağlamı korur; bağımsız renk paleti, font veya ayrı tasarım konsepti oluşturma.
 - Tema kaynağı `frontend/src/app/App.vue` içindeki ortak `NConfigProvider` ve `app/services/theme.ts` tercih çözümlemesidir. Login dahil public sayfalar ve users altındaki kart, rol rozeti, tablo ve modal içerikleri aynı temayı miras alır. Sayfa içinde `lightTheme`, `:theme="null"` veya yerel marka rengi override'larıyla temayı ezme.
+- Web ve Windows Viewer arayüzlerinde yazı ailesinin tek kaynağı `frontend/src/app/services/theme.ts` içindeki `APP_FONT_FAMILY` tanımıdır. HTML ve Naive UI bileşenleri aynı değeri kullanır. Başlıklarda, gövde metninde ve kontrollerde Naive UI tipografi hiyerarşisini kullan. Özel metin yerleşimlerinde boyut ve ağırlığı `useThemeVars()` üzerinden çözümle. Yazı ailesi ve font dosyası değişikliklerini ortak uygulama katmanında yap.
 - Kontrollerde Naive UI bileşenlerini kullan. Özel yerleşim CSS'inde yüzey, metin, kenarlık, vurgu ve font değerlerini `useThemeVars()` üzerinden al; sabit beyaz/koyu yüzey veya temadan bağımsız renk ekleme. Mevcut responsive yerleşimi ve erişilebilir etkileşimleri koru.
 - Tema değişikliklerini light ve dark modda, masaüstü ve mobilde doğrula; açılan dialog ve detay içeriklerini de kontrol et.
 
