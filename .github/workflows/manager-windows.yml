@@ -209,8 +209,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: packaged lifecycle
-            suite: scripts.tests.manager.test_manager_package.NativeWindowsPackageTests
+          # Independent clean installs share the same verified ZIP. Keep each restart with its install.
+          - name: packaged offline
+            suite: >-
+              scripts.tests.manager.test_manager_package.NativeWindowsPackageTests.test_first_real_window_opens_without_installed_tools_or_network
+              scripts.tests.manager.test_manager_package.NativeWindowsPackageTests.test_packaged_worker_checks_all_source_modes_without_installing_tools
+              scripts.tests.manager.test_manager_package.NativeWindowsPackageTests.test_real_packaged_cold_offline_provision_without_network
+          - name: packaged online
+            suite: scripts.tests.manager.test_manager_package.NativeWindowsPackageTests.test_real_packaged_online_provision_first_admin_readiness_and_stop
+          - name: packaged system Python
+            suite: scripts.tests.manager.test_manager_package.NativeWindowsPackageTests.test_real_packaged_system_python_provision_restart_and_automatic_discovery
           - name: offline dev system
             suite: scripts.tests.manager.test_manager_windows_acceptance.NativeOfflineAcceptance
             profile: dev

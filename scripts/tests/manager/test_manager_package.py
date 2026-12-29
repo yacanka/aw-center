@@ -163,6 +163,12 @@ class PackageTests(unittest.TestCase):
         self.assertIn('AWCENTER_RUN_MANAGER_WINDOWS_SMOKE', workflow)
         self.assertIn('scripts.tests.manager.test_manager_package', workflow)
 
+    def test_packaged_matrix_runs_every_native_test_once(self):
+        workflow = (ROOT / '.github/workflows/manager-windows.yml').read_text(encoding='utf-8')
+        prefix = 'scripts.tests.manager.test_manager_package.NativeWindowsPackageTests.'
+        selected = [word.removeprefix(prefix) for word in workflow.split() if word.startswith(prefix)]
+        self.assertCountEqual(selected, unittest.defaultTestLoader.getTestCaseNames(NativeWindowsPackageTests))
+
     def test_first_window_smoke_retries_a_transient_directory_lock(self):
         smoke = NativeWindowsPackageTests('test_first_real_window_opens_without_installed_tools_or_network')
         executable = self.root / 'AWCenterManager.exe'
