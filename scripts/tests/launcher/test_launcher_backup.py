@@ -9,7 +9,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 
-from scripts.tests.launcher_test_support import directory_link
+from scripts.tests.launcher_test_support import directory_link, set_user_owned_inherited_acl
 from scripts.launcher.model import LauncherError
 from scripts.launcher.installation_permissions import secure_path
 from scripts.launcher.installation_probe import inspect_sqlite
@@ -741,6 +741,7 @@ class BackupTests(unittest.TestCase):
         subprocess.run(['icacls', str(self.media), '/inheritance:e'], check=True, capture_output=True)
         new_file = self.media / 'application-created'
         new_file.write_bytes(b'keep')
+        set_user_owned_inherited_acl(new_file)
         before = self.db.read_bytes()
         with self.assertRaisesRegex(LauncherError, 'Özel dosya.*denetle ve onar'):
             self.run_migration(storage=(self.db, self.media))

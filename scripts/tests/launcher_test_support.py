@@ -1,9 +1,21 @@
 """Standard-library project fixture shared by launcher and Manager tests."""
 import json
+import os
 from pathlib import Path
 import socket
+import subprocess
 
 from scripts.launcher.model import Project
+
+
+def set_user_owned_inherited_acl(path: Path) -> None:
+    """Give a Windows fixture the user's ownership and its parent's inherited DACL."""
+    from scripts.launcher.installation_permissions import secure_path
+
+    # Elevated runners can default new objects to the Administrators group.
+    secure_path(path)
+    icacls = Path(os.environ['SystemRoot']) / 'System32/icacls.exe'
+    subprocess.run([icacls, path, '/reset'], capture_output=True, check=True, timeout=30)
 
 
 def unused_loopback_port() -> int:
