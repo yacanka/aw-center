@@ -17,7 +17,7 @@ concurrency:
 jobs:
   backend:
     name: Backend checks
-    needs: frontend
+    needs: frontend-build
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -126,7 +126,7 @@ jobs:
           python -m unittest scripts.tests.release.test_python_audit
           python scripts/check_python_audit.py
 
-      - name: Restore browser-tested frontend artifact
+      - name: Restore immutable frontend artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: frontend-dist
@@ -137,7 +137,7 @@ jobs:
         with:
           name: frontend-checksums
           path: frontend
-      - name: Verify Django received the exact browser-tested SPA
+      - name: Verify Django received the exact SPA used by browser tests
         working-directory: frontend
         run: sha256sum --strict --quiet --check frontend.sha256
 
@@ -145,6 +145,8 @@ jobs:
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - name: Exercise the browser, Django and a real worker on disposable SQLite
         run: |
           npm ci --prefix frontend
@@ -154,6 +156,47 @@ jobs:
       - name: Verify Django serves the built frontend artifact
         working-directory: backend
         run: python manage.py collectstatic --clear --noinput && python manage.py verify_frontend_artifact
+
+  frontend-build:
+    name: Build frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build Vite assets
+        run: npm run build
+
+      - name: Fingerprint the release build before browser acceptance
+        run: find dist -type f -print0 | sort -z | xargs -0 sha256sum > frontend.sha256
+
+      - name: Upload release SPA checksums
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: frontend-checksums
+          path: frontend/frontend.sha256
+          if-no-files-found: error
+
+      - name: Upload immutable frontend artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          if-no-files-found: error
 
   frontend:
     name: Frontend checks
@@ -188,26 +231,66 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Build Vite assets
-        run: npm run build
+      - name: Verify service worker across two builds
+        run: npm run test:pwa-upgrade
 
-      - name: Fingerprint the release build before browser acceptance
-        run: find dist -type f -print0 | sort -z | xargs -0 sha256sum > frontend.sha256
+      - name: Scan npm dependencies
+        run: npm audit --audit-level=high
+
+  browser:
+    name: Browser tests ${{ matrix.shard }}/4
+    needs: frontend-build
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Restore release frontend artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+
+      - name: Restore browser acceptance checksums
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: frontend-checksums
+          path: frontend
+      - name: Verify the release files before browser acceptance
+        run: sha256sum --strict --quiet --check frontend.sha256
 
       - name: Run browser smoke tests against the release build
         # Keep the full suite inside the job budget while preserving order within each spec.
-        run: npm run test:e2e -- --workers=2
+        run: npm run test:e2e -- --workers=2 --shard=${{ matrix.shard }}/4
         env:
           AWCENTER_TEST_BUILT_DIST: '1'
-
-      - name: Verify service worker across two builds
-        run: npm run test:pwa-upgrade
 
       - name: Retain failed synthetic browser traces
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: chromium-failure-traces
+          name: chromium-failure-traces-${{ matrix.shard }}
           path: frontend/test-results/**/trace.zip
           retention-days: 3
           if-no-files-found: ignore
@@ -215,22 +298,68 @@ jobs:
       - name: Check the browser-tested files before delivery
         run: sha256sum --quiet --check frontend.sha256
 
-      - name: Upload browser-tested SPA checksums
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: frontend-checksums
-          path: frontend/frontend.sha256
-          if-no-files-found: error
+  windows-django:
+    name: Windows Django regressions
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      SECRET_KEY: development-only-ci-key
+      AWCENTER_DEPLOYMENT_MODE: development
+      JIRA_URL: ""
+      DOCPROOF_URL: ""
+      DOORS_EXECUTABLE: ""
+      DOORS_DATABASE: ""
+      NUMARATOR_BASE_URL: ""
+      TEAMCENTER_BASE_URL: ""
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - name: Upload immutable frontend artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: Setup Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          name: frontend-dist
-          path: frontend/dist
-          if-no-files-found: error
+          python-version: "3.11.9"
+          cache: pip
 
-      - name: Scan npm dependencies
-        run: npm audit --audit-level=high
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Verify initial administrator provisioning
+        shell: cmd
+        run: python backend/manage.py test tests.users.test_initial_admin
+
+      - name: Run Windows production-focused Django regressions
+        working-directory: backend
+        run: >-
+          python manage.py test
+          tests.deployment.test_environment
+          tests.deployment.test_production_checks
+          tests.architecture.test_awcenter
+          tests.awcenter.test_database_settings
+          tests.awcenter.test_runner_lifecycle
+          tests.awcenter.test_spreadsheet_security
+          tests.jobs.test_isolated_worker
+          tests.jobs.test_artifact_deletion
+          tests.compliance.test_imports
+          tests.compliance.test_import_concurrency
+          tests.compliance.test_reset_concurrency
+          tests.compliance.test_doors_imports
+          tests.compliance.test_compdoc_import
+          tests.ddf.test_upload
+          tests.word.test_compare_api
+          tests.excel.test_compare_limits
+          tests.integrations.doors.test_doors_worker_tasks
+          tests.integrations.test_probes
+          tests.integrations.jira.test_jira_sessions
+          tests.outlook.test_messages
+          tests.integrations.test_mail
+          tests.awcenter.test_mail_settings
+          tests.users.test_password_reset_delivery
+          tests.integrations.jira.test_reminder_notifications
+          tests.integrations.test_notification_worker
+          tests.compliance.test_follows
+          tests.releases.test_acknowledgements
+          tests.awcenter.test_safe_logging
 
   windows-native:
     name: Windows native production contract
@@ -267,10 +396,6 @@ jobs:
           python -m unittest
           scripts.tests.launcher.test_launcher_windows_smoke
           scripts.tests.launcher.test_launcher_bootstrap.NativeTrustChainSmokeTests
-
-      - name: Verify initial administrator provisioning
-        shell: cmd
-        run: python backend/manage.py test tests.users.test_initial_admin
 
       - name: Setup Node.js for Windows frontend artifact
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
@@ -359,39 +484,6 @@ jobs:
           PYTHONUTF8: "1"
         run: python -m unittest discover -s scripts/tests/launcher -t . -p "test_launcher*.py"
 
-      - name: Run Windows production-focused Django regressions
-        working-directory: backend
-        run: >-
-          python manage.py test
-          tests.deployment.test_environment
-          tests.deployment.test_production_checks
-          tests.architecture.test_awcenter
-          tests.awcenter.test_database_settings
-          tests.awcenter.test_runner_lifecycle
-          tests.awcenter.test_spreadsheet_security
-          tests.jobs.test_isolated_worker
-          tests.jobs.test_artifact_deletion
-          tests.compliance.test_imports
-          tests.compliance.test_import_concurrency
-          tests.compliance.test_reset_concurrency
-          tests.compliance.test_doors_imports
-          tests.compliance.test_compdoc_import
-          tests.ddf.test_upload
-          tests.word.test_compare_api
-          tests.excel.test_compare_limits
-          tests.integrations.doors.test_doors_worker_tasks
-          tests.integrations.test_probes
-          tests.integrations.jira.test_jira_sessions
-          tests.outlook.test_messages
-          tests.integrations.test_mail
-          tests.awcenter.test_mail_settings
-          tests.users.test_password_reset_delivery
-          tests.integrations.jira.test_reminder_notifications
-          tests.integrations.test_notification_worker
-          tests.compliance.test_follows
-          tests.releases.test_acknowledgements
-          tests.awcenter.test_safe_logging
-
       - name: Verify isolated Windows SQLite production profile
         shell: pwsh
         run: |
@@ -435,7 +527,7 @@ jobs:
 
   container:
     name: Future immutable runtime image
-    needs: [backend, frontend]
+    needs: [backend, frontend, browser]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     services:

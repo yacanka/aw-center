@@ -268,6 +268,37 @@ class DeploymentContractTests(SimpleTestCase):
             for job in manager["jobs"].values() for step in job["steps"]
         ))
 
+    def test_ci_browser_shards_and_backend_verify_one_release_build(self):
+        jobs = yaml.safe_load(self.read(".github/workflows/ci.yml"))["jobs"]
+        browser = jobs["browser"]
+        shards = browser["strategy"]["matrix"]["shard"]
+        self.assertFalse(browser["strategy"]["fail-fast"])
+        self.assertGreater(len(shards), 1)
+        self.assertEqual(shards, list(range(1, len(shards) + 1)))
+        run = next(step for step in browser["steps"] if "npm run test:e2e" in step.get("run", ""))
+        self.assertIn("--shard=${{ matrix.shard }}/" + str(len(shards)), run["run"])
+        self.assertEqual(run["env"]["AWCENTER_TEST_BUILT_DIST"], "1")
+        artifacts = {"frontend-dist", "frontend-checksums"}
+        for name in ("frontend-build", "backend", "browser"):
+            job = jobs[name]
+            if name == "frontend-build":
+                action = "actions/upload-artifact@"
+            else:
+                self.assertEqual(job["needs"], "frontend-build")
+                action = "actions/download-artifact@"
+                self.assertTrue(any("sha256sum --strict --quiet --check frontend.sha256" in step.get("run", "")
+                                    for step in job["steps"]))
+            self.assertTrue(artifacts.issubset({
+                step["with"]["name"] for step in job["steps"] if step.get("uses", "").startswith(action)
+            }))
+        self.assertTrue({"backend", "frontend", "browser"}.issubset(jobs["container"]["needs"]))
+
+    def test_manager_acceptance_requires_both_package_and_contracts(self):
+        jobs = yaml.safe_load(self.read(".github/workflows/manager-windows.yml"))["jobs"]
+        self.assertTrue({"windows-manager", "manager-contracts"}.issubset(jobs["native-acceptance"]["needs"]))
+        self.assertNotIn("needs", jobs["windows-manager"])
+        self.assertNotIn("needs", jobs["manager-contracts"])
+
     def test_ci_uses_strict_read_only_and_container_quality_gates(self):
         """CI cannot mutate sources or bypass type and artifact checks."""
 
