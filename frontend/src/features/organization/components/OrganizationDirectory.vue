@@ -18,7 +18,7 @@ const theme = useThemeVars()
     <header>
       <div>
         <h2>{{ title }}</h2>
-        <p>{{ description }}</p>
+        <p v-if="description">{{ description }}</p>
       </div>
       <n-flex size="small"><slot name="actions" /></n-flex>
     </header>
@@ -30,7 +30,11 @@ const theme = useThemeVars()
       ></n-alert
     >
     <n-spin v-else :show="loading" :aria-busy="loading">
-      <n-list v-if="count"><slot /></n-list>
+      <template v-if="count">
+        <slot name="records"
+          ><n-list><slot /></n-list
+        ></slot>
+      </template>
       <n-empty v-else-if="!loading" :description="empty" />
       <div v-else class="loading-space" />
     </n-spin>
@@ -64,7 +68,7 @@ p {
 }
 .filters :deep(.n-input),
 .filters :deep(.n-select) {
-  max-width: 30rem;
+  max-width: var(--organization-filter-width, 30rem);
 }
 :deep(.record) {
   display: grid;

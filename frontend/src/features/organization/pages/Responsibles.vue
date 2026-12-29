@@ -4,12 +4,17 @@ import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiErro
 import { useSessionStore } from '@/features/session/stores/session'
 import { viewPreferences } from '@/shared/utils/viewPreferences'
 import { provideOrganizationDirectory } from '../composables/organizationController'
-import { assignmentRemovalNotice, type IResponsible } from '../models/orgs'
+import { assignmentRemovalNotice, type IPerson, type IResponsible } from '../models/orgs'
 import { useRefreshAccess } from '../composables/useOrganizationData'
 import OrganizationDirectory from '../components/OrganizationDirectory.vue'
 import ResponsiblePopup from '../components/ResponsiblePopup.vue'
 
-const props = defineProps<{ project: string; initialPanel: number | null }>()
+const props = defineProps<{
+  project: string
+  initialPanel: number | null
+  newAssignmentFor?: IPerson | null
+}>()
+const emit = defineEmits<{ 'assignment-opened': [] }>()
 const store = provideOrganizationDirectory(props.project)
 const refreshAccess = useRefreshAccess()
 const canManage = computed(() => store.canManageProject(props.project))
@@ -50,6 +55,10 @@ async function initialize() {
     loading.value = false
     return
   }
+  if (props.newAssignmentFor && canManage.value) {
+    add(props.newAssignmentFor)
+    emit('assignment-opened')
+  }
   if (!explicitPanel && panel.value === null) {
     const saved = preferences.read().panel
     const available = options.value.find((option) => option.value === saved)
@@ -68,14 +77,14 @@ function selectPanel(id: number | null) {
   page.value = 1
 }
 watch([panel, page], load)
-function add() {
+function add(person?: IPerson) {
   editor.value?.openModal(
     {
       project: props.project,
-      panel: explicitPanel ? panel.value : null,
-      person_id: '',
-      name: '',
-      email: '',
+      panel: !person && explicitPanel ? panel.value : null,
+      person_id: person?.person_id ?? '',
+      name: person?.name ?? '',
+      email: person?.email ?? '',
       responsibility_role: ''
     },
     'new'
@@ -114,7 +123,7 @@ onMounted(initialize)
     @retry="initialize"
   >
     <template v-if="canManage" #actions
-      ><n-button type="primary" :disabled="loading || !!error" @click="add"
+      ><n-button type="primary" :disabled="loading || !!error" @click="add()"
         >New assignment</n-button
       ></template
     >

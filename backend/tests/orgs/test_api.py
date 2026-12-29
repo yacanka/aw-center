@@ -145,6 +145,8 @@ class OrganizationApiTests(CatalogTestMixin, TestCase):
     def root(self):
         return "/api/projects/blok30/organization/"
 
+    shared_people = "/api/organization/people/"
+
     def test_panel_chapters_preserve_scope_and_block_removal_in_use(self):
         self.client.force_authenticate(self.manager)
         collection = f"{self.root}panels/"
@@ -223,8 +225,11 @@ class OrganizationApiTests(CatalogTestMixin, TestCase):
         hidden_panel = Panel.objects.create(project=Project.objects.get(slug="hys"), name="Hidden", ata="28")
         hidden = ResponsibleAssignment.objects.create(panel=hidden_panel, person=self.person, responsibility_role="AS")
         self.client.force_authenticate(self.manager)
-        listing = self.client.get(f"{self.root}people/{self.person.pk}/assignments/").data
-        self.assertEqual([item["id"] for item in listing["results"]], [visible.pk])
+        for collection in (f"{self.root}people/", self.shared_people):
+            with self.subTest(collection=collection):
+                listing = self.client.get(f"{collection}{self.person.pk}/assignments/")
+                self.assertEqual(listing.status_code, 200, listing.data)
+                self.assertEqual([item["id"] for item in listing.data["results"]], [visible.pk])
         self.assertEqual(self.client.delete(f"{self.root}responsible-assignments/{visible.pk}/").status_code, 204)
         self.assertTrue(ResponsibleAssignment.objects.filter(pk=hidden.pk).exists())
         self.assertTrue(Person.objects.filter(pk=self.person.pk).exists())
@@ -243,7 +248,7 @@ class OrganizationApiTests(CatalogTestMixin, TestCase):
             data = {"file": file}
             if preview:
                 data["preview"] = "true"
-            response = self.client.post(f"{self.root}people/import/", data, format="multipart")
+            response = self.client.post(f"{self.shared_people}import/", data, format="multipart")
             self.assertEqual(response.status_code, 200, response.data)
             self.assertEqual((response.data["accepted_count"], response.data["rejected_count"]), (1, 1))
             self.assertEqual(response.data["rejected"][0]["row"], 3)
@@ -254,7 +259,7 @@ class OrganizationApiTests(CatalogTestMixin, TestCase):
         self.client.force_authenticate(self.manager)
 
         response = self.client.patch(
-            f"{self.root}people/{self.person.pk}/",
+            f"{self.shared_people}{self.person.pk}/",
             {"name": "Ada Updated"},
             format="json",
         )
@@ -273,15 +278,33 @@ class OrganizationApiTests(CatalogTestMixin, TestCase):
         )
         self.client.force_authenticate(manager)
 
-        response = self.client.patch(
-            f"{self.root}people/{self.person.pk}/",
-            {"name": "Unauthorized"},
-            format="json",
-        )
+        for collection in (f"{self.root}people/", self.shared_people):
+            with self.subTest(collection=collection):
+                response = self.client.patch(
+                    f"{collection}{self.person.pk}/",
+                    {"name": "Unauthorized"},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, 403)
 
-        self.assertEqual(response.status_code, 403)
         self.person.refresh_from_db()
         self.assertEqual(self.person.name, "Ada Engineer")
+
+    def test_shared_directory_requires_a_role_in_an_enabled_organization_project(self):
+        self.assertEqual(self.client.get(self.shared_people).status_code, 403)
+        self.client.force_authenticate(self.viewer)
+        response = self.client.get(self.shared_people, {"search": self.person.person_id})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual([item["id"] for item in response.data["results"]], [self.person.pk])
+        self.assertNotIn("user_id", response.data["results"][0])
+        self.assertEqual(self.client.post(self.shared_people, {}, format="json").status_code, 403)
+        self.assertEqual(self.client.post(f"{self.shared_people}import/").status_code, 403)
+
+        self.client.force_authenticate(self.manager)
+        self.project.enabled = False
+        self.project.save(update_fields=["enabled"])
+        self.assertEqual(self.client.get(self.shared_people).status_code, 403)
+        self.assertEqual(self.client.post(self.shared_people, {}, format="json").status_code, 403)
 
     def test_manager_can_delete_an_unused_panel_and_its_assignments(self):
         ResponsibleAssignment.objects.create(

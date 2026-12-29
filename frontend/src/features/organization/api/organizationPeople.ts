@@ -9,7 +9,7 @@ import {
   getPaginationMeta,
   type PaginationQuery
 } from '@/shared/services/pagination'
-import { organizationPath } from '@/shared/api/apiPaths'
+import { organizationPath, peopleDirectoryPath } from '@/shared/api/apiPaths'
 import { runOrganizationRequest } from '@/features/organization/api/organizationRequest'
 import type { OrganizationState } from '@/features/organization/composables/organizationState'
 
@@ -39,7 +39,7 @@ export async function fetchPeople(
   forceRefresh = false,
   query: PaginationQuery = {}
 ): Promise<unknown> {
-  if (!state.project) return []
+  if (!state.project && !state.sharedPeopleDirectory) return []
   if (canReuseRequest(state, forceRefresh, query)) return state.peopleRequest
   if (canReusePeople(state, forceRefresh, query)) return state.people
   state.loading = true
@@ -59,7 +59,7 @@ export async function searchPeople(
   signal?: AbortSignal
 ): Promise<PeopleSearchPage> {
   const search = searchText.trim()
-  if (!state.project || !search) return emptySearchPage(page)
+  if ((!state.project && !state.sharedPeopleDirectory) || !search) return emptySearchPage(page)
   const response = await handleRequest<IPerson[]>(
     axios.get(peoplePath(state), {
       params: compactPaginationQuery({ search, page, page_size: pageSize }),
@@ -125,7 +125,7 @@ export async function uploadPeople(
 ): Promise<PeopleImportResult> {
   const result = await runOrganizationRequest<PeopleImportResult>(
     state,
-    axios.post(organizationPath(state.project, 'people', 'import'), file),
+    axios.post(peoplePath(state, 'import'), file),
     (data) => {
       if (data.code === 'PEOPLE_IMPORT_COMPLETED') notifySuccess(data.detail)
     }
@@ -203,8 +203,10 @@ function emptySearchPage(page: number): PeopleSearchPage {
   return { results: [], count: 0, page, hasMore: false }
 }
 
-function peoplePath(state: OrganizationState, personId?: number): string {
-  return organizationPath(state.project, 'people', ...(personId === undefined ? [] : [personId]))
+function peoplePath(state: OrganizationState, ...segments: Array<string | number>): string {
+  return state.sharedPeopleDirectory
+    ? peopleDirectoryPath(...segments)
+    : organizationPath(state.project, 'people', ...segments)
 }
 
 function personPayload(person: IPerson) {
@@ -227,10 +229,10 @@ export interface PersonAssignment {
   role: string
 }
 
-export async function fetchPersonAssignments(project: string, person: number, page: number) {
+export async function fetchPersonAssignments(person: number, page: number) {
   return (
     await axios.get<{ count: number; results: PersonAssignment[] }>(
-      organizationPath(project, 'people', person, 'assignments'),
+      peopleDirectoryPath(person, 'assignments'),
       { params: { page, page_size: 20 } }
     )
   ).data

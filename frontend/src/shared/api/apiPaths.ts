@@ -32,6 +32,11 @@ export function organizationPath(project: string, ...segments: Array<string | nu
   return projectApiPath(project, 'organization', ...segments)
 }
 
+/** Address a shared person or directory operation without a project. */
+export function peopleDirectoryPath(...segments: Array<string | number>): string {
+  return collectionPath('organization', 'people', ...segments)
+}
+
 function collectionPath(...segments: Array<string | number>): string {
   return `${segments.map((segment) => encodeURIComponent(String(segment))).join('/')}/`
 }

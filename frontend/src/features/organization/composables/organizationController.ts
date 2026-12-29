@@ -108,11 +108,12 @@ export function provideOrganizationController(
   return controller
 }
 
-/** A mounted directory owns its requests and dialogs for one project. */
-export function provideOrganizationDirectory(slug: string): OrganizationController {
+/** A mounted directory owns its requests and dialogs. The shared people view has no project. */
+export function provideOrganizationDirectory(slug?: string): OrganizationController {
   const controller = provideOrganizationController()
   const projects = inject(organizationProjectsKey)
-  controller.setProject(slug)
+  if (slug === undefined) controller.sharedPeopleDirectory = true
+  else controller.setProject(slug)
   watchEffect(() => {
     controller.projects = projects?.value ?? []
   })

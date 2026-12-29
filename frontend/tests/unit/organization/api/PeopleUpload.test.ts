@@ -69,13 +69,15 @@ describe('people workbook import', () => {
           global: {
             plugins: [pinia],
             stubs: {
-              Modal: { template: '<div><slot /></div>' },
-              Upload: { name: 'Upload', props: ['defaultUpload'], template: '<div />' },
+              Modal: { template: '<div><slot /><footer><slot name="footer" /></footer></div>' },
+              Upload: { name: 'Upload', props: ['defaultUpload'], template: '<div><slot /></div>' },
               NButton: { template: '<button><slot /></button>' },
               NAlert: { template: '<div><slot /></div>' },
-              NText: true,
-              NP: true,
-              NUploadDragger: true
+              NText: { template: '<span><slot /></span>' },
+              NSpace: { template: '<div><slot /></div>' },
+              NFlex: { template: '<div><slot /></div>' },
+              NIcon: true,
+              NUploadDragger: { template: '<div><slot /></div>' }
             }
           }
         }
@@ -83,11 +85,14 @@ describe('people workbook import', () => {
       try {
         const picker = wrapper.findComponent({ name: 'Upload' })
         expect(picker.props('defaultUpload')).toBe(false)
+        expect(wrapper.get('.people-upload-dropzone button').text()).toBe('Choose file')
+        expect(wrapper.get('footer button:last-child').attributes('disabled')).toBeDefined()
         picker.vm.$emit('change', { fileList: [{ file: new File(['workbook'], 'people.xlsx') }] })
         await flushPromises()
+        expect(wrapper.get('.people-upload-filename').text()).toBe('people.xlsx')
         expect(wrapper.text()).not.toContain('1 accepted')
         expect(finish).not.toHaveBeenCalled()
-        await wrapper.get('button').trigger('click')
+        await wrapper.get('footer button:last-child').trigger('click')
         await flushPromises()
         expect(finishRefresh).toBeUndefined()
         expect(notification).not.toHaveBeenCalled()
@@ -101,10 +106,10 @@ describe('people workbook import', () => {
         await flushPromises()
         expect(wrapper.find('details').exists()).toBe(false)
         expect(wrapper.text()).not.toContain('Import accepted rows')
-        await wrapper.get('button').trigger('click')
+        await wrapper.get('footer button:last-child').trigger('click')
         await flushPromises()
         finish.mockClear()
-        await wrapper.get('button').trigger('click')
+        await wrapper.get('footer button:last-child').trigger('click')
         await flushPromises()
         expect(finish).not.toHaveBeenCalled()
         expect(finishRefresh).toBeTypeOf('function')

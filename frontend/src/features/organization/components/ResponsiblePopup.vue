@@ -10,15 +10,7 @@
   >
     <n-form :disabled="saving" ref="formRef" :model="person" :rules="rules">
       <n-grid responsive="self" item-responsive :x-gap="12" :cols="12">
-        <n-form-item-gi span="0:12 640:4" path="project" label="Project">
-          <n-select
-            v-model:value="person.project"
-            :options="projectOptions"
-            placeholder="Select Project"
-            disabled
-          />
-        </n-form-item-gi>
-        <n-form-item-gi span="0:12 640:5" path="panel" label="Panel (optional)">
+        <n-form-item-gi span="0:12 560:5" path="panel" label="Panel (optional)">
           <n-select
             v-model:value="person.panel"
             @update:value="person.ata_chapter = null"
@@ -27,22 +19,22 @@
             placeholder="Project-wide"
           />
         </n-form-item-gi>
-        <n-form-item-gi span="0:12 640:3" path="responsibility_role" label="Role">
-          <n-select
-            :value="person.responsibility_role || null"
-            @update:value="person.responsibility_role = $event"
-            aria-label="Assignment role"
-            :options="roleOptions"
-            placeholder="Select role"
-          />
-        </n-form-item-gi>
-        <n-form-item-gi span="12" path="ata_chapter" label="ATA scope">
+        <n-form-item-gi span="0:12 560:4" path="ata_chapter" label="ATA scope">
           <n-select
             v-model:value="person.ata_chapter"
             :options="chapterOptions"
             clearable
             :disabled="!person.panel"
             :placeholder="person.panel ? 'Panel-wide' : 'Project-wide'"
+          />
+        </n-form-item-gi>
+        <n-form-item-gi span="0:12 560:3" path="responsibility_role" label="Role">
+          <n-select
+            :value="person.responsibility_role || null"
+            @update:value="person.responsibility_role = $event"
+            aria-label="Assignment role"
+            :options="roleOptions"
+            placeholder="Select role"
           />
         </n-form-item-gi>
         <n-form-item-gi span="12" path="person_id" label="Person">
@@ -100,9 +92,6 @@ const rules = ref<FormRules>({
 })
 
 const person = ref<IResponsible>({} as IResponsible)
-const projectOptions = computed(() =>
-  orgsStore.getProjects.map((p) => ({ label: p.name, value: p.slug }))
-)
 const personSearchText = ref('')
 const panelOptions = computed(() =>
   orgsStore.getPanels.flatMap((p) => (p.id === undefined ? [] : [{ label: p.name, value: p.id }]))

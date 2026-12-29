@@ -9,7 +9,6 @@ from compliance.follow_views import FollowListView, RevisionCheckView
 
 from attention.api import action_center, action_center_decision, attention_job_changes
 from users.session_api import SessionView
-from orgs.contact_access import directory
 
 from .views import health_live, health_ready, redirect_to_app
 
@@ -21,7 +20,7 @@ urlpatterns = [
     path("api/developer/compliance-organization-reset/", DeveloperResetView.as_view(), name="developer-compliance-organization-reset"),
     path("api/session/", SessionView.as_view(), name="session"),
     path("api/management-reports/", include("management_reports.urls")),
-    path("api/organization/directory/", directory, name="contact-directory"),
+    path("api/organization/", include("orgs.directory_urls")),
     path("api/projects/", include("projects.urls")),
     path("api/compliance/follows/", FollowListView.as_view(), name="compliance-follows"),
     path("api/compliance/follows/check/", RevisionCheckView.as_view(), name="compliance-follow-check"),

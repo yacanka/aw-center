@@ -4,6 +4,7 @@ import type { PaginationMeta } from '@/shared/services/pagination'
 export interface OrganizationState {
   loading: boolean
   project: string
+  sharedPeopleDirectory: boolean
   projects: IProject[]
   panels: IPanel[]
   responsibles: IResponsible[]
@@ -21,6 +22,7 @@ export function createOrganizationState(): OrganizationState {
   return {
     loading: false,
     project: '',
+    sharedPeopleDirectory: false,
     projects: [],
     panels: [],
     responsibles: [],

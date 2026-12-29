@@ -186,11 +186,57 @@ test('the read-only directory does not grant access to the people or permissions
   const restricted: string[] = []
   page.on('request', (r) => {
     const path = new URL(r.url()).pathname
-    if (path.startsWith('/api/projects/') && path.includes('/organization/')) restricted.push(path)
+    if (
+      path.startsWith('/api/organization/people/') ||
+      /\/api\/projects\/.+\/organization\//.test(path)
+    )
+      restricted.push(path)
   })
   await page.goto('/app/organization')
   await expect(page.getByText('Access denied', { exact: true })).toBeVisible()
   expect(restricted).toEqual([])
+})
+
+test('searches the accessible projects and restores the last used project as a shortcut', async ({
+  page
+}) => {
+  await organizationApi(page, 'dark')
+  const peopleRequest = page.waitForRequest(
+    (request) => new URL(request.url()).pathname === '/api/organization/people/'
+  )
+  await page.goto('/app/organization')
+  await peopleRequest
+  const people = page.getByRole('table', { name: 'People directory' })
+  const projectSection = page.locator('label').getByText('Project organization', { exact: true })
+  const search = page.getByRole('textbox', { name: 'Find a project' })
+  const beta = page.getByRole('button', { name: 'BETA', exact: true })
+  await expect(people).toBeVisible()
+  await expect(search).toHaveCount(0)
+  await expect(page.getByRole('textbox', { name: 'Organization project' })).toHaveCount(0)
+  await projectSection.click()
+  await expect(search).toBeVisible()
+  await search.fill('unavailable')
+  await expect(page.getByText('No matching projects.')).toBeVisible()
+  await search.fill('  bet  ')
+  await expect(page.getByRole('button', { name: 'ALPHA', exact: true })).toHaveCount(0)
+  await beta.click()
+  await expect(page.getByRole('heading', { name: 'Responsibles', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'New assignment' })).toHaveCount(0)
+  await expect(people).toHaveCount(0)
+  await page.reload()
+  await expect(people).toBeVisible()
+  await projectSection.click()
+  const recent = page.getByRole('button', { name: 'BETA Last used project', exact: true })
+  await expect(recent).toBeVisible()
+  await expect(beta).toHaveCount(0)
+  await recent.click()
+  await expect(page.getByRole('heading', { name: 'Responsibles', exact: true })).toBeVisible()
+
+  const switcher = page.getByRole('textbox', { name: 'Organization project' })
+  await switcher.fill('alp')
+  await switcher.press('ArrowDown')
+  await switcher.press('Enter')
+  await expect(page.getByRole('button', { name: 'New assignment' })).toBeVisible()
 })
 
 test('a manager can assign a directory person to a project without creating a panel', async ({
@@ -201,11 +247,16 @@ test('a manager can assign a directory person to a project without creating a pa
     route.fulfill({ json: { count: 0, results: [], next: null, previous: null } })
   )
   await page.goto('/app/organization')
-  await page.getByRole('button', { name: 'ALPHA', exact: true }).click()
   await page.getByRole('button', { name: 'View assignments' }).click()
   await page.getByRole('button', { name: 'New assignment' }).click()
   const editor = page.getByRole('dialog').last()
   await expect(editor).toContainText('Project-wide')
+  await expect(editor.locator('.n-form-item-label')).toHaveText([
+    'Panel (optional)',
+    'ATA scope',
+    /^Role\s*\*$/,
+    /^Person\s*\*$/
+  ])
   await editor.getByLabel('Assignment role', { exact: true }).click()
   await page.locator('.n-base-select-option').getByText('IPT', { exact: true }).click()
   const created = page.waitForRequest(
@@ -220,6 +271,87 @@ test('a manager can assign a directory person to a project without creating a pa
   })
 })
 
+for (const [width, theme] of [
+  [1440, 'dark'],
+  [390, 'light']
+] as const) {
+  test(`people workbook import separates file selection and review in ${theme} at ${width}px`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await organizationApi(page, theme)
+    const writes: string[] = []
+    await page.route('**/api/organization/people/import/', (route) => {
+      const multipart = route.request().postData() ?? ''
+      const preview = multipart.includes('name="preview"')
+      writes.push(preview ? 'preview' : 'import')
+      return route.fulfill({
+        json: {
+          detail: 'People directory import completed.',
+          code: preview ? 'PEOPLE_IMPORT_PREVIEW' : 'PEOPLE_IMPORT_COMPLETED',
+          accepted_count: 1,
+          rejected_count: 0,
+          rejected: []
+        }
+      })
+    })
+    await page.goto('/app/organization')
+    const importPeople = page.getByRole('button', { name: 'Import people', exact: true })
+    await importPeople.click()
+    const dialog = page.getByRole('dialog', { name: 'Import shared people directory' })
+    const dropzone = dialog.locator('.people-upload-dropzone')
+    const review = dialog.getByRole('button', { name: 'Upload and review' })
+    const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true })
+    await expect(review).toBeDisabled()
+    await expect(review).toBeInViewport({ ratio: 1 })
+    const dropBounds = (await dropzone.boundingBox())!
+    const reviewBounds = (await review.boundingBox())!
+    expect(reviewBounds.y).toBeGreaterThan(dropBounds.y + dropBounds.height)
+    expect(reviewBounds.x).toBeGreaterThan((await cancel.boundingBox())!.x)
+    await cancel.click()
+    await expect(dialog).toBeHidden()
+    await importPeople.click()
+
+    const chooser = page.waitForEvent('filechooser')
+    await dialog.getByRole('button', { name: 'Choose file', exact: true }).press('Enter')
+    await (
+      await chooser
+    ).setFiles({
+      name: 'people.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer: Buffer.from('synthetic workbook')
+    })
+    await expect(dropzone.getByText('people.xlsx')).toBeVisible()
+
+    await dropzone.evaluate((target) => {
+      const file = new File(['replacement workbook'], 'replacement.xlsx')
+      const event = new Event('drop', { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'dataTransfer', {
+        value: {
+          items: [
+            {
+              webkitGetAsEntry: () => ({
+                isFile: true,
+                fullPath: '/replacement.xlsx',
+                file: (receive: (value: File) => void) => receive(file)
+              })
+            }
+          ]
+        }
+      })
+      target.dispatchEvent(event)
+    })
+    await expect(dropzone.getByText('replacement.xlsx')).toBeVisible()
+    expect(writes).toEqual([])
+    await review.click()
+    await expect(dialog.getByText('1 accepted · 0 rejected.', { exact: false })).toBeVisible()
+    expect(writes).toEqual(['preview'])
+    await dialog.getByRole('button', { name: 'Import accepted rows' }).click()
+    await expect(dialog).toBeHidden()
+    expect(writes).toEqual(['preview', 'import'])
+  })
+}
+
 for (const theme of ['light', 'dark'])
   for (const width of [390, 1440]) {
     test(`organization directories and project roles in ${theme} at ${width}px`, async ({
@@ -227,23 +359,34 @@ for (const theme of ['light', 'dark'])
     }, testInfo) => {
       await page.setViewportSize({ width, height: 900 })
       await organizationApi(page, theme)
-      await page.addInitScript(() => localStorage.setItem('orgActiveTab', 'project'))
       await page.goto('/app/organization')
-      await expect(page.getByRole('heading', { name: 'People' })).toHaveCount(0)
-      await page.getByRole('button', { name: 'ALPHA', exact: true }).click()
       const section = (name: string) => page.locator('label').getByText(name, { exact: true })
-      await expect(page.getByRole('heading', { name: 'People' })).toBeVisible()
+      await expect(page.getByRole('heading', { name: 'Shared people directory' })).toBeVisible()
+      const peopleTable = page.getByRole('table', { name: 'People directory' })
+      await expect(peopleTable.getByRole('columnheader')).toHaveText(['Person', 'Email', 'Actions'])
+      const directoryBounds = (await page.locator('.people-directory').boundingBox())!
       await expect(page.getByText(person.name, { exact: true })).toBeVisible()
-      await expect(page.getByRole('radio', { name: 'Projects', exact: true })).toHaveCount(0)
+      await expect(page.getByRole('radio', { name: 'People directory', exact: true })).toBeChecked()
+      await expect(page.getByRole('radio', { name: 'Responsibles' })).toHaveCount(0)
       await expect(page.getByRole('radio', { name: 'Permissions' })).toHaveCount(0)
       await expect(page.getByRole('button', { name: 'Account', exact: true })).toHaveCount(0)
       await page.getByRole('textbox', { name: 'Find people' }).fill('missing')
       await expect(page.getByText('No people match your search.')).toBeVisible()
       await page.getByRole('textbox', { name: 'Find people' }).fill('')
       await expect(page.getByText(person.name, { exact: true })).toBeVisible()
-      await page.getByRole('button', { name: 'Edit', exact: true }).click()
+      await page.getByRole('button', { name: `More actions for ${person.name}` }).press('Enter')
+      const personActions = page.getByRole('menu', { name: `More actions for ${person.name}` })
+      await expect(personActions.getByRole('menuitem')).toHaveText(['Edit', 'Delete'])
+      await personActions.getByRole('menuitem', { name: 'Edit' }).click()
       await expect(page.getByRole('dialog')).toContainText('Edit person')
       await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await section('Project organization').click()
+      const picker = page.locator('.organization-projects')
+      await expect(picker.getByRole('textbox', { name: 'Find a project' })).toBeVisible()
+      const pickerBounds = (await picker.boundingBox())!
+      expect(directoryBounds.width).toBeCloseTo(pickerBounds.width, 0)
+      expect(directoryBounds.x).toBeCloseTo(pickerBounds.x, 0)
+      await page.getByRole('button', { name: 'ALPHA', exact: true }).click()
       await section('Panels').click()
       await expect(page.getByText('Avionics', { exact: true })).toHaveCount(0)
       await page.getByRole('textbox', { name: 'Find panels' }).fill('Avionics')
@@ -264,13 +407,15 @@ for (const theme of ['light', 'dark'])
       await expect(page.getByRole('dialog')).toContainText('ATA scope')
       await expect(page.getByRole('dialog')).toContainText(panel.name)
       await page.getByRole('button', { name: 'Cancel', exact: true }).click()
-      await section('People').click()
+      await section('People directory').click()
       await page.getByRole('button', { name: 'View assignments' }).click()
       await page.getByRole('button', { name: 'New assignment' }).click()
       await expect(
         page.getByRole('dialog').last().getByPlaceholder('Search People by ID, name, or email')
       ).toHaveValue(person.name)
       await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await section('People directory').click()
+      await page.getByRole('button', { name: 'View assignments' }).click()
       await page.getByRole('button', { name: 'BETA · Flight systems' }).click()
       await expect(page.getByRole('radio', { name: 'Responsibles' })).toBeChecked()
       await expect(page.getByRole('button', { name: 'New assignment' })).toHaveCount(0)
@@ -329,14 +474,15 @@ for (const [theme, width] of [
     await page.setViewportSize({ width, height: 900 })
     await organizationApi(page, theme, 'admin')
     await page.goto('/app/organization')
+    await page.getByRole('button', { name: `More actions for ${person.name}` }).click()
+    await page.getByRole('menuitem', { name: 'Account', exact: true }).click()
     await page.getByRole('button', { name: 'ALPHA', exact: true }).click()
-    await page.getByRole('button', { name: 'Account', exact: true }).click()
     const dialog = page.getByRole('dialog')
     await dialog.getByRole('button', { name: 'Unlink account' }).click()
     await expect(dialog).toContainText('Group permissions retained: Integrate')
     await expect(dialog).toContainText('will lose automatic read')
     const unlink = page.waitForRequest(
-      (r) => r.method() === 'POST' && r.url().endsWith('/people/2/account/')
+      (r) => r.method() === 'POST' && r.url().endsWith('/alpha/organization/people/2/account/')
     )
     await dialog.getByRole('button', { name: 'Confirm unlink' }).click()
     expect((await unlink).postDataJSON()).toEqual({
@@ -348,6 +494,40 @@ for (const [theme, width] of [
       ]
     })
     const section = (name: string) => page.locator('label').getByText(name, { exact: true })
+    await expect(dialog).toBeHidden()
+    await section('Project organization').click()
+    const tabs = page.getByRole('radiogroup', { name: 'Organization section' })
+    const switcher = page.locator('.organization-project-select')
+    const toolbar = page.locator('.organization-toolbar')
+    await expect(tabs.getByRole('radio')).toHaveCount(4)
+    await expect(toolbar.getByText('Project', { exact: true })).toHaveCount(0)
+    await expect(switcher.getByText('ALPHA', { exact: true })).toBeVisible()
+    const inactiveTab = await tabs
+      .locator('label')
+      .last()
+      .evaluate((tab) => {
+        const style = getComputedStyle(tab)
+        return { background: style.backgroundColor, border: style.borderTopColor }
+      })
+    await expect(switcher.locator('.n-base-selection-label')).toHaveCSS(
+      'background-color',
+      inactiveTab.background
+    )
+    await expect(switcher.locator('.n-base-selection__border')).toHaveCSS(
+      'border-top-color',
+      inactiveTab.border
+    )
+    const tabsBox = (await tabs.boundingBox())!
+    const switcherBox = (await switcher.boundingBox())!
+    const toolbarBox = (await toolbar.boundingBox())!
+    expect(switcherBox.x + switcherBox.width).toBeCloseTo(toolbarBox.x + toolbarBox.width, 0)
+    if (width === 1440) {
+      expect(switcherBox.x).toBeGreaterThan(tabsBox.x + tabsBox.width)
+      expect(switcherBox.y + switcherBox.height / 2).toBeCloseTo(tabsBox.y + tabsBox.height / 2, 0)
+      expect(switcherBox.height).toBeCloseTo(tabsBox.height, 0)
+    } else {
+      expect(switcherBox.y).toBeGreaterThanOrEqual(tabsBox.y + tabsBox.height)
+    }
     await section('Permissions').click()
     await page.getByLabel('Permission account', { exact: true }).click()
     await page.getByText('Test engineer · @engineer', { exact: true }).click()

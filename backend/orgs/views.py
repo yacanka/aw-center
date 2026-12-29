@@ -18,7 +18,7 @@ from awcenter.file_security import EXCEL_POLICY, OOXML_WORKBOOK_POLICY, validate
 from utils.arrays import find_missing_elements
 
 from .contact_access import access_admin, check_version, record
-from .access_policy import authorized_project_ids, require_project_role
+from .access_policy import authorized_project_ids, enabled_for_module, require_project_role
 from .models import Panel, Person, Project, ProjectRoleAssignment, ResponsibleAssignment
 from .panel_imports import (
     PanelImportColumnsMissing,
@@ -32,6 +32,35 @@ from .serializers import PanelSerializer, PersonSerializer, ResponsibleAssignmen
 
 
 SAFE_ACTIONS = {"list", "retrieve", "assignments"}
+
+
+def _locked_for_delete(request, instance):
+    current = get_object_or_404(type(instance).objects.select_for_update(), pk=instance.pk)
+    version = request.query_params.get("version", request.data.get("version", instance.version))
+    check_version(current.version, version)
+    return current
+
+
+def _require_directory_manager(user):
+    if not access_admin(user) and not user.has_perm("orgs.manage_people_directory"):
+        raise PermissionDenied(detail={
+            "detail": "Global people-directory permission is required.",
+            "code": "PEOPLE_DIRECTORY_PERMISSION_REQUIRED",
+        })
+
+
+def _require_directory_project_role(user, minimum_role):
+    # The records are shared. Authorize this route only when an existing project route
+    # would allow the same operation for at least one enabled organization project.
+    projects = (
+        enabled_for_module("organization") if access_admin(user)
+        else authorized_project_ids(user, "organization", minimum_role)
+    )
+    if not projects.exists():
+        raise PermissionDenied(detail={
+            "detail": "You do not have the required project role.",
+            "code": "PROJECT_ROLE_REQUIRED",
+        })
 
 
 class PanelInUse(APIException):
@@ -67,12 +96,6 @@ class ProjectOrganizationMixin:
             ProjectRoleAssignment.Domain.ORGANIZATION,
             required_role,
         )
-
-    def _locked_for_delete(self, instance):
-        current = get_object_or_404(type(instance).objects.select_for_update(), pk=instance.pk)
-        version = self.request.query_params.get("version", self.request.data.get("version", instance.version))
-        check_version(current.version, version)
-        return current
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
@@ -165,7 +188,7 @@ class ResponsibleAssignmentViewSet(ProjectOrganizationMixin, ModelViewSet):
 
     @transaction.atomic
     def perform_destroy(self, instance):
-        item = self._locked_for_delete(instance)
+        item = _locked_for_delete(self.request, instance)
         record(self.project, self.request.user, "assignment_removed", assignment=item.pk, person=item.person_id)
         item.delete()
 
@@ -186,7 +209,8 @@ class ResponsibleAssignmentViewSet(ProjectOrganizationMixin, ModelViewSet):
         return queryset
 
 
-class PersonViewSet(ProjectOrganizationMixin, ModelViewSet):
+class PeopleDirectoryViewSet(ModelViewSet):
+    permission_classes = [IsAuthenticated]
     serializer_class = PersonSerializer
 
     def get_queryset(self):
@@ -196,15 +220,6 @@ class PersonViewSet(ProjectOrganizationMixin, ModelViewSet):
             if value:
                 queryset = queryset.filter(**{f"{field}__icontains": value})
         return queryset
-
-    def _require_directory_manager(self):
-        if not access_admin(self.request.user) and not self.request.user.has_perm("orgs.manage_people_directory"):
-            raise PermissionDenied(
-                detail={
-                    "detail": "Global people-directory permission is required.",
-                    "code": "PEOPLE_DIRECTORY_PERMISSION_REQUIRED",
-                }
-            )
 
     @action(detail=True, methods=["get"])
     def assignments(self, request, **kwargs):
@@ -222,18 +237,18 @@ class PersonViewSet(ProjectOrganizationMixin, ModelViewSet):
         } for assignment in page])
 
     def perform_create(self, serializer):
-        self._require_directory_manager()
+        _require_directory_manager(self.request.user)
         serializer.save()
 
     def perform_update(self, serializer):
-        self._require_directory_manager()
+        _require_directory_manager(self.request.user)
         serializer.save()
 
     @transaction.atomic
     def perform_destroy(self, instance):
-        self._require_directory_manager()
+        _require_directory_manager(self.request.user)
         try:
-            self._locked_for_delete(instance).delete()
+            _locked_for_delete(self.request, instance).delete()
         except ProtectedError as error:
             raise ValidationError(
                 {"person": "Remove this person's assignments before deleting them."}
@@ -252,6 +267,17 @@ class PersonViewSet(ProjectOrganizationMixin, ModelViewSet):
         )
 
 
+class PersonViewSet(ProjectOrganizationMixin, PeopleDirectoryViewSet):
+    """Keep project-scoped people lookups available to assignment forms."""
+
+
+class SharedPeopleViewSet(PeopleDirectoryViewSet):
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        role = "viewer" if self.action in SAFE_ACTIONS else "manager"
+        _require_directory_project_role(request.user, role)
+
+
 class UploadForm(Form):
     file = FileField()
 
@@ -260,17 +286,14 @@ class UploadPeople(APIView):
     permission_classes = [IsAuthenticated]
     reference_columns = ("Person ID", "Name", "Email")
 
-    def post(self, request, project_slug):
-        project = get_object_or_404(Project, slug=project_slug, enabled=True, module_links__domain="organization")
-        if not access_admin(request.user):
-            require_project_role(request.user, project, "organization", "manager")
-        if not access_admin(request.user) and not request.user.has_perm("orgs.manage_people_directory"):
-            raise PermissionDenied(
-                detail={
-                    "detail": "Global people-directory permission is required.",
-                    "code": "PEOPLE_DIRECTORY_PERMISSION_REQUIRED",
-                }
-            )
+    def post(self, request, project_slug=None):
+        if project_slug is None:
+            _require_directory_project_role(request.user, "manager")
+        else:
+            project = get_object_or_404(enabled_for_module("organization"), slug=project_slug)
+            if not access_admin(request.user):
+                require_project_role(request.user, project, "organization", "manager")
+        _require_directory_manager(request.user)
 
         excel_file = validate_request_upload(request, "file", EXCEL_POLICY)
         form = UploadForm(request.POST, request.FILES)

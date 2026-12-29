@@ -4,12 +4,21 @@
     :closable="!busy"
     :mask-closable="!busy"
     :close-on-esc="!busy"
-    preset="dialog"
-    title="Import shared people directory"
-    centered
+    preset="card"
+    :title="title"
+    :aria-label="title"
+    aria-describedby="people-upload-description"
     class="app-modal app-modal--small"
   >
-    <div class="modal-content">
+    <n-space vertical :size="16">
+      <n-text id="people-upload-description" depth="2">
+        {{
+          errorText(
+            'Add people to the shared directory from an Excel workbook.',
+            'Excel çalışma kitabından ortak kişi dizinine kayıt ekleyin.'
+          )
+        }}
+      </n-text>
       <n-upload
         ref="picker"
         :file-list="[]"
@@ -19,29 +28,49 @@
         :disabled="busy"
         :max="1"
         accept=".xlsm,.xlsx"
+        trigger-style="width: 100%"
         @change="selectWorkbook"
       >
-        <n-upload-dragger>
-          <n-text style="font-size: 16px">{{
-            upload?.name || 'Click or drag a workbook here'
-          }}</n-text>
-          <n-p depth="3" style="margin: 8px 0 0 0">
-            Workbook columns: Person ID, Name, Email. Accepted rows will be added to the shared
-            directory.
-          </n-p>
+        <n-upload-dragger class="people-upload-dropzone" :class="{ 'has-workbook': upload }">
+          <div v-if="upload" class="people-upload-file">
+            <span class="people-upload-icon" aria-hidden="true">
+              <n-icon :component="DocumentTable24Regular" :size="24" />
+            </span>
+            <n-text strong class="people-upload-filename">{{ upload.name }}</n-text>
+            <n-button size="small" :disabled="busy" @click.stop="picker?.openOpenFileDialog()">
+              {{ chooseFileLabel }}
+            </n-button>
+          </div>
+          <n-space v-else vertical align="center" :size="10">
+            <span class="people-upload-icon" aria-hidden="true">
+              <n-icon :component="ArrowUpload24Regular" :size="24" />
+            </span>
+            <n-text strong>{{
+              errorText('Drop an Excel workbook here', 'Excel dosyasını buraya bırakın')
+            }}</n-text>
+            <n-button
+              secondary
+              type="primary"
+              :disabled="busy"
+              @click.stop="picker?.openOpenFileDialog()"
+            >
+              {{ chooseFileLabel }}
+            </n-button>
+            <n-text depth="3">.xlsx, .xlsm</n-text>
+          </n-space>
         </n-upload-dragger>
       </n-upload>
+      <n-text depth="3">
+        {{
+          errorText(
+            'Required columns: Person ID, Name, Email.',
+            'Gerekli sütunlar: Kişi numarası, Ad, E-posta.'
+          )
+        }}
+      </n-text>
       <n-alert v-if="fileError" type="error">{{
         errorText(fileError, 'Boş olmayan bir .xlsx veya .xlsm dosyası seçin.')
       }}</n-alert>
-      <n-button
-        v-if="!preview"
-        type="primary"
-        :disabled="!upload || busy"
-        :loading="busy"
-        @click="submit(true)"
-        >Upload and review</n-button
-      >
       <n-alert v-if="preview" :type="preview.rejected_count ? 'warning' : 'info'" role="status">
         {{
           errorText(
@@ -60,32 +89,41 @@
           </ul>
         </details>
       </n-alert>
-      <n-button
-        type="primary"
-        v-if="preview"
-        :disabled="!preview.accepted_count || busy"
-        @click="submit()"
-        >Import accepted rows</n-button
-      >
-      <n-button
-        v-if="preview?.rejected_count || fileError"
-        :disabled="busy"
-        @click="picker?.openOpenFileDialog()"
-        >{{ errorText('Choose corrected file', 'Düzeltilmiş dosyayı seç') }}</n-button
-      >
-    </div>
+    </n-space>
+    <template #footer>
+      <n-flex justify="end" size="small">
+        <n-button :disabled="busy" @click="closeModal">{{ errorText('Cancel', 'İptal') }}</n-button>
+        <n-button
+          type="primary"
+          :disabled="busy || !upload || (preview !== null && !preview.accepted_count)"
+          :loading="busy"
+          @click="submit(!preview)"
+        >
+          {{
+            preview
+              ? errorText('Import accepted rows', 'Geçerli satırları içe aktar')
+              : errorText('Upload and review', 'Yükle ve incele')
+          }}
+        </n-button>
+      </n-flex>
+    </template>
   </n-modal>
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
-import { NModal, NUpload, type UploadInst } from 'naive-ui'
+import { computed, ref, watch } from 'vue'
+import { NModal, NUpload, useThemeVars, type UploadInst } from 'naive-ui'
+import { ArrowUpload24Regular, DocumentTable24Regular } from '@vicons/fluent'
 import { errorText } from '@/shared/api/errorLanguage'
 import { useWorkbookSelection } from '@/shared/composables/useWorkbookSelection'
 import { useOrganizationController } from '@/features/organization/composables/organizationController'
 import { popupStore } from '@/app/stores/popupStore'
 
 const props = defineProps<{ query?: import('@/shared/services/pagination').PaginationQuery }>()
+const themeVars = useThemeVars()
+const title = computed(() =>
+  errorText('Import shared people directory', 'Ortak kişi dizinine içe aktar')
+)
 const showModal = ref(false)
 const { workbook: upload, fileError, selectWorkbook, resetWorkbook } = useWorkbookSelection()
 type PeopleImport = Awaited<ReturnType<typeof store.uploadPeople>>
@@ -94,6 +132,14 @@ const preview = ref<PeopleImport | null>(null)
 const busy = ref(false)
 const store = useOrganizationController()
 const popup = popupStore()
+const chooseFileLabel = computed(() => {
+  if (preview.value?.rejected_count || fileError.value) {
+    return errorText('Choose corrected file', 'Düzeltilmiş dosyayı seç')
+  }
+  return upload.value
+    ? errorText('Change file', 'Dosyayı değiştir')
+    : errorText('Choose file', 'Dosya seç')
+})
 
 function describeRow(item: PeopleImport['rejected'][number]) {
   const issues = Object.keys(item.errors).map((field) => {
@@ -171,4 +217,35 @@ async function submit(isPreview = false) {
 }
 </script>
 
-<style scoped></style>
+<style scoped>
+.people-upload-dropzone {
+  padding: 20px 16px;
+}
+
+.people-upload-dropzone.has-workbook {
+  padding: 12px;
+}
+
+.people-upload-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: v-bind('themeVars.borderRadius');
+  color: v-bind('themeVars.primaryColor');
+  background-color: color-mix(in srgb, v-bind('themeVars.primaryColor') 14%, transparent);
+}
+
+.people-upload-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  text-align: start;
+}
+
+.people-upload-filename {
+  flex: 1 1 8rem;
+  overflow-wrap: anywhere;
+}
+</style>

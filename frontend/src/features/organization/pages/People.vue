@@ -1,59 +1,109 @@
 <template>
   <OrganizationDirectory
-    title="People"
-    description="Shared directory across projects. Open a person’s assignments to see their project responsibilities."
+    class="people-directory"
+    :title="errorText('Shared people directory', 'Ortak kişi dizini')"
+    :description="''"
     :count="store.getPeople.length"
     :loading="store.isLoading"
     :error="error"
-    :empty="search ? 'No people match your search.' : 'No people in the directory.'"
+    :empty="
+      search
+        ? errorText('No people match your search.', 'Aramanızla eşleşen kişi yok.')
+        : errorText('No people in the directory.', 'Dizinde henüz kişi yok.')
+    "
     @retry="load"
   >
     <template v-if="canManageDirectory" #actions>
-      <n-button @click="peopleUpload?.openModal()">Import people</n-button>
+      <n-button @click="peopleUpload?.openModal()">
+        <template #icon><ArrowUpload20Regular aria-hidden="true" /></template>
+        {{ errorText('Import people', 'İçe aktar') }}
+      </n-button>
       <n-button
         type="primary"
         @click="peoplePopup?.openModal({ person_id: '', name: '', email: '' }, 'new')"
-        >New person</n-button
+        >{{ errorText('New person', 'Yeni kişi') }}</n-button
       >
     </template>
-    <template #filters
-      ><n-input
+    <template #filters>
+      <n-input
         v-model:value="search"
         clearable
         :maxlength="100"
-        placeholder="Find by name, ID or email"
-        :input-props="{ 'aria-label': 'Find people' }"
-    /></template>
-    <n-list-item v-for="person in store.getPeople" :key="person.id">
-      <div class="record">
-        <div>
-          <strong>{{ person.name }}</strong
-          ><small>{{ person.person_id }}</small>
-        </div>
-        <span
-          >{{ person.email
-          }}<small v-if="canManageAccess">{{
-            person.username ? '@' + person.username : 'No linked account'
-          }}</small></span
-        >
-        <n-flex size="small"
-          ><n-button secondary size="small" @click="showPersonAssignments(person)"
-            >View assignments</n-button
-          >
-          <n-button v-if="canManageAccess" size="small" @click="accountPerson = person"
-            >Account</n-button
-          >
-          <template v-if="canManageDirectory"
-            ><n-button size="small" @click="peoplePopup?.openModal(person, 'update')">Edit</n-button
-            ><n-button size="small" quaternary type="error" @click="deletePerson(person)"
-              >Delete</n-button
-            ></template
-          ></n-flex
-        >
-      </div>
-    </n-list-item>
-    <template #pagination
-      ><n-pagination
+        :placeholder="errorText('Find by name, ID or email', 'Ad, numara veya e-posta ara')"
+        :input-props="{ 'aria-label': errorText('Find people', 'Kişi ara') }"
+      >
+        <template #prefix><n-icon :component="Search20Regular" aria-hidden="true" /></template>
+      </n-input>
+    </template>
+    <template #records>
+      <n-table class="people-table" :aria-label="errorText('People directory', 'Kişi dizini')">
+        <colgroup>
+          <col class="people-column-name" />
+          <col class="people-column-email" />
+          <col />
+        </colgroup>
+        <thead>
+          <tr>
+            <th scope="col">{{ errorText('Person', 'Kişi') }}</th>
+            <th scope="col">{{ errorText('Email', 'E-posta') }}</th>
+            <th scope="col">{{ errorText('Actions', 'İşlemler') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="person in store.getPeople" :key="person.person_id">
+            <td>
+              <n-text strong>{{ person.name }}</n-text>
+              <n-text class="people-secondary" depth="2">{{ person.person_id }}</n-text>
+            </td>
+            <td>
+              <n-text>{{ person.email || '—' }}</n-text>
+              <n-text v-if="canManageAccess" class="people-secondary" depth="2">{{
+                person.username
+                  ? '@' + person.username
+                  : errorText('No linked account', 'Bağlı hesap yok')
+              }}</n-text>
+            </td>
+            <td>
+              <n-flex class="people-actions" align="center" :size="8">
+                <n-button
+                  class="people-assignments"
+                  size="small"
+                  @click="showPersonAssignments(person)"
+                >
+                  {{ errorText('View assignments', 'Sorumlulukları gör') }}
+                </n-button>
+                <n-dropdown
+                  v-if="personActions.length"
+                  trigger="click"
+                  placement="bottom-end"
+                  :show="openActionsFor === person.person_id"
+                  :options="personActions"
+                  :node-props="() => ({ role: 'menuitem' })"
+                  :menu-props="() => ({ role: 'menu', 'aria-label': personActionsLabel(person) })"
+                  @update:show="setPersonMenu(person.person_id, $event)"
+                  @select="selectPersonAction($event, person)"
+                >
+                  <n-button
+                    size="small"
+                    quaternary
+                    :aria-label="personActionsLabel(person)"
+                    :aria-expanded="openActionsFor === person.person_id"
+                    aria-haspopup="menu"
+                  >
+                    <template #icon
+                      ><n-icon :component="MoreHorizontal20Regular" aria-hidden="true"
+                    /></template>
+                  </n-button>
+                </n-dropdown>
+              </n-flex>
+            </td>
+          </tr>
+        </tbody>
+      </n-table>
+    </template>
+    <template #pagination>
+      <n-text class="people-count" depth="2">{{ peopleCount }}</n-text>
+      <n-pagination
         v-model:page="page"
         :page-size="pageSize"
         :item-count="store.peoplePagination.count"
@@ -106,24 +156,17 @@
         @update:page="loadAssignments"
       />
     </n-spin>
-    <template #footer v-if="store.canManageProject(project) && selectedPerson">
-      <n-button type="primary" :loading="loadingPanels" @click="assignPerson"
-        >New assignment</n-button
-      >
+    <template v-if="canManageAssignments && selectedPerson" #footer>
+      <n-button type="primary" @click="assignPerson">New assignment</n-button>
     </template>
   </n-modal>
-  <ResponsiblePopup ref="assignmentEditor" @saved="loadAssignments" />
-  <AccountPopup
-    v-if="canManageAccess && accountPerson"
-    :project="project"
-    :person="accountPerson"
-    @close="accountPerson = null"
-    @saved="load"
-  />
   <PeoplePopup ref="peoplePopup" @saved="load" />
   <PeopleUpload ref="peopleUpload" :query="query" />
 </template>
 <script setup lang="ts">
+import { ArrowUpload20Regular, MoreHorizontal20Regular, Search20Regular } from '@vicons/fluent'
+import type { DropdownOption } from 'naive-ui'
+import { errorText } from '@/shared/api/errorLanguage'
 import { showErrorMessage } from '@/shared/services/notify'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { useDebouncedSearch } from '@/shared/composables/useDebouncedSearch'
@@ -138,24 +181,55 @@ import { provideOrganizationDirectory } from '../composables/organizationControl
 import { useSessionStore } from '@/features/session/stores/session'
 import { assignmentRemovalNotice, type IPerson } from '../models/orgs'
 import { useRefreshAccess } from '../composables/useOrganizationData'
-import AccountPopup from '../components/AccountPopup.vue'
 import PeoplePopup from '../components/PeoplePopup.vue'
-import ResponsiblePopup from '../components/ResponsiblePopup.vue'
 import { viewPreferences } from '@/shared/utils/viewPreferences'
 import PeopleUpload from '../components/PeopleUpload.vue'
 import OrganizationDirectory from '../components/OrganizationDirectory.vue'
 
-const props = defineProps<{ project: string }>()
-const emit = defineEmits<{ 'open-assignment': [item: PersonAssignment] }>()
-const store = provideOrganizationDirectory(props.project)
+const emit = defineEmits<{
+  'open-assignment': [item: PersonAssignment]
+  'assign-person': [person: IPerson]
+  'manage-account': [person: IPerson]
+}>()
+const store = provideOrganizationDirectory()
 const session = useSessionStore()
 const refreshAccess = useRefreshAccess()
-const projectAccess = computed(() => store.getProjects.find((p) => p.slug === props.project))
-const canManageDirectory = computed(() => projectAccess.value?.can_manage_people)
-const canManageAccess = computed(() => projectAccess.value?.can_manage_access)
-const accountPerson = ref<IPerson | null>(null)
+const canManageDirectory = computed(() => store.getProjects.some((p) => p.can_manage_people))
+const canManageAccess = computed(() => store.getProjects.some((p) => p.can_manage_access))
+const canManageAssignments = computed(() => store.getProjects.some((p) => p.can_manage))
 const peoplePopup = ref<InstanceType<typeof PeoplePopup>>()
 const peopleUpload = ref<InstanceType<typeof PeopleUpload>>()
+const openActionsFor = ref<string | null>(null)
+const personActions = computed<DropdownOption[]>(() => {
+  const options: DropdownOption[] = []
+  if (canManageAccess.value) options.push({ key: 'account', label: errorText('Account', 'Hesap') })
+  if (canManageDirectory.value) {
+    options.push(
+      { key: 'edit', label: errorText('Edit', 'Düzenle') },
+      { key: 'delete', label: errorText('Delete', 'Sil') }
+    )
+  }
+  return options
+})
+const peopleCount = computed(() => {
+  const count = store.peoplePagination.count
+  return errorText(`${count} ${count === 1 ? 'person' : 'people'}`, `${count} kişi`)
+})
+
+function personActionsLabel(person: IPerson) {
+  return errorText(`More actions for ${person.name}`, `${person.name} için diğer işlemler`)
+}
+
+function setPersonMenu(personId: string, open: boolean) {
+  if (open) openActionsFor.value = personId
+  else if (openActionsFor.value === personId) openActionsFor.value = null
+}
+
+function selectPersonAction(action: string | number, person: IPerson) {
+  if (action === 'account' && canManageAccess.value) emit('manage-account', person)
+  if (action === 'edit' && canManageDirectory.value) peoplePopup.value?.openModal(person, 'update')
+  if (action === 'delete' && canManageDirectory.value) deletePerson(person)
+}
 const search = ref('')
 const appliedSearch = ref('')
 const page = ref(1)
@@ -217,31 +291,11 @@ const assignmentPage = ref(1)
 const assignmentCount = ref(0)
 const assignmentLoading = ref(false)
 let assignmentRevision = 0
-const assignmentEditor = ref<InstanceType<typeof ResponsiblePopup>>()
-const loadingPanels = ref(false)
-async function assignPerson() {
+function assignPerson() {
   const person = selectedPerson.value
-  if (!person || loadingPanels.value || !store.canManageProject(props.project)) return
-  loadingPanels.value = true
-  try {
-    await store.fetchPanels()
-    if (!showAssignments.value || person !== selectedPerson.value) return
-    assignmentEditor.value?.openModal(
-      {
-        project: props.project,
-        person_id: person.person_id,
-        name: person.name,
-        email: person.email,
-        panel: null,
-        responsibility_role: ''
-      },
-      'new'
-    )
-  } catch (e) {
-    assignmentError.value = formatApiErrorFeedback(e)
-  } finally {
-    loadingPanels.value = false
-  }
+  if (!person || !canManageAssignments.value) return
+  showAssignments.value = false
+  emit('assign-person', person)
 }
 
 async function loadAssignments() {
@@ -251,11 +305,7 @@ async function loadAssignments() {
   assignmentError.value = ''
   assignments.value = []
   try {
-    const result = await fetchPersonAssignments(
-      props.project,
-      selectedPerson.value.id,
-      assignmentPage.value
-    )
+    const result = await fetchPersonAssignments(selectedPerson.value.id, assignmentPage.value)
     if (request === assignmentRevision) {
       assignments.value = result.results
       assignmentCount.value = result.count
@@ -300,3 +350,53 @@ function confirmRemove(item: PersonAssignment) {
   })
 }
 </script>
+
+<style scoped>
+.people-directory {
+  --organization-filter-width: 100%;
+}
+
+.people-table {
+  table-layout: fixed;
+  overflow-wrap: anywhere;
+}
+
+.people-column-name {
+  width: 33%;
+}
+
+.people-column-email {
+  width: 39%;
+}
+
+.people-secondary {
+  display: block;
+}
+
+.people-count {
+  margin-inline-end: auto;
+}
+
+@container (max-width: 650px) {
+  .people-table :is(th, td) {
+    padding-inline: 8px;
+  }
+
+  .people-column-name {
+    width: 30%;
+  }
+
+  .people-column-email {
+    width: 36%;
+  }
+
+  .people-assignments {
+    max-width: 100%;
+    height: auto;
+    padding: 6px 8px;
+    white-space: normal;
+    line-height: inherit;
+    text-align: start;
+  }
+}
+</style>
