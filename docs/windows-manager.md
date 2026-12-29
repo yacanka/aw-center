@@ -147,3 +147,13 @@ Tam çevrimdışı paket için hedef seçerseniz Manager oraya yazar. Varsayıla
 Kurulan Python ve npm paketleri çalışma ortamında kalır. Paket indirmeleri geçicidir. Manager’ın yönettiği sürümlerde kurulu dosyalar katalogdaki bütünlük kaydıyla doğrulanabiliyorsa kurulum ayrıca arşiv saklamaz. Tamamen çevrimdışı yeniden kurulum için seçtiğiniz depoyu veya dışa aktardığınız paketi saklayın.
 
 Windows x64 üzerinde CPython 3.11 ve Tk ile repository kökünden `python scripts/build_manager.py --output AWCenterManager-windows-x64.zip` komutunu çalıştırın. Derleyici ZIP’i ve arşivin SHA-256 değerini içeren `.sha256` dosyasını üretir. Dosya bazında bütünlük manifesti ZIP’in içinde bulunur. Paketleme ve dağıtım doğrulamaları günlük Manager çalıştırmasından bağımsızdır.
+
+### GitHub Actions kontrolleri
+
+Her push ve pull request için Windows üzerinde Manager sözleşmeleri, başlangıç, izinler, güvenlik duvarı, TLS ve araç doğrulamaları çalışır. Yalnızca uygulama arayüzü değiştiğinde bu kontroller tamamlanır ve Manager ZIP’i üretilmez. Genel CI ve Certification Dashboard kontrolleri kendi kurallarını izler.
+
+Manager, launcher, paketleme, kurulum araçları, ilgili testler, bağımlılık kilitleri veya Manager iş akışı değiştiğinde kaynak kurulumu, ZIP üretimi ve yedi paketli Windows denemesi de çalışır. [İş akışındaki](../.github/workflows/manager-windows.yml) `scope` işi tüm push farkını veya pull request’in hedef dalla birleşmiş hâlini karşılaştırır. Taşınan dosyaların eski yolu da denetlenir. Yeni dalda veya karşılaştırma yapılamadığında tam kontrol seçilir.
+
+Her etiket, `release/*` dalı, bu dalları hedefleyen pull request’ler ve her gece Türkiye saatiyle 01:17 için planlanan koşu tam doğrulamayı başlatır. Dağıtımdan önce ilgili sürümün tam doğrulamasını kontrol edin. Gerektiğinde **Actions → Portable Windows desktop manager → Run workflow** üzerinden hedef dalı seçin.
+
+Tam koşuda Python, Node.js ve npm arşivlerinin önbellek anahtarı `scripts/launcher/installation_catalog.json` içeriğine bağlıdır. Her kullanımda dosya listesi ve SHA-256 değerleri yeniden doğrulanır. Eksik veya değiştirilmiş bir arşiv doğrulamayı durdurur. Kurulu ortamlar, Manager ZIP’i ve kabul sonuçları her tam koşuda yeniden oluşturulur.

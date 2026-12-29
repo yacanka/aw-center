@@ -296,8 +296,31 @@ class DeploymentContractTests(SimpleTestCase):
     def test_manager_acceptance_requires_both_package_and_contracts(self):
         jobs = yaml.safe_load(self.read(".github/workflows/manager-windows.yml"))["jobs"]
         self.assertTrue({"windows-manager", "manager-contracts"}.issubset(jobs["native-acceptance"]["needs"]))
-        self.assertNotIn("needs", jobs["windows-manager"])
         self.assertNotIn("needs", jobs["manager-contracts"])
+        self.assertNotIn("if", jobs["manager-contracts"])
+        for name in ("windows-manager", "source-acceptance"):
+            self.assertEqual(jobs[name]["needs"], "scope")
+            self.assertEqual(jobs[name]["if"], "needs.scope.outputs.full == 'true'")
+
+    def test_manager_release_and_runtime_cache_guards(self):
+        workflow = yaml.safe_load(self.read(".github/workflows/manager-windows.yml"))
+        events = workflow[True]  # PyYAML interprets the key "on" as a boolean.
+        self.assertTrue(events["schedule"])
+        self.assertIn("workflow_dispatch", events)
+        self.assertIsNone(events["push"])  # Includes every tag, without a changed-file limit.
+        self.assertIn("pull_request", events)
+        self.assertEqual(workflow["permissions"], {"contents": "read"})
+        steps = workflow["jobs"]["windows-manager"]["steps"]
+        cache = next(i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/cache@"))
+        self.assertRegex(steps[cache]["uses"], r"^actions/cache@[0-9a-f]{40}$")
+        self.assertIn("hashFiles('scripts/launcher/installation_catalog.json')", steps[cache]["with"]["key"])
+        self.assertNotIn("restore-keys", steps[cache]["with"])
+        verify = next(i for i, step in enumerate(steps) if "verify_runtime_payload" in step.get("run", ""))
+        build = next(i for i, step in enumerate(steps) if "python scripts/build_manager.py" in step.get("run", ""))
+        self.assertLess(cache, verify)
+        self.assertLess(verify, build)
+        self.assertNotIn("if", steps[verify])
+        self.assertIn("--repository", steps[build]["run"])
 
     def test_container_canary_uses_a_process_local_mailbox(self):
         steps = yaml.safe_load(self.read(".github/workflows/ci.yml"))["jobs"]["container"]["steps"]

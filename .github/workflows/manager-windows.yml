@@ -2,58 +2,57 @@ name: Portable Windows desktop manager
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '17 22 * * *' # 01:17 Europe/Istanbul
   push:
-    paths:
-      - AWCenterManager.pyw
-      - scripts/manager/**
-      - scripts/launcher/**
-      - scripts/build_manager.py
-      - scripts/manager_windows_acceptance.py
-      - scripts/tests/**
-      - packaging/**
-      - .github/workflows/manager-windows.yml
-      - scripts/*certification*.py
-      - scripts/certification_viewer/**
-      - backend/compliance/**
-      - backend/projects/registry.py
-      - backend/projects/types.py
-      - frontend/vite.viewer.config.ts
-      - frontend/src/**
-      - frontend/package-lock.json
-      - frontend/package.json
-      - frontend/scripts/*mermaid-renderer*.mjs
-      - requirements.txt
   pull_request:
-    paths:
-      - AWCenterManager.pyw
-      - scripts/manager/**
-      - scripts/launcher/**
-      - scripts/build_manager.py
-      - scripts/manager_windows_acceptance.py
-      - scripts/tests/**
-      - packaging/**
-      - .github/workflows/manager-windows.yml
-      - scripts/*certification*.py
-      - scripts/certification_viewer/**
-      - backend/compliance/**
-      - backend/projects/registry.py
-      - backend/projects/types.py
-      - frontend/vite.viewer.config.ts
-      - frontend/src/**
-      - frontend/package-lock.json
-      - frontend/package.json
-      - frontend/scripts/*mermaid-renderer*.mjs
-      - requirements.txt
 
 permissions:
   contents: read
 
+# PR diffs are cumulative. A later incremental push must not cancel a full check.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  scope:
+    name: Select Windows acceptance checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.changes.outputs.full }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: changes
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Compare the entire push or the PR merge against its base. Missing history,
+          # new branches and comparison errors must never select the shorter path.
+          full=true
+          if [[ "$GITHUB_EVENT_NAME" == pull_request || ( "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/* ) ]] &&
+             [[ "$GITHUB_REF" != refs/heads/release/* && "$GITHUB_BASE_REF" != release/* ]] &&
+             [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$BASE" != 0000000000000000000000000000000000000000 ]] &&
+             git diff --quiet --no-renames "$BASE" HEAD -- \
+               AWCenterManager.pyw AWCenter.cmd launcher.py .python-version \
+               scripts/manager scripts/launcher scripts/build_manager.py scripts/manager_windows_acceptance.py \
+               scripts/tests/manager scripts/tests/launcher scripts/tests/packaging packaging \
+               'scripts/*certification*.py' scripts/certification_viewer backend/users/initial_admin.py \
+               requirements.in requirements.txt frontend/package.json frontend/package-lock.json \
+               frontend/vite.viewer.config.ts 'frontend/scripts/*mermaid-renderer*.mjs' \
+               .github/workflows/manager-windows.yml; then
+            full=false
+          fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+
   source-acceptance:
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
     name: Source .pyw - online first use and offline restart
     runs-on: windows-latest
     timeout-minutes: 120
@@ -145,6 +144,8 @@ jobs:
           if-no-files-found: warn
 
   windows-manager:
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
     runs-on: windows-latest
     timeout-minutes: 120
     env:
@@ -186,8 +187,19 @@ jobs:
           "%RUNNER_TEMP%\dashboard-builder\Scripts\python.exe" scripts/build_certification_viewer.py
           if errorlevel 1 exit /b 1
           "%RUNNER_TEMP%\dashboard-builder\Scripts\python.exe" scripts/verify_certification_exe.py
+      - name: Cache only pinned Python, Node and npm archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/manager-runtimes
+          key: manager-runtimes-windows-x64-v1-${{ hashFiles('scripts/launcher/installation_catalog.json') }}
+      - name: Verify cached archives against the reviewed catalog or fetch on a miss
+        run: >-
+          python -c "import os, pathlib; from scripts import build_manager as builder;
+          root = pathlib.Path(os.environ['RUNNER_TEMP']) / 'manager-runtimes';
+          builder.verify_runtime_payload(root, builder._runtime_metadata(builder.load_catalog()))
+          if root.exists() else builder.prepare_runtime_payload(root, builder.SourceSettings())"
       - name: Build portable windowed ZIP with reviewed runtime archives
-        run: python scripts/build_manager.py --output "%RUNNER_TEMP%\AWCenterManager-windows-x64.zip"
+        run: python scripts/build_manager.py --repository "%RUNNER_TEMP%\manager-runtimes" --output "%RUNNER_TEMP%\AWCenterManager-windows-x64.zip"
       - name: Verify the ZIP contains the tested dashboard template
         run: python -c "import hashlib, os, pathlib, zipfile; name='packaging/dist/CertificationDashboard.exe'; archive=pathlib.Path(os.environ['RUNNER_TEMP'])/'AWCenterManager-windows-x64.zip'; assert hashlib.sha256(zipfile.ZipFile(archive).read(name)).digest() == hashlib.sha256(pathlib.Path(name).read_bytes()).digest()"
       - name: Upload Manager ZIP and archive checksum
