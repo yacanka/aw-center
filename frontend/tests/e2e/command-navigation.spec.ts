@@ -425,6 +425,73 @@ test('language preference, system theme and reduced motion update the active she
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
 })
 
+test('sidebar brand replaces Home and follows the same collapse transition as the menu', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await routeShellApi(page, 'dark')
+  await page.goto('/app/teamcenter')
+  const brand = page.getByRole('link', { name: 'AW Center', exact: true })
+  const label = brand.getByText('AW Center', { exact: true })
+  const logo = brand.locator('img')
+  const brandRow = brand.locator('.n-menu-item-content')
+  const nav = page.getByRole('navigation', { name: 'Main navigation' })
+  const menuRow = nav.locator('.n-menu-item-content').first()
+  const toggle = page.locator('.n-layout-toggle-button')
+
+  await expect(brand).toHaveAttribute('href', '/app/home')
+  await expect(nav.getByRole('menuitem', { name: 'Home', exact: true })).toHaveCount(0)
+  await expect(label).toHaveCSS('opacity', '1')
+  for (const property of [
+    'transition-property',
+    'transition-duration',
+    'transition-timing-function'
+  ]) {
+    await expect(brandRow).toHaveCSS(
+      property,
+      await menuRow.evaluate((el, name) => getComputedStyle(el).getPropertyValue(name), property)
+    )
+  }
+  await brand.hover()
+  const menuInsets = await menuRow.evaluate((el) => {
+    const highlight = getComputedStyle(el, '::before')
+    return [highlight.left, highlight.right]
+  })
+  expect(
+    await brandRow.evaluate((el) => {
+      const highlight = getComputedStyle(el, '::before')
+      return [highlight.left, highlight.right]
+    })
+  ).toEqual(menuInsets)
+  await expect
+    .poll(() => brandRow.evaluate((el) => getComputedStyle(el, '::before').backgroundColor))
+    .not.toBe('rgba(0, 0, 0, 0)')
+  const labelBox = (await label.boundingBox())!
+  await page.mouse.click(labelBox.x + 20, labelBox.y + labelBox.height / 2)
+  await expect(page).toHaveURL('/app/home')
+  await expect(brand).toHaveAttribute('aria-current', 'page')
+  await expect(brandRow).toHaveClass(/n-menu-item-content--selected/)
+  await page.goBack()
+  await expect(page).toHaveURL('/app/teamcenter')
+
+  await toggle.click()
+  await expect(label).toHaveCSS('opacity', '0')
+  await expect(brandRow).toHaveCSS('padding-left', '21px')
+  await expect(menuRow).toHaveCSS('padding-left', '21px')
+  const logoBox = (await logo.boundingBox())!
+  await page.mouse.click(logoBox.x + logoBox.width / 2, logoBox.y + logoBox.height / 2)
+  await expect(page).toHaveURL('/app/home')
+  await page.goBack()
+  await expect(label).toHaveCSS('opacity', '0')
+  await brand.press('Enter')
+  await expect(page).toHaveURL('/app/home')
+
+  await toggle.click()
+  await expect(label).toHaveCSS('opacity', '1')
+  await expect(brandRow).toHaveCSS('padding-left', '16px')
+  await expect(menuRow).toHaveCSS('padding-left', '16px')
+})
+
 test('sidebar exposes right-hand hints and keeps admin tools separate', async ({
   page
 }, testInfo) => {

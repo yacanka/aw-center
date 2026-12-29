@@ -2,18 +2,25 @@
 import { computed, h, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useThemeVars, type MenuOption } from 'naive-ui'
-import { menuKey, type ProjectMenuOption } from '@/app/services/mainMenu'
+import {
+  EXPANDED_SIDEBAR_MENU_THEME,
+  HOME_MENU_PATH,
+  menuKey,
+  SIDEBAR_MENU_GEOMETRY,
+  type ProjectMenuOption
+} from '@/app/services/mainMenu'
 
 const props = defineProps<{ options: ProjectMenuOption[]; collapsed: boolean }>()
 const router = useRouter()
 const route = useRoute()
 const theme = useThemeVars()
 const hint = ref<{ text: string; x: number; y: number }>()
-const visibleOptions = computed(() =>
-  props.collapsed
-    ? props.options.flatMap((item) => (item.type === 'group' ? (item.children ?? []) : [item]))
-    : props.options
-)
+const visibleOptions = computed(() => {
+  const options = props.options.filter((item) => item.key !== HOME_MENU_PATH)
+  return props.collapsed
+    ? options.flatMap((item) => (item.type === 'group' ? (item.children ?? []) : [item]))
+    : options
+})
 
 const selected = computed(() => menuKey(route))
 
@@ -70,12 +77,9 @@ function navigate(key: string) {
   <nav class="sider-navigation" aria-label="Main navigation" @scroll="hideHint">
     <n-menu
       :options="visibleOptions"
-      :theme-overrides="collapsed ? undefined : { itemHeight: '34px' }"
+      :theme-overrides="collapsed ? undefined : EXPANDED_SIDEBAR_MENU_THEME"
       :value="selected"
-      :collapsed-width="64"
-      :collapsed-icon-size="22"
-      :root-indent="16"
-      :indent="16"
+      v-bind="SIDEBAR_MENU_GEOMETRY"
       :node-props="nodeProps"
       :render-label="renderLabel"
       accordion

@@ -44,6 +44,15 @@ export type ProjectMenuOption = MenuOption & {
 export const MAIN_MENU_OPTIONS_KEY: InjectionKey<ComputedRef<ProjectMenuOption[]>> =
   Symbol('mainMenuOptions')
 
+export const HOME_MENU_PATH = '/home'
+export const EXPANDED_SIDEBAR_MENU_THEME = { itemHeight: '34px' } as const
+export const SIDEBAR_MENU_GEOMETRY = {
+  collapsedWidth: 64,
+  collapsedIconSize: 22,
+  rootIndent: 16,
+  indent: 16
+} as const
+
 /** Map page and tab routes to the corresponding sidebar entry. */
 export function menuKey(route: RouteLocationNormalizedLoaded): string {
   if (
@@ -100,7 +109,12 @@ export function createMainMenuOptions(
       (user.is_staff && hasEffectivePermission(user, 'orgs.manage_project_roles')))
   return filterNavigationByAccess<ProjectMenuOption>(
     [
-      item('Home', '/home', Home24Regular, 'Find tools, ask the assistant or review alerts.'),
+      item(
+        'Home',
+        HOME_MENU_PATH,
+        Home24Regular,
+        'Find tools, ask the assistant or review alerts.'
+      ),
       item(
         'My Jobs',
         '/jobs',

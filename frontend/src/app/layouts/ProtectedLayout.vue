@@ -9,15 +9,23 @@
       bordered
       collapse-mode="width"
       :collapsed="collapsed"
-      :collapsed-width="64"
+      :collapsed-width="SIDEBAR_MENU_GEOMETRY.collapsedWidth"
       :width="240"
       :show-trigger="!isNarrow"
       class="transparent protected-sider"
       @update:collapsed="handleCollapsedUpdate"
     >
-      <div v-if="route.name === 'compdocs' && !collapsed" class="register-brand">
-        <n-icon :size="36"><Send24Filled /></n-icon> AW Center
-      </div>
+      <RouterLink :to="{ name: 'home' }" class="protected-brand" aria-label="AW Center">
+        <!-- Reuse the menu transitions while the enclosing link handles interaction. -->
+        <div inert>
+          <n-menu
+            v-bind="SIDEBAR_MENU_GEOMETRY"
+            :options="brandOptions"
+            :value="route.name === 'home' ? HOME_MENU_PATH : null"
+            :theme-overrides="collapsed ? undefined : EXPANDED_SIDEBAR_MENU_THEME"
+          />
+        </div>
+      </RouterLink>
       <MainNavigation :options="menuOptions" :collapsed="collapsed" />
       <Profile :collapsed="collapsed" />
     </n-layout-sider>
@@ -64,10 +72,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, provide, watch, defineAsyncComponent } from 'vue'
-import { Send24Filled, Sparkle24Regular } from '@vicons/fluent'
-import { useThemeVars } from 'naive-ui'
-import { RouterView, useRoute } from 'vue-router'
+import { ref, computed, provide, watch, defineAsyncComponent, h } from 'vue'
+import { Sparkle24Regular } from '@vicons/fluent'
+import { useThemeVars, type MenuOption } from 'naive-ui'
+import { RouterLink, RouterView, useRoute } from 'vue-router'
 import MainNavigation from '@/app/components/navigation/MainNavigation.vue'
 import ParticleBackground from '@/shared/components/ParticleBackground.vue'
 import Profile from '@/features/session/pages/Profile.vue'
@@ -78,7 +86,13 @@ import { useReleaseNotesStore } from '@/app/stores/releaseNotes'
 import type { ErrorFeedback } from '@/shared/api/apiError'
 import { errorText } from '@/shared/api/errorLanguage'
 import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
-import { createMainMenuOptions, MAIN_MENU_OPTIONS_KEY } from '@/app/services/mainMenu'
+import {
+  createMainMenuOptions,
+  EXPANDED_SIDEBAR_MENU_THEME,
+  HOME_MENU_PATH,
+  MAIN_MENU_OPTIONS_KEY,
+  SIDEBAR_MENU_GEOMETRY
+} from '@/app/services/mainMenu'
 import CommandPalette from '@/app/components/navigation/CommandPalette.vue'
 import { provideFollowMonitor } from '@/features/compliance/composables/useFollowMonitor'
 import { provideJobAttention } from '@/features/attention/composables/useJobAttention'
@@ -86,6 +100,13 @@ import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalo
 import { useMediaQuery } from '@/shared/composables/mediaQuery'
 
 const themeVars = useThemeVars()
+const brandOptions: MenuOption[] = [
+  {
+    key: HOME_MENU_PATH,
+    label: 'AW Center',
+    icon: () => h('img', { src: '/app/icons/pwa-192.png', alt: '', width: 32, height: 32 })
+  }
+]
 const userStore = useSessionStore()
 const projectCatalog = useProjectCatalogStore()
 const projectProblem = ref<ErrorFeedback>('')
@@ -194,19 +215,35 @@ async function loadProjectRegistry() {
   overflow: hidden;
 }
 
-.register-brand {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 10px 18px;
-  font-size: 24px;
-  font-weight: 750;
-  letter-spacing: -0.04em;
-  color: v-bind('themeVars.textColor1');
+.protected-brand {
+  flex: none;
+  overflow: hidden;
+  text-decoration: none;
 }
-.register-brand .n-icon {
-  color: v-bind('themeVars.primaryColor');
-  transform: rotate(-26deg);
+.protected-brand:hover :deep(.n-menu-item-content::before) {
+  background-color: var(--n-item-color-hover);
+}
+.protected-brand:hover :deep(.n-menu-item-content--selected::before) {
+  background-color: var(--n-item-color-active-hover);
+}
+.protected-brand:focus-visible {
+  outline: none;
+}
+.protected-brand:focus-visible :deep(.n-menu-item-content::before) {
+  outline: 2px solid v-bind('themeVars.primaryColor');
+  outline-offset: -2px;
+}
+.protected-brand :deep(.n-menu:not(.n-menu--collapsed) .n-menu-item) {
+  margin-top: 2px;
+}
+.protected-brand :deep(.n-menu-item-content-header) {
+  font-size: v-bind('themeVars.fontSizeHuge');
+  font-weight: v-bind('themeVars.fontWeightStrong');
+}
+.protected-brand :deep(img) {
+  flex: none;
+  width: 1.35em;
+  height: 1.35em;
 }
 .register-shell .protected-main {
   background: color-mix(
