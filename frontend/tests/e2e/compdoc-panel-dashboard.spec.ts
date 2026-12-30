@@ -44,7 +44,8 @@ for (const theme of ['light', 'dark'] as const) {
               is_superuser: true
             }
           }
-        else if (path === '/api/users/preferences/') body = { theme, has_particles: false }
+        else if (path === '/api/users/preferences/')
+          body = { theme, language: 'en', has_particles: false }
         else if (path === '/api/projects/items/bkm/artwork/')
           return route.fulfill({
             body: Buffer.from(projectImageBase64, 'base64'),
@@ -167,14 +168,14 @@ for (const theme of ['light', 'dark'] as const) {
         'text-decoration-line',
         'none'
       )
-      const refresh = page.getByRole('button', { name: 'Yenile', exact: true })
+      const refresh = page.getByRole('button', { name: 'Refresh', exact: true })
       await expect(refresh).toHaveCount(0)
       await page.getByRole('button', { name: 'Quick command' }).click()
       const commands = page.getByRole('combobox', { name: 'Search application commands' })
       await commands.fill('Projeler')
       await commands.press('Enter')
       await expect(page).toHaveURL(/\/app\/projects$/)
-      await page.getByText('Genel bakış', { exact: true }).click()
+      await page.getByText('Overview', { exact: true }).click()
       await expect(page.getByText('MMU', { exact: true })).toBeVisible()
       hasCertificate = true
       await refresh.click()
