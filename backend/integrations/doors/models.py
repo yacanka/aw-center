@@ -30,3 +30,25 @@ class DoorsObject:
             "level": self.level,
             "attributes": self.attributes,
         }
+
+
+class DoorsObjectPage(list[DoorsObject]):
+    """List-compatible first page for existing callers, with explicit continuation."""
+
+    def __init__(self, items, *, offset: int, limit: int, has_more: bool):
+        super().__init__(items)
+        self.offset = offset
+        self.limit = limit
+        self.has_more = has_more
+        self.next_offset = offset + len(self) if has_more else None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "count": len(self),
+            "results": [item.to_dict() for item in self],
+            "offset": self.offset,
+            "limit": self.limit,
+            "has_more": self.has_more,
+            "next_offset": self.next_offset,
+            "truncated": self.has_more,
+        }

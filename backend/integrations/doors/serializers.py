@@ -2,7 +2,10 @@ import math
 
 from rest_framework import serializers
 
-DEFAULT_ATTRIBUTES = ["Object Heading", "Object Text"]
+from .baselines import validate_versions
+from .builder_metadata import validate_database_path
+from .builder_objects import DEFAULT_ATTRIBUTES, MAX_ABSOLUTE_NUMBER, MAX_PAGE_SIZE, validate_attributes
+
 MAX_SCRIPT_MAPPINGS = 50
 
 
@@ -17,19 +20,68 @@ class ObjectReadSerializer(ModuleSerializer):
 
     attributes = serializers.ListField(
         child=serializers.CharField(max_length=256, trim_whitespace=True),
-        default=DEFAULT_ATTRIBUTES,
+        default=list(DEFAULT_ATTRIBUTES),
         min_length=1,
         max_length=50,
     )
 
 
-class ObjectListSerializer(ObjectReadSerializer):
+class SelectedAttributesSerializer(ObjectReadSerializer):
+    """Keep selected fields unambiguous in object dictionaries and diffs."""
+
+    def validate_attributes(self, attributes):
+        try:
+            validate_attributes(attributes)
+        except ValueError as error:
+            raise serializers.ValidationError(str(error)) from error
+        return attributes
+
+
+class BaselineComparisonSerializer(SelectedAttributesSerializer):
+    from_baseline = serializers.CharField(max_length=256)
+    to_baseline = serializers.CharField(max_length=256)
+
+    def validate(self, attrs):
+        try:
+            validate_versions(attrs["from_baseline"], attrs["to_baseline"])
+        except ValueError as error:
+            raise serializers.ValidationError(str(error)) from error
+        return attrs
+
+
+class ObjectListSerializer(SelectedAttributesSerializer):
     """Validate a bounded DOORS object list request."""
 
     loop = serializers.ChoiceField(
         choices=("module", "entire", "all", "document"), default="entire"
     )
-    limit = serializers.IntegerField(default=250, min_value=1, max_value=1000)
+    limit = serializers.IntegerField(default=250, min_value=1, max_value=MAX_PAGE_SIZE)
+    offset = serializers.IntegerField(required=False, min_value=0, max_value=MAX_ABSOLUTE_NUMBER)
+
+
+class ObjectSearchSerializer(ObjectListSerializer):
+    query = serializers.CharField(max_length=1024)
+    case_sensitive = serializers.BooleanField(default=False)
+
+
+def _validate_database_path(value):
+    try:
+        validate_database_path(value)
+    except ValueError as error:
+        raise serializers.ValidationError(str(error)) from error
+
+
+class ProjectListSerializer(serializers.Serializer):
+    limit = serializers.IntegerField(default=MAX_PAGE_SIZE, min_value=1, max_value=MAX_PAGE_SIZE)
+
+
+class ModuleListSerializer(ProjectListSerializer):
+    project_path = serializers.CharField(max_length=1024, validators=[_validate_database_path])
+
+
+class ObjectMetadataSerializer(ProjectListSerializer):
+    module_path = serializers.CharField(max_length=1024, validators=[_validate_database_path])
+    absolute_number = serializers.IntegerField(min_value=1, max_value=MAX_ABSOLUTE_NUMBER)
 
 
 class ModuleExportSerializer(ModuleSerializer):

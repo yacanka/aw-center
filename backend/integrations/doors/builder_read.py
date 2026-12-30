@@ -4,7 +4,8 @@ from collections.abc import Iterable
 
 from django.conf import settings
 
-from .builder_common import open_module, attribute_fragments
+from .builder_common import DATABASE_PATH_DXL, open_module, attribute_fragments
+from .builder_objects import object_page
 from .escape import dxl_quote
 
 # Attribute discovery does not read object values or use the export column limit.
@@ -52,26 +53,6 @@ if (!null awc_open_error || null module) {{
 }} else {{
     awc_ok("MODULE_OPENED")
     if (awc_owns_module) close(module, false)
-}}
-'''.strip()
-
-LIST_TEMPLATE = r'''
-noError
-{open_statement}
-string awc_open_error = lastError
-if (!null awc_open_error || null module) {{
-    awc_error("OPEN_MODULE", awc_open_error)
-}} else {{
-    {declarations}
-    Object object
-    int awc_count = 0
-    for object in {iterable} do {{
-        if (awc_count >= {limit}) break
-        awc_emit("OBJECT\t" (object."Absolute Number" "") "\t" (awc_escape(identifier(object))"") "\t" (level(object) "") {fields})
-        awc_count++
-    }}
-    if (awc_owns_module) close(module, false)
-    awc_ok("LIST_OBJECTS_DONE")
 }}
 '''.strip()
 
@@ -189,6 +170,34 @@ def check_module(module_path: str, mode: str = "read") -> str:
     return CHECK_TEMPLATE.format(open_statement=open_module(module_path, mode))
 
 
+def verify_export_target(module_path: str) -> str:
+    """Collect identity and the absolute path in the same read-only desktop call."""
+    return DATABASE_PATH_DXL + rf'''
+noError
+{open_module(module_path, "read")}
+string awc_open_error = lastError
+if (!null awc_open_error || null module) {{
+    awc_error("OPEN_MODULE", "")
+}} else {{
+    noError
+    string awc_db = getDatabaseIdentifier()
+    string awc_path = awc_database_path(name(module), getParentFolder(module))
+    Item awc_item = item(awc_path)
+    bool awc_valid = !null awc_item && !isDeleted(awc_item) && type(awc_item) == "Formal"
+    if (awc_owns_module) {{
+        bool awc_closed = close(module, false)
+        if (!awc_closed) awc_valid = false
+    }}
+    if (!null lastError || !awc_valid || awc_path != {dxl_quote(module_path)} || null awc_db) {{
+        awc_error("OPEN_MODULE", "")
+    }} else {{
+        awc_emit("TARGET\t" (awc_escape(awc_db)) "\t" (awc_escape(awc_path)))
+        awc_ok("TARGET_VERIFIED")
+    }}
+}}
+'''
+
+
 def list_attributes(module_path: str) -> str:
     """Read only object attribute names; reject an incomplete discovery list."""
     return ATTRIBUTES_TEMPLATE.format(
@@ -196,20 +205,9 @@ def list_attributes(module_path: str) -> str:
     )
 
 
-def list_objects(module_path: str, attributes: Iterable[str], loop: str, limit: int) -> str:
-    """Build bounded DXL that lists module objects."""
-    if loop not in {"module", "entire", "all", "document"}:
-        raise ValueError("Unsupported DOORS object loop.")
-    declarations, fields, _ = attribute_fragments(attributes)
-    fields = "".join(f' "\\t" ({field}"")' for field in fields)
-    iterable = "module" if loop == "module" else f"{loop}(module)"
-    return LIST_TEMPLATE.format(
-        open_statement=open_module(module_path, "read"),
-        declarations=declarations,
-        iterable=iterable,
-        limit=int(limit),
-        fields=fields,
-    )
+def list_objects(module_path: str, attributes: Iterable[str], loop: str, limit: int, offset: int = 0) -> str:
+    """List a bounded page, preserving the selected DOORS iterator."""
+    return object_page(module_path, list(attributes), loop, limit, offset)
 
 
 def get_object(module_path: str, absolute_number: int, attributes: Iterable[str]) -> str:

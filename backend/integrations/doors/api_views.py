@@ -17,11 +17,13 @@ from jobs.services import create_job
 from users.dashboard_role import is_dashboard_user
 
 from .serializers import (
+    BaselineComparisonSerializer,
     ModuleSerializer,
     ModuleExportSerializer,
     ObjectCreateSerializer,
     ObjectDetailSerializer,
     ObjectListSerializer,
+    ObjectSearchSerializer,
     ObjectUpdateSerializer,
     RequirementLinkSerializer,
 )
@@ -79,6 +81,30 @@ def create_object_list_job(request):
         ObjectListSerializer,
         "list_objects",
         "List DOORS objects",
+    )
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def create_object_search_job(request):
+    return enqueue_read_job(
+        request, ObjectSearchSerializer, "search_objects", "Search DOORS objects",
+    )
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def create_baseline_list_job(request):
+    return enqueue_read_job(
+        request, ModuleSerializer, "list_baselines", "List DOORS baselines",
+    )
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def create_baseline_compare_job(request):
+    return enqueue_read_job(
+        request, BaselineComparisonSerializer, "compare_baselines", "Compare DOORS baselines",
     )
 
 

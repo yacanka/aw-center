@@ -6,6 +6,26 @@ from .config import RESULT_MODE_APPLICATION, RESULT_MODE_FILE
 from collections.abc import Iterable
 from .escape import dxl_quote
 
+DATABASE_PATH_DXL = r'''
+string awc_database_path(string item_name, Folder ancestor) {
+    // fullName starts at the nearest project. Walk parent folders to make
+    // comparisons and receipts unambiguous across nested projects.
+    if (null ancestor) {
+        return "/"
+    }
+    string absolute_path = "/" item_name
+    while (!null ancestor) {
+        Folder next_ancestor = getParentFolder(ancestor)
+        if (null next_ancestor) {
+            break
+        }
+        absolute_path = "/" (name(ancestor)) absolute_path
+        ancestor = next_ancestor
+    }
+    return absolute_path
+}
+'''.strip()
+
 COMMON_DXL = r'''
 string awc_escape(string value) {
     if (null value) return "\\N"
@@ -178,3 +198,26 @@ def attribute_fragments(attributes: Iterable[str]) -> tuple[str, list[str], list
 
 def create_func_declarations(*declarations):
     return "\n".join(declarations)
+
+
+def checked_module_read(module_path: str, body: str, completion: str, helpers: str = "") -> str:
+    """Run fixed read fragments, publishing completion only after a clean traversal."""
+    if not isinstance(module_path, str) or not module_path.strip() or "\x00" in module_path:
+        raise ValueError("Invalid DOORS module path.")
+    return f'''{helpers}
+noError
+{open_module(module_path, "read")}
+string awc_open_error = lastError
+if (!null awc_open_error || null module || null awc_ref_module) {{
+    if (awc_owns_module && !null module) close(module, false)
+    awc_error("OPEN_MODULE", "")
+}} else {{
+    string awc_issue = null
+    noError
+    {body}
+    if (awc_owns_module) close(module, false)
+    string awc_read_error = lastError
+    if (!null awc_read_error) awc_error("READ_MODULE", "")
+    else if (!null awc_issue) awc_error(awc_issue, "")
+    else awc_ok("{completion}")
+}}'''

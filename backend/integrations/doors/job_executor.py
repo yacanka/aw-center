@@ -137,6 +137,8 @@ SAFE_OPERATION_CODES = {
         "OBJECT_NOT_FOUND", "ATTRIBUTE_NOT_FOUND", "ATTRIBUTE_AMBIGUOUS", "MODULE_ALREADY_OPEN",
         "READ_ATTRIBUTE", "ATTRIBUTE_LIMIT", "SET_ATTRIBUTE", "SAVE_MODULE", "CREATE_OBJECT", "AMBIGUOUS_TARGET",
         "BASE_OBJECT_NOT_FOUND", "REFERENCE_OBJECT_LIMIT", "LINK_CANDIDATE_LIMIT", "TARGET_OBJECT_LIMIT",
+        "READ_MODULE", "BASELINE_LIMIT", "BASELINE_NOT_FOUND", "BASELINE_AMBIGUOUS", "SNAPSHOT_LIMIT",
+        "READ_LIMIT", "READ_LINK", "READ_CATALOG",
     )
 }
 
@@ -148,6 +150,14 @@ OPERATION_FAILURE_MESSAGES = {
     "DOORS_OBJECT_NOT_FOUND": "The requested object was not found in the module.",
     "DOORS_BASE_OBJECT_NOT_FOUND": "The relative object was not found in the module.",
     "DOORS_ATTRIBUTE_NOT_FOUND": "The requested attribute was not found in the module.",
+    "DOORS_BASELINE_LIMIT": "The module has too many baselines to list safely.",
+    "DOORS_BASELINE_NOT_FOUND": "A selected baseline is missing or unreadable. Reload the baseline list.",
+    "DOORS_BASELINE_AMBIGUOUS": "A selected baseline does not identify a single version.",
+    "DOORS_SNAPSHOT_LIMIT": "A baseline exceeds the comparison limit. No partial comparison was published.",
+    "DOORS_READ_MODULE": "The module could not be read completely. Check read permissions and try again.",
+    "DOORS_READ_LIMIT": "The DOORS read limit was exceeded. No partial result was published.",
+    "DOORS_READ_LINK": "A linked module could not be read.",
+    "DOORS_READ_CATALOG": "The DOORS hierarchy could not be read.",
 }
 
 PRE_WRITE_ERRORS = frozenset({

@@ -6,12 +6,17 @@ from pathlib import Path
 from automations.catalog import JSON_OPERATION_POLICY
 
 from .serializers import (
+    BaselineComparisonSerializer,
     ModuleSerializer,
     ModuleExportSerializer,
+    ModuleListSerializer,
     ObjectCreateSerializer,
     ObjectDetailSerializer,
     ObjectListSerializer,
+    ObjectMetadataSerializer,
+    ObjectSearchSerializer,
     ObjectUpdateSerializer,
+    ProjectListSerializer,
     RequirementLinkSerializer,
 )
 from .services import execute_with_client
@@ -19,12 +24,54 @@ from .exceptions import DoorsDxlError
 from .results import operation_result
 
 MAX_RESULT_BYTES = 10 * 1024 * 1024
+
+
+def _object_list(client, values):
+    if "offset" in values:
+        return client.list_objects_paginated(**values)
+    return client.list_objects(
+        values["module_path"], values["attributes"], values["loop"], values["limit"],
+    ).to_dict()
+
+
+def _baseline_list(client, values):
+    rows = client.list_baselines(values["module_path"])
+    return {
+        "type": "doors_baselines", "schema_version": 1, "module_path": values["module_path"],
+        "count": len(rows), "results": rows,
+    }
+
+
+def _listed(rows):
+    return {"count": len(rows), "results": rows}
+
+
+# Every callable is fixed here. No input string is ever resolved as a client method.
+READ_HANDLERS = {
+    "list_projects": (ProjectListSerializer, lambda client, values: _listed(client.list_projects(**values))),
+    "list_modules": (ModuleListSerializer, lambda client, values: _listed(client.list_modules(**values))),
+    "get_object_history": (
+        ObjectMetadataSerializer, lambda client, values: _listed(client.get_object_history(**values)),
+    ),
+    "get_incoming_links": (
+        ObjectMetadataSerializer, lambda client, values: _listed(client.get_incoming_links(**values)),
+    ),
+    "get_outgoing_links": (
+        ObjectMetadataSerializer, lambda client, values: _listed(client.get_outgoing_links(**values)),
+    ),
+    "list_objects": (ObjectListSerializer, _object_list),
+    "list_objects_paginated": (ObjectListSerializer, lambda client, values: client.list_objects_paginated(**values)),
+    "search_objects": (ObjectSearchSerializer, lambda client, values: client.search_objects(**values)),
+    "list_baselines": (ModuleSerializer, _baseline_list),
+    "compare_baselines": (BaselineComparisonSerializer, lambda client, values: client.compare_baselines(**values)),
+}
 READ_OPERATIONS = frozenset(
     {
+        *READ_HANDLERS,
         "check_applicable_disciplines",
         "check_module",
+        "verify_export_target",
         "get_object",
-        "list_objects",
         "export_module",
         "list_attributes",
     }
@@ -50,6 +97,11 @@ def execute_dxl(input_path, output_path):
                 "module_path": values["module_path"],
             }
         )
+    elif operation == "verify_export_target":
+        values = validated(ModuleSerializer, payload)
+        path = values["module_path"]
+        database_id = execute_with_client(lambda client: client.verify_export_target(path))
+        result = {"type": "doors_export_target", "module_path": path, "database_id": database_id}
     elif operation == "list_attributes":
         values = validated(ModuleSerializer, payload)
         attributes = execute_with_client(
@@ -95,21 +147,9 @@ def execute_dxl(input_path, output_path):
             ).to_dict()
         )
     else:
-        values = validated(ObjectListSerializer, payload)
-        result = execute_with_client(
-            lambda client: {
-                "results": [
-                    item.to_dict()
-                    for item in client.list_objects(
-                        values["module_path"],
-                        values["attributes"],
-                        values["loop"],
-                        values["limit"],
-                    )
-                ]
-            }
-        )
-        result["count"] = len(result["results"])
+        serializer, handler = READ_HANDLERS[operation]
+        values = validated(serializer, payload)
+        result = execute_with_client(lambda client: handler(client, values))
     return write_result(output_path, operation_result(operation, values, result))
 
 

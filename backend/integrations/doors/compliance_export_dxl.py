@@ -1,9 +1,10 @@
 """Render the allowlisted DXL used by the Compliance export adapter."""
 
+from .builder_common import DATABASE_PATH_DXL
 from .escape import dxl_quote
 
 
-TARGET_HELPERS = r'''
+TARGET_HELPERS = DATABASE_PATH_DXL + r'''
 void awc_export_error(string code) {
     if (awc_effect_possible && (code == "EXPORT_TARGET_UNAVAILABLE" || code == "EXPORT_WRITE_DENIED")) {
         // A new module can already exist even when its schema or access
@@ -11,24 +12,6 @@ void awc_export_error(string code) {
         code = "EXPORT_OBJECT_WRITE_FAILED"
     }
     awc_error(code, "")
-}
-
-string awc_database_path(string item_name, Folder ancestor) {
-    // fullName starts at the nearest project. Walk parent folders to make
-    // comparisons and receipts unambiguous across nested projects.
-    if (null ancestor) {
-        return "/"
-    }
-    string absolute_path = "/" item_name
-    while (!null ancestor) {
-        Folder next_ancestor = getParentFolder(ancestor)
-        if (null next_ancestor) {
-            break
-        }
-        absolute_path = "/" (name(ancestor)) absolute_path
-        ancestor = next_ancestor
-    }
-    return absolute_path
 }
 
 bool awc_find_target(Item &folder_item, Item &target_item) {

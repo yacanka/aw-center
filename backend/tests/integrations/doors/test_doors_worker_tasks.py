@@ -17,6 +17,7 @@ from integrations.doors.worker_tasks import (
 )
 from integrations.doors.job_executor import execute_doors_job
 from integrations.doors.exceptions import DoorsOperationError
+from integrations.doors.models import DoorsObjectPage
 from jobs.contracts import JobExecutionFailure, JobExecutionUncertain
 
 
@@ -62,7 +63,7 @@ class DoorsWorkerTaskTests(SimpleTestCase):
         client = Mock()
         item = Mock()
         item.to_dict.return_value = {"absolute_number": 42}
-        client.list_objects.return_value = [item]
+        client.list_objects.return_value = DoorsObjectPage([item], offset=0, limit=25, has_more=False)
         execute.side_effect = lambda operation: operation(client)
 
         _result, output = self.run_task(
@@ -80,6 +81,7 @@ class DoorsWorkerTaskTests(SimpleTestCase):
             "/Project/Module", ["Object Text"], "entire", 25
         )
         self.assertEqual(json.loads(output.read_text())["count"], 1)
+        self.assertFalse(json.loads(output.read_text())["has_more"])
 
     @patch("integrations.doors.worker_tasks.execute_with_client")
     def test_execute_dxl_exports_module_for_compliance_import(self, execute):
@@ -158,6 +160,41 @@ class DoorsWorkerTaskTests(SimpleTestCase):
     def test_execute_dxl_rejects_arbitrary_operation(self, execute):
         with self.assertRaises(WorkerTaskPayloadError):
             self.run_task(execute_dxl, {"operation": "raw_dxl", "script": "delete all"})
+        execute.assert_not_called()
+
+    @patch("integrations.doors.worker_tasks.execute_with_client")
+    def test_reserved_reads_validate_inputs_and_only_dispatch_the_named_method(self, execute):
+        client = Mock()
+        execute.side_effect = lambda operation: operation(client)
+        focus = {"module_path": "/P/M", "absolute_number": 9}
+        for operation, values in (
+            ("list_projects", {}), ("list_modules", {"project_path": "/P"}),
+            ("get_incoming_links", focus), ("get_outgoing_links", focus), ("get_object_history", focus),
+        ):
+            with self.subTest(operation=operation):
+                method = getattr(client, operation)
+                method.return_value = [{"result": operation}]
+                payload = {"operation": operation, "limit": 10, **values}
+                _, output = self.run_task(execute_dxl, payload)
+                method.assert_called_once_with(**values, limit=10)
+                result = json.loads(output.read_text())
+                self.assertEqual(result["operation_result"]["operation"], operation)
+                self.assertEqual(result["count"], 1)
+                self.assertEqual(result["results"], [{"result": operation}])
+
+    @patch("integrations.doors.worker_tasks.execute_with_client")
+    def test_read_worker_never_dispatches_external_mutations_or_unvalidated_reads(self, execute):
+        for payload in (
+            {"operation": "move_object", "confirm": True},
+            {"operation": "delete_link", "confirm": True},
+            {"operation": "list_projects", "script": "untrusted"},
+            {"operation": "list_modules", "project_path": "../P"},
+            {"operation": "get_incoming_links", "module_path": "/P/*", "absolute_number": 3},
+            {"operation": "get_object_history", "module_path": "/P/M", "absolute_number": 0},
+            {"operation": "list_objects_paginated", "module_path": "/P/M", "limit": 1001},
+        ):
+            with self.subTest(payload=payload), self.assertRaises(WorkerTaskPayloadError):
+                self.run_task(execute_dxl, payload)
         execute.assert_not_called()
 
     @patch("integrations.doors.worker_tasks.execute_with_client")

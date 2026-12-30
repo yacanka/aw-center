@@ -131,6 +131,67 @@ class DoorsExecutionPipelineTests(JobTestCase):
                 payload = self.download_success(self.execute_operation(route, data, payloads))
                 self.assertEqual(payload[expected_key], 1)
 
+    def test_pages_and_search_publish_usable_continuations(self):
+        values = {"module_path": "/P/M", "limit": 1}
+        for route, request, marker in (
+            ("object-list-jobs", values, "LIST_OBJECTS_DONE"),
+            ("object-list-jobs", {**values, "offset": 5}, "LIST_OBJECTS_DONE"),
+            ("object-search-jobs", {**values, "offset": 5, "query": "text"}, "SEARCH_OBJECTS_DONE"),
+        ):
+            with self.subTest(route=route, request=request):
+                result = f"OBJECT\t3\tR-3\t1\tHeading\tText\nTRUNCATED\nOK\t{marker}\n"
+                payload = self.download_success(self.execute_operation(route, request, [result]))
+                self.assertTrue(payload["has_more"])
+                self.assertTrue(payload["truncated"])
+                self.assertEqual(payload["next_offset"], request.get("offset", 0) + 1)
+                self.assertEqual(payload["count"], 1)
+
+    def test_baseline_jobs_publish_exact_owned_results_and_sanitize_failures(self):
+        values = {"module_path": "/P/M"}
+        rows = "BASELINE\t1.0\t1\t0\t\\N\treviewer\t1704067200\t\\N\nOK\tLIST_BASELINES_DONE\n"
+        listing = self.download_success(self.execute_operation("baseline-list-jobs", values, [rows]))
+        self.assertEqual(listing["type"], "doors_baselines")
+        self.assertEqual(listing["results"][0]["version"], "1.0")
+        self.assertEqual(listing["operation_result"]["operation"], "list_baselines")
+        compare = {**values, "from_baseline": "1.0", "to_baseline": "2.0", "attributes": ["Status"]}
+        changes = (
+            "OBJECT\t2\tR-2\t1\tOpen\nSNAPSHOT\t1.0\t1\n"
+            "OBJECT\t2\tR-2\t1\tClosed\nSNAPSHOT\t2.0\t1\nOK\tCOMPARE_BASELINES_DONE\n"
+        )
+        diff = self.download_success(self.execute_operation("baseline-compare-jobs", compare, [changes]))
+        self.assertEqual(diff["operation_result"]["operation"], "compare_baselines")
+        self.assertEqual(diff["type"], "doors_baseline_comparison")
+        self.assertEqual(diff["summary"]["changed"], 1)
+        self.assertEqual(diff["changed"][0]["fields"]["Status"]["before"], "Open")
+        for result, code in (
+            ("ERR\tBASELINE_NOT_FOUND\tprivate detail\n", "DOORS_BASELINE_NOT_FOUND"),
+            ("ERR\tSNAPSHOT_LIMIT\tprivate detail\n", "DOORS_SNAPSHOT_LIMIT"),
+            ("SNAPSHOT\t1.0\t0\nOK\tCOMPARE_BASELINES_DONE\n", "DOORS_DXL_FAILED"),
+        ):
+            job = self.execute_operation("baseline-compare-jobs", compare, [result])
+            self.assertEqual(job.status, JobStatus.FAILED)
+            self.assertFalse(job.output_file)
+            self.assertEqual(job.error_code, code)
+            self.assertNotIn("private", job.message)
+
+    def test_read_inputs_are_validated_before_queueing(self):
+        for route, values in (
+            ("object-list-jobs", {"offset": -1}),
+            ("object-search-jobs", {"query": "  "}),
+            ("object-search-jobs", {"query": "s", "script": "untrusted"}),
+            ("baseline-list-jobs", {"operation": "delete_link"}),
+            ("baseline-compare-jobs", {"from_baseline": "1.0", "to_baseline": "1.0"}),
+            ("baseline-compare-jobs", {"from_baseline": "1.0", "to_baseline": "current"}),
+            ("baseline-compare-jobs", {"from_baseline": "1.0", "to_baseline": "2.0", "attributes": ["A", "a"]}),
+        ):
+            with self.subTest(route=route, values=values):
+                response = self.client.post(
+                    f"/api/integrations/doors/{route}/", {"module_path": "/P/M", **values},
+                    format="json", HTTP_IDEMPOTENCY_KEY="invalid",
+                )
+                self.assertEqual(response.status_code, 400)
+        self.assertFalse(Job.objects.exists())
+
     @override_settings(DOORS_MAX_RESULT_BYTES=1024)
     def test_export_failure_explains_result_problem_without_exposing_content(self):
         cases = (

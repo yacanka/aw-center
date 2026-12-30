@@ -146,11 +146,13 @@
         </template>
       </n-space>
     </n-card>
+    <DoorsBaselines :module-path="modulePath.trim()" :enabled="canQueue && !uncertain" />
   </n-space>
 </template>
 
 <script setup lang="ts">
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import DoorsBaselines from './DoorsBaselines.vue'
 import { errorText } from '@/shared/api/errorLanguage'
 import { doorsReadiness } from '@/features/tools/models/doorsReadiness'
 import { useIdempotentAction } from '@/shared/composables/useIdempotentAction'

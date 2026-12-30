@@ -241,6 +241,34 @@ class DoorsApiTests(TestCase):
     """Verify durable DOORS API authorization, availability, and ownership."""
 
     @patch("integrations.doors.api_views.integration_status")
+    def test_baseline_and_search_reads_require_session_csrf_and_distinct_job_inputs(self, status):
+        status.return_value = self.bridge_state(available=True)
+        for route, extra in (
+            ("doors_baseline_list_job", {}),
+            ("doors_baseline_compare_job", {"from_baseline": "1.0", "to_baseline": "2.0"}),
+            ("doors_object_search_job", {"query": "text"}),
+        ):
+            with self.subTest(route=route):
+                url = reverse(route)
+                values = {"module_path": "/P/M", **extra}
+                session = APIClient(enforce_csrf_checks=True)
+                self.assertIn(session.post(url, values, format="json").status_code, (401, 403))
+                session.force_login(self.user)
+                self.assertEqual(session.post(url, values, format="json").status_code, 403)
+                self.assertEqual(self.client.post(url, values, format="json").status_code, 400)
+                first = self.client.post(url, values, format="json", HTTP_IDEMPOTENCY_KEY=route)
+                self.assertEqual(first.status_code, 201)
+                replay = self.client.post(url, values, format="json", HTTP_IDEMPOTENCY_KEY=route)
+                self.assertEqual(replay.data["id"], first.data["id"])
+                conflict = self.client.post(
+                    url, {**values, "module_path": "/P/Other"}, format="json", HTTP_IDEMPOTENCY_KEY=route,
+                )
+                self.assertEqual(conflict.status_code, 409)
+                job = Job.objects.get(pk=first.data["id"])
+                self.assertEqual(job.kind, "doors.run_dxl")
+                self.assertFalse(job.reconcile_on_lease_loss)
+
+    @patch("integrations.doors.api_views.integration_status")
     def test_attribute_job_is_idempotent_read_only_and_owner_scoped(self, status):
         status.return_value = self.bridge_state(available=True)
         url = "/api/integrations/doors/module-attributes-jobs/"

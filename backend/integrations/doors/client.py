@@ -5,14 +5,21 @@ from collections.abc import Iterable
 from pathlib import Path
 from uuid import uuid4
 
-from . import builder_link, builder_read, builder_write
-from . import checklist
+from . import baselines, builder_link, builder_metadata, builder_mutations, builder_read, builder_write
+from . import checklist, read_results
 from .builder_common import wrap_dxl
+from .builder_objects import DEFAULT_ATTRIBUTES, object_page
 from .config import RESULT_MODE_APPLICATION, RESULT_MODE_FILE, DoorsClientConfig
 from .escape import decode_field
 from .exceptions import DoorsDxlError, DoorsOperationError
-from .models import DoorsObject, OperationResult
+from .models import DoorsObject, DoorsObjectPage, OperationResult
 from .transport import DoorsOleTransport
+
+
+def _selected_names(attributes):
+    if not isinstance(attributes, Iterable) or isinstance(attributes, (str, bytes)):
+        raise ValueError("Expected a sequence of DOORS attribute names.")
+    return list(attributes)
 
 
 class DoorsClient:
@@ -79,13 +86,108 @@ class DoorsClient:
                 return result
         raise DoorsDxlError("DOORS returned an invalid module-check result.")
 
-    def list_objects(self, module_path: str, attributes, loop: str, limit: int):
-        """Return a bounded list of DOORS objects."""
-        names = list(attributes)
-        result = self.run_dxl(builder_read.list_objects(module_path, names, loop, limit))
+    def verify_export_target(self, module_path: str) -> str:
+        result = self.run_dxl(builder_read.verify_export_target(module_path), RESULT_MODE_APPLICATION)
         self.raise_on_error(result)
-        self.require_completion(result, "LIST_OBJECTS_DONE")
-        return [self.parse_object(line, names) for line in result.raw_lines if line.startswith("OBJECT\t")]
+        self.require_completion(result, "TARGET_VERIFIED")
+        fields = result.raw_lines[0].split("\t")
+        if len(result.raw_lines) != 2 or len(fields) != 3 or fields[0] != "TARGET":
+            raise DoorsDxlError("DOORS returned an invalid verification result.")
+        database_id = decode_field(fields[1])
+        if (not database_id or database_id != database_id.strip() or not database_id.isprintable()
+                or len(database_id) > 128 or decode_field(fields[2]) != module_path):
+            raise DoorsDxlError("DOORS returned an invalid target identity.")
+        return database_id
+
+    def _read_rows(self, body: str, completion: str, *, limit=None) -> tuple[str, ...]:
+        result = self.run_dxl(body)
+        self.raise_on_error(result)
+        self.require_completion(result, completion)
+        if limit is not None and len(result.raw_lines) - 1 > limit:
+            raise DoorsDxlError("DOORS returned more records than requested.")
+        return result.raw_lines[:-1]
+
+    def list_projects(self, limit=1000) -> list[dict]:
+        """List readable, undeleted DOORS projects, including nested projects."""
+        rows = self._read_rows(builder_metadata.list_projects(limit), "LIST_PROJECTS_DONE", limit=limit)
+        return [read_results.catalog_item(row) for row in rows]
+
+    def list_modules(self, project_path: str, limit=1000) -> list[dict]:
+        """List formal, link and descriptive modules under an absolute project path."""
+        body = builder_metadata.list_modules(project_path, limit)
+        rows = self._read_rows(body, "LIST_MODULES_DONE", limit=limit)
+        return [read_results.catalog_item(row, project_path) for row in rows]
+
+    def get_object_history(self, module_path: str, absolute_number: int, limit=1000) -> list[dict]:
+        """Read the current module's history for one object, excluding archived baselines."""
+        body = builder_metadata.get_object_history(module_path, absolute_number, limit)
+        rows = self._read_rows(body, "OBJECT_HISTORY_DONE", limit=limit)
+        return [read_results.history_entry(row) for row in rows]
+
+    def get_incoming_links(self, module_path: str, absolute_number: int, limit=1000) -> list[dict]:
+        """Read incoming links from current source modules, loading sources as needed."""
+        return self._object_links(module_path, absolute_number, limit, incoming=True)
+
+    def get_outgoing_links(self, module_path: str, absolute_number: int, limit=1000) -> list[dict]:
+        """Read current outgoing links without opening target modules."""
+        return self._object_links(module_path, absolute_number, limit, incoming=False)
+
+    def _object_links(self, module_path, absolute_number, limit, *, incoming):
+        body = builder_metadata.object_links(module_path, absolute_number, limit, incoming=incoming)
+        marker = "INCOMING_LINKS_DONE" if incoming else "OUTGOING_LINKS_DONE"
+        return [
+            read_results.object_link(row, module_path, absolute_number, incoming=incoming)
+            for row in self._read_rows(body, marker, limit=limit)
+        ]
+
+    def list_objects(
+        self, module_path: str, attributes, loop: str, limit: int, *, offset: int = 0,
+    ) -> DoorsObjectPage:
+        """Keep the list interface while exposing has_more and next_offset."""
+        names = _selected_names(attributes)
+        body = builder_read.list_objects(module_path, names, loop, limit, offset)
+        lines = self._read_rows(body, "LIST_OBJECTS_DONE")
+        return read_results.object_page(lines, limit, offset, lambda row: self.parse_object(row, names))
+
+    def list_objects_paginated(
+        self, module_path: str, attributes=DEFAULT_ATTRIBUTES, loop: str = "entire",
+        limit: int = 250, offset: int = 0,
+    ) -> dict:
+        """Return one positional page. A mutable module may change between calls."""
+        return self.list_objects(module_path, attributes, loop, limit, offset=offset).to_dict()
+
+    def search_objects(
+        self, module_path: str, query: str, attributes=DEFAULT_ATTRIBUTES,
+        loop: str = "entire", limit: int = 250, offset: int = 0, case_sensitive: bool = False,
+    ) -> dict:
+        """Return a page of active objects matching a literal in any selected field."""
+        if not isinstance(query, str):
+            raise ValueError("Invalid DOORS search text.")
+        names = _selected_names(attributes)
+        body = object_page(
+            module_path, names, loop, limit, offset, query=query, case_sensitive=case_sensitive,
+        )
+        lines = self._read_rows(body, "SEARCH_OBJECTS_DONE")
+        return read_results.object_page(
+            lines, limit, offset, lambda row: self.parse_object(row, names),
+        ).to_dict()
+
+    def list_baselines(self, module_path: str) -> list[dict]:
+        """Return exact version designations and baseline metadata."""
+        rows = self._read_rows(baselines.list_baselines(module_path), "LIST_BASELINES_DONE")
+        return read_results.baseline_list(rows)
+
+    def compare_baselines(
+        self, module_path: str, from_baseline: str, to_baseline: str, attributes=DEFAULT_ATTRIBUTES,
+    ) -> dict:
+        """Diff active objects in two complete versions of the same module."""
+        names = _selected_names(attributes)
+        body = baselines.compare_baselines(module_path, from_baseline, to_baseline, names)
+        rows = self._read_rows(body, "COMPARE_BASELINES_DONE")
+        return baselines.comparison_result(
+            rows, module_path, from_baseline, to_baseline, names,
+            lambda row: self.parse_object(row, names),
+        )
 
     def export_module(self, module_path: str, limit: int):
         """Return bounded module columns and rows without accepting arbitrary DXL."""
@@ -148,6 +250,34 @@ class DoorsClient:
         if result.raw_lines != ("OK\tATTRIBUTES_SAVED",):
             raise DoorsDxlError("DOORS did not confirm saving the object attributes.")
         return result
+
+    def _confirmed_write(self, body, marker) -> OperationResult:
+        result = self.run_dxl(body)
+        self.raise_on_error(result)
+        if result.raw_lines != (f"OK\t{marker}",):
+            raise DoorsDxlError("DOORS did not confirm saving the requested change.")
+        return result
+
+    def move_object(
+        self, module_path: str, absolute_number: int, position: str,
+        relative_absolute_number: int, *, confirm: bool = False,
+    ) -> OperationResult:
+        """Move a subtree in one exclusive module. Requires explicit confirmation."""
+        body = builder_mutations.move_object(
+            module_path, absolute_number, position, relative_absolute_number, confirm=confirm,
+        )
+        return self._confirmed_write(body, "OBJECT_MOVED")
+
+    def delete_link(
+        self, source_module_path: str, source_absolute_number: int, target_module_path: str,
+        target_absolute_number: int, link_module_path: str, *, confirm: bool = False,
+    ) -> OperationResult:
+        """Delete exactly one confirmed link. Never retry an uncertain save automatically."""
+        body = builder_mutations.delete_link(
+            source_module_path, source_absolute_number, target_module_path, target_absolute_number,
+            link_module_path, confirm=confirm,
+        )
+        return self._confirmed_write(body, "LINK_DELETED")
 
     def create_object(self, module_path: str, position: str, relative_number, attributes):
         """Create one DOORS object in a module."""
@@ -296,14 +426,9 @@ class DoorsClient:
     @staticmethod
     def parse_object_numbers(values):
         """Reject corrupt object identities instead of publishing partial JSON."""
-        try:
-            absolute_number = int(values[0])
-            level = int(values[2]) if values[2] not in {None, ""} else None
-            if absolute_number < 1 or (level is not None and level < 0):
-                raise ValueError
-            return absolute_number, level
-        except (ValueError, TypeError):
-            raise DoorsDxlError("DOORS returned malformed object numbers.") from None
+        absolute_number = read_results.integer(values[0], 1)
+        level = read_results.integer(values[2]) if values[2] not in {None, ""} else None
+        return absolute_number, level
 
     @staticmethod
     def raise_on_error(result: OperationResult) -> None:

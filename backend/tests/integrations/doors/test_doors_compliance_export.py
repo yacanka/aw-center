@@ -4,6 +4,7 @@ from dataclasses import asdict
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
+from integrations.doors.client import DoorsClient
 
 from integrations.doors.compliance_export import (
     ApplyResult,
@@ -37,6 +38,29 @@ class ComplianceDoorsAdapterTests(SimpleTestCase):
 
     def _reply(self, *lines):
         self.call.return_value = OperationResult(True, "OK", lines)
+
+    def test_target_verification_reads_exact_module_and_rejects_partial_or_unrelated_results(self):
+        client = DoorsClient(DoorsClientConfig())
+        with patch.object(client, "run_dxl") as run:
+            end = "OK\tTARGET_VERIFIED"
+            target = "TARGET\tdatabase\t" + PATH
+            run.return_value = OperationResult(True, "OK", (target, end))
+            self.assertEqual(client.verify_export_target(PATH), "database")
+            script = run.call_args.args[0]
+            self.assertIn("getDatabaseIdentifier()", script)
+            self.assertIn('read("/Project/Register", false, true)', script)
+            self.assertIn("awc_database_path(name(module)", script)
+            self.assertIn("awc_owns_module", script)
+            self.assertNotIn("edit(", script)
+            self.assertNotIn("save(", script)
+            for lines in ((target,), (target + "2", end), ("TARGET\t\t" + PATH, end), (target, target, end),
+                          ("TARGET\t" + "x" * 129 + "\t" + PATH, end), ("OK\tMODULE_OPENED",)):
+                run.return_value = OperationResult(True, "OK", lines)
+                with self.assertRaises(DoorsDxlError):
+                    client.verify_export_target(PATH)
+            run.return_value = OperationResult(False, "ERR\tOPEN_MODULE\t", ("ERR\tOPEN_MODULE\t",))
+            with self.assertRaises(DoorsOperationError):
+                client.verify_export_target(PATH)
 
     def test_read_returns_typed_schema_and_entire_live_objects(self):
         self._reply(
