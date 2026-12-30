@@ -5,7 +5,7 @@ import { computed, ref } from 'vue'
 import { ArrowDownload24Regular } from '@vicons/fluent'
 import { saveBlobAsFile } from '@/shared/services/download'
 import DashboardExecutableDownload from '@/features/compliance/components/DashboardExecutableDownload.vue'
-import { exportDashboardJson } from '@/features/compliance/api/compdocFiles'
+import { exportDashboardJson, exportWebDashboardJson } from '@/features/compliance/api/compdocFiles'
 import { useSessionStore } from '@/features/session/stores/session'
 import ProjectActionButton from '../components/ProjectActionButton.vue'
 import ProjectManagement from '../components/ProjectManagement.vue'
@@ -54,7 +54,7 @@ async function load(refresh = false) {
   }
 }
 
-const exporting = ref(false)
+const exporting = ref<'web' | 'public' | null>(null)
 const exportError = ref<ErrorFeedback>('')
 const selectedSlug = ref<string | null>(null)
 const exportOptions = computed(() =>
@@ -71,17 +71,21 @@ function selectExportProject(slug: string) {
   exportError.value = ''
 }
 
-async function downloadDashboardJson() {
+async function downloadDashboardJson(format: 'web' | 'public') {
   const slug = exportSlug.value
-  if (!slug || exporting.value) return
-  exporting.value = true
+  if (exporting.value || (format === 'public' && !slug)) return
+  exporting.value = format
   exportError.value = ''
   try {
-    saveBlobAsFile(await exportDashboardJson(slug), 'certification-dashboard.json')
+    if (format === 'web') {
+      saveBlobAsFile(await exportWebDashboardJson(), 'certification-dashboard-web.json')
+    } else if (slug) {
+      saveBlobAsFile(await exportDashboardJson(slug), 'certification-dashboard.json')
+    }
   } catch (cause) {
     exportError.value = formatApiErrorFeedback(cause)
   } finally {
-    exporting.value = false
+    exporting.value = null
   }
 }
 
@@ -108,22 +112,35 @@ function changeTab(value: string) {
             :value="exportSlug"
             :options="exportOptions"
             :input-props="{ 'aria-label': t('Dashboard JSON project') }"
-            :disabled="exporting || exportOptions.length === 1"
+            :disabled="!!exporting || exportOptions.length === 1"
             filterable
             :placeholder="t('Select a project for JSON export')"
             style="flex: 1 1 14rem"
             @update:value="selectExportProject"
           />
           <n-button
-            :disabled="!exportSlug || exporting"
-            :loading="exporting"
-            @click="downloadDashboardJson"
+            :disabled="!exportSlug || !!exporting"
+            :loading="exporting === 'public'"
+            @click="downloadDashboardJson('public')"
           >
             <template #icon><ArrowDownload24Regular aria-hidden="true" /></template>
             {{ t('Download dashboard JSON') }}
           </n-button>
         </n-flex>
         <n-empty v-else :description="t('No active projects have certification enabled.')" />
+        <n-flex v-if="exportOptions.length" align="center" class="web-export">
+          <n-button
+            :disabled="!!exporting"
+            :loading="exporting === 'web'"
+            @click="downloadDashboardJson('web')"
+          >
+            <template #icon><ArrowDownload24Regular aria-hidden="true" /></template>
+            {{ t('Download Web Dashboard JSON') }}
+          </n-button>
+          <n-text depth="2">{{
+            t('All accessible projects with real names. Internal use only.')
+          }}</n-text>
+        </n-flex>
         <n-alert v-if="exportError" type="error" role="alert"
           ><ErrorMessage :message="exportError"
         /></n-alert>
@@ -193,6 +210,9 @@ function changeTab(value: string) {
 </template>
 
 <style scoped>
+.web-export {
+  margin-top: 16px;
+}
 dl {
   display: grid;
   grid-template-columns: minmax(8rem, 13rem) minmax(0, 1fr);

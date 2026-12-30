@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { projectImageBase64, projectImageKey } from '../fixtures/projectArtwork'
 import { expect, test, type Page } from '@playwright/test'
 
@@ -452,6 +453,22 @@ test('dashboard JSON requires one project with document access', async ({ page }
   await openProjects(page, true, 'light', [], registry)
   await page.getByRole('main').getByText('Pano', { exact: true }).click()
   const download = page.getByRole('button', { name: 'Pano JSON dosyasını indir' })
+  await expect(download).toBeDisabled()
+  const web = page.getByRole('button', { name: 'Web Dashboard JSON indir' })
+  const exported = {
+    format: 'certification-dashboard-web',
+    schema_version: 1,
+    projects: [{ slug: 'alpha' }, { slug: 'beta' }]
+  }
+  await page.route('**/api/compliance/dashboard/web-export/**', async (route) => {
+    expect(new URL(route.request().url()).search).toBe('')
+    await route.fulfill({ json: exported })
+  })
+  const file = page.waitForEvent('download')
+  await web.click()
+  const snapshot = await file
+  expect(snapshot.suggestedFilename()).toBe('certification-dashboard-web.json')
+  expect(JSON.parse(await readFile(await snapshot.path(), 'utf8'))).toEqual(exported)
   await expect(download).toBeDisabled()
   await page.getByLabel('Pano JSON projesi', { exact: true }).click()
   await expect(page.locator('.n-base-select-option')).toHaveText(['ALPHA', 'BETA'])

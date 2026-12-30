@@ -14,6 +14,7 @@ from compliance.models import ComplianceDocument, CoverPage, DocumentAtaChapter,
 
 
 EXPORT_URL = "/api/compliance/dashboard/export/"
+WEB_URL = "/api/compliance/dashboard/web-export/"
 CAPTURED_AT = datetime(2026, 11, 29, 22, 30, tzinfo=timezone.utc)
 REPORT_DAY = date(2026, 11, 30)
 
@@ -25,6 +26,60 @@ class DashboardExportTests(CatalogTestMixin, TestCase):
 
     def grant(self, project, **assignee):
         ProjectRoleAssignment.objects.create(project=project, domain="compliance", role="viewer", **assignee)
+
+    def test_web_export_requires_access_and_excludes_disabled_and_unrelated_projects(self):
+        self.assertEqual(self.client.get(WEB_URL).status_code, 403)
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.get(WEB_URL).status_code, 403)
+        self.grant(self.project, user=self.user)
+        other = Project.objects.get(slug="aesa")
+        self.grant(other, user=self.user)
+        disabled = Project.objects.get(slug="hrj")
+        disabled.enabled = False
+        disabled.save(update_fields=["enabled"])
+        self.grant(disabled, user=self.user)
+        response = self.client.get(WEB_URL)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Disposition"], 'attachment; filename="certification-dashboard-web.json"')
+        self.assertEqual(set(response["Cache-Control"].split(", ")), {"private", "no-store"})
+        data = response.json()
+        self.assertEqual(data["format"], "certification-dashboard-web")
+        self.assertEqual(data["schema_version"], 1)
+        self.assertCountEqual([p["slug"] for p in data["projects"]], [other.slug, self.project.slug])
+        self.assertTrue(all(p["summary"]["total"] == 0 for p in data["projects"]))
+        self.assertEqual(self.client.post(WEB_URL).status_code, 405)
+
+    def test_web_export_preserves_chart_dimensions_without_individual_records(self):
+        self.client.force_login(self.user)
+        self.grant(self.project, user=self.user)
+        self.project.artwork = "img-" + "a" * 28
+        self.project.save(update_fields=["artwork"])
+        panel = Panel.objects.create(project=self.project, name="Flight Controls", ata="27")
+        cover = CoverPage.objects.create(project=self.project, number="PRIVATE-COVER")
+        doc = ComplianceDocument.objects.create(
+            project=self.project, panel=panel, cover_page=cover, document_name="PRIVATE-NAME",
+            document_no="PRIVATE-NO", company="PRIVATE-COMPANY", cat="Category A", moc="4",
+            target_date=date(2026, 11, 20),
+        )
+        with patch("compliance.dashboard_export.timezone.now", return_value=CAPTURED_AT), patch(
+            "compliance.dashboard_export.read_artwork", return_value=b"test-image",
+        ):
+            response = self.client.get(WEB_URL)
+        data = response.json()
+        project, = data["projects"]
+        self.assertEqual(project["name"], self.project.name)
+        self.assertEqual(data["artwork"][project["selection"]["artwork"]], "dGVzdC1pbWFnZQ==")
+        summary = project["summary"]
+        self.assertEqual(summary["timeline"]["today"], [{"x": "2026-11-30", "y": 1}])
+        self.assertEqual(summary["publication"]["not_issued"]["cat_counts"], {"Category A": 1})
+        self.assertEqual(summary["unissued_moc_counts"], {"4": 1})
+        self.assertEqual(summary["panels"][0]["panel"], panel.name)
+        self.assertEqual(summary["panels"][0]["ata"], panel.ata)
+        self.assertEqual(summary["panel_groups"][0]["breakdown_counts"]["cover_page_no"], {"delayed": 1})
+        self.assertEqual(summary["performance"], build_dashboard(self.project, today=REPORT_DAY)["performance"])
+        for forbidden in (str(doc.pk), doc.document_name, doc.document_no, doc.company, cover.number,
+                          '"risk"', '"priorities"', '"cover_page_groups"', '"data_quality"', '"documents"'):
+            self.assertNotIn(forbidden, response.content.decode())
 
     def test_requires_a_session_and_at_least_one_certification_project(self):
         self.assertEqual(self.client.get(EXPORT_URL, {"project": self.project.slug}).status_code, 403)

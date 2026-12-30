@@ -1,5 +1,6 @@
-"""Public-format Certification Dashboard snapshots from authorized project aggregates."""
+"""Separate anonymous and internal Certification Dashboard snapshot contracts."""
 
+from base64 import b64encode
 from collections import defaultdict
 from datetime import datetime
 
@@ -12,6 +13,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from orgs.models import ProjectRoleAssignment
+from projects.artwork import read_artwork
+from projects.configuration import selection
 
 from .dashboard import build_dashboard
 from .dashboard_access import dashboard_projects
@@ -48,6 +51,80 @@ class DashboardExportView(APIView):
         }, headers={"Content-Disposition": f'attachment; filename="{EXPORT_FILENAME}"'})
         patch_cache_control(response, private=True, no_store=True)
         return response
+
+
+class WebDashboardExportView(APIView):
+    """Export named chart data for all readable projects, never the full dashboard payload."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        projects = dashboard_projects(request.user, ProjectRoleAssignment.Role.VIEWER).select_related(
+            "group",
+        ).order_by("order", "slug")
+        if not projects:
+            raise PermissionDenied({
+                "detail": "You do not have access to a Certification Dashboard project.",
+                "code": "PROJECT_ROLE_REQUIRED",
+            })
+        now = timezone.now()
+        today = timezone.localdate(now, timezone.get_default_timezone())
+        artwork = {}
+        rows = []
+        for project in projects:
+            card = selection(project)
+            key = card.get("artwork")
+            if key and key not in artwork:
+                image = read_artwork(key)
+                if image:
+                    artwork[key] = b64encode(image).decode("ascii")
+                else:
+                    card.pop("artwork")
+            rows.append({
+                "slug": project.slug, "name": project.name, "selection": card,
+                "summary": _web_summary(build_dashboard(project, today=today)),
+            })
+        response = JsonResponse({
+            "format": "certification-dashboard-web", "schema_version": 1,
+            "generated_at": now.isoformat(), "artwork": artwork, "projects": rows,
+        }, headers={"Content-Disposition": 'attachment; filename="certification-dashboard-web.json"'},
+            json_dumps_params={"separators": (",", ":")})
+        patch_cache_control(response, private=True, no_store=True)
+        return response
+
+
+def _web_summary(dashboard):
+    # Explicit projections at every scope keep risk priorities and cover identifiers private.
+    def panel(row):
+        return {
+            "id": row["id"], "panel": row["panel"], "ata": row["ata"],
+            "analytics": _web_analytics(row["analytics"]),
+        }
+
+    targets = dashboard["certification_targets"]
+    return {
+        **_web_analytics(dashboard),
+        "statuses": dashboard["statuses"],
+        "certification_targets": {key: targets[key] for key in ("tc_date", "stc_date")},
+        "panels": [panel(row) for row in dashboard["panels"]],
+        "panel_groups": [
+            {**panel(row), "breakdown_counts": row["breakdown_counts"]} for row in dashboard["panel_groups"]
+        ],
+        "unassigned_ata_groups": [
+            {"ata": row["ata"], "analytics": _web_analytics(row["analytics"])}
+            for row in dashboard["unassigned_ata_groups"]
+        ],
+    }
+
+
+def _web_analytics(analytics):
+    return {
+        **{key: analytics[key] for key in (
+            "total", "chart_status_counts", "cat_counts", "unissued_moc_counts",
+            "publication", "performance", "pending_days",
+        )},
+        "timeline": _export_timeline(analytics["timeline"]),
+    }
 
 
 def _private_order(dimension, value):

@@ -8,6 +8,9 @@ export const projectText = {
   'Dashboard JSON project': 'Pano JSON projesi',
   'Select a project for JSON export': 'JSON için proje seçin',
   'Download dashboard JSON': 'Pano JSON dosyasını indir',
+  'Download Web Dashboard JSON': 'Web Dashboard JSON indir',
+  'All accessible projects with real names. Internal use only.':
+    'Erişebildiğiniz tüm projeleri gerçek adlarıyla içerir. Yalnızca kurum içi kullanım içindir.',
   'No active projects have certification enabled.':
     'Sertifikasyon özelliği açık olan etkin bir proje yok.',
   'Loading projects': 'Projeler yükleniyor',

@@ -21,6 +21,7 @@ DASHBOARD_ROUTES = frozenset({
     "api/projects/",
     "api/projects/items/<slug:slug>/artwork/",
     "api/compliance/dashboard/export/",
+    "api/compliance/dashboard/web-export/",
     "api/tools/excel/get_excel_columns/",
     "api/tools/excel/jobs/cover-pages/",
     # Both integration actions enforce a Compliance role and project ownership.
