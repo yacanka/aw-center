@@ -1,6 +1,7 @@
 import { projectImageBase64, projectImageKey } from '../fixtures/projectArtwork'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { checkDashboardDownloads } from './dashboardPng'
+import { checkBurndownDetail } from './burndown'
 import {
   dashboardAnalytics,
   dashboardRiskPage,
@@ -218,6 +219,7 @@ for (const theme of ['light', 'dark'] as const) {
       await projectCard.click()
       await expect(page.getByText('Total documents', { exact: true })).toBeVisible()
       await page.getByText('Executive Summary', { exact: true }).click()
+      await expect(page.locator('.png-all')).toHaveCount(0)
       await expect(page.locator('.metrics .metric')).toHaveCount(5)
       await expect(page.locator('.summary')).toContainText('7 documents behind schedule')
       const scope = page.getByLabel('Panel or ATA', { exact: true })
@@ -283,6 +285,8 @@ for (const theme of ['light', 'dark'] as const) {
       })
       await expect(page.getByText('TC · 28.07.2026', { exact: true })).toBeVisible()
       await expect(page.getByText('STC · 05.08.2026', { exact: true })).toBeVisible()
+      await checkBurndownDetail(page, testInfo)
+      await checkTodayPosition(page)
       expect(originalRadius).toBeGreaterThan(0)
       await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
       const toggle = page.getByRole('switch', { name: 'Pasta grafiklerde değerleri göster' })
@@ -581,8 +585,94 @@ for (const theme of ['light', 'dark'] as const) {
       await expect.poll(() => listQueries.at(-1)?.has('dashboard_cat')).toBe(false)
       expect(listQueries.at(-1)?.has('dashboard_panel_id')).toBe(false)
       await expect(page.getByRole('button', { name: 'TC / STC', exact: true })).toHaveCount(0)
+
+      targets.stc_date = '2028-08-05'
+      await checkMonthlyIntervals(page, testInfo)
     })
   }
+}
+
+async function checkTodayPosition(page: Page) {
+  await page.getByRole('button', { name: 'Expand burndown chart' }).click()
+  const modal = page.locator('.burndown-modal')
+  const detail = await modal.locator('canvas').evaluateHandle(registeredChart)
+  const zoom = modal.getByRole('button', { name: 'Zoom in' })
+  const plot = modal.locator('.detail-scroll')
+  const position = () =>
+    detail.evaluate((chart) => {
+      const ChartJS = chart.constructor as typeof import('chart.js').Chart
+      const plugin = ChartJS.registry.getPlugin(
+        'annotation'
+      ) as typeof import('chartjs-plugin-annotation').default
+      const marker = plugin.getAnnotations(chart).find((item) => item.options.id === 'today')!
+      const axis = chart.scales.x
+      const expected = axis.getPixelForValue(new Date(2026, 6, 22).getTime())
+      if (expected < axis.left || expected > axis.right) return 'outside'
+      const actual = chart.getDatasetMeta(1).data.at(-1)!.getProps(['x'], true).x
+      return Math.max(
+        ...[marker.x, marker.x2, marker.label!.centerX, actual].map((x) => Math.abs(x - expected))
+      )
+    })
+  await expect.poll(position).toBeLessThan(1)
+  for (let i = 0; i < 3; i++) await zoom.click()
+  await expect.poll(position).toBe('outside')
+  await plot.press('ArrowRight')
+  for (let i = 0; i < 3; i++) await zoom.click()
+  await expect(modal.locator('.date-range')).toHaveText('22.07.2026 – 23.07.2026')
+  await expect.poll(position).toBeLessThan(1)
+  await plot.press('ArrowLeft')
+  await expect(modal.locator('.date-range')).toHaveText('21.07.2026 – 22.07.2026')
+  await expect.poll(position).toBeLessThan(1)
+  await plot.press('ArrowLeft')
+  await expect.poll(position).toBe('outside')
+  await modal.getByRole('button', { name: 'Reset zoom' }).click()
+  await expect.poll(position).toBeLessThan(1)
+  await detail.dispose()
+  await page.keyboard.press('Escape')
+  await expect(modal).toBeHidden()
+}
+
+async function checkMonthlyIntervals(page: Page, testInfo: TestInfo) {
+  await page.goto('/app/compdocs/mmu/dashboard')
+  await expect(page.getByText('STC · 05.08.2028')).toBeVisible()
+  const longChart = await page.locator('.timeline-surface canvas').evaluateHandle(registeredChart)
+  await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+  for (const step of [1, 3, 6, 2, 12, 1]) {
+    await page.locator('[aria-labelledby="timeline-interval"]').click()
+    await page.getByText(step + ' ay', { exact: true }).click()
+    await expect
+      .poll(() => longChart.evaluate((chart) => chart.scales.x.ticks.map((tick) => tick.label)))
+      .toEqual(
+        Array.from({ length: Math.floor(25 / step) + 1 }, (_, index) => {
+          const month = 6 + index * step
+          return (
+            '01.' +
+            String(1 + (month % 12)).padStart(2, '0') +
+            '.' +
+            (2026 + Math.floor(month / 12))
+          )
+        })
+      )
+  }
+  await page.keyboard.press('Escape')
+  await expect(page.getByText('Burndown tarih aralığı')).toBeHidden()
+  await page.locator('.burndown-card').screenshot({ path: testInfo.outputPath('monthly.png') })
+  await longChart.dispose()
+  await page.getByRole('button', { name: 'Expand burndown chart' }).click()
+  const modal = page.locator('.burndown-modal')
+  const detail = await modal.locator('canvas').evaluateHandle(registeredChart)
+  const count = () => detail.evaluate((chart) => chart.scales.x.ticks.length)
+  await expect.poll(count).toBe(26)
+  await modal.getByRole('button', { name: 'Zoom in' }).click()
+  await expect.poll(count).toBeLessThan(26)
+  await expect.poll(count).toBeGreaterThan(10)
+  for (let i = 0; i < 5; i++) await modal.getByRole('button', { name: 'Zoom in' }).click()
+  await expect.poll(count).toBeLessThanOrEqual(2)
+  await expect.poll(count).toBeGreaterThan(0)
+  await modal.getByRole('button', { name: 'Reset zoom' }).click()
+  await expect.poll(count).toBe(26)
+  await page.keyboard.press('Escape')
+  await detail.dispose()
 }
 
 // Use the loaded Chart.js module's public registry in the production artifact.

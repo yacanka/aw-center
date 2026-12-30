@@ -5,7 +5,6 @@ import { darkTheme, lightTheme, NConfigProvider, NRadioButton, NRadioGroup } fro
 import { themeOverrides, type ThemeName } from '@/app/services/theme'
 import { saveBlobAsFile } from '@/shared/services/download'
 import { dashboardPng, fitsPng } from '../models/dashboardPng'
-import DashboardPngButton from './DashboardPngButton.vue'
 import type { DashboardAnalytics } from '../models/compdocDashboard'
 
 const props = defineProps<{ themeName: ThemeName; scope: DashboardAnalytics }>()
@@ -36,6 +35,7 @@ function open(event: MouseEvent) {
   error.value = ''
   trigger.value = event.currentTarget as HTMLElement
 }
+defineExpose({ open })
 
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 
@@ -86,7 +86,6 @@ async function download() {
 </script>
 
 <template>
-  <DashboardPngButton @open="open" />
   <slot :theme="themeName" :capture="undefined" />
   <n-modal
     v-if="trigger"
@@ -142,9 +141,6 @@ async function download() {
 .png-surface.transparent :deep(.n-card) {
   background: transparent;
   border-color: transparent;
-}
-.chart-actions {
-  margin-bottom: 8px;
 }
 .png-surface :deep(*) {
   transition: none !important;

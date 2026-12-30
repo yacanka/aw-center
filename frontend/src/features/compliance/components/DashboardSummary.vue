@@ -88,9 +88,12 @@ function choose(id: string | null) {
             >
               {{ varianceLabel }}
             </n-tag>
-            <n-text depth="3" class="updated"
-              >{{ t('Updated', 'Güncellendi') }} {{ updated }}</n-text
-            >
+            <n-flex align="center" :size="8" :wrap="false">
+              <n-text depth="3" class="updated"
+                >{{ t('Updated', 'Güncellendi') }} {{ updated }}</n-text
+              >
+              <slot name="actions" />
+            </n-flex>
           </n-flex>
         </n-flex>
       </n-flex>

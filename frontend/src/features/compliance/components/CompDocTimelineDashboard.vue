@@ -4,7 +4,20 @@
       <template #header>
         <n-flex align="center" justify="space-between" :size="[12, 8]">
           <div class="burndown-heading">
-            <div>Schedule and delivery burndown</div>
+            <n-flex align="center" :wrap="false" :size="6">
+              <span>Schedule and delivery burndown</span>
+              <n-button
+                v-if="hasTimeline && !capture"
+                size="small"
+                quaternary
+                :title="expandLabel"
+                :aria-label="expandLabel"
+                aria-haspopup="dialog"
+                @click="expanded = true"
+              >
+                <template #icon><n-icon :component="FullScreenMaximize20Regular" /></template>
+              </n-button>
+            </n-flex>
             <n-text depth="3" class="card-subtitle">Remaining documents over time</n-text>
           </div>
           <div v-if="remaining" class="remaining-today" role="group" aria-label="Remaining today">
@@ -43,15 +56,36 @@
       </n-flex>
       <div v-if="hasTimeline" class="timeline-surface">
         <!-- Panel changes can replace a horizontal annotation with Today at the same index. -->
-        <Line
-          :data="chartData"
-          :options="chartOptions"
-          :plugins="[plannedContrast]"
-          update-mode="none"
-        />
+        <div
+          class="timeline-plot"
+          :style="{ minWidth: capture ? undefined : timelineWidth(calendar.labels.length) }"
+        >
+          <Line
+            :data="chartData"
+            :options="chartOptions"
+            :plugins="[plannedContrast]"
+            update-mode="none"
+          />
+        </div>
       </div>
       <CertificationEmptyState v-else description="No schedule or delivery events" />
     </n-card>
+
+    <n-modal
+      v-if="hasTimeline && !capture"
+      v-model:show="expanded"
+      preset="card"
+      class="app-modal burndown-modal"
+      style="width: calc(100vw - 32px)"
+      :title="t('Schedule and delivery burndown', 'Planlanan ve gerçekleşen teslimler')"
+    >
+      <BurndownDetail
+        :data="chartData"
+        :options="detailOptions"
+        :contrast="plannedContrast"
+        :bounds="calendar"
+      />
+    </n-modal>
 
     <n-card class="metric-card" size="small" title="Document release status">
       <CertificationEmptyState v-if="!documentCount" description="No document release data" />
@@ -94,7 +128,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { FullScreenMaximize20Regular } from '@vicons/fluent'
+import { errorText as t } from '@/shared/api/errorLanguage'
+import { burndownCalendar, timelineWidth } from '../models/burndownCalendar'
+import BurndownDetail from './BurndownDetail.vue'
 import { useThemeVars } from 'naive-ui'
 import { Bar, Line } from 'vue-chartjs'
 import type { Plugin } from 'chart.js'
@@ -180,7 +218,19 @@ const plannedContrast: Plugin<'line'> = {
     if (index === 0 && props.themeName === 'dark') ctx.restore()
   }
 }
-const chartData = computed(() => createTimelineChartData(props.timeline, props.documentCount))
+const expanded = ref(false)
+const expandLabel = computed(() => t('Expand burndown chart', 'Burndown grafiğini büyüt'))
+watch(
+  () => props.timeline,
+  () => {
+    expanded.value = false
+  }
+)
+const calendar = computed(() =>
+  burndownCalendar(props.timeline, [tc.value?.date, stc.value?.date], props.display?.monthInterval)
+)
+const series = computed(() => createTimelineChartData(props.timeline, props.documentCount))
+const chartData = computed(() => ({ ...series.value, labels: calendar.value.labels }))
 const scheduleComparison = computed(() =>
   compareRevisedSchedule(props.timeline, props.documentCount)
 )
@@ -197,7 +247,9 @@ const comparisonLabel = computed(() => {
   const count = Math.abs(days)
   return `${count} ${count === 1 ? 'day' : 'days'} ${days > 0 ? 'late' : 'ahead'}`
 })
-const chartOptions = computed(() => {
+const chartOptions = computed(() => timelineOptions(false))
+const detailOptions = computed(() => timelineOptions(true))
+function timelineOptions(showTodayDate: boolean) {
   const comparison = scheduleComparison.value
   const options = createTimelineChartOptions(
     props.themeName,
@@ -209,15 +261,18 @@ const chartOptions = computed(() => {
           color: comparison.days > 0 ? themeVars.value.errorColor : themeVars.value.successColor
         }
       : undefined,
-    { tc: tc.value, stc: stc.value, monthInterval: props.display?.monthInterval }
+    { tc: tc.value, stc: stc.value, monthInterval: props.display?.monthInterval, showTodayDate }
   )
   if (props.capture) {
+    // A single PNG cannot scroll. Fit dense dates to its fixed column width.
+    const ticks = options.scales?.x?.ticks
+    if (ticks && calendar.value.labels.length > 20) ticks.autoSkip = true
     options.devicePixelRatio = props.capture
     options.animation = false
     options.events = []
   }
   return options
-})
+}
 const pendingChartData = computed(() => createPendingChartData(props.pendingDays))
 const pendingChartOptions = computed(() => createPendingChartOptions(props.themeName))
 const metrics = computed(() => [
@@ -295,6 +350,12 @@ const metrics = computed(() => [
   flex: 1 0 390px;
   min-height: 390px;
   min-width: 0;
+  overflow-x: auto;
+}
+
+.timeline-plot {
+  position: absolute;
+  inset: 0;
 }
 
 .pending-surface {

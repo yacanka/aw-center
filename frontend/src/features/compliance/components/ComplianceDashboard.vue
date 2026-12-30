@@ -37,6 +37,9 @@
             :load-presentation="loadPresentation"
           />
         </n-flex>
+        <template #actions>
+          <DashboardPngButton v-if="view === 'detailed'" @open="pngExport?.open($event)" />
+        </template>
       </DashboardSummary>
       <template v-if="view === 'executive'">
         <n-alert
@@ -75,6 +78,7 @@
       </template>
       <template v-else>
         <DashboardPngExport
+          ref="pngExport"
           :theme-name="themeName"
           :scope="focusedAnalytics"
           v-slot="{ theme, capture }"
@@ -110,7 +114,7 @@
 <script setup lang="ts">
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { errorText } from '@/shared/api/errorLanguage'
-import { computed, ref } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 import GeneratePresentation from './GeneratePresentation.vue'
 import CertificationEmptyState from './CertificationEmptyState.vue'
 import DashboardSummary from './DashboardSummary.vue'
@@ -137,6 +141,7 @@ import { isoToTurkishDateTime } from '@/shared/utils/time'
 import CompDocPanelDashboard from './CompDocPanelDashboard.vue'
 import CompDocRiskDashboard from './CompDocRiskDashboard.vue'
 import DashboardCharts from './DashboardCharts.vue'
+import DashboardPngButton from './DashboardPngButton.vue'
 import DashboardPngExport from './DashboardPngExport.vue'
 
 const props = defineProps<{
@@ -170,6 +175,7 @@ const {
   () => props.preferences
 )
 const view = ref<'executive' | 'detailed'>('detailed')
+const pngExport = useTemplateRef<InstanceType<typeof DashboardPngExport>>('pngExport')
 const categoryFilter = ref<DashboardCategoryFilter>('all')
 function focusScope(row: DashboardPanel | null, mode: 'panel' | 'ata') {
   if (!row) {

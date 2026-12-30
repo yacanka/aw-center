@@ -30,7 +30,7 @@ describe('burndown snapshot and milestones', () => {
     })
     expect(remainingToday({ ...timeline, today: [] }, 7)).toBeNull()
   })
-  it('keeps coincident dates distinct and uses skippable calendar month ticks', () => {
+  it('keeps coincident dates distinct and reserves automatic skipping for automatic intervals', () => {
     const date = '2027-01-01'
     const options = createTimelineChartOptions('dark', date, 5, undefined, {
       monthInterval: 3,
@@ -39,7 +39,10 @@ describe('burndown snapshot and milestones', () => {
     })
     expect(options.scales?.x).toMatchObject({
       time: { unit: 'month' },
-      ticks: { stepSize: 3, autoSkip: true }
+      ticks: { stepSize: 3, source: 'labels', autoSkip: false }
+    })
+    expect(createTimelineChartOptions('light', date, 5).scales?.x).toMatchObject({
+      ticks: { source: 'auto', autoSkip: true }
     })
     expect(options.plugins?.annotation?.annotations).toMatchObject({
       today: { xMin: stamp(date) },

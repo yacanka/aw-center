@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { checkDashboardDownloads } from '../e2e/dashboardPng'
+import { checkBurndownDetail } from '../e2e/burndown'
 import { dashboardRiskPage, dashboardSummary } from '../fixtures/compdocDashboard.fixtures'
 import type { ViewerDocument } from '../../src/viewer/api'
 
@@ -311,6 +312,7 @@ for (const [width, theme] of [
       standalone.getByRole('heading', { name: 'BKM · Certification Dashboard' })
     ).toBeVisible()
     await expect(standalone.locator('.slice-label text')).toHaveCount(10)
+    await expect(standalone.getByRole('button', { name: 'Sunum oluştur' })).toHaveCount(0)
     await standalone.close()
     await family.press('Enter')
     const picker = page.getByRole('dialog', { name: 'Özgür' })
@@ -441,6 +443,7 @@ for (const [width, theme] of [
     await expect(page.getByRole('group', { name: 'Remaining today' })).toContainText('Actual 1')
     await expect(page.getByText('TC · 28.07.2026', { exact: true })).toBeVisible()
     await expect(page.getByText('STC · 05.08.2026', { exact: true })).toBeVisible()
+    await checkBurndownDetail(page, testInfo)
     await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
     const toggle = page.getByRole('switch', { name: 'Pasta grafiklerde değerleri göster' })
     await toggle.press('Space')

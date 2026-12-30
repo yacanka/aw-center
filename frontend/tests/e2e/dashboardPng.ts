@@ -16,7 +16,11 @@ export async function checkDashboardDownloads(
     expect(release.y + release.height).toBeCloseTo(cat.y + cat.height, 0)
   }
   const initialTheme = await page.locator('html').getAttribute('data-theme')
-  const button = page.locator('.png-all')
+  const button = page.locator('.dashboard-toolbar').getByRole('button', {
+    name: /^(Download all charts|Tüm grafikleri indir) \(PNG\)$/
+  })
+  await expect(button).toHaveText('')
+  await expect(button.locator('svg')).toBeVisible()
   await button.press('Enter')
   await expect(page.getByRole('switch', { name: 'Şeffaf arka plan' })).toBeVisible()
   await page.keyboard.press('Escape')

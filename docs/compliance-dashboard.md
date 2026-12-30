@@ -83,7 +83,8 @@ viewer omits these names because it cannot verify current Organization roles.
 
 ## Download the charts
 
-Use **Download all charts (PNG)** to save **Document status**, **Document CAT**,
+Use the download icon next to **Updated** in the detailed dashboard toolbar
+to save **Document status**, **Document CAT**,
 **Schedule and delivery burndown** and **Document release status** together as
 `dashboard-charts.png`. Both applications render the current filters and labels
 locally in two columns, including on narrow screens. Changing scope or leaving
@@ -196,8 +197,17 @@ vertically while the chart keeps its diameter. Hover and document links still wo
 today's Istanbul calendar date. It compares the initial schedule, the revised
 schedule when available, and actual releases. In **Ayarlar**, you can hide these
 counts or either certification milestone independently. The burndown date axis
-adapts automatically by default. You can also set a 1, 2, 3, 6 or 12 month
-interval. Narrow charts skip labels to keep them legible.
+adapts automatically by default. Choosing 1, 2, 3, 6 or 12 months fixes the
+spacing from the first month of the selected schedule. Narrow charts rotate
+the dates and scroll horizontally when needed. A fixed-width PNG may show
+fewer labels when the schedule has more than 20 dates on the axis.
+
+Use the expand icon beside the burndown title to inspect the selected scope.
+Zoom with the mouse wheel over the plot or the magnifying glass buttons.
+Drag the zoomed chart horizontally to move through dates. With focus on the
+chart, the left and right arrow keys move by half the visible period. The
+reset icon restores the full schedule. Escape closes the dialog. Zoom applies only to this dialog
+and leaves the dashboard, saved settings and chart download unchanged.
 
 The browser stores chart preferences locally per project. The Windows viewer
 saves its own per-project settings and a viewer-wide **Sistem**, **Açık** or
