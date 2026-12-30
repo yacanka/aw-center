@@ -32,6 +32,36 @@ from compliance.models import ComplianceDocument, CoverPage, DoorsImportMapping,
 
 
 class ComplianceDoorsImportTests(CatalogTestMixin, TestCase):
+    @patch("integrations.doors.api_views.worker_unavailable_response", return_value=None)
+    @patch("integrations.doors.job_executor.has_doors_target", return_value=True)
+    def test_locked_default_restricts_queue_and_previously_exported_imports(self, _configured, _available):
+        job = self.export_job([{"Document Name": "Existing", "Document No": "TD-1"}])
+        values = {"job_id": job.pk, "mapping": {"Document Name": "document_name", "Document No": "document_no"}}
+        preview = self.client.post(self.preview_url(), values, format="json")
+        self.assertEqual(preview.status_code, 200, preview.data)
+        url = "/api/integrations/doors/module-export-jobs/"
+        data = {"project_slug": self.project.slug, "module_path": "/Project/Compliance"}
+        queued = self.client.post(url, data, format="json", HTTP_IDEMPOTENCY_KEY="before-lock")
+        self.assertEqual(queued.status_code, 201)
+        ProjectConfiguration.objects.update_or_create(
+            project=self.project, defaults={"doors_module_path": "/Project/Locked", "doors_module_path_editable": False},
+        )
+        with patch("integrations.doors.worker_tasks.execute_with_client") as run:
+            with self.assertRaises(JobExecutionFailure):
+                execute_doors_job(Job.objects.get(pk=queued.data["id"]))
+            run.assert_not_called()
+        self.assertEqual(self.client.post(url, data, format="json", HTTP_IDEMPOTENCY_KEY="other-path").status_code, 403)
+        self.assertEqual(self.client.get(self.source_url(job)).status_code, 403)
+        self.assertEqual(self.client.post(self.preview_url(), values, format="json").status_code, 403)
+        values["confirmation_token"] = preview.data["confirmation_token"]
+        self.assertEqual(self.client.post(self.confirm_url(), values, format="json").status_code, 403)
+        self.assertFalse(ComplianceDocument.objects.exists())
+        data["module_path"] = "/Project/Locked"
+        self.assertEqual(self.client.post(url, data, format="json", HTTP_IDEMPOTENCY_KEY="locked-path").status_code, 201)
+        settings = self.client.get("/api/projects/hys/compliance-documents/imports/doors/settings/").data
+        self.assertEqual(settings, {"module_path": "", "default_module_path": data["module_path"],
+                                    "module_path_editable": False})
+
     def setUp(self):
         self.media_directory = Path(tempfile.mkdtemp())
         self.settings_override = override_settings(
@@ -923,6 +953,30 @@ class ComplianceDoorsImportTests(CatalogTestMixin, TestCase):
         self.assertIn("250-field", str(response.data))
         self.assertFalse(ComplianceDocument.objects.exists())
 
+    def test_import_requires_a_job_scoped_to_this_project(self):
+        job = self.export_job([{"Title": "Document"}])
+        for parameters in ({}, {"project_slug": "hrj"}):
+            job.parameters = parameters
+            job.save(update_fields=["parameters"])
+            self.assertEqual(self.client.get(self.source_url(job)).status_code, 404)
+
+    @patch("integrations.doors.api_views.worker_unavailable_response", return_value=None)
+    @patch("integrations.doors.job_executor.has_doors_target", return_value=True)
+    def test_disabling_doors_blocks_queue_source_and_pending_worker(self, _configured, _available):
+        source = self.export_job([{"Title": "Document"}])
+        url = "/api/integrations/doors/module-export-jobs/"
+        payload = {"module_path": "/Synthetic/Compliance", "project_slug": self.project.slug}
+        response = self.client.post(url, payload, format="json", HTTP_IDEMPOTENCY_KEY="before-disable")
+        self.assertEqual(response.status_code, 201, response.data)
+        job = Job.objects.get(pk=response.data["id"])
+        self.project.module_links.filter(domain="doors").delete()
+        self.assertEqual(self.client.get(self.source_url(source)).status_code, 403)
+        self.assertEqual(self.client.post(url, payload, format="json", HTTP_IDEMPOTENCY_KEY="blocked").status_code, 403)
+        with patch.dict("integrations.doors.job_executor.DOORS_TASKS", {"doors.run_dxl": self.fail}):
+            with self.assertRaises(JobExecutionFailure) as denied:
+                execute_doors_job(job)
+        self.assertEqual(denied.exception.code, "PROJECT_ROLE_REQUIRED")
+
     def export_job(self, rows, *, truncated=False, attributes_truncated=False):
         columns = list(rows[0])
         payload = {
@@ -948,6 +1002,7 @@ class ComplianceDoorsImportTests(CatalogTestMixin, TestCase):
             owner=self.user,
             kind="doors.run_dxl",
             title="Export DOORS module for compliance import",
+            parameters={"project_slug": self.project.slug},
             status=JobStatus.SUCCEEDED,
             progress=100,
             input_file=SimpleUploadedFile("doors-operation.json", b"{}"),

@@ -22,7 +22,7 @@ from integrations.doors.compliance_export import ApplyResult, TargetRow, TargetS
 from integrations.doors.exceptions import DoorsOperationError
 from jobs.models import Job, JobStatus
 from jobs.worker import claim_specific_job, execute_claimed_job
-from orgs.models import DoorsExportTarget, Panel, Project, ProjectCapability, ProjectRoleAssignment
+from orgs.models import DoorsExportTarget, Panel, Project, ProjectCapability, ProjectConfiguration, ProjectRoleAssignment
 from users.dashboard_role import DASHBOARD_USER_GROUP
 
 
@@ -36,7 +36,8 @@ class ComplianceDoorsExportTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.project = Project.objects.create(slug="engineering", name="Engineering")
-        ProjectCapability.objects.create(project=cls.project, domain="compliance")
+        ProjectCapability.objects.create(project=cls.project, domain="certification")
+        ProjectCapability.objects.create(project=cls.project, domain="doors")
         cls.root = DoorsExportTarget.objects.create(
             project=cls.project, database_id=DATABASE, folder_path="/Engineering/Approved",
         )
@@ -114,6 +115,54 @@ class ComplianceDoorsExportTests(TestCase):
         row = dict.fromkeys(SCHEMA, "")
         row.update(document_name=title, document_no=document_no, **values)
         return TargetRow(number, row, True)
+
+    def test_preview_rejects_mixed_project_matches_before_enqueuing(self):
+        other = Project.objects.create(slug="other", name="Other")
+        foreign = ComplianceDocument.objects.create(
+            project=other, cover_page=CoverPage.objects.create(project=other), document_name="Other",
+        )
+        response = self.submit("preview", {"module_path": PATH, "matches": [
+            {"document_id": str(self.document.pk), "object_number": 10},
+            {"document_id": str(foreign.pk), "object_number": 20},
+        ]})
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(Job.objects.exists())
+
+    def test_disabled_doors_blocks_export_even_with_permission_and_target(self):
+        self.project.module_links.filter(domain="doors").delete()
+        self.assertFalse(self.client.get(self.url("availability")).data["allowed"])
+        self.assertEqual(self.submit("preview", {"module_path": PATH}).status_code, 403)
+        self.assertEqual(self.submit("apply", {"preview_job_id": str(uuid4())}).status_code, 403)
+        self.assertFalse(Job.objects.exists())
+
+    def test_availability_requires_a_target_covering_the_locked_default(self):
+        config = ProjectConfiguration.objects.create(
+            project=self.project, doors_module_path="/Other/Register", doors_module_path_editable=False,
+        )
+        url = self.url("availability")
+        response = self.client.get(url)
+        self.assertFalse(response.data["available"])
+        self.assertEqual(response.data["unavailable_reason"], "target")
+        config.doors_module_path = PATH
+        config.save()
+        with patch("compliance.doors_export_views.doors_worker_status", return_value={"available": False}):
+            self.assertEqual(self.client.get(url).data["unavailable_reason"], "worker")
+        self.assertTrue(self.client.get(url).data["available"])
+
+    def test_locked_path_rechecked_for_preview_approval_and_worker(self):
+        preview, _ = self.preview()
+        queued = self.submit("preview", {"module_path": PATH})
+        config = ProjectConfiguration.objects.create(
+            project=self.project, doors_module_path=PATH + "2", doors_module_path_editable=False,
+        )
+        self.assertFalse(self.client.get(self.url("availability")).data["module_path_editable"])
+        self.assertEqual(self.submit("preview", {"module_path": PATH}).status_code, 403)
+        self.assertEqual(self.submit("apply", {"preview_job_id": str(preview.pk)}).status_code, 403)
+        self.assertEqual(self.run_job(queued, PREVIEW_KIND).error_code, "COMPDOC_DOORS_TARGET_SCOPE")
+        self.assertEqual(self.submit("preview", {"module_path": config.doors_module_path}).status_code, 201)
+        config.doors_module_path_editable = True
+        config.save()
+        self.assertEqual(self.submit("preview", {"module_path": PATH}).status_code, 201)
 
     def test_create_confirm_replay_and_preview_zero_changes(self):
         self.document.moc = "M"
@@ -322,7 +371,8 @@ class ComplianceDoorsExportTests(TestCase):
     def test_scope_dashboard_and_incompatible_schema_are_blocked(self):
         self.assertEqual(self.submit("preview", {"module_path": "/Engineering/ApprovedOther/Module"}).status_code, 403)
         other = Project.objects.create(slug="another", name="Another")
-        ProjectCapability.objects.create(project=other, domain="compliance")
+        ProjectCapability.objects.create(project=other, domain="certification")
+        ProjectCapability.objects.create(project=other, domain="doors")
         self.assertEqual(self.submit("preview", {"module_path": PATH}, project=other).status_code, 403)
         DoorsExportTarget.objects.create(project=other, database_id=DATABASE, folder_path="/Engineering")
         self.assertEqual(approved_databases(self.project, PATH), ())

@@ -23,6 +23,7 @@ from orgs.doors_paths import MAX_DOORS_PATH_LENGTH, validate_doors_module_path
 from projects.configuration import doors_defaults
 
 from .doors_export_access import APPLY_KIND, PREVIEW_KIND, PREVIEW_VALIDITY, approved_databases, can_export_to_doors
+from .models import ComplianceDocument
 from .project_scope import ProjectComplianceMixin
 
 
@@ -70,9 +71,20 @@ def _submit(request, project, key, kind, title, payload, source_job=None):
 class DoorsExportAvailabilityView(ProjectComplianceMixin, APIView):
     def get(self, request, project_slug):
         allowed = can_export_to_doors(request.user, self.project)
-        available = allowed and self.project.doors_export_targets.exists() and doors_worker_status()["available"]
         defaults = doors_defaults(self.project) if allowed else {}
-        return Response({"allowed": allowed, "available": available, **defaults}, headers={"Cache-Control": "private, no-store"})
+        reason = {}
+        if allowed:
+            has_target = (
+                bool(approved_databases(self.project, defaults["default_module_path"]))
+                if defaults.get("module_path_editable") is False
+                else self.project.doors_export_targets.exists()
+            )
+            if not has_target:
+                reason = {"unavailable_reason": "target"}
+            elif not doors_worker_status()["available"]:
+                reason = {"unavailable_reason": "worker"}
+        return Response({"allowed": allowed, "available": allowed and not reason, **reason, **defaults},
+                        headers={"Cache-Control": "private, no-store"})
 
 
 class DoorsExportWriteView(ProjectComplianceMixin, APIView):
@@ -85,6 +97,9 @@ class DoorsExportWriteView(ProjectComplianceMixin, APIView):
 class DoorsExportPreviewView(DoorsExportWriteView):
     def post(self, request, project_slug):
         data = _parse(PreviewSerializer, request)
+        matches = data["matches"]
+        if matches and ComplianceDocument.objects.filter(project=self.project, pk__in=matches).count() != len(matches):
+            raise ValidationError({"matches": "Choose documents from this project only."})
         databases = approved_databases(self.project, data["module_path"])
         if not databases:
             return error_response("Choose a DOORS path inside a folder allowed for this project.",

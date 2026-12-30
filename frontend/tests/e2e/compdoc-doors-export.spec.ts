@@ -4,7 +4,14 @@ const project = 'export-demo'
 const modulePath = '/Export Demo/Compliance'
 const counts = { unchanged: 1, update: 1, remove: 1, create: 1, protected: 1, conflict: 0 }
 
-async function openRegister(page: Page, theme: 'dark' | 'light', allowed = true, available = true) {
+async function openRegister(
+  page: Page,
+  theme: 'dark' | 'light',
+  allowed = true,
+  available = true,
+  editable = true,
+  reason?: 'target' | 'worker'
+) {
   const submissions: { action: string; body: unknown; idempotency: string }[] = []
   await page.route('**/api/**', async (route) => {
     const request = route.request()
@@ -18,7 +25,7 @@ async function openRegister(page: Page, theme: 'dark' | 'light', allowed = true,
         {
           slug: project,
           name: 'Export Demo',
-          capabilities: ['compliance'],
+          capabilities: ['certification', 'office', 'doors'],
           roles: { compliance: 'editor', jira: null, organization: null }
         }
       ]
@@ -30,7 +37,19 @@ async function openRegister(page: Page, theme: 'dark' | 'light', allowed = true,
       }
     else if (path.endsWith('/compliance-documents/statuses/')) data = []
     else if (path.endsWith('/exports/doors/availability/'))
-      data = { allowed, available, default_module_path: '/Export Demo/Default' }
+      data = {
+        allowed,
+        available,
+        default_module_path: '/Export Demo/Default',
+        module_path_editable: editable,
+        unavailable_reason: reason
+      }
+    else if (path.endsWith('/imports/doors/settings/'))
+      data = {
+        module_path: '/Export Demo/Other',
+        default_module_path: '/Export Demo/Default',
+        module_path_editable: editable
+      }
     else if (path.endsWith('/compliance-documents/export/'))
       return route.fulfill({
         body: 'Workbook',
@@ -151,6 +170,36 @@ for (const { theme, width } of [
     ])
     expect(submissions.every(({ idempotency }) => Boolean(idempotency))).toBe(true)
     expect(errors).toEqual([])
+  })
+}
+
+test('locks the project default for both DOORS transfers', async ({ page }) => {
+  const submissions = await openRegister(page, 'dark', true, true, false)
+  const input = page.getByPlaceholder('/Project/Folder/Module')
+  await page.getByRole('button', { name: 'Import', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Import DOORS' }).click()
+  await expect(input).toHaveValue('/Export Demo/Default')
+  await expect(input).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Load module fields' })).toBeEnabled()
+  await page.keyboard.press('Escape')
+  await expect(input).toHaveCount(0)
+  await page.getByRole('button', { name: 'Export', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Export DOORS' }).click()
+  await expect(input).toHaveValue('/Export Demo/Default')
+  await expect(input).toBeDisabled()
+  await page.getByRole('button', { name: 'Preview export' }).click()
+  await expect.poll(() => submissions[0]?.body).toEqual({ module_path: '/Export Demo/Default' })
+})
+
+for (const reason of ['target', 'worker'] as const) {
+  test('explains the unavailable DOORS ' + reason, async ({ page }) => {
+    await openRegister(page, 'light', true, false, true, reason)
+    await page.getByRole('button', { name: 'Export', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Export DOORS' }).click()
+    await expect(
+      page.getByText(reason === 'target' ? /approve its export folder/ : /worker is unavailable/)
+    ).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Preview export' })).toBeDisabled()
   })
 }
 

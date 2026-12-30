@@ -173,10 +173,14 @@ class AttentionJobTests(CatalogTestMixin, TestCase):
             self.failure(kind="doors.run_dxl", parameters={
                 "project_slug": project.slug, "dashboard_doors_module": mapping.module_path,
             })
+        self.failure(kind="doors.run_dxl", parameters={"dashboard_doors_module": mapping.module_path})
         self.failure(kind="compliance.describe_numbering_format", parameters={"project_slug": first.slug})
         self.failure(kind="doors.run_dxl", parameters={"project_slug": first.slug})
         general = self.failure(kind="doors.run_dxl", parameters={})
         self.assertEqual(self.pending()["count"], 4)
+        first.module_links.filter(domain="doors").delete()
+        self.assertEqual(self.pending()["count"], 2)
+        first.module_links.create(domain="doors")
         mapping.module_path = "/Changed"
         mapping.save(update_fields=["module_path"])
         self.assertEqual(self.pending()["count"], 3)

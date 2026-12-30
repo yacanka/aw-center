@@ -2,8 +2,9 @@
 
 from datetime import timedelta
 
-from orgs.access_policy import authorized_project_ids, has_project_role
+from orgs.access_policy import authorized_project_ids, has_project_role, project_has_features
 from orgs.models import DoorsExportTarget, Project, ProjectRoleAssignment
+from projects.configuration import doors_path_allowed
 from users.dashboard_role import is_dashboard_user
 
 
@@ -21,7 +22,7 @@ def has_doors_export_permission(actor):
 
 
 def can_export_to_doors(actor, project):
-    return has_doors_export_permission(actor) and has_project_role(
+    return has_doors_export_permission(actor) and project_has_features(project, "doors") and has_project_role(
         actor, project, ProjectRoleAssignment.Domain.COMPLIANCE, ProjectRoleAssignment.Role.VIEWER,
     )
 
@@ -30,11 +31,13 @@ def doors_export_project_slugs(actor):
     ids = authorized_project_ids(
         actor, ProjectRoleAssignment.Domain.COMPLIANCE, ProjectRoleAssignment.Role.VIEWER,
     )
-    return Project.objects.filter(pk__in=ids).values("slug")
+    return Project.objects.filter(pk__in=ids, module_links__domain="doors").values("slug")
 
 
 def approved_databases(project, path):
     """Find exact folder ancestors and reject destinations shared by different projects."""
+    if not doors_path_allowed(project, path):
+        return ()
     folders = [path[:index] for index, char in enumerate(path) if index and char == "/"]
     scopes = DoorsExportTarget.objects.filter(folder_path__in=folders).values_list(
         "database_id", "project_id", "folder_path",

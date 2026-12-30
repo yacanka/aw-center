@@ -2,12 +2,14 @@
 
 from django.db.models import CharField, Exists, OuterRef, Q, Value
 from django.db.models.fields.json import KeyTextTransform
-from django.db.models.functions import Cast, Coalesce, Replace
+from django.db.models.functions import Cast, Replace
 
 from attention.job_attention import actionable_jobs
 from automations.ecr_access import readable_ecr_workflows
 from automations.models import EcrWorkflow
-from compliance.dashboard_access import DASHBOARD_DOORS_MODULE_KEY, dashboard_doors_modules, integration_projects
+from compliance.dashboard_access import (
+    DASHBOARD_DOORS_MODULE_KEY, dashboard_doors_modules, doors_import_projects, integration_projects,
+)
 from compliance.doors_export_access import (
     DOORS_EXPORT_KINDS, doors_export_project_slugs, has_doors_export_permission,
 )
@@ -43,20 +45,20 @@ def _restrict_integration_jobs(actor, owned):
         owned, "compliance.allocate_cover_page_number", "allocation_id",
         CoverPageNumberAllocation.objects.filter(actor=actor, project__in=writable),
     )
-    scoped_project = Q(kind="compliance.describe_numbering_format") | Q(
-        kind="doors.run_dxl", parameters__has_key="project_slug",
-    )
+    scoped_project = Q(kind="compliance.describe_numbering_format")
+    scoped_doors = Q(kind="doors.run_dxl", parameters__has_key="project_slug")
     scoped_module = Q(kind="doors.run_dxl", parameters__has_key=DASHBOARD_DOORS_MODULE_KEY)
-    # A dashboard import can have just a module. If a slug is present both must match the same row.
+    # A module path alone cannot identify the project that owns an import.
     mappings = dashboard_doors_modules(actor).filter(
         module_path=OuterRef("import_module"),
-        project__slug=Coalesce(OuterRef("import_project"), "project__slug", output_field=CharField()),
+        project__slug=OuterRef("import_project"),
     )
     return owned.alias(
         import_project=KeyTextTransform("project_slug", "parameters"),
         import_module=KeyTextTransform(DASHBOARD_DOORS_MODULE_KEY, "parameters"),
     ).filter(
         ~scoped_project | Q(import_project__in=writable.values("slug")),
+        ~scoped_doors | Q(import_project__in=doors_import_projects(actor).values("slug")),
         ~scoped_module | Exists(mappings),
     )
 
@@ -64,6 +66,10 @@ def _restrict_integration_jobs(actor, owned):
 def visible_owned_jobs(actor, jobs):
     """Enforce live permission checks on owned jobs and downloads."""
     owned = readable_snapshot_jobs(actor, jobs.filter(owner=actor))
+    # An active superuser has every permission except when restricted to Dashboard.
+    can_export = has_doors_export_permission(actor)
+    if not actor.is_superuser or not can_export:
+        owned = owned.exclude(kind="doors.run_dxl", parameters__has_key="doors_target_slug")
     if not actor.is_staff:
         # Only the write variant of link_requirements is fenced for reconciliation.
         owned = owned.exclude(
@@ -81,7 +87,7 @@ def visible_owned_jobs(actor, jobs):
         owned = owned.exclude(kind=MEETING_JOB_KIND)
     if not can_use(actor, DOCUMENTS):
         owned = owned.exclude(kind=TEMPLATE_JOB_KIND)
-    if not has_doors_export_permission(actor):
+    if not can_export:
         return owned.exclude(kind__in=DOORS_EXPORT_KINDS)
     return owned.alias(export_project=KeyTextTransform("project_slug", "parameters")).filter(
         ~Q(kind__in=DOORS_EXPORT_KINDS) | Q(export_project__in=doors_export_project_slugs(actor))

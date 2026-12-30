@@ -29,17 +29,19 @@ Yeni DOORS modüllerinde **Responsible** alanı çok satırlı **Text** olarak o
 ## DOORS’u hazırlama
 
 1. Bir süper kullanıcı, mevcut kullanıcı veya grup izinleri ekranında **Can export compliance documents to DOORS** iznini atar. Bu izin, kullanıcının erişebildiği Compliance Docs projelerinde geçerlidir.
-2. Süper kullanıcı Django Admin’de **Doors export targets** kaydına projeyi, DOORS veritabanı kimliğini ve yazılmasına izin verilen tam klasör yolunu girer. Doğru DOORS veritabanında DXL editöründen `print getDatabaseIdentifier()` çalıştırarak kimliği öğrenebilirsiniz. Örnek kök `/Proje/Sertifikasyon`. Aynı veritabanında farklı projelere çakışan kökler tanımlandığında ilgili hedef reddedilir.
+2. Süper kullanıcı projenin **Sertifikasyon** ve **DOORS** özelliklerini etkinleştirir ve aşağıdaki adımlarla hedef klasörü onaylar. DOORS kuyruğunu dinleyen Windows worker çalışıyor olmalıdır.
 3. Windows DOORS worker hesabına ilgili klasörleri ve modülleri okuma, gereken yerde oluşturma ve exclusive edit izni verilir. Bir klasörde yeni modül oluşturacaksa hesabın klasördeki mevcut öğeleri inceleyebilmesi gerekir. DOORS, görünmeyen bir ad çakışması varsa oluşturma isteğini reddeder. [IBM DXL Referansı](https://download.boulder.ibm.com/ibmdl/pub/software/rationalsdp/documentation/product_doc/DOORS/version_9-2/dxl_reference_manual.pdf#page=183)
 
-## Varsayılan modül
+## Varsayılan modül ve hedef onayı
 
-Aktif Superuser, **Administration → Projects → Düzenle → Entegrasyonlar → DOORS**
-alanına tam modül yolunu kaydedebilir. İçe ve dışa aktarma pencereleri bu yolu
-otomatik doldurur. Kullanıcı işlem öncesinde yolu değiştirebilir. Ayar boşsa
-içe aktarmada son başarılı modülü seçme olanağı korunur. Dashboard User yalnızca
-daha önce eşleştirilmiş modülü kullanabilir. Varsayılan yol kaydetmek hedef
-klasöre yazma yetkisi vermez.
+1. Aktif süper kullanıcı olarak **Administration → Projects → Düzenle → Proje özellikleri → DOORS** bölümünü açın.
+2. **Varsayılan modül yolu** alanına mevcut bir formal modülün tam yolunu yazın. Örneğin `/Proje/Sertifikasyon/Belgeler`. **Kaydet** ile doğrulamayı başlatın. Yol zaten kayıtlıysa **Modülü doğrula ve hedefi incele** seçeneğini kullanın.
+3. Worker modülü salt okunur açar ve aynı DOORS oturumunda `getDatabaseIdentifier()` ile veritabanı kimliğini alır. Kimliği elle girmeniz gerekmez. Modül açılamazsa yolu ve worker hesabının okuma iznini kontrol edin. Doğrulama DOORS’a veri yazmaz.
+4. Projeyi, modülü, veritabanı kimliğini ve klasörü kontrol edin. **Hedefi onayla ve kaydet** ile 10 dakika içinde onaylayın. Bu örnekte izin `/Proje/Sertifikasyon` klasörünü ve alt klasörlerini kapsar. Aynı veritabanında başka bir projenin onaylı klasörüyle çakışan hedef kaydedilemez. DOORS tarafındaki hesap izinleri ayrıca geçerlidir.
+
+**Vazgeç** ile proje ve hedef değişmeden kalır. Yeni bir yol için **Hedefi onaylamadan kaydet** yalnızca proje ayarlarını kaydeder. Varsayılan yolu değiştirmek veya silmek bu ekrandan verilen önceki hedef onayını kaldırır. Django Admin’de elle tanımlanan hedefler korunur. Proje kataloğunun JSON aktarımı hedef onayı taşımaz.
+
+**Kullanıcılar içe ve dışa aktarırken modül yolunu değiştirebilsin** kutusu başlangıçta işaretlidir. Seçimi kaldırırsanız Compliance Docs içe ve dışa aktarmada yalnızca belirlediğiniz yolu kabul eder. İşaretliyken kullanıcılar o işlem için başka bir yol seçebilir. Dışa aktarma her durumda onaylı klasörlerle sınırlıdır. Kalıcı varsayılanı yalnızca süper kullanıcı değiştirebilir. Varsayılan yol boşsa içe aktarmada son başarılı modülü seçebilirsiniz. Dashboard User yalnızca daha önce eşleştirilmiş modülü kullanabilir.
 
 ## Önizleme ve uygulama
 

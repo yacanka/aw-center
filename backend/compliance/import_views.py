@@ -24,6 +24,7 @@ from .doors_imports import (
     execute_doors_plan,
     load_doors_source,
     prepare_doors_plan,
+    require_import_path,
     load_mapped_source,
     verify_doors_confirmation,
 )
@@ -109,6 +110,8 @@ class TrackedImportView(ProjectComplianceMixin, APIView):
 
 
 class ImportPreviewView(TrackedImportView):
+    required_feature = "office"
+
     def import_documents(self, request):
         uploaded_file = validate_request_upload(request, "file", OOXML_WORKBOOK_POLICY)
         column_mapping = parse_excel_mapping(request)
@@ -125,6 +128,7 @@ class ImportPreviewView(TrackedImportView):
 
 
 class ImportConfirmView(TrackedImportView):
+    required_feature = "office"
     confirming = True
 
     def import_documents(self, request):
@@ -156,7 +160,7 @@ class DoorsImportInputSerializer(serializers.Serializer):
 
 class DoorsImportSettingsView(ProjectComplianceMixin, APIView):
     """Offer the configured default and the last successfully imported module separately."""
-
+    required_feature = "doors"
     required_permission = "integrate"
 
     def get(self, request, project_slug):
@@ -165,7 +169,15 @@ class DoorsImportSettingsView(ProjectComplianceMixin, APIView):
         defaults = doors_defaults(self.project)
         # Dashboard-only sessions can only submit an already mapped module.
         if defaults and is_dashboard_user(request.user) and defaults["default_module_path"] != last_path:
-            defaults = {}
+            if defaults.get("module_path_editable") is False:
+                if not DoorsImportMapping.objects.filter(
+                    project=self.project, module_path=defaults["default_module_path"],
+                ).exists():
+                    defaults = {"module_path_editable": False}
+            else:
+                defaults = {}
+        if defaults.get("module_path_editable") is False:
+            last_path = ""
         return Response(
             {"module_path": last_path, **defaults},
             headers={"Cache-Control": "private, no-store"},
@@ -173,11 +185,13 @@ class DoorsImportSettingsView(ProjectComplianceMixin, APIView):
 
 
 class DoorsImportSourceView(ProjectComplianceMixin, APIView):
+    required_feature = "doors"
     required_permission = "integrate"
 
     def get(self, request, project_slug, job_id):
         job = _doors_import_job(request, self.project, job_id)
         source = load_doors_source(job)
+        require_import_path(self.project, source["module_path"])
         mapping = default_mapping(self.project, source)
         return Response(
             {
@@ -201,7 +215,7 @@ def _doors_import_job(request, project, job_id):
             dashboard_module__in=mapped_modules,
         )
     job = get_object_or_404(jobs, pk=job_id)
-    if job.parameters.get("project_slug", project.slug) != project.slug:
+    if job.parameters.get("project_slug") != project.slug:
         raise NotFound()
     if job.status != JobStatus.SUCCEEDED:
         raise serializers.ValidationError(
@@ -220,6 +234,7 @@ def _doors_import_input(request, project):
 
 
 class DoorsImportPreviewView(TrackedImportView):
+    required_feature = "doors"
     required_permission = "integrate"
 
     def import_documents(self, request):
@@ -236,6 +251,7 @@ class DoorsImportPreviewView(TrackedImportView):
 
 
 class DoorsImportConfirmView(TrackedImportView):
+    required_feature = "doors"
     required_permission = "integrate"
 
     confirming = True

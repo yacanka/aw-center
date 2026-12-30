@@ -29,7 +29,13 @@ import {
   type DoorsExportRow
 } from '../api/compdocDoorsExport'
 
-const props = defineProps<{ project: string; available: boolean; defaultPath?: string }>()
+const props = defineProps<{
+  project: string
+  available: boolean
+  defaultPath?: string
+  lockDefault?: boolean
+  unavailableReason?: 'target' | 'worker'
+}>()
 const t = useInterfaceText()
 const labels = {
   unchanged: 'Unchanged',
@@ -81,6 +87,7 @@ const writeAccepted = computed(() => step.value === 'apply' && Boolean(job.value
 const requiresReconciliation = computed(() => job.value?.status === 'reconciliation_required')
 const pathLocked = computed(() =>
   Boolean(
+    props.lockDefault ||
     preview.value ||
     busy.value ||
     monitorFailed.value ||
@@ -221,9 +228,17 @@ function setActive(active: boolean) {
 }
 
 function updatePath(value: string) {
+  if (props.lockDefault) return
   clearReview()
   path.value = value
 }
+
+watch([() => props.defaultPath, () => props.lockDefault], () => {
+  if (show.value && props.lockDefault && !busy.value && !writeAccepted.value) {
+    clearReview()
+    path.value = props.defaultPath ?? ''
+  }
+})
 
 watch(
   () => props.project,
@@ -380,7 +395,17 @@ async function acceptJob(next: Job, request: number) {
         :source="!result ? preview?.module_path : undefined"
       />
       <n-alert v-if="!available" type="warning">{{
-        t('DOORS export requires an approved destination and an available worker.')
+        unavailableReason === 'target'
+          ? errorText(
+              'Ask a project administrator to verify the DOORS module and approve its export folder.',
+              'Proje yöneticisinden DOORS modülünü doğrulayıp dışa aktarma klasörünü onaylamasını isteyin.'
+            )
+          : unavailableReason === 'worker'
+            ? errorText(
+                'The DOORS worker is unavailable. Check its status in Job Center.',
+                'DOORS worker kullanılamıyor. İş Merkezi’nden durumunu kontrol edin.'
+              )
+            : t('DOORS export requires an approved destination and an available worker.')
       }}</n-alert>
       <template v-if="!result && !preview">
         <n-form-item :label="t('DOORS module path')" :show-feedback="false">
@@ -391,6 +416,12 @@ async function acceptJob(next: Job, request: number) {
             @update:value="updatePath"
           />
         </n-form-item>
+        <n-text v-if="lockDefault" depth="3">{{
+          errorText(
+            'The project administrator has fixed the module path.',
+            'Modül yolunu proje yöneticisi sabitledi.'
+          )
+        }}</n-text>
         <n-alert type="info" :bordered="false"
           >{{ t('Export includes all active documents in this project.') }}
           {{

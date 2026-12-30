@@ -27,13 +27,24 @@
         >
           <n-input
             v-model:value="modulePath"
-            :disabled="busy"
+            :disabled="busy || !settingsReady || lockDefault"
             placeholder="/Project/Folder/Module"
             @update:value="clearLoadedSource"
           />
         </n-form-item>
+        <n-text v-if="lockDefault" depth="3">{{
+          modulePath
+            ? errorText(
+                'The project administrator has fixed the module path.',
+                'Modül yolunu proje yöneticisi sabitledi.'
+              )
+            : errorText(
+                'The default module is not mapped for this account.',
+                'Varsayılan modül bu hesap için eşleştirilmemiş.'
+              )
+        }}</n-text>
         <n-button
-          v-if="suggestedPath && !modulePath"
+          v-if="!lockDefault && suggestedPath && !modulePath"
           :disabled="busy"
           @click="modulePath = suggestedPath"
           >{{ errorText('Use last module', 'Son modülü kullan') }} · {{ suggestedPath }}</n-button
@@ -53,7 +64,7 @@
           <n-button
             type="primary"
             :loading="loadingSource"
-            :disabled="!modulePath.trim() || busy"
+            :disabled="!settingsReady || !modulePath.trim() || busy"
             @click="loadModule"
             >{{ errorText('Load module fields', 'Modül alanlarını yükle') }}</n-button
           >
@@ -156,6 +167,8 @@ const store = useCompdocController()
 const show = ref(false)
 const modulePath = ref('')
 const suggestedPath = ref('')
+const settingsReady = ref(false)
+const lockDefault = ref(false)
 const moduleExport = useIdempotentAction()
 const job = ref<Job | null>(null)
 const source = ref<DoorsImportSource | null>(null)
@@ -194,9 +207,10 @@ async function setActive(active: boolean) {
   try {
     const settings = await fetchDoorsImportSettings(props.collectionPath, signal)
     if (signal.aborted) return
+    lockDefault.value = settings.module_path_editable === false
     suggestedPath.value = settings.module_path
-    if (!modulePath.value && settings.default_module_path)
-      modulePath.value = settings.default_module_path
+    modulePath.value = settings.default_module_path ?? ''
+    settingsReady.value = true
   } catch (error) {
     if (!signal.aborted)
       notifyError(formatApiErrorFeedback(error), 'DOORS import settings could not be loaded', 0)
@@ -215,7 +229,7 @@ function clearLoadedSource() {
 
 async function loadModule() {
   const path = modulePath.value.trim()
-  if (!path || busy.value) return
+  if (!settingsReady.value || !path || busy.value) return
   clearLoadedSource()
   const { signal } = requests.start()
   const collection = props.collectionPath
@@ -341,6 +355,8 @@ function reset() {
   confirming.value = false
   modulePath.value = ''
   suggestedPath.value = ''
+  settingsReady.value = false
+  lockDefault.value = false
   clearLoadedSource()
 }
 

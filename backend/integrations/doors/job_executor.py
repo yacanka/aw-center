@@ -1,10 +1,12 @@
 """Windows-worker adapter for the existing allowlisted DOORS task functions."""
 
 from awcenter.integration_configuration import has_doors_target
-from compliance.dashboard_access import DASHBOARD_DOORS_MODULE_KEY, dashboard_doors_modules, integration_projects
+from compliance.dashboard_access import DASHBOARD_DOORS_MODULE_KEY, dashboard_doors_modules, doors_import_projects
 from jobs.artifacts import materialize_job_input, remove_temporary_artifact, temporary_output
 from jobs.execution import update_progress
 from jobs.contracts import JobExecutionFailure, JobExecutionResult, JobExecutionUncertain
+from projects.configuration import doors_path_allowed
+from users.dashboard_role import is_dashboard_user
 
 from integrations.doors import DoorsError
 from .exceptions import DoorsConnectionError, DoorsConfigurationError, DoorsDxlError, DoorsOperationError
@@ -38,9 +40,14 @@ def connection_failure(error):
     )
 
 
-def _check_import_access(job):
-    """Recheck scoped export access before dispatch and before publishing its result."""
+def _check_read_access(job, input_path):
+    """Recheck scoped read access before dispatch and before publishing its result."""
     if job.kind != "doors.run_dxl":
+        return
+    if "doors_target_slug" in job.parameters:
+        job.owner.refresh_from_db(fields=["is_active", "is_superuser"])
+        if not job.owner.is_active or not job.owner.is_superuser or is_dashboard_user(job.owner):
+            raise JobExecutionFailure("Project administration is required.", "PROJECT_ROLE_REQUIRED")
         return
     slug = job.parameters.get("project_slug")
     module = job.parameters.get(DASHBOARD_DOORS_MODULE_KEY)
@@ -48,13 +55,15 @@ def _check_import_access(job):
         return
     # A queued worker may hold a cached user across a slow vendor request.
     job.owner.refresh_from_db(fields=["is_active", "is_superuser"])
-    if module:
-        scope = dashboard_doors_modules(job.owner).filter(module_path=module)
-        if slug:
-            scope = scope.filter(project__slug=slug)
-    else:
-        scope = integration_projects(job.owner, writing=True).filter(slug=slug)
-    if not scope.exists():
+    project = doors_import_projects(job.owner).filter(slug=slug).first() if slug else None
+    if not project:
+        raise JobExecutionFailure("Project access is required.", "PROJECT_ROLE_REQUIRED")
+    path = worker_tasks.load_payload(input_path).get("module_path")
+    if not doors_path_allowed(project, path):
+        raise JobExecutionFailure("Project access is required.", "PROJECT_ROLE_REQUIRED")
+    if module and (module != path or not dashboard_doors_modules(job.owner).filter(
+        module_path=module, project=project,
+    ).exists()):
         raise JobExecutionFailure("Project access is required.", "PROJECT_ROLE_REQUIRED")
 
 
@@ -70,12 +79,12 @@ def execute_doors_job(job):
     if task is None:
         raise JobExecutionFailure("Unsupported DOORS job.", "DOORS_JOB_UNSUPPORTED")
 
-    _check_import_access(job)
     input_path = materialize_job_input(job)
     output_path = temporary_output(".json")
     result_ready = False
     try:
         try:
+            _check_read_access(job, input_path)
             if job.kind == "doors.check_module_quality":
                 metadata = task(
                     input_path, output_path,
@@ -118,7 +127,7 @@ def execute_doors_job(job):
                 "DOORS produced an invalid result.",
                 "DOORS_OUTPUT_INVALID",
             )
-        _check_import_access(job)
+        _check_read_access(job, input_path)
         result_ready = True
         return JobExecutionResult(
             output_path,

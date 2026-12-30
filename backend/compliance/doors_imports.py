@@ -8,10 +8,11 @@ from dataclasses import dataclass, replace
 from django.conf import settings
 from django.core import signing
 from django.utils import timezone
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from awcenter.private_files import PrivateFileIntegrityError, open_verified_private_file
 from jobs.models import Job
+from projects.configuration import doors_path_allowed
 
 from .compdoc_import import get_missing_required_fields, map_headers
 from .imports import (
@@ -212,7 +213,15 @@ def load_mapped_source(job, mapping) -> MappedDoorsSource:
     )
 
 
+def require_import_path(project, path):
+    if not doors_path_allowed(project, path):
+        raise PermissionDenied({"detail": "Use the default DOORS module for this project.",
+                                "code": "COMPDOC_DOORS_PATH_LOCKED"})
+
+
 def prepare_doors_plan(source: MappedDoorsSource, project, request, *, lock_existing=False):
+    # Confirmations must also respect path changes made after the initial export.
+    require_import_path(project, source.module_path)
     mapping = source.mapping
     preview_mapping = {
         "header_row": None,

@@ -11,9 +11,10 @@ from rest_framework.response import Response
 
 from automations.catalog import JSON_OPERATION_POLICY
 from awcenter.api_errors import error_response
-from compliance.dashboard_access import DASHBOARD_DOORS_MODULE_KEY, dashboard_doors_modules, integration_projects
+from compliance.dashboard_access import DASHBOARD_DOORS_MODULE_KEY, dashboard_doors_modules, doors_import_projects
 from jobs.api import job_creation_response
 from jobs.services import create_job
+from projects.configuration import doors_path_allowed
 from users.dashboard_role import is_dashboard_user
 
 from .serializers import (
@@ -222,22 +223,28 @@ def enqueue_job(request, serializer_class, kind, title, operation=None):
         payload["operation"] = operation
     parameters = {}
     project_slug = payload.pop("project_slug", None) if operation == "export_module" else None
-    if project_slug is not None:
-        if not integration_projects(request.user, writing=True).filter(slug=project_slug).exists():
-            return error_response("DOORS import is unavailable.", "PROJECT_ROLE_REQUIRED", response_status=403)
-        parameters["project_slug"] = project_slug
     if operation == "export_module" and is_dashboard_user(request.user):
         module_path = payload["module_path"]
         modules = dashboard_doors_modules(request.user).filter(module_path=module_path)
         if project_slug is not None:
             modules = modules.filter(project__slug=project_slug)
-        if not modules.exists():
+        matches = list(modules.values_list("project__slug", flat=True).distinct()[:2])
+        if len(matches) != 1:
             return error_response(
-                "Choose a DOORS module already mapped to an authorized project.",
+                "Choose a DOORS module mapped to one authorized project.",
                 code="PROJECT_ROLE_REQUIRED",
                 response_status=403,
             )
+        project_slug = matches[0]
         parameters[DASHBOARD_DOORS_MODULE_KEY] = module_path
+    if project_slug is not None:
+        project = doors_import_projects(request.user).filter(slug=project_slug).first()
+        if not project:
+            return error_response("DOORS import is unavailable.", "PROJECT_ROLE_REQUIRED", response_status=403)
+        if not doors_path_allowed(project, payload["module_path"]):
+            return error_response("Use the default DOORS module for this project.",
+                                  "COMPDOC_DOORS_PATH_LOCKED", response_status=403)
+        parameters["project_slug"] = project_slug
     return enqueue_validated_job(request, payload, kind, title, parameters=parameters)
 
 
