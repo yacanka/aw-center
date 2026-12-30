@@ -29,6 +29,10 @@ import {
 } from '@vicons/fluent'
 import JiraIcon from '@/app/components/icons/JiraIcon.vue'
 import type { ProjectRegistryItem } from '@/features/projects/models/projectRegistry'
+import type {
+  InterfaceText,
+  InterfaceTextKey
+} from '@/features/session/composables/useInterfaceText'
 import type { IUser } from '@/features/session/models/auth'
 import {
   filterNavigationByAccess,
@@ -73,7 +77,8 @@ export function menuKey(route: RouteLocationNormalizedLoaded): string {
 export function createMainMenuOptions(
   projects: ProjectRegistryItem[],
   user: IUser,
-  organizationAvailable = false
+  organizationAvailable = false,
+  t: InterfaceText = (key) => key
 ): ProjectMenuOption[] {
   const certification: ProjectMenuOption[] = []
   if (projects.length) {
@@ -219,13 +224,13 @@ export function createMainMenuOptions(
           'Compare two Word, Excel or PDF files.'
         ),
         item('Split PDF', '/pdf/split', Cut24Regular, 'Divide a PDF into smaller files.'),
-        ...(projects.length
+        ...(projects.length || (user.is_superuser && !user.dashboard_only)
           ? [
               item(
                 'Cover Page',
                 '/compdocs/coverpagecreator',
                 Document24Regular,
-                'Create a document cover page.'
+                'Create cover pages from an Excel workbook.'
               )
             ]
           : []),
@@ -268,7 +273,7 @@ export function createMainMenuOptions(
             'Project Reports',
             '/management-reports',
             ChartMultiple24Regular,
-            'Compare project performance and download report snapshots.'
+            'Compare weekly performance for one project and download saved reports.'
           ),
           item(
             'JIRA Documents',
@@ -324,25 +329,25 @@ export function createMainMenuOptions(
     ],
     user
   )
-}
 
-function section(label: string, children: ProjectMenuOption[]): ProjectMenuOption {
-  return { type: 'group', label, key: label, name: label, children }
-}
+  function section(label: InterfaceTextKey, children: ProjectMenuOption[]): ProjectMenuOption {
+    return { type: 'group', label: t(label), key: label, name: label, children }
+  }
 
-function item(
-  label: string,
-  key: string,
-  icon: Component,
-  hint: string,
-  children?: ProjectMenuOption[]
-): ProjectMenuOption {
-  return {
-    label,
-    key,
-    name: label,
-    hint,
-    icon: () => h(NIcon, null, { default: () => h(icon) }),
-    children
+  function item(
+    label: InterfaceTextKey,
+    key: string,
+    icon: Component,
+    hint: InterfaceTextKey,
+    children?: ProjectMenuOption[]
+  ): ProjectMenuOption {
+    return {
+      label: t(label),
+      key,
+      name: label,
+      hint: t(hint),
+      icon: () => h(NIcon, null, { default: () => h(icon) }),
+      children
+    }
   }
 }

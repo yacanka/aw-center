@@ -2,8 +2,8 @@
   <n-config-provider
     :theme="activeTheme"
     :theme-overrides="themeOverrides"
-    :date-locale="dateTrTR"
-    :locale="userStore.getPreferences.language === 'tr' ? trTR : enUS"
+    :date-locale="isTurkish ? dateTrTR : dateEnUS"
+    :locale="isTurkish ? trTR : enUS"
   >
     <n-dialog-provider>
       <n-message-provider>
@@ -14,7 +14,7 @@
                 <RouterView v-if="isPublicPage" />
                 <div v-else-if="isSessionInitializing" class="session-loading-shell">
                   <n-spin size="small" />
-                  <span>Preparing AW Center...</span>
+                  <span>{{ t('Preparing AW Center...') }}</span>
                 </div>
                 <CertificationLayout v-else-if="isDashboardOnly" />
                 <AuthenticatedLayout v-else />
@@ -32,10 +32,11 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch, watchEffect } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
-import { darkTheme, lightTheme, dateTrTR, trTR, enUS } from 'naive-ui'
+import { darkTheme, lightTheme, dateTrTR, dateEnUS, trTR, enUS } from 'naive-ui'
 import { provideConnectionPrompt } from '@/features/integrations/composables/useConnectionPrompt'
 import UiFeedbackBridge from '@/app/components/UiFeedbackBridge.vue'
 import PwaInstallPrompt from '@/app/components/PwaInstallPrompt.vue'
+import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { useSessionStore } from '@/features/session/stores/session'
 import { registerErrorLanguage } from '@/shared/api/errorLanguage'
 import { applyPreferredTheme, resolvePreferredTheme, themeOverrides } from './services/theme'
@@ -48,6 +49,11 @@ const CertificationLayout = defineAsyncComponent(
   () => import('@/app/layouts/CertificationLayout.vue')
 )
 const userStore = useSessionStore()
+const t = useInterfaceText()
+const isTurkish = computed(() => userStore.getPreferences.language === 'tr')
+watchEffect(() => {
+  document.documentElement.lang = isTurkish.value ? 'tr' : 'en'
+})
 onBeforeUnmount(
   registerErrorLanguage(() =>
     userStore.isAuthenticated ? (userStore.getPreferences.language ?? 'en') : undefined

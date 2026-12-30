@@ -44,7 +44,7 @@
         </main>
       </n-layout-content>
       <footer class="protected-footer">
-        <nav class="protected-tools" aria-label="Application tools">
+        <nav class="protected-tools" :aria-label="t('Application tools')">
           <CommandPalette :options="menuOptions" />
           <n-button
             class="assistant-trigger"
@@ -52,7 +52,7 @@
             size="small"
             type="primary"
             secondary
-            aria-label="Open AW Center Assistant"
+            :aria-label="t('Open AW Center Assistant')"
             aria-haspopup="dialog"
             :aria-expanded="assistantVisible"
             @click="openAssistant"
@@ -60,7 +60,7 @@
             <template #icon
               ><n-icon><Sparkle24Regular /></n-icon
             ></template>
-            Assistant
+            {{ t('Assistant') }}
           </n-button>
         </nav>
       </footer>
@@ -72,6 +72,7 @@
 </template>
 
 <script setup lang="ts">
+import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { ref, computed, provide, watch, defineAsyncComponent, h } from 'vue'
 import { Sparkle24Regular } from '@vicons/fluent'
 import { useThemeVars, type MenuOption } from 'naive-ui'
@@ -107,6 +108,7 @@ const brandOptions: MenuOption[] = [
     icon: () => h('img', { src: '/app/icons/pwa-192.png', alt: '', width: 32, height: 32 })
   }
 ]
+const t = useInterfaceText()
 const userStore = useSessionStore()
 const projectCatalog = useProjectCatalogStore()
 const projectProblem = ref<ErrorFeedback>('')
@@ -134,7 +136,8 @@ const menuOptions = computed(() =>
   createMainMenuOptions(
     projectCatalog.complianceProjects,
     userStore.getUser,
-    projectCatalog.hasAnyRole('organization')
+    projectCatalog.hasAnyRole('organization'),
+    t
   )
 )
 provide(MAIN_MENU_OPTIONS_KEY, menuOptions)

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { computed, h, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useThemeVars, type MenuOption } from 'naive-ui'
@@ -10,6 +11,7 @@ import {
   type ProjectMenuOption
 } from '@/app/services/mainMenu'
 
+const t = useInterfaceText()
 const props = defineProps<{ options: ProjectMenuOption[]; collapsed: boolean }>()
 const router = useRouter()
 const route = useRoute()
@@ -61,9 +63,9 @@ function nodeProps(option: MenuOption) {
 
 function renderLabel(option: MenuOption) {
   const label = String(option.label)
-  if (option.disabled && props.collapsed) return label + ' · Coming soon'
+  if (option.disabled && props.collapsed) return label + ' · ' + t('Coming soon')
   if (option.disabled)
-    return h('span', { class: 'coming-soon' }, [label, h('small', 'Coming soon')])
+    return h('span', { class: 'coming-soon' }, [label, h('small', t('Coming soon'))])
   return label
 }
 
@@ -74,7 +76,7 @@ function navigate(key: string) {
 </script>
 
 <template>
-  <nav class="sider-navigation" aria-label="Main navigation" @scroll="hideHint">
+  <nav class="sider-navigation" :aria-label="t('Main navigation')" @scroll="hideHint">
     <n-menu
       :options="visibleOptions"
       :theme-overrides="collapsed ? undefined : EXPANDED_SIDEBAR_MENU_THEME"

@@ -2,7 +2,7 @@
   <n-modal
     v-model:show="popup.visible"
     preset="card"
-    title="Change Password"
+    :title="t('Change password')"
     class="app-modal"
     transform-origin="center"
   >
@@ -11,42 +11,43 @@
         <ErrorMessage :message="problem" />
       </n-alert>
       <n-grid :x-gap="12" :cols="12">
-        <n-form-item-gi span="12" path="current_password" label="Current Password">
+        <n-form-item-gi span="12" path="current_password" :label="t('Current Password')">
           <n-input
             type="password"
             v-model:value="passwords.current_password"
             :input-props="{ autocomplete: 'current-password' }"
-            placeholder="Enter password"
+            :placeholder="t('Enter password')"
             @keydown.enter.prevent
           />
         </n-form-item-gi>
-        <n-form-item-gi span="12" path="new_password" label="New Password">
+        <n-form-item-gi span="12" path="new_password" :label="t('New Password')">
           <n-input
             type="password"
             v-model:value="passwords.new_password"
             :input-props="{ autocomplete: 'new-password' }"
-            placeholder="Enter new password"
+            :placeholder="t('Enter new password')"
             @keydown.enter.prevent
           />
         </n-form-item-gi>
-        <n-form-item-gi span="12" path="confirm_password" label="Confirm Password">
+        <n-form-item-gi span="12" path="confirm_password" :label="t('Confirm Password')">
           <n-input
             type="password"
             v-model:value="passwords.confirm_password"
             :input-props="{ autocomplete: 'new-password' }"
-            placeholder="Enter new password again"
+            :placeholder="t('Enter new password again')"
             @keydown.enter.prevent
           />
         </n-form-item-gi>
       </n-grid>
       <n-flex justify="center" style="margin-top: 8px">
-        <n-button @click="onClick" :disabled="popup.buttonDisabled"> Save </n-button>
+        <n-button @click="onClick" :disabled="popup.buttonDisabled"> {{ t('Save') }} </n-button>
       </n-flex>
     </n-form>
   </n-modal>
 </template>
 
 <script setup lang="ts">
+import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { ref } from 'vue'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
@@ -66,6 +67,7 @@ const popup = ref({
   visible: false,
   buttonDisabled: false
 })
+const t = useInterfaceText()
 const session = useSessionStore()
 
 const getFieldDefaults = () => {

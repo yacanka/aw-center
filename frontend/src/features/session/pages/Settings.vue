@@ -21,7 +21,7 @@ const name = computed(
   () =>
     [store.getUser.first_name, store.getUser.last_name].filter(Boolean).join(' ') ||
     store.getUser.username ||
-    'Account'
+    t('Account')
 )
 const initials = computed(() =>
   name.value
@@ -38,7 +38,7 @@ const themes = [
 ] as const
 const languages = [
   { label: 'English', value: 'en' },
-  { label: 'Türkçe', value: 'tr', disabled: true }
+  { label: 'Türkçe', value: 'tr' }
 ]
 
 async function updatePreference(preference: IPreferences) {
@@ -76,7 +76,7 @@ async function logoutAction() {
   >
     <header class="settings-heading">
       <h1>{{ t('Settings') }}</h1>
-      <p>Manage your account and make AW Center work for you.</p>
+      <p>{{ t('Manage your account and make AW Center work for you.') }}</p>
     </header>
 
     <div class="settings-workspace">
@@ -86,34 +86,34 @@ async function logoutAction() {
         <p class="account-handle" v-if="store.getUser.username">@{{ store.getUser.username }}</p>
         <dl class="account-details">
           <div>
-            <dt>Email address</dt>
-            <dd>{{ store.getUser.email || 'Not provided' }}</dd>
+            <dt>{{ t('Email address') }}</dt>
+            <dd>{{ store.getUser.email || t('Not provided') }}</dd>
           </div>
           <div>
-            <dt>Username</dt>
-            <dd>{{ store.getUser.username || 'Not provided' }}</dd>
+            <dt>{{ t('Username') }}</dt>
+            <dd>{{ store.getUser.username || t('Not provided') }}</dd>
           </div>
         </dl>
         <a class="account-link" href="#account-security"
-          >Account security <span aria-hidden="true">→</span></a
+          >{{ t('Account security') }} <span aria-hidden="true">→</span></a
         >
       </aside>
 
       <div class="settings-sections">
         <section class="settings-section" aria-labelledby="profile-heading">
           <header class="section-heading profile-heading">
-            <h2 id="profile-heading">Profile</h2>
-            <p>Update your name and email address.</p>
+            <h2 id="profile-heading">{{ t('Profile') }}</h2>
+            <p>{{ t('Update your name and email address.') }}</p>
           </header>
           <ProfileSettings />
         </section>
         <section class="settings-section" aria-labelledby="appearance-heading">
           <header class="section-heading">
-            <h2 id="appearance-heading">Appearance</h2>
-            <p>Choose how your workspace looks and feels.</p>
+            <h2 id="appearance-heading">{{ t('Appearance') }}</h2>
+            <p>{{ t('Choose how your workspace looks and feels.') }}</p>
           </header>
           <fieldset class="theme-fieldset" :disabled="saving">
-            <legend>Color theme</legend>
+            <legend>{{ t('Color theme') }}</legend>
             <div class="theme-options">
               <label
                 v-for="theme in themes"
@@ -132,14 +132,14 @@ async function logoutAction() {
                   ><span class="preview-sidebar"></span
                   ><span class="preview-content"><i></i><i></i><i></i></span
                 ></span>
-                <span class="theme-label">{{ theme.label }}</span>
+                <span class="theme-label">{{ t(theme.label) }}</span>
               </label>
             </div>
           </fieldset>
           <div class="setting-row">
             <div>
-              <h3 id="particles-label">Background particles</h3>
-              <p>Show animated particles behind your workspace.</p>
+              <h3 id="particles-label">{{ t('Background particles') }}</h3>
+              <p>{{ t('Show animated particles behind your workspace.') }}</p>
             </div>
             <n-switch
               :value="Boolean(store.getPreferences.has_particles)"
@@ -169,20 +169,20 @@ async function logoutAction() {
 
         <section id="account-security" class="settings-section" aria-labelledby="security-heading">
           <header class="section-heading">
-            <h2 id="security-heading">Account security</h2>
-            <p>Manage your password and current session.</p>
+            <h2 id="security-heading">{{ t('Account security') }}</h2>
+            <p>{{ t('Manage your password and current session.') }}</p>
           </header>
           <div class="setting-row">
             <div>
-              <h3>Password</h3>
-              <p>Update the password you use to sign in.</p>
+              <h3>{{ t('Password') }}</h3>
+              <p>{{ t('Update the password you use to sign in.') }}</p>
             </div>
-            <n-button @click="passwordPopup?.openModal()">Change password</n-button>
+            <n-button @click="passwordPopup?.openModal()">{{ t('Change password') }}</n-button>
           </div>
           <div class="setting-row">
             <div>
-              <h3>Sign out</h3>
-              <p>End your session on this browser.</p>
+              <h3>{{ t('Sign out') }}</h3>
+              <p>{{ t('End your session on this browser.') }}</p>
             </div>
             <n-button
               secondary
@@ -190,7 +190,7 @@ async function logoutAction() {
               :loading="store.loading && !saving"
               :disabled="store.loading"
               @click="logoutAction"
-              >Sign out</n-button
+              >{{ t('Sign out') }}</n-button
             >
           </div>
         </section>

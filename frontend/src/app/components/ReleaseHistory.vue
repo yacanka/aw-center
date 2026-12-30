@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { formatTurkishDateTime } from '@/shared/utils/time'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useReleaseNotesStore, type ReleaseNote } from '@/app/stores/releaseNotes'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
+const t = useInterfaceText()
 const store = useReleaseNotesStore()
 const visible = ref(false)
 const version = ref('')
@@ -13,10 +15,13 @@ const count = ref(0)
 const page = ref(1)
 const error = ref<ErrorFeedback>('')
 const loading = ref(false)
-const kinds = ['feature', 'fix', 'breaking', 'info', 'security'].map((value) => ({
-  value,
-  label: value
-}))
+const kinds = computed(() => [
+  { value: 'feature', label: t('Feature') },
+  { value: 'fix', label: t('Fix') },
+  { value: 'breaking', label: t('Breaking change') },
+  { value: 'info', label: t('Information') },
+  { value: 'security', label: t('Security') }
+])
 let generation = 0
 async function load(next = 1) {
   visible.value = true
@@ -41,19 +46,21 @@ async function load(next = 1) {
 }
 </script>
 <template>
-  <n-button secondary @click="load()">Release note history</n-button>
+  <n-button secondary @click="load()">{{ t('Release note history') }}</n-button>
   <n-modal
     v-model:show="visible"
     preset="card"
-    title="Release note history"
+    :title="t('Release note history')"
     class="app-modal app-modal--large"
   >
     <n-form @submit.prevent="load()"
-      ><n-form-item label="Version"><n-input v-model:value="version" clearable /></n-form-item>
-      <n-form-item label="Change type"
+      ><n-form-item :label="t('Version')"
+        ><n-input v-model:value="version" clearable
+      /></n-form-item>
+      <n-form-item :label="t('Change type')"
         ><n-select v-model:value="kind" :options="kinds" clearable
       /></n-form-item>
-      <n-button attr-type="submit" :loading="loading">Search</n-button></n-form
+      <n-button attr-type="submit" :loading="loading">{{ t('Search') }}</n-button></n-form
     >
     <n-alert v-if="error" type="error"><ErrorMessage :message="error" /></n-alert>
     <n-list
@@ -71,7 +78,7 @@ async function load(next = 1) {
         </div></n-list-item
       ></n-list
     >
-    <n-empty v-if="!loading && !error && !count" description="No matching release notes." />
+    <n-empty v-if="!loading && !error && !count" :description="t('No matching release notes.')" />
     <n-pagination
       v-if="count > 20"
       :page="page"

@@ -22,9 +22,9 @@
     :title="t(documentsOnly ? 'Search documents' : 'Quick command')"
     class="command-modal"
   >
-    <n-checkbox v-if="searchProject && !documentsOnly" v-model:checked="searchDocuments"
-      >Search documents in {{ searchProject }}</n-checkbox
-    >
+    <n-checkbox v-if="searchProject && !documentsOnly" v-model:checked="searchDocuments">{{
+      t('Search documents in {project}').replace('{project}', searchProject)
+    }}</n-checkbox>
     <n-input
       ref="inputReference"
       v-model:value="query"
@@ -36,10 +36,10 @@
         'aria-expanded': visible,
         'aria-controls': 'command-results',
         'aria-activedescendant': matches.length ? 'command-option-' + activeIndex : undefined,
-        'aria-label': 'Search application commands'
+        'aria-label': t('Search application commands')
       }"
       :placeholder="
-        searchDocuments ? t('Search documents') : 'Search a tool, process, or integration…'
+        searchDocuments ? t('Search documents') : t('Search a tool, process, or integration…')
       "
       @keydown="handleSearchKeydown"
     />
@@ -64,10 +64,12 @@
         <n-tag size="small" :bordered="false">{{ command.path }}</n-tag>
       </button>
     </div>
-    <n-empty v-else description="No matching command found." class="command-empty" />
+    <n-empty v-else :description="t('No matching command found.')" class="command-empty" />
     <template #footer>
       <div class="command-footer">
-        <n-text depth="3">↑↓ select · Enter open · Esc close · recent commands appear first</n-text>
+        <n-text depth="3">{{
+          t('↑↓ select · Enter open · Esc close · recent commands appear first')
+        }}</n-text>
         <n-tag class="command-shortcut" size="small">{{ shortcutLabel }}</n-tag>
       </div>
     </template>

@@ -3,6 +3,7 @@ import { isAxiosError } from 'axios'
 import type { IPermission, IPreferences, IUser, UserProfile } from '@/features/session/models/auth'
 import { hasEffectivePermission } from '@/features/session/services/accessPolicy'
 import { formatApiErrorFeedback } from '@/shared/api/apiError'
+import { errorText } from '@/shared/api/errorLanguage'
 import { notifyError, notifySuccess } from '@/shared/services/notify'
 import {
   changeSessionPassword,
@@ -109,7 +110,7 @@ export const useSessionStore = defineStore('session', {
           throw new Error('The server did not establish an authenticated session.')
         }
         this.setAuthenticatedUser(response.user)
-        notifySuccess('Login successful')
+        notifySuccess(errorText('Login successful', 'Oturum açıldı.'))
         return response.user
       } catch (error) {
         // A lost login reply can still establish the cookie. Never replay credentials.
@@ -152,8 +153,9 @@ export const useSessionStore = defineStore('session', {
       }
 
       if (this.user?.id !== account) return
+      const message = errorText('Logout successful', 'Oturum kapatıldı.')
       this.markAnonymous()
-      notifySuccess('Logout successful')
+      notifySuccess(message)
     },
     async updatePreference(preferences: IPreferences): Promise<void> {
       this.loading = true
@@ -179,7 +181,7 @@ export const useSessionStore = defineStore('session', {
         })
         if (this.user?.id !== account) return
         if (this.user) this.user.preferences = updated
-        notifySuccess('Preferences updated successfully.')
+        notifySuccess(errorText('Preferences updated successfully.', 'Tercihleriniz güncellendi.'))
       } catch (error) {
         notifyError(formatApiErrorFeedback(error))
         throw error
@@ -203,7 +205,7 @@ export const useSessionStore = defineStore('session', {
       })
       if (this.user?.id !== account) throw new DOMException('Session changed', 'AbortError')
       if (this.user) Object.assign(this.user, updated)
-      notifySuccess('Profile updated successfully.')
+      notifySuccess(errorText('Profile updated successfully.', 'Profiliniz güncellendi.'))
       return updated
     },
     resetPasswordRequest(payload: object): Promise<void> {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { computed } from 'vue'
 import { useThemeVars } from 'naive-ui'
 import { useRouter } from 'vue-router'
@@ -6,6 +7,7 @@ import { useSessionStore } from '@/features/session/stores/session'
 
 const appVersion = import.meta.env.APP_VERSION
 const router = useRouter()
+const t = useInterfaceText()
 const session = useSessionStore()
 
 const themeVars = useThemeVars()
@@ -15,7 +17,7 @@ const displayName = computed(
   () =>
     [session.getUser.first_name, session.getUser.last_name].filter(Boolean).join(' ') ||
     session.getUser.username ||
-    'Account'
+    t('Account')
 )
 const initials = computed(() =>
   displayName.value
@@ -32,14 +34,14 @@ const initials = computed(() =>
     quaternary
     class="profile-trigger"
     :class="{ collapsed }"
-    :aria-label="`Account and settings: ${displayName}`"
-    :title="`Account and settings · AW Center v${appVersion}`"
+    :aria-label="`${t('Account and settings')}: ${displayName}`"
+    :title="`${t('Account and settings')} · AW Center v${appVersion}`"
     @click="router.push({ name: 'settings' })"
   >
     <span class="profile-avatar" aria-hidden="true">{{ initials }}</span>
     <span v-if="!collapsed" class="profile-copy"
       ><strong>{{ displayName }}</strong
-      ><span>Account &amp; settings · v{{ appVersion }}</span></span
+      ><span>{{ t('Account & settings') }} · v{{ appVersion }}</span></span
     >
   </n-button>
 </template>

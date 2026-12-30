@@ -1,6 +1,56 @@
 import { useSessionStore } from '@/features/session/stores/session'
+import { navigationText } from './navigationText'
+import { projectText } from './projectText'
 
 const turkish = {
+  ...projectText,
+  ...navigationText,
+  Account: 'Hesap',
+  'Account and settings': 'Hesap ve ayarlar',
+  'Account & settings': 'Hesap ve ayarlar',
+  'Manage your account and make AW Center work for you.':
+    'Hesabınızı ve AW Center tercihlerinizi yönetin.',
+  'Email address': 'E-posta adresi',
+  'Not provided': 'Belirtilmedi',
+  Username: 'Kullanıcı adı',
+  'Account security': 'Hesap güvenliği',
+  Profile: 'Profil',
+  'Update your name and email address.': 'Adınızı ve e-posta adresinizi güncelleyin.',
+  Appearance: 'Görünüm',
+  'Choose how your workspace looks and feels.': 'Çalışma alanınızın görünümünü seçin.',
+  'Color theme': 'Renk teması',
+  'Background particles': 'Arka plan parçacıkları',
+  'Show animated particles behind your workspace.': 'Arka planda hareketli parçacıkları gösterin.',
+  Light: 'Açık',
+  Dark: 'Koyu',
+  System: 'Sistem',
+  'Manage your password and current session.': 'Parolanızı ve açık oturumunuzu yönetin.',
+  Password: 'Parola',
+  'Update the password you use to sign in.': 'Oturum açmak için kullandığınız parolayı değiştirin.',
+  'Change password': 'Parolayı değiştir',
+  'Sign out': 'Oturumu kapat',
+  'End your session on this browser.': 'Bu tarayıcıdaki oturumunuzu kapatın.',
+  'First name': 'Ad',
+  'Last name': 'Soyad',
+  'Save profile': 'Profili kaydet',
+  'Current Password': 'Mevcut parola',
+  'New Password': 'Yeni parola',
+  'Confirm Password': 'Parolayı doğrulayın',
+  'Enter password': 'Parolanızı girin',
+  'Enter new password': 'Yeni parolanızı girin',
+  'Enter new password again': 'Yeni parolanızı tekrar girin',
+  'Release note history': 'Sürüm notları geçmişi',
+  Version: 'Sürüm',
+  'Change type': 'Değişiklik türü',
+  Search: 'Ara',
+  'No matching release notes.': 'Eşleşen sürüm notu yok.',
+  Feature: 'Özellik',
+  Fix: 'Düzeltme',
+  'Breaking change': 'Uyumsuz değişiklik',
+  Security: 'Güvenlik',
+  'Application tools': 'Uygulama araçları',
+  'Open AW Center Assistant': 'AW Center Asistanı’nı aç',
+  'Preparing AW Center...': 'AW Center hazırlanıyor...',
   Settings: 'Ayarlar',
   Recent: 'Son etkinlikler',
   'Jobs needing attention': 'Müdahale bekleyen işler',
@@ -176,7 +226,10 @@ const turkish = {
   Total: 'Toplam'
 } as const
 
-export function useInterfaceText() {
+export type InterfaceTextKey = keyof typeof turkish
+export type InterfaceText = (key: InterfaceTextKey) => string
+
+export function useInterfaceText(): InterfaceText {
   const session = useSessionStore()
   return (key: keyof typeof turkish) =>
     session.getPreferences.language === 'tr' ? turkish[key] : key

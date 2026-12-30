@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { computed, ref } from 'vue'
 import type { FormInst, FormRules } from 'naive-ui'
@@ -7,6 +8,7 @@ import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiErro
 import { errorText } from '@/shared/api/errorLanguage'
 import { validateForm } from '@/shared/composables/forms'
 
+const t = useInterfaceText()
 const store = useSessionStore()
 const profile = ref({
   first_name: store.getUser.first_name || '',
@@ -21,7 +23,7 @@ const changed = computed(() =>
     (field) => profile.value[field] !== (store.getUser[field] || '')
   )
 )
-const rules: FormRules = {
+const rules = computed<FormRules>(() => ({
   first_name: {
     max: 150,
     message: errorText('Use at most 150 characters.', 'En fazla 150 karakter girin.'),
@@ -45,7 +47,7 @@ const rules: FormRules = {
       trigger: 'blur'
     }
   ]
-}
+}))
 
 async function save() {
   if (saving.value || !changed.value) return
@@ -64,21 +66,29 @@ async function save() {
 
 <template>
   <n-form ref="form" :model="profile" :rules="rules" :disabled="saving" @submit.prevent="save">
-    <n-form-item label="First name" path="first_name" :label-props="{ for: 'profile-first-name' }">
+    <n-form-item
+      :label="t('First name')"
+      path="first_name"
+      :label-props="{ for: 'profile-first-name' }"
+    >
       <n-input
         v-model:value="profile.first_name"
         :input-props="{ id: 'profile-first-name', autocomplete: 'given-name' }"
         :maxlength="150"
       />
     </n-form-item>
-    <n-form-item label="Last name" path="last_name" :label-props="{ for: 'profile-last-name' }">
+    <n-form-item
+      :label="t('Last name')"
+      path="last_name"
+      :label-props="{ for: 'profile-last-name' }"
+    >
       <n-input
         v-model:value="profile.last_name"
         :input-props="{ id: 'profile-last-name', autocomplete: 'family-name' }"
         :maxlength="150"
       />
     </n-form-item>
-    <n-form-item label="Email address" path="email" :label-props="{ for: 'profile-email' }">
+    <n-form-item :label="t('Email address')" path="email" :label-props="{ for: 'profile-email' }">
       <n-input
         v-model:value="profile.email"
         :input-props="{ id: 'profile-email', autocomplete: 'email', inputmode: 'email' }"
@@ -87,7 +97,7 @@ async function save() {
     </n-form-item>
     <p v-if="error" role="alert" class="profile-error"><ErrorMessage :message="error" /></p>
     <n-button attr-type="submit" type="primary" :loading="saving" :disabled="saving || !changed">
-      Save profile
+      {{ t('Save profile') }}
     </n-button>
   </n-form>
 </template>
