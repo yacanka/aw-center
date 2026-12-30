@@ -11,6 +11,8 @@ from django.utils import timezone
 from jira import JIRA, JIRAError
 
 from integrations.tls import configure_session_tls
+from . import issue_queries
+from .attachment_download import MAX_ATTACHMENT_BYTES, download_attachment
 
 ASSIGNEE_FIELD_REJECTION = re.compile(
     r"(?:assignee field|field (?:'assignee'|\"assignee\"|assignee)) "
@@ -149,6 +151,19 @@ class JiraConnector:
             return self.jira.issue(self.issue_key, expand="names")
         return self.jira.issue(self.issue_key)
 
+    def search_issues(self, jql, *, fields="*all", include_field_names=False, max_items=200):
+        """Run server-authored JQL with stable ordering, failing rather than truncating."""
+        return issue_queries.search_issues(self.jira, jql, fields, include_field_names, max_items)
+
+    def get_issues_bulk(self, keys, *, fields="*all", include_field_names=False, allow_missing=False):
+        """Read each key once in batches and preserve input order, including duplicates.
+
+        Only callers handling per-record failures may opt into explicit None slots.
+        """
+        return issue_queries.ordered_issues(
+            self.search_issues, keys, fields, include_field_names, allow_missing,
+        )
+
     def _write_once(self, operation, **kwargs):
         """Let marker reconciliation handle ambiguous writes on this request-local client."""
         session = self.jira._session
@@ -158,6 +173,94 @@ class JiraConnector:
             return operation(**kwargs)
         finally:
             session.max_retries = read_retries
+
+    def _issue_path(self):
+        self.check_issue_key()
+        return f"issue/{issue_queries.issue_key(self.issue_key)}"
+
+    def _write_json(self, method, path, payload, expected_status):
+        """A redirect or an unexpected success status cannot confirm an internal mutation."""
+        with self._write_once(
+            self.jira._session.request, method=method, url=self.jira._get_url(path),
+            json=payload, allow_redirects=False,
+        ) as response:
+            if response.status_code != expected_status:
+                raise JIRAError("JIRA did not confirm the write.", status_code=response.status_code)
+            if expected_status == 201 and response.content:
+                return response.json()
+
+    def update_issue(self, fields):
+        """Apply prevalidated edit fields to the selected issue without a follow-up read."""
+        if not isinstance(fields, dict) or not fields:
+            raise ValueError("Provide JIRA edit fields.")
+        self._write_json("PUT", self._issue_path(), {"fields": fields}, 204)
+
+    def get_transitions(self):
+        """Return available transitions with their field requirements."""
+        data = issue_queries.get_json(self.jira, f"{self._issue_path()}/transitions", expand="transitions.fields")
+        return issue_queries.checked_items(data.get("transitions") if isinstance(data, dict) else None, 200)
+
+    def transition_issue(self, transition_id, *, fields=None):
+        """Use the exact workflow transition ID, never a fuzzy name match."""
+        payload = {"transition": {"id": issue_queries.numeric_id(transition_id)}}
+        if fields is not None:
+            if not isinstance(fields, dict):
+                raise ValueError("Provide JIRA transition fields.")
+            payload["fields"] = fields
+        self._write_json("POST", f"{self._issue_path()}/transitions", payload, 204)
+
+    def get_comments(self, *, max_items=200):
+        """Return complete, ordered comment data for this issue within the requested cap."""
+        pages = issue_queries.read_pages(
+            self.jira, f"{self._issue_path()}/comment", "comments", max_items, orderBy="created",
+        )
+        return [comment for _, comments in pages for comment in comments]
+
+    def add_comment(self, body):
+        """Add a single plain comment and return the created comment data."""
+        payload = {"body": issue_queries.bounded_text(body, 32767)}
+        return self._write_json("POST", f"{self._issue_path()}/comment", payload, 201)
+
+    def get_changelog(self, *, max_items=200):
+        """Read Data Center's expanded history and reject partial or oversized histories."""
+        issue_queries.bounded_limit(max_items)
+        issue = issue_queries.get_json(self.jira, self._issue_path(), fields="key", expand="changelog")
+        log = issue.get("changelog") if isinstance(issue, dict) else None
+        entries = issue_queries.checked_items(log.get("histories") if isinstance(log, dict) else None, max_items)
+        if log.get("startAt", 0) != 0 or log.get("total") != len(entries):
+            raise issue_queries.JiraIncompleteResult("Incomplete JIRA history.")
+        return entries
+
+    def assign_issue(self, username):
+        """Assign an exact Data Center username or explicitly clear the assignee with None."""
+        if username is not None:
+            issue_queries.bounded_text(username, 255)
+        # The SDK's assign_issue can substitute the first fuzzy user search result.
+        self._write_json("PUT", f"{self._issue_path()}/assignee", {"name": username}, 204)
+
+    def create_issue_link(self, link_type, outward_issue):
+        """Use the selected issue as the inward side of an explicitly directed link."""
+        self.check_issue_key()
+        if self.issue_key == outward_issue:
+            raise ValueError("Select two different JIRA issues.")
+        self._write_json("POST", "issueLink", {
+            "type": {"name": issue_queries.bounded_text(link_type, 255)},
+            "inwardIssue": {"key": issue_queries.issue_key(self.issue_key)},
+            "outwardIssue": {"key": issue_queries.issue_key(outward_issue)},
+        }, 201)
+
+    def search_users(self, query, *, max_results=20):
+        """Return a bounded set of active Data Center user candidates for internal selection."""
+        users = issue_queries.get_json(
+            self.jira, "user/search", username=issue_queries.bounded_text(query, 255),
+            maxResults=issue_queries.bounded_limit(max_results, 50),
+            includeActive="true", includeInactive="false",
+        )
+        return issue_queries.checked_items(users, max_results)
+
+    def download_attachment(self, attachment_id, *, max_bytes=MAX_ATTACHMENT_BYTES):
+        """Return verified attachment bytes without accepting an arbitrary download URL."""
+        return download_attachment(self.jira, attachment_id, max_bytes)
 
     def create_issue(self, issue_dict):
         try:
