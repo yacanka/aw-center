@@ -19,6 +19,7 @@ from .subtask_jobs import JOB_KIND, load_payload, require_batch_scope
 def execute_jira_subtask_batch(job):
     """Create missing marker-bound subtasks and emit a private receipt."""
 
+    validate_authorization(job, job.parameters)
     input_path = materialize_job_input(job)
     output_path = temporary_output(".json")
     result_ready = False
@@ -26,7 +27,6 @@ def execute_jira_subtask_batch(job):
     reused_keys = []
     try:
         payload = load_payload(input_path, job)
-        validate_authorization(job, payload)
         client = resolve_connector(job)
         encoded_fields = prepare_extra_fields(client, payload)
         total = len(payload["items"])
@@ -55,6 +55,7 @@ def execute_jira_subtask_batch(job):
             if "assignee" in extra_fields:
                 fields["assignee"] = extra_fields["assignee"]
             ensure_session(job)
+            validate_authorization(job, payload)
             try:
                 issue = client.create_subtask_from_fields(fields, item.get("assignee") or None)
                 created_keys.append(validate_issue_key(issue.key))

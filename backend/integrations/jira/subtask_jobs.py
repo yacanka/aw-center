@@ -12,7 +12,7 @@ from jobs.artifacts import materialize_job_input
 from jobs.contracts import JobExecutionFailure
 from jobs.models import Job, JobStatus
 from jobs.services import create_job, require_idempotency_key
-from orgs.access_policy import has_role_for_all_projects
+from orgs.access_policy import has_role_for_all_projects, require_project_features
 
 from .permissions import MINUTES, SUBTASKS
 from .access_policy import JIRA_DOMAIN, PUBLISHER, enabled_projects_by_ids, require_project_scope
@@ -30,6 +30,8 @@ def require_batch_scope(actor, projects, parameters):
     """Recheck the originating application's grants on submission, resume and execution."""
 
     require_project_scope(actor, projects, batch_application(parameters))
+    if parameters.get("workbook"):
+        require_project_features(next(iter(projects)), "jira", "office")
     if parameters.get("ecr_workflow_id") and not has_role_for_all_projects(
         actor, projects, JIRA_DOMAIN, PUBLISHER,
     ):
@@ -40,12 +42,13 @@ def require_batch_scope(actor, projects, parameters):
 
 
 def enqueue_subtask_batch(
-    actor, issue_key, projects, items, idempotency_key, request_id="", *, meeting=False, ecr_workflow_id=None,
+    actor, issue_key, projects, items, idempotency_key, request_id="", *,
+    meeting=False, workbook=False, ecr_workflow_id=None,
 ):
     """Persist an immutable, credential-free subtask plan."""
 
     key = require_idempotency_key(idempotency_key)
-    origin = {"meeting": meeting}
+    origin = {"meeting": meeting, "workbook": workbook}
     if ecr_workflow_id:
         origin["ecr_workflow_id"] = ecr_workflow_id
     require_batch_scope(actor, projects, origin)
@@ -129,6 +132,7 @@ def load_payload(path, job):
         )
     if any(payload[key] != job.parameters.get(key) for key in required - {"items"}) or (
         payload.get("meeting", False) != job.parameters.get("meeting", False)
+        or payload.get("workbook", False) != job.parameters.get("workbook", False)
         or payload.get("ecr_workflow_id") != job.parameters.get("ecr_workflow_id")
         or len(items) != job.parameters.get("item_count")
     ):
@@ -163,6 +167,7 @@ def job_parameters(payload, *, mode, resume_of=None):
         "item_count": len(payload["items"]),
         "mode": mode,
         "meeting": payload.get("meeting", False),
+        "workbook": payload.get("workbook", False),
         "resume_of": str(resume_of) if resume_of else None,
     }
     if payload.get("ecr_workflow_id"):

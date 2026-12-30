@@ -32,8 +32,9 @@ export async function fetchSubtaskFields(
   ).data
 }
 
-export async function inspectSubtaskWorkbook(file: File): Promise<string[]> {
+export async function inspectSubtaskWorkbook(file: File, issue: string): Promise<string[]> {
   const form = new FormData()
+  form.append('issue', issue)
   form.append('file', file)
   return (await apiClient.post<{ columns: string[] }>('integrations/jira/subtasks/workbook/', form))
     .data.columns

@@ -44,6 +44,37 @@ class JiraSubtaskJobTests(CatalogTestMixin, JobTestCase):
         )
 
     @patch("integrations.jira.subtask_contracts.jira_connector_for")
+    def test_ambiguous_parent_refuses_metadata_and_enqueue(self, connector):
+        connector.return_value.get_issue.return_value = SimpleNamespace(
+            fields={"components": ["HYS", "GOKBEY_JANDARMA"], "subtasks": []},
+        )
+        response = self.client.post(
+            "/api/integrations/jira/subtasks/jobs/",
+            {"issue": "CHN-42", "items": [{"summary": "Review"}]},
+            format="json", HTTP_IDEMPOTENCY_KEY="ambiguous-parent",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["code"], "DCC_PROJECT_AMBIGUOUS")
+        connector.return_value.get_subtask_fields.assert_not_called()
+        self.assertFalse(Job.objects.exists())
+
+    @patch("integrations.jira.subtask_views.workbook_columns")
+    @patch("integrations.jira.subtask_contracts.jira_connector_for")
+    def test_workbook_inspection_requires_office_on_the_resolved_parent(self, connector, columns):
+        connector.return_value.get_issue.return_value = SimpleNamespace(
+            fields={"components": ["HYS"], "subtasks": []},
+        )
+        self.project.module_links.filter(domain="office").delete()
+        response = self.client.post(
+            "/api/integrations/jira/subtasks/workbook/",
+            {"issue": "CHN-42", "file": workbook_upload(["Summary"], [["Review"]])},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 403)
+        connector.return_value.get_subtask_fields.assert_not_called()
+        columns.assert_not_called()
+
+    @patch("integrations.jira.subtask_contracts.jira_connector_for")
     def test_invalid_parent_never_opens_a_jira_connection(self, connector):
         for value in (
             "text A-1", "https://other.test/browse/A-1", "https://user@jira.example.test/browse/A-1",
@@ -251,6 +282,26 @@ class JiraSubtaskJobTests(CatalogTestMixin, JobTestCase):
             payload = json.load(stored)
         self.assertEqual(payload["items"][0]["summary"], "Panel review")
         self.assertNotIn("source.xlsx", job.input_file.name)
+        self.assertTrue(job.parameters["workbook"])
+        self.assertTrue(payload["workbook"])
+        self.project.module_links.filter(domain="office").delete()
+        self.assertEqual(self.client.get(f"/api/jobs/{job.pk}/").status_code, 404)
+        with patch("integrations.jira.subtask_executor.jira_connector_for") as connector:
+            claimed = claim_next_job("workbook-worker", eligible_kinds=(JOB_KIND,))
+            execute_claimed_job(claimed, lambda _kind: execute_jira_subtask_batch)
+            connector.assert_not_called()
+        job.refresh_from_db()
+        self.assertEqual(job.error_code, "JIRA_APPLICATION_REQUIRED")
+        response = self.client.post(
+            f"/api/integrations/jira/subtasks/jobs/{job.pk}/resume/", {}, format="json",
+            HTTP_IDEMPOTENCY_KEY="workbook-retry-no-office",
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(Job.objects.count(), 1)
+        manual, _ = enqueue_subtask_batch(
+            self.user, "CHN-42", [self.project], [{"summary": "Review"}], "manual-no-office",
+        )
+        self.assertEqual(self.client.get(f"/api/jobs/{manual.pk}/").status_code, 200)
 
     @patch("integrations.jira.subtask_executor.require_jira_session")
     @patch("integrations.jira.subtask_executor.jira_connector_for")

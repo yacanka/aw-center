@@ -27,21 +27,13 @@
             >Look up parent</n-button
           >
           <n-button
-            v-if="!fileList.length || generator.list.length"
             :type="fieldsReady ? 'primary' : 'default'"
             :disabled="generateDisabled"
             @click="createSubtasks"
           >
             Create subtasks{{ fieldsReady ? ' for ' + loadedIssue : '' }}
           </n-button>
-          <n-button
-            v-else
-            type="primary"
-            :loading="inspecting"
-            :disabled="busy || !!fileError"
-            @click="inspect"
-            >Analyse workbook</n-button
-          >
+          <n-text v-if="inspecting" role="status">Analysing workbook…</n-text>
         </n-flex>
         <RecoveryAlert
           v-if="recovery"
@@ -67,20 +59,9 @@
           :secondary-label="workbookProblem && !showIssues ? replaceLabel : undefined"
           :busy="busy || inspecting"
           @action="
-            workbookProblem && !showIssues ? (showIssues = true) : replacement?.openOpenFileDialog()
+            workbookProblem && !showIssues ? (showIssues = true) : picker?.openOpenFileDialog()
           "
-          @secondary="replacement?.openOpenFileDialog()"
-        />
-        <n-upload
-          v-if="fileError || workbookProblem"
-          ref="replacement"
-          style="display: none"
-          :file-list="[]"
-          :show-file-list="false"
-          :max="1"
-          accept=".xlsm,.xlsx"
-          :default-upload="false"
-          @change="replaceFile"
+          @secondary="picker?.openOpenFileDialog()"
         />
         <div v-if="showIssues && workbookProblem" ref="issueList" tabindex="-1">
           <n-text v-if="workbookProblem.issues.length === 20">{{
@@ -139,21 +120,20 @@
           :processing="loadingBar.status === 'default'"
         />
       </n-grid-item>
-      <n-grid-item span="6">
+      <n-grid-item v-if="fieldsReady" span="6">
         <n-upload
+          ref="picker"
           class="excel-upload"
           :file-list="fileList"
-          :max="1"
           accept=".xlsm,.xlsx"
           :disabled="busy || inspecting"
           :default-upload="false"
           @change="handleFileChange"
-          @remove="handleFileRemove"
         >
           <n-upload-dragger>
-            <n-button type="primary" secondary :disabled="busy || fileList.length >= 1"
-              >Choose an Excel workbook</n-button
-            >
+            <n-button type="primary" secondary :disabled="busy || inspecting">{{
+              fileError || workbookProblem ? replaceLabel : 'Choose an Excel workbook'
+            }}</n-button>
             <n-p depth="3" style="margin: 8px 0 0 0"
               >Drop an .xlsx or .xlsm file here to map its columns to Jira fields.</n-p
             >
@@ -230,7 +210,7 @@ const generator = ref({ url: '', list: [] as ListItem[] })
 const fileList = ref<UploadFileInfo[]>([])
 const inspecting = ref(false)
 const fileError = ref<ErrorFeedback>('')
-const replacement = ref<UploadInst>()
+const picker = ref<UploadInst>()
 const replaceLabel = computed(() => errorText('Upload corrected file', 'Düzeltilmiş dosyayı yükle'))
 const issueList = ref<HTMLElement>()
 const showIssues = ref(false)
@@ -344,21 +324,22 @@ function fieldHint(identifier: string) {
 }
 
 function handleFileChange(options: { fileList: UploadFileInfo[] }): void {
+  if (busy.value || inspecting.value) return
   handleFileRemove()
-  fileList.value = options.fileList
+  fileList.value = options.fileList.slice(-1)
   const file = selectedUploadFile(fileList.value, false)
-  if (file && (!file.size || !/\.xls[mx]$/i.test(file.name)))
+  if (!file) return
+  if (!file.size || !/\.xls[mx]$/i.test(file.name)) {
     fileError.value = errorText(
       'Choose a non-empty .xlsx or .xlsm workbook.',
       'Boş olmayan bir .xlsx veya .xlsm dosyası seçin.'
     )
+    return
+  }
+  void inspect(file)
 }
 
-function replaceFile(options: { fileList: UploadFileInfo[] }) {
-  if (!options.fileList.length || inspecting.value || busy.value) return
-  handleFileChange(options)
-  if (!fileError.value) void inspect()
-}
+watch(() => generator.value.url, handleFileRemove, { flush: 'sync' })
 
 function handleFileRemove(): void {
   inspectionVersion += 1
@@ -369,15 +350,14 @@ function handleFileRemove(): void {
   generator.value.list = []
 }
 
-async function inspect(): Promise<void> {
-  const selectedFile = selectedUploadFile(fileList.value)
-  if (!selectedFile || busy.value || inspecting.value || fileError.value) return
+async function inspect(selectedFile: File): Promise<void> {
+  if (!fieldsReady.value) return
   const version = ++inspectionVersion
   inspecting.value = true
   generator.value.list = []
   window.$loadingBar.start()
   try {
-    const columns = await inspectSubtaskWorkbook(selectedFile)
+    const columns = await inspectSubtaskWorkbook(selectedFile, loadedIssue.value)
     if (version !== inspectionVersion) return
     generator.value.list = columns.map((excel) => ({ excel, jira: null }))
     if (!columns.length)

@@ -135,6 +135,7 @@ it('matches only unambiguous columns and preserves a cleared mapping', async () 
     }
   })
   try {
+    expect(wrapper.findComponent(NUpload).exists()).toBe(false)
     const parent = wrapper.get<HTMLInputElement>('#excel-parent')
     parent.element.value = 'https://jira.test/browse/CHN-42'
     parent.element.dispatchEvent(
@@ -145,12 +146,11 @@ it('matches only unambiguous columns and preserves a cleared mapping', async () 
     const file = new File(['data'], 'source.xlsx')
     wrapper.getComponent(NUpload).vm.$emit('change', { fileList: [{ file }] })
     await flushPromises()
-    expect(inspectSubtaskWorkbook).not.toHaveBeenCalled()
     const button = (name: string) =>
       wrapper.findAllComponents(NButton).find((item) => item.text() === name)!
-    await button('Analyse workbook').trigger('click')
-    await flushPromises()
+    expect(button('Analyse workbook')).toBeUndefined()
     expect(inspectSubtaskWorkbook).toHaveBeenCalledOnce()
+    expect(inspectSubtaskWorkbook).toHaveBeenCalledWith(file, 'CHN-42')
     const selections = () => wrapper.findAllComponents(NSelect).map((item) => item.props('value'))
     expect(selections()).toEqual([null, null])
     await button('Use Assignee').trigger('click')

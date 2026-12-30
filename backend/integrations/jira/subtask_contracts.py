@@ -2,7 +2,7 @@
 
 from rest_framework.exceptions import ValidationError
 
-from orgs.access_policy import enabled_for_module
+from orgs.access_policy import require_project_features
 
 from integrations.jira.create_contract import field_supported, value_supported
 from integrations.jira.contracts import MAX_FIELD_TEXT_LENGTH
@@ -42,8 +42,10 @@ def inspect_subtask_target(actor, issue_reference, *, include_summary=False):
             "The JIRA task does not identify a supported DCC project.",
             "DCC_PROJECT_INVALID",
         ) from error
-    projects = sorted(resolve_enabled_projects(definitions), key=lambda project: project.pk)
+    projects = resolve_enabled_projects(definitions)
     require_project_scope(actor, projects, SUBTASKS)
+    if include_summary:
+        require_project_features(projects[0], "jira", "office")
     metadata = sanitize_subtask_fields(connector.get_subtask_fields(), include_summary=include_summary)
     return connector, issue_key, projects, metadata
 

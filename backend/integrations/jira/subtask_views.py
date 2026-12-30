@@ -104,6 +104,18 @@ def inspect_subtask_fields(request):
 def inspect_subtask_workbook(request):
     """Return bounded first-sheet column names without retaining the workbook."""
 
+    target = SubtaskTargetSerializer(data=request.data)
+    target.is_valid(raise_exception=True)
+    try:
+        inspect_subtask_target(request.user, target.validated_data["issue"], include_summary=True)
+    except JiraSessionError as error:
+        return jira_session_error_response(error)
+    except DccSnapshotError as error:
+        return error_response(str(error), error.code, response_status=error.response_status)
+    except JIRA_READ_ERRORS as error:
+        return jira_read_error_response(
+            error, "check the parent issue before reading the workbook", "JIRA_SUBTASK_PREFLIGHT_UNAVAILABLE",
+        )
     workbook = validate_request_upload(request, "file", EXCEL_POLICY)
     columns = workbook_columns(workbook)
     return Response({"columns": columns})
@@ -130,6 +142,7 @@ def create_subtask_job(request):
             items,
             request.headers.get("Idempotency-Key", ""),
             getattr(request, "request_id", ""),
+            workbook=is_workbook,
         )
     except WorkbookRowsInvalid as error:
         return error_response(

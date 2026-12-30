@@ -669,29 +669,27 @@ for (const theme of ['light', 'dark'] as const) {
   }
 }
 
-test('Excel inspects only on demand, prefills exact fields and leaves suggestions editable', async ({
+test('Excel inspects on selection, prefills exact fields and leaves suggestions editable', async ({
   page
 }) => {
   const state = await jiraShell(page)
   let inspections = 0
   await page.route('**/api/integrations/jira/subtasks/workbook/', (route) => {
+    expect(route.request().postData()).toContain('CHN-42')
     inspections++
     return json(route, { columns: ['Summary', 'Description', 'Sorumlu', 'Target Date'] })
   })
   await page.goto('/app/jira?jira_tab=excelSubtask')
+  await expect(page.locator('.excel-upload')).toHaveCount(0)
+  const parent = page.getByRole('textbox', { name: 'Parent issue URL' })
+  await parent.fill('https://jira.test/browse/CHN-42')
+  await parent.press('Enter')
   await page.locator('input[type=file]').setInputFiles({
     name: 'tasks.xlsx',
     mimeType: 'application/octet-stream',
     buffer: Buffer.from('mocked-workbook')
   })
-  const analyse = page.getByRole('button', { name: 'Analyse workbook' })
-  await expect(analyse).toBeVisible()
-  expect(inspections).toBe(0)
-  await analyse.click()
-  await expect(page.getByRole('textbox', { name: 'JIRA field for Summary' })).toBeVisible()
-  const parent = page.getByRole('textbox', { name: 'Parent issue URL' })
-  await parent.fill('https://jira.test/browse/CHN-42')
-  await parent.press('Enter')
+  await expect(page.getByRole('button', { name: 'Analyse workbook' })).toHaveCount(0)
   await expect(page.getByText('2 matched automatically · 2 unmapped')).toBeVisible()
   await expect(page.getByRole('textbox', { name: 'JIRA field for Summary' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Use Assignee' }).click()
@@ -728,8 +726,6 @@ test('original Excel tab keeps the four field mappings and clears them on file r
   const chooser = page.waitForEvent('filechooser')
   await page.getByRole('button', { name: 'Choose an Excel workbook' }).press('Enter')
   await (await chooser).setFiles(upload)
-  await expect(page.getByText('Excel Column Names', { exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Analyse workbook' }).click()
   await expect(page.getByText('Excel Column Names', { exact: true })).toBeVisible()
   await expect(page.getByText('JIRA Field Names', { exact: true })).toBeVisible()
   const mappings = page.locator('.n-select')
@@ -759,7 +755,6 @@ test('original Excel tab keeps the four field mappings and clears them on file r
   await page.locator('.n-upload-file-info__action button').click()
   await expect(mappings).toHaveCount(0)
   await page.locator('input[type="file"]').setInputFiles(upload)
-  await page.getByRole('button', { name: 'Analyse workbook' }).click()
   await expect(mappings).toHaveCount(4)
   await mappings.first().click()
   await expect(
@@ -1056,6 +1051,7 @@ for (const language of ['en', 'tr']) {
     let inspections = 0
     let submissions = 0
     await page.route('**/api/integrations/jira/subtasks/workbook/', (route) => {
+      expect(route.request().postData()).toContain('CHN-42')
       inspections++
       return json(route, { columns: ['Summary', 'Description'] })
     })
@@ -1081,11 +1077,11 @@ for (const language of ['en', 'tr']) {
       mimeType: 'application/octet-stream',
       buffer: Buffer.from('mocked-workbook')
     }
-    await page.locator('.excel-upload input[type=file]').setInputFiles(file)
-    await page.getByRole('button', { name: 'Analyse workbook' }).click()
+    await expect(page.locator('.excel-upload')).toHaveCount(0)
     const parent = page.getByRole('textbox', { name: 'Parent issue URL' })
     await parent.fill('https://jira.test/browse/CHN-42')
     await parent.press('Enter')
+    await page.locator('.excel-upload input[type=file]').setInputFiles(file)
     await page.getByRole('button', { name: 'Create subtasks for CHN-42' }).click()
     const alert = page
       .getByRole('alert')
@@ -1144,6 +1140,9 @@ async function jiraShell(
     created: null as unknown,
     workbookBody: ''
   }
+  await page.route('**/api/integrations/jira/projects/?availability=1', (route) =>
+    json(route, { jira: true, office: true })
+  )
   await page.route('**/api/session/', (route) =>
     json(route, {
       state: 'authenticated',
@@ -1297,4 +1296,16 @@ test('reconnecting after an expired subtask submission keeps the draft without r
   await expect(summary).toHaveValue('Keep my review')
   await expect(create).toBeEnabled()
   expect(attempts).toBe(1)
+})
+
+test('without Office, an Excel deep link opens only manual subtasks', async ({ page }) => {
+  await jiraShell(page)
+  await page.route('**/api/integrations/jira/projects/?availability=1', (route) =>
+    json(route, { jira: true, office: false })
+  )
+  await page.goto('/app/jira?jira_tab=excelSubtask')
+  await expect(page.getByRole('textbox', { name: 'Parent issue URL' })).toBeVisible()
+  await expect(page.getByRole('radio', { name: 'Excel' })).toHaveCount(0)
+  await expect(page.getByText('Meeting Minutes', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('DCC Creator', { exact: true })).toHaveCount(0)
 })
