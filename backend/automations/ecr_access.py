@@ -1,6 +1,6 @@
 """Owner and project-role policy for ECR workflows."""
 
-from django.db.models import Count, F, Q, Subquery
+from django.db.models import Count, Q, Subquery
 from rest_framework.exceptions import PermissionDenied
 
 from orgs.access_policy import authorized_project_ids, common_project_roles, has_role_for_all_projects
@@ -19,7 +19,7 @@ def ecr_roles(user, workflow, *, grants=None) -> tuple[str, ...]:
     if not user.is_superuser and workflow.owner_id != user.pk:
         return ()
     projects = list(workflow.projects.all() if grants is not None else workflow.projects.order_by("slug"))
-    if any(not project.enabled for project in projects):
+    if len(projects) != 1 or not projects[0].enabled:
         return ()
     return common_project_roles(user, projects, JIRA_DOMAIN, grants=grants)
 
@@ -53,9 +53,9 @@ def require_ecr_role(user, workflow, minimum_role) -> None:
 
 
 def require_ecr_projects_role(user, projects, minimum_role) -> None:
-    """Authorize creation against every selected project."""
+    """Authorize creation against one selected project."""
 
-    if not has_role_for_all_projects(user, projects, JIRA_DOMAIN, minimum_role):
+    if len(projects) != 1 or not has_role_for_all_projects(user, projects, JIRA_DOMAIN, minimum_role):
         raise PermissionDenied(
             detail={
                 "detail": "You do not have the required JIRA project role.",
@@ -65,7 +65,7 @@ def require_ecr_projects_role(user, projects, minimum_role) -> None:
 
 
 def readable_ecr_workflows(user, queryset):
-    """Return owned workflows whose every project remains readable in SQL."""
+    """Return owned workflows with one readable project in SQL."""
 
     owned = queryset.filter(owner=user)
     allowed_projects = authorized_project_ids(user, JIRA_DOMAIN, VIEWER)
@@ -79,7 +79,7 @@ def readable_ecr_workflows(user, queryset):
             ),
         )
         .filter(
-            ecr_project_count__gt=0,
-            ecr_project_count=F("ecr_allowed_project_count"),
+            ecr_project_count=1,
+            ecr_allowed_project_count=1,
         )
     )

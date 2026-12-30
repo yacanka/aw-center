@@ -98,7 +98,7 @@ class EcrWorkflowApiTests(CatalogTestMixin, JobTestCase):
                 owner=self.user, marker_label=f"batch-{index}",
                 status=EcrWorkflowStatus.APPROVED if index % 2 else EcrWorkflowStatus.REVIEW,
             )
-            row.projects.add(self.project)
+            row.projects.add(other if index % 2 == 0 else self.project)
             rows.append(row)
 
         def read_page(size):
@@ -115,15 +115,13 @@ class EcrWorkflowApiTests(CatalogTestMixin, JobTestCase):
 
         read_page(1)
         self.assertTrue(read_page(10)[str(rows[1].pk)]["publish"])
-        for row in rows:
-            row.projects.add(other)
-        actions = read_page(10)
-        self.assertTrue(actions[str(rows[0].pk)]["approve"])
-        self.assertFalse(actions[str(rows[1].pk)]["publish"])
+        self.assertTrue(read_page(10)[str(rows[0].pk)]["approve"])
+        rows[1].projects.set([other])
+        self.assertFalse(read_page(10)[str(rows[1].pk)]["publish"])
         grant_publisher(self.user, other)
         self.assertTrue(read_page(10)[str(rows[1].pk)]["publish"])
-        other.enabled = False
-        other.save(update_fields=["enabled"])
+        for row in rows:
+            row.projects.set([self.project, other])
         response = self.client.get("/api/workflows/ecr/")
         self.assertEqual(response.data["count"], 0)
 
@@ -306,51 +304,19 @@ class EcrWorkflowApiTests(CatalogTestMixin, JobTestCase):
         self.assertEqual(workflow.status, EcrWorkflowStatus.REVIEW)
         connector_for.return_value.create_issue.assert_not_called()
 
-    def test_multi_project_publish_requires_publisher_on_every_project(self):
+    def test_multi_project_creation_rejected_even_with_publisher_on_both_projects(self):
         second_project = Project.objects.get(slug="aesa")
-        second_assignment = ProjectRoleAssignment.objects.create(
-            user=self.user,
-            project=second_project,
-            domain=ProjectRoleAssignment.Domain.JIRA,
-            role=ProjectRoleAssignment.Role.OPERATOR,
+        ProjectRoleAssignment.objects.create(
+            user=self.user, project=second_project, domain="jira", role="publisher",
         )
-        created = self.client.post(
+        response = self.client.post(
             "/api/workflows/ecr/",
-            {
-                "file": ecr_upload(),
-                "project_slugs": json.dumps(
-                    [self.project.slug, second_project.slug]
-                ),
-            },
-            format="multipart",
-            HTTP_IDEMPOTENCY_KEY="ecr-multi-project-create-1",
-        ).data
-        approved = self.client.post(
-            f"/api/workflows/ecr/{created['id']}/approve/",
-            approval_payload(created["version"]),
-            format="json",
-        ).data
-        connect_session(self.user)
-
-        blocked = self.client.post(
-            f"/api/workflows/ecr/{created['id']}/publish/",
-            {"version": approved["version"]},
-            format="json",
-            HTTP_IDEMPOTENCY_KEY="ecr-multi-project-publish-1",
+            {"file": ecr_upload(), "project_slugs": json.dumps([self.project.slug, second_project.slug])},
+            format="multipart", HTTP_IDEMPOTENCY_KEY="ecr-multi-project-create-1",
         )
-
-        self.assertEqual(blocked.status_code, 403)
-        self.assertEqual(blocked.data["code"], "DCC_PROJECT_ROLE_REQUIRED")
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(EcrWorkflow.objects.exists())
         self.assertFalse(Job.objects.exists())
-        second_assignment.role = ProjectRoleAssignment.Role.PUBLISHER
-        second_assignment.save()
-        published = self.client.post(
-            f"/api/workflows/ecr/{created['id']}/publish/",
-            {"version": approved["version"]},
-            format="json",
-            HTTP_IDEMPOTENCY_KEY="ecr-multi-project-publish-1",
-        )
-        self.assertEqual(published.status_code, 201)
 
     def test_publish_is_credential_free_idempotent_and_cancel_projects_to_workflow(self):
         approved = self.approved_workflow("ecr-publish-create-1")

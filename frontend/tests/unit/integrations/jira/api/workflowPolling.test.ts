@@ -193,10 +193,23 @@ describe('JIRA workflow request lifetimes', () => {
     expect(requests).toEqual([expected, expected])
   })
 
-  it('keeps a PDF retry key across reordered projects but rotates it for changed scope', async () => {
+  it('keeps a PDF retry key for the same project but rotates it for changed scope', async () => {
     const keys: string[] = []
+    const previews: File[] = []
     apiClient.defaults.adapter = async (config) => {
+      if (config.method === 'post' && config.url === 'workflows/ecr/preview/') {
+        previews.push(config.data.get('file'))
+        expect(config.data.has('project_slugs')).toBe(false)
+        return {
+          config,
+          data: { snapshot: { project: '', title: 'Review', ecr_number: '1' }, project_key: '' },
+          status: 200,
+          statusText: 'OK',
+          headers: {}
+        }
+      }
       if (config.method === 'post') {
+        expect(config.url).toBe('workflows/ecr/')
         keys.push(String(config.headers.get('Idempotency-Key')))
         throw new Error('lost response')
       }
@@ -213,17 +226,19 @@ describe('JIRA workflow request lifetimes', () => {
     wrapper
       .findComponent(NUpload)
       .vm.$emit('update:fileList', [{ id: 'pdf', file, name: file.name, status: 'pending' }])
-    wrapper.findComponent(NSelect).vm.$emit('update:value', ['unauthorized'])
+    wrapper.findComponent(NSelect).vm.$emit('update:value', 'unauthorized')
     await flushPromises()
     await wrapper.find('form').trigger('submit')
     await flushPromises()
+    expect(previews).toEqual([file])
     expect(keys).toHaveLength(0)
-    for (const selection of [['a', 'b'], ['b', 'a'], ['a']]) {
+    for (const selection of ['a', 'a', 'b']) {
       wrapper.findComponent(NSelect).vm.$emit('update:value', selection)
       await flushPromises()
       await wrapper.find('form').trigger('submit')
       await flushPromises()
     }
+    expect(previews).toHaveLength(1)
     expect(keys).toHaveLength(3)
     expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/)
     expect(keys[1]).toBe(keys[0])

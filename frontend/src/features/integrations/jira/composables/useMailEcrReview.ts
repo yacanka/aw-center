@@ -42,8 +42,7 @@ export function useMailEcrReview(file: File, review: MailReview, decided: () => 
   const error = ref<ErrorFeedback>('')
   const valid = computed(
     () =>
-      review.projects.length > 0 &&
-      review.projects.length <= 9 &&
+      review.projects.length === 1 &&
       !!approvalForm.project_key.trim() &&
       !!review.values.title.trim() &&
       !!review.values.ecr_number.trim()

@@ -90,10 +90,9 @@ const details = [
           </n-form-item-gi>
           <n-form-item-gi label="Project" required span="24 600:8 880:6">
             <n-select
-              v-model:value="review.projects"
-              multiple
+              :value="review.projects[0] ?? null"
+              @update:value="(slug: string) => (review.projects = [slug])"
               filterable
-              max-tag-count="responsive"
               :options="options"
               :disabled="busy || !!review.workflow"
               :input-props="{ 'aria-label': 'Project' }"
@@ -167,9 +166,6 @@ const details = [
           </n-collapse-item>
         </n-collapse>
       </n-form>
-      <n-alert v-if="review.projects.length > 9" type="warning"
-        >Select at most nine projects.</n-alert
-      >
       <JiraDraftPreflightPanel
         v-if="preflightResult"
         :connected="jira.isJiraConnected"

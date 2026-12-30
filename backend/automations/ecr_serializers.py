@@ -13,7 +13,7 @@ from .ecr_contracts import ecr_parent_description
 from .ecr_parser import MAX_CELL_CHARACTERS, SNAPSHOT_KEYS, normalize_cell
 from .models import EcrWorkflow, EcrWorkflowEvent, EcrWorkflowStatus
 
-MAX_ECR_PROJECTS = 9
+MAX_ECR_PROJECTS = 1
 MAX_ECR_SUBTASKS = 20
 
 

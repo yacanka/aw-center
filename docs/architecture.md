@@ -392,8 +392,7 @@ Yeni akışın alanları, sunucunun izin verdiği eylemler ve hata kodları ilgi
 özelliğin API ve composable dosyalarında kalır. Sunucudaki yetki, sürüm ve
 tekrarlı işlem denetimleri her istekte geçerlidir.
 
-Örneğin ECR oluşturmada proje kodları küme olarak karşılaştırılır. PDF aynı
-kaldığında proje sırasını değiştirmek yeni bir gönderim oluşturmaz. Dosya
+ECR oluşturmada tek proje seçilir. Seçili proje veya dosya
 değiştiğinde, girdiler değiştiğinde veya sunucu önceki gönderimi onayladığında
 yeni anahtar gerekir. `shared/utils/uuid.ts` içindeki `createUuid()` yerel HTTP
 profillerinde de tarayıcının kriptografik rastgele sayı üreticisini kullanır.
@@ -408,7 +407,7 @@ Watcher kayıtları ve sayfalama `useWatcherRecords`, kayıt sürümü ve eşitl
 bir liste kaydı geldiğinde eski detayın önbelleği geçersiz olur.
 
 ECR listesinde yalnızca sayfadaki projelerin etkin rolleri `catalog_roles` ile
-toplu okunur. `common_project_roles` tüm projelerde geçerli rolleri belirler.
+toplu okunur. Her iş akışı yalnız bir etkin projeye bağlı olmalıdır.
 Yazma ve yayınlama kontrolleri yetkileri yeniden okur.
 
 ### Liste, arama ve form yönetimi

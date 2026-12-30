@@ -85,17 +85,14 @@ export function useEcrWorkflow() {
       .filter((project) => catalog.hasJiraRole(project.slug, 'operator'))
       .map((project) => ({ label: project.name, value: project.slug }))
   )
-  async function inspectPdf() {
-    const file = selectedPdf.value
-    if (
-      !file ||
-      !validPdf.value ||
-      creating.value ||
-      inspecting.value ||
-      catalog.status !== 'ready' ||
-      !projectOptions.value.length
-    )
-      return
+  watch(
+    [selectedPdf, () => catalog.status === 'ready' && projectOptions.value.length > 0],
+    ([file, ready]) => {
+      if (file && ready && validPdf.value && !preview.value && !creating.value && !inspecting.value)
+        void inspectPdf(file)
+    }
+  )
+  async function inspectPdf(file: File) {
     inspecting.value = true
     errors.creation.value = ''
     try {
@@ -118,7 +115,7 @@ export function useEcrWorkflow() {
       selectedProjectSlugs.value.every((slug) =>
         projectOptions.value.some((option) => option.value === slug)
       ) &&
-      selectedProjectSlugs.value.length > 0 &&
+      selectedProjectSlugs.value.length === 1 &&
       catalog.status === 'ready' &&
       !creating.value
   )
@@ -301,7 +298,6 @@ export function useEcrWorkflow() {
     selectedProjectSlugs,
     preview,
     validPdf,
-    inspectPdf,
     inspecting,
     creating,
     projectOptions,

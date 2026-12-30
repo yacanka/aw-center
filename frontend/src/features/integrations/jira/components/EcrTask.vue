@@ -33,19 +33,16 @@
           <n-form label-placement="top" @submit.prevent="createWorkflow">
             <n-form-item label="ECR PDF">
               <n-upload
-                v-model:file-list="files"
+                :file-list="files"
+                @update:file-list="files = $event.slice(-1)"
                 accept=".pdf,application/pdf"
-                :max="1"
                 :default-upload="false"
                 :disabled="creating || inspecting"
               >
                 <n-upload-dragger>
                   <n-space vertical align="center">
                     <n-text>Drag and drop an ECR PDF here</n-text>
-                    <n-button
-                      attr-type="button"
-                      :disabled="creating || inspecting || files.length >= 1"
-                    >
+                    <n-button attr-type="button" :disabled="creating || inspecting">
                       Choose PDF
                     </n-button>
                     <n-text depth="3">Select one PDF document.</n-text>
@@ -60,36 +57,27 @@
               {{ preview.ecr_number }} · {{ preview.title }} · Source project
               {{ preview.project || 'unspecified' }}
             </n-alert>
-            <n-form-item label="Governed projects">
+            <n-form-item label="Governed project">
               <n-select
-                v-model:value="selectedProjectSlugs"
+                :value="selectedProjectSlugs[0] ?? null"
+                @update:value="(slug: string) => (selectedProjectSlugs = [slug])"
                 :options="projectOptions"
                 :disabled="creating || inspecting"
                 :loading="catalog.status === 'loading'"
-                multiple
                 filterable
-                :input-props="{ 'aria-label': 'Governed projects' }"
-                placeholder="Select every project affected by this ECR"
+                :input-props="{ 'aria-label': 'Governed project' }"
+                placeholder="Select the project affected by this ECR"
               />
             </n-form-item>
             <n-alert v-if="catalog.status === 'ready' && !projectOptions.length" type="warning">
               No project grants the JIRA operator role required to create an ECR workflow.
             </n-alert>
             <n-text v-if="preview && !selectedProjectSlugs.length" type="warning"
-              >Select the affected projects before saving this review.</n-text
+              >Select the affected project before saving this review.</n-text
             >
             <n-space justify="end">
+              <n-text v-if="inspecting" role="status">Reading PDF…</n-text>
               <n-button
-                v-if="validPdf && !preview && !selectedProjectSlugs.length"
-                type="primary"
-                attr-type="button"
-                :disabled="catalog.status !== 'ready' || !projectOptions.length"
-                :loading="inspecting"
-                @click="inspectPdf"
-                >Read PDF and identify project</n-button
-              >
-              <n-button
-                v-else
                 attr-type="submit"
                 type="primary"
                 :loading="creating"
@@ -539,7 +527,6 @@ const {
   selectedProjectSlugs,
   preview,
   validPdf,
-  inspectPdf,
   inspecting,
   creating,
   projectOptions,

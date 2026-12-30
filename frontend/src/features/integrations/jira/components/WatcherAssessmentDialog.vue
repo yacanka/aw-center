@@ -99,31 +99,29 @@ defineExpose({ open })
         configured AI service. The PDF file itself is not sent. AI assessment provides a draft for
         specialist review.</n-alert
       >
-      <n-form-item label="Affected projects">
+      <n-form-item label="Affected project">
         <n-select
-          v-model:value="selectedProjects"
-          multiple
+          :value="selectedProjects[0] ?? null"
+          @update:value="(slug: string) => (selectedProjects = [slug])"
           :options="options"
           :disabled="busy"
-          aria-label="Affected projects"
-          :input-props="{ 'aria-label': 'Affected projects' }"
-          placeholder="Select the projects in this ECR"
+          aria-label="Affected project"
+          :input-props="{ 'aria-label': 'Affected project' }"
+          placeholder="Select the project in this ECR"
         />
       </n-form-item>
       <n-form-item label="ECR PDF">
         <n-upload
-          v-model:file-list="files"
+          :file-list="files"
+          @update:file-list="files = $event.slice(-1)"
           accept=".pdf,application/pdf"
-          :max="1"
           :default-upload="false"
           :disabled="busy"
         >
           <n-upload-dragger>
             <n-space vertical align="center">
               <n-text>Drag and drop an ECR PDF here</n-text>
-              <n-button attr-type="button" :disabled="busy || files.length >= 1">
-                Choose PDF
-              </n-button>
+              <n-button attr-type="button" :disabled="busy"> Choose PDF </n-button>
               <n-text depth="3">Select one PDF document.</n-text>
             </n-space>
           </n-upload-dragger>

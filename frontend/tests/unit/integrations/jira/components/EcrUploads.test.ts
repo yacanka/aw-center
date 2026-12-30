@@ -85,10 +85,10 @@ it('explains assessment data transfer without adding a confirmation step', async
 })
 
 it.each([
-  ['HYS', ['hys']],
-  ['another project', []]
+  ['HYS', 'hys'],
+  ['another project', null]
 ])(
-  'only fills a project compatible with the PDF source %s after explicit analysis',
+  'only fills a project compatible with PDF source %s on automatic inspection',
   async (project, expected) => {
     const wrapper = await screen('workflow')
     const preview = vi.mocked(previewEcrPdf)
@@ -103,12 +103,10 @@ it.each([
     })
     await input.trigger('change')
     await flushPromises()
-    expect(preview).not.toHaveBeenCalled()
-    button('Read PDF and identify project').click()
-    await flushPromises()
+    expect(wrapper.text()).not.toContain('Read PDF and identify project')
     expect(preview).toHaveBeenCalledOnce()
     expect(wrapper.getComponent(NSelect).props('value')).toEqual(expected)
-    expect(button('Save PDF for review').disabled).toBe(!expected.length)
+    expect(button('Save PDF for review').disabled).toBe(!expected)
   }
 )
 
@@ -127,9 +125,14 @@ describe.each(['assessment', 'workflow'] as const)('%s ECR upload', (kind) => {
 
   it.each(['chooser', 'drop'] as const)('tracks a PDF from the %s and removal', async (source) => {
     const wrapper = await screen(kind)
+    const preview = vi.mocked(previewEcrPdf)
+    preview.mockClear().mockResolvedValue({
+      snapshot: { project: 'Other', title: 'Review', ecr_number: '1' },
+      project_key: 'ABC'
+    } as Awaited<ReturnType<typeof previewEcrPdf>>)
     const submit = button(kind === 'assessment' ? 'Assess document' : 'Save PDF for review')
     if (kind === 'workflow') {
-      wrapper.findComponent(NSelect).vm.$emit('update:value', ['hys'])
+      wrapper.findComponent(NSelect).vm.$emit('update:value', 'hys')
       await flushPromises()
     }
     expect(submit.disabled).toBe(true)
@@ -162,12 +165,29 @@ describe.each(['assessment', 'workflow'] as const)('%s ECR upload', (kind) => {
     await flushPromises()
 
     expect(document.body.textContent).toContain('change.pdf')
+    expect(preview).toHaveBeenCalledTimes(kind === 'workflow' ? 1 : 0)
     expect(submit.disabled).toBe(false)
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!
+    const filePicker = vi.spyOn(input, 'click')
+    button('Choose PDF').click()
+    expect(filePicker).toHaveBeenCalledOnce()
+    const replacement = new File(['%PDF-1.4'], 'replacement.pdf', { type: 'application/pdf' })
+    Object.defineProperty(input, 'files', {
+      value: Object.assign([replacement], {
+        item: (index: number) => (index === 0 ? replacement : null)
+      }),
+      configurable: true
+    })
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    await flushPromises()
+    expect(document.body.textContent).not.toContain('change.pdf')
+    expect(document.body.textContent).toContain('replacement.pdf')
+    expect(preview).toHaveBeenCalledTimes(kind === 'workflow' ? 2 : 0)
     const remove = document.querySelector<HTMLButtonElement>('.n-upload-file button')!
     expect(remove).not.toBeNull()
     remove.click()
     await flushPromises()
-    expect(document.body.textContent).not.toContain('change.pdf')
+    expect(document.body.textContent).not.toContain('replacement.pdf')
     expect(submit.disabled).toBe(true)
   })
 })

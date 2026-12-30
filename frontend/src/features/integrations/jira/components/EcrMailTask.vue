@@ -73,11 +73,13 @@ function tone(index: number) {
 function upload(doc: MailDocument, info: { file: UploadFileInfo }) {
   const file = info.file.file
   if (!file || reading.value || doc.review) return
-  doc.name = file.name
-  doc.file = file.size && /\.pdf$/i.test(file.name) ? file : undefined
-  doc.error = doc.file
-    ? ''
-    : errorText('Choose a non-empty PDF file.', 'Boş olmayan bir PDF seçin.')
+  if (!file.size || !/\.pdf$/i.test(file.name)) {
+    doc.name = file.name
+    doc.file = undefined
+    doc.error = errorText('Choose a non-empty PDF file.', 'Boş olmayan bir PDF seçin.')
+    return
+  }
+  void replace(doc, file)
 }
 function publicationProblem(workflow: EcrWorkflow) {
   if (errors.value[workflow.id]) return errors.value[workflow.id]
@@ -197,18 +199,21 @@ function openReview(doc: MailDocument) {
           <n-text v-if="doc.skipped">Skipped</n-text>
           <template v-else-if="!reading">
             <ErrorMessage v-if="doc.error" :message="doc.error" />
-            <n-button v-if="doc.file" size="small" @click="replace(doc, doc.file)">{{
-              errorText('Read PDF', 'PDF’yi oku')
-            }}</n-button>
             <n-upload
               accept=".pdf,application/pdf"
+              :max="1"
               :default-upload="false"
               :show-file-list="false"
               :file-list="[]"
               style="width: auto"
               @change="upload(doc, $event)"
             >
-              <n-button size="small">{{ errorText('Choose PDF', 'PDF seç') }}</n-button>
+              <n-upload-dragger>
+                <n-button size="small">{{ errorText('Choose PDF', 'PDF seç') }}</n-button>
+                <n-p depth="3">{{
+                  errorText('Or drop a PDF here', 'Veya PDF dosyasını buraya bırakın')
+                }}</n-p>
+              </n-upload-dragger>
             </n-upload>
             <n-button v-if="reviews.length" size="small" @click="doc.skipped = true">{{
               errorText('Skip file', 'Dosyayı atla')
