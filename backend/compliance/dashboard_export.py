@@ -7,7 +7,7 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.utils.cache import patch_cache_control
 from django.utils.crypto import salted_hmac
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -29,11 +29,11 @@ class DashboardExportView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        projects = sorted(
-            dashboard_projects(request.user, ProjectRoleAssignment.Role.VIEWER),
-            key=lambda project: _private_order("project", project.slug),
-        )
-        if not projects:
+        slugs = request.query_params.getlist("project")
+        if len(slugs) != 1 or not slugs[0] or len(slugs[0]) > 50:
+            raise ValidationError({"project": "Select exactly one project."})
+        project = dashboard_projects(request.user, ProjectRoleAssignment.Role.VIEWER).filter(slug=slugs[0]).first()
+        if project is None:
             raise PermissionDenied({
                 "detail": "You do not have access to a Certification Dashboard project.",
                 "code": "PROJECT_ROLE_REQUIRED",
@@ -44,10 +44,7 @@ class DashboardExportView(APIView):
         response = JsonResponse({
             "schema_version": 1,
             "generated_at": captured_at.isoformat(),
-            "projects": [
-                _export_project(build_dashboard(project, today=report_day), f"project-{index:02d}")
-                for index, project in enumerate(projects, start=1)
-            ],
+            "projects": [_export_project(build_dashboard(project, today=report_day), "project-01")],
         }, headers={"Content-Disposition": f'attachment; filename="{EXPORT_FILENAME}"'})
         patch_cache_control(response, private=True, no_store=True)
         return response

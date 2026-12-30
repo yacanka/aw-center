@@ -1,4 +1,8 @@
-import { PROJECT_CAPABILITIES } from './projectRegistry'
+import type {
+  InterfaceText,
+  InterfaceTextKey
+} from '@/features/session/composables/useInterfaceText'
+import { PROJECT_CAPABILITIES, type ProjectCapability } from './projectRegistry'
 import type { ManagedProject, ProjectForm } from '../api/projectManagement'
 import {
   formatApiErrorFeedback,
@@ -6,40 +10,55 @@ import {
   type ErrorFeedback
 } from '@/shared/api/apiError'
 
-export const moduleLabels = {
+export const featureLabels: Record<ProjectCapability, InterfaceTextKey> = {
+  certification: 'Certification',
+  office: 'Office',
+  doors: 'DOORS',
   jira: 'JIRA',
-  compliance: 'Uyumluluk dokümanları',
-  organization: 'Organizasyon'
+  docproof: 'DocProof',
+  teamcenter: 'Teamcenter',
+  numarator: 'Document numbering'
 }
-export const moduleOptions = PROJECT_CAPABILITIES.map((value) => ({
-  value,
-  label: moduleLabels[value]
-}))
-export const fieldNames: Record<string, string> = {
-  name: 'Proje adı',
-  slug: 'Proje kodu',
-  enabled: 'Etkinlik',
-  capabilities: 'Modüller',
-  order: 'Sıra',
-  label: 'Kısa etiket',
-  group: 'Grup',
-  artwork: 'Görsel',
-  jira_component: 'JIRA bileşeni',
-  aliases: 'Alternatif adlar',
-  doors_module_path: 'DOORS modül yolu',
-  numarator_formats: 'Numaratör formatları',
-  issue_check_providers: 'Revizyon kontrolü sağlayıcıları',
-  dcc_label: 'DCC etiketi',
-  dcc_template_name: 'DCC şablonu',
-  mail_template_name: 'E-posta şablonu',
-  dcc_controller: 'DCC iş akışı',
-  certificate: 'TC sertifikası',
-  cover_pages: 'Kapak sayfaları',
-  dashboard_shares: 'Güvenilen ağ klasörleri',
-  has_tc_certificate: 'TC sertifikası'
+export const featureDescriptions: Record<ProjectCapability, InterfaceTextKey> = {
+  certification: 'Dashboard and compliance documents',
+  office: 'Word, Excel and PowerPoint',
+  doors: 'Import and export',
+  jira: 'Issues, subtasks and change management',
+  docproof: 'Revision checks and monitoring',
+  teamcenter: 'Revision checks and monitoring',
+  numarator: 'Assign document numbers'
+}
+export function featureOptions(t: InterfaceText) {
+  return PROJECT_CAPABILITIES.map((value) => ({ value, label: t(featureLabels[value]) }))
+}
+export const fieldNames: Record<string, InterfaceTextKey> = {
+  name: 'Project name',
+  slug: 'Project code',
+  enabled: 'Status',
+  capabilities: 'Project features',
+  order: 'Order',
+  label: 'Short label',
+  group: 'Group',
+  artwork: 'Image',
+  jira_component: 'JIRA component',
+  aliases: 'Aliases',
+  doors_module_path: 'DOORS module path',
+  doors_module_path_editable: 'Allow users to change the DOORS module path',
+  doors_export_target: 'DOORS export target',
+  doors_export_approval: 'DOORS target approval',
+  module_path: 'DOORS module path',
+  numarator_formats: 'Document number formats',
+  dcc_label: 'DCC label',
+  dcc_template_name: 'DCC template',
+  mail_template_name: 'Email template',
+  dcc_controller: 'DCC workflow',
+  certificate: 'TC certificate',
+  cover_template_name: 'Cover page template',
+  cover_pages: 'Cover pages',
+  has_tc_certificate: 'TC certificate'
 }
 
-export function projectError(error: unknown): ErrorFeedback {
+export function projectError(error: unknown, t: InterfaceText): ErrorFeedback {
   const payload = (error as { response?: { data?: unknown } } | null)?.response?.data
   if (!isApiErrorPayload(payload) || !payload.errors) return formatApiErrorFeedback(error)
   const fields = Object.entries(payload.errors).flatMap(([key, detail]) => {
@@ -47,7 +66,7 @@ export function projectError(error: unknown): ErrorFeedback {
     const messages = Array.isArray(detail)
       ? detail.filter((value) => typeof value === 'string')
       : []
-    return [fieldNames[key] + ' · ' + (messages.join(' ') || 'Girilen değeri kontrol edin.')]
+    return [t(fieldNames[key]) + ' · ' + (messages.join(' ') || t('Check the value you entered.'))]
   })
   return formatApiErrorFeedback(error, fields.length ? fields.join(' / ') : undefined)
 }
@@ -57,7 +76,7 @@ export function projectForm(project?: ManagedProject): ProjectForm {
     slug: project?.slug ?? '',
     name: project?.name ?? '',
     enabled: project?.enabled ?? true,
-    capabilities: [...(project?.capabilities ?? [])],
+    capabilities: project ? [...project.capabilities] : ['certification', 'office'],
     order: project?.order ?? 0,
     label: project?.label ?? '',
     group: project?.group ? { ...project.group } : null,
@@ -65,8 +84,8 @@ export function projectForm(project?: ManagedProject): ProjectForm {
     jira_component: project?.jira_component ?? '',
     aliases: [...(project?.aliases ?? [])],
     doors_module_path: project?.doors_module_path ?? '',
+    doors_module_path_editable: project?.doors_module_path_editable ?? true,
     numarator_formats: [...(project?.numarator_formats ?? [])],
-    issue_check_providers: [...(project?.issue_check_providers ?? [])],
     dcc_label: project?.dcc_label ?? '',
     dcc_template_name: project?.dcc_template_name ?? '',
     mail_template_name: project?.mail_template_name ?? '',
@@ -74,10 +93,23 @@ export function projectForm(project?: ManagedProject): ProjectForm {
   }
 }
 
-export function describeChange(value: unknown): string {
+export function describeChange(
+  value: unknown,
+  field: string | undefined,
+  t: InterfaceText
+): string {
   if (value === null || value === undefined || value === '') return '—'
-  if (typeof value === 'boolean') return value ? 'Etkin' : 'Pasif'
-  if (Array.isArray(value)) return value.map(describeChange).join(', ') || '—'
+  if (typeof value === 'boolean') return value ? t('Active') : t('Inactive')
+  if (Array.isArray(value))
+    return (
+      value
+        .map((item) =>
+          field === 'capabilities' && Object.hasOwn(featureLabels, item)
+            ? t(featureLabels[item as ProjectCapability])
+            : describeChange(item, undefined, t)
+        )
+        .join(', ') || '—'
+    )
   if (typeof value === 'object') return JSON.stringify(value)
   return String(value)
 }

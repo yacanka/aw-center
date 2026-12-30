@@ -2,8 +2,11 @@ import { apiClient as axios } from '@/shared/api/http'
 import { readWithRetry } from '@/shared/api/readWithRetry'
 import {
   PROJECT_CAPABILITIES,
+  PROJECT_ROLE_DOMAINS,
+  DOMAIN_FEATURE,
   COMPLIANCE_PERMISSIONS,
   type ProjectCapability,
+  type ProjectRoleDomain,
   type ProjectRegistryItem
 } from '@/features/projects/models/projectRegistry'
 
@@ -15,7 +18,7 @@ export async function fetchProjectRegistry(): Promise<ProjectRegistryItem[]> {
 
 export function parseProjectRegistryItems(
   data: unknown,
-  capability?: ProjectCapability
+  domain?: ProjectRoleDomain
 ): ProjectRegistryItem[] {
   if (!Array.isArray(data)) throw new Error('The project catalog response is invalid.')
 
@@ -24,9 +27,9 @@ export function parseProjectRegistryItems(
   }
 
   return data.filter((project) =>
-    capability
-      ? project.capabilities.includes(capability) && project.roles[capability] !== null
-      : project.capabilities.some((item) => project.roles[item] !== null)
+    domain
+      ? project.roles[domain] !== null
+      : PROJECT_ROLE_DOMAINS.some((key) => project.roles[key] !== null)
   )
 }
 
@@ -46,20 +49,22 @@ function isProjectRegistryItem(item: unknown): item is ProjectRegistryItem {
     (item.compliance_permissions !== undefined &&
       (!Array.isArray(item.compliance_permissions) ||
         !item.compliance_permissions.every((key) => COMPLIANCE_PERMISSIONS.includes(key)))) ||
+    !isProjectCapabilityArray(capabilities) ||
     (item.issue_check_providers !== undefined &&
       (!Array.isArray(item.issue_check_providers) ||
         new Set(item.issue_check_providers).size !== item.issue_check_providers.length ||
         !item.issue_check_providers.every(
-          (provider) => provider === 'docproof' || provider === 'teamcenter'
+          (provider) =>
+            (provider === 'docproof' || provider === 'teamcenter') &&
+            capabilities.includes(provider)
         ))) ||
-    !isProjectCapabilityArray(capabilities) ||
     !isProjectRoles(roles)
   ) {
     return false
   }
 
-  return PROJECT_CAPABILITIES.every(
-    (capability) => roles[capability] === null || capabilities.includes(capability)
+  return PROJECT_ROLE_DOMAINS.every(
+    (domain) => roles[domain] === null || capabilities.includes(DOMAIN_FEATURE[domain])
   )
 }
 
@@ -88,10 +93,7 @@ function isRecord(item: unknown): item is Record<string, unknown> {
 
 function isProjectCapabilityArray(item: unknown): item is ProjectCapability[] {
   return (
-    Array.isArray(item) &&
-    item.length > 0 &&
-    new Set(item).size === item.length &&
-    item.every(isProjectCapability)
+    Array.isArray(item) && new Set(item).size === item.length && item.every(isProjectCapability)
   )
 }
 

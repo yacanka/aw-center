@@ -319,9 +319,9 @@ for (const theme of ['light', 'dark'] as const) {
       let fail = true
       let releaseRequest!: () => void
       const pendingRequest = new Promise<void>((resolve) => (releaseRequest = resolve))
-      await page.route('**/api/compliance/dashboard/export/', async (route) => {
+      await page.route('**/api/compliance/dashboard/export/?*', async (route) => {
         expect(route.request().method()).toBe('GET')
-        expect(new URL(route.request().url()).search).toBe('')
+        expect(new URL(route.request().url()).search).toBe('?project=aesa')
         if (fail) {
           await pendingRequest
           fail = false
@@ -382,9 +382,9 @@ for (const theme of ['light', 'dark'] as const) {
       const open = page.getByRole('button', { name: 'Download executable' })
       await open.click()
       const dialog = page.getByRole('dialog')
-      await expect(dialog.getByText(/tip sertifikası PDF’leri de EXE’ye eklenir/)).toBeVisible()
-      const input = dialog.getByLabel('SQLite dosyasının Windows yolu')
-      const submit = dialog.getByRole('button', { name: 'EXE indir' })
+      await expect(dialog.getByText(/includes available type certificate PDFs/)).toBeVisible()
+      const input = dialog.getByLabel('Windows path to the SQLite file')
+      const submit = dialog.getByRole('button', { name: 'Download EXE' })
       await expect(submit).toBeDisabled()
       await input.fill(databasePath)
       await submit.click()
@@ -620,7 +620,7 @@ async function routeShellApi(
                 slug: 'aesa',
                 name: 'AESA',
                 selection: { order: 14, label: 'AESA', group: { key: 'ozgur', label: 'Özgür' } },
-                capabilities: ['compliance', 'organization', 'jira'],
+                capabilities: ['certification', 'office', 'doors', 'jira'],
                 roles: { compliance: 'viewer', organization: 'viewer', jira: 'viewer' }
               }
             ]
@@ -726,7 +726,7 @@ function complianceProjects() {
         group,
         artwork: key === 'mmu' ? undefined : projectImageKey
       },
-      capabilities: ['compliance', 'organization'],
+      capabilities: ['certification', 'office', 'doors'],
       roles: { compliance: 'viewer', organization: 'viewer', jira: null }
     }))
   })
@@ -800,11 +800,11 @@ for (const theme of ['light', 'dark'] as const) {
         })
       })
       await page.goto('/app/projects')
-      await page.getByText('Genel bakış', { exact: true }).click()
+      await page.getByText('Overview', { exact: true }).click()
       await page.getByText('Örnek proje', { exact: true }).click()
       const component = page.getByText('JIRA component', { exact: true })
-      await expect(component.locator('xpath=following-sibling::dd[1]')).toHaveText('Tanımlanmamış')
-      const refresh = page.getByRole('button', { name: 'Yenile', exact: true })
+      await expect(component.locator('xpath=following-sibling::dd[1]')).toHaveText('Not configured')
+      const refresh = page.getByRole('button', { name: 'Refresh', exact: true })
       const previousCatalogRequests = catalogRefreshes
       await refresh.click()
       try {
@@ -817,10 +817,10 @@ for (const theme of ['light', 'dark'] as const) {
         'Example Component'
       )
       await expect(
-        page.getByText('DCC etiketi', { exact: true }).locator('xpath=following-sibling::dd[1]')
-      ).toHaveText('Tanımlı')
-      await expect(page.getByText('Geçersiz', { exact: true })).toBeVisible()
-      await expect(page.getByRole('button', { name: 'Yeni proje' })).toHaveCount(0)
+        page.getByText('DCC label', { exact: true }).locator('xpath=following-sibling::dd[1]')
+      ).toHaveText('Configured')
+      await expect(page.getByText('Invalid', { exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'New project' })).toHaveCount(0)
       await expect(refresh).toBeEnabled()
       expect(requests).toBe(2)
       expect(catalogRefreshes).toBe(previousCatalogRequests + 1)

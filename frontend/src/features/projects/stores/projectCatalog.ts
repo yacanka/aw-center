@@ -1,11 +1,13 @@
 import { defineStore } from 'pinia'
 import type {
   ProjectCapability,
+  ProjectRoleDomain,
   ProjectJiraRole,
   ProjectManagementRole,
   ProjectRegistryItem
 } from '@/features/projects/models/projectRegistry'
 import {
+  DOMAIN_FEATURE,
   hasProjectJiraRole,
   hasProjectManagementRole
 } from '@/features/projects/models/projectRegistry'
@@ -16,6 +18,11 @@ import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiErro
 export type ProjectCatalogStatus = 'unknown' | 'loading' | 'ready' | 'error'
 
 let pendingRequest: Promise<ProjectRegistryItem[]> | null = null
+
+function enabledRole(projects: ProjectRegistryItem[], slug: string, domain: ProjectRoleDomain) {
+  const project = projects.find((item) => item.slug === slug)
+  return project?.capabilities.includes(DOMAIN_FEATURE[domain]) ? project.roles[domain] : null
+}
 
 /** Own the authenticated project catalog and its domain-role decisions. */
 export const useProjectCatalogStore = defineStore('projectCatalog', {
@@ -29,33 +36,35 @@ export const useProjectCatalogStore = defineStore('projectCatalog', {
     complianceProjects: (state) =>
       state.projects.filter(
         (project) =>
-          project.capabilities.includes('compliance') && project.roles.compliance !== null
+          project.capabilities.includes('certification') && project.roles.compliance !== null
       ),
     jiraProjects: (state) =>
       state.projects.filter(
         (project) => project.capabilities.includes('jira') && project.roles.jira !== null
       ),
+    hasFeature:
+      (state) =>
+      (slug: string, feature: ProjectCapability): boolean =>
+        state.status === 'ready' &&
+        state.projects.some(
+          (project) => project.slug === slug && project.capabilities.includes(feature)
+        ),
     hasAnyRole:
       (state) =>
-      (capability: ProjectCapability): boolean =>
+      (domain: ProjectRoleDomain): boolean =>
         state.status === 'ready' &&
         state.projects.some(
           (project) =>
-            project.capabilities.includes(capability) && project.roles[capability] !== null
+            project.capabilities.includes(DOMAIN_FEATURE[domain]) && project.roles[domain] !== null
         ),
-    roleFor: (state) => (slug: string, capability: ProjectCapability) =>
-      state.projects.find((project) => project.slug === slug)?.roles[capability] || null,
+    roleFor: (state) => (slug: string, domain: ProjectRoleDomain) =>
+      enabledRole(state.projects, slug, domain),
     hasManagementRole:
-      (state) => (slug: string, capability: ProjectCapability, minimum: ProjectManagementRole) =>
-        hasProjectManagementRole(
-          state.projects.find((project) => project.slug === slug)?.roles[capability],
-          minimum
-        ),
+      (state) =>
+      (slug: string, domain: 'compliance' | 'organization', minimum: ProjectManagementRole) =>
+        hasProjectManagementRole(enabledRole(state.projects, slug, domain), minimum),
     hasJiraRole: (state) => (slug: string, minimum: ProjectJiraRole) =>
-      hasProjectJiraRole(
-        state.projects.find((project) => project.slug === slug)?.roles.jira,
-        minimum
-      )
+      hasProjectJiraRole(enabledRole(state.projects, slug, 'jira'), minimum)
   },
   actions: {
     async refreshConfiguration(): Promise<ProjectOverview[]> {

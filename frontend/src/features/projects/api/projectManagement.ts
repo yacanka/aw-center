@@ -1,6 +1,7 @@
+import { errorText } from '@/shared/api/errorLanguage'
 import { apiClient, API_BASE_URL } from '@/shared/api/http'
 import type { ProjectCapability, ProjectSelection } from '../models/projectRegistry'
-import type { IssueProvider } from '@/features/integrations/api/issueLookup'
+import type { Job } from '@/features/jobs/api/jobs'
 
 export interface ManagedProject extends ProjectSelection {
   slug: string
@@ -12,21 +13,31 @@ export interface ManagedProject extends ProjectSelection {
   jira_component: string
   aliases: string[]
   doors_module_path: string
+  doors_module_path_editable: boolean
+  doors_export_target?: { database_id: string; folder_path: string } | null
   numarator_formats: string[]
-  issue_check_providers: IssueProvider[]
   dcc_label: string
   dcc_template_name: string
   mail_template_name: string
   dcc_controller: string
   has_tc_certificate: boolean
+  cover_template_name?: string
 }
 
-export type ProjectForm = Omit<ManagedProject, 'version' | 'has_tc_certificate'>
+export type ProjectForm = Omit<
+  ManagedProject,
+  'version' | 'has_tc_certificate' | 'cover_template_name' | 'doors_export_target'
+>
+
+export interface DoorsVerification {
+  type: 'doors_export_target'
+  module_path: string
+  database_id: string
+}
 
 export interface ProjectSettings {
   version: number
   cover_pages: { match_text: string; match_label: string; default_label: string }
-  dashboard_shares: string[]
 }
 
 export interface ProjectChange {
@@ -86,9 +97,57 @@ export async function reorderProjects(items: ManagedProject[]) {
   )
 }
 
-export async function saveProject(form: ProjectForm, version?: number) {
-  if (version === undefined) return (await apiClient.post<ManagedProject>(root, form)).data
-  const { slug, ...fields } = form
+export async function queueDoorsVerification(
+  slug: string,
+  version: number | undefined,
+  modulePath: string,
+  key: string,
+  signal: AbortSignal
+) {
+  return (
+    await apiClient.post<Job>(
+      root + 'doors/verify/',
+      { slug, version: version ?? null, module_path: modulePath },
+      { headers: { 'Idempotency-Key': key }, signal }
+    )
+  ).data
+}
+
+export async function readDoorsVerification(job: Job, modulePath: string, signal: AbortSignal) {
+  if (job.kind !== 'doors.run_dxl' || job.status !== 'succeeded' || !job.download_url) {
+    throw new Error(
+      errorText(
+        'Could not retrieve the DOORS validation result.',
+        'DOORS doğrulama sonucu alınamadı.'
+      )
+    )
+  }
+  const { data } = await apiClient.get<DoorsVerification>(job.download_url, {
+    responseType: 'json',
+    signal
+  })
+  if (
+    data?.type !== 'doors_export_target' ||
+    data.module_path !== modulePath ||
+    typeof data.database_id !== 'string' ||
+    !data.database_id.trim()
+  ) {
+    throw new Error(
+      errorText(
+        'Invalid DOORS validation result. Validate the module again.',
+        'DOORS doğrulama sonucu geçersiz. Modülü yeniden doğrulayın.'
+      )
+    )
+  }
+  return data
+}
+
+export async function saveProject(form: ProjectForm, version?: number, approvedJob?: string) {
+  const payload = approvedJob
+    ? { ...form, doors_export_approval: { job_id: approvedJob, confirmed: true } }
+    : form
+  if (version === undefined) return (await apiClient.post<ManagedProject>(root, payload)).data
+  const { slug, ...fields } = payload
   return (await apiClient.patch<ManagedProject>(itemPath(slug), { ...fields, version })).data
 }
 
@@ -109,14 +168,26 @@ function upload(file: File) {
   return data
 }
 
-export async function uploadCertificate(project: ManagedProject, file: File) {
+async function uploadProjectFile(
+  project: ManagedProject,
+  file: File,
+  endpoint: 'certificate' | 'cover-template'
+) {
   const data = upload(file)
   data.append('version', String(project.version))
   return (
-    await apiClient.post<ManagedProject>(itemPath(project.slug) + 'certificate/', data, {
+    await apiClient.post<ManagedProject>(itemPath(project.slug) + endpoint + '/', data, {
       timeout: 60000
     })
   ).data
+}
+
+export function uploadCertificate(project: ManagedProject, file: File) {
+  return uploadProjectFile(project, file, 'certificate')
+}
+
+export function uploadCoverTemplate(project: ManagedProject, file: File) {
+  return uploadProjectFile(project, file, 'cover-template')
 }
 
 export async function exportProjects() {

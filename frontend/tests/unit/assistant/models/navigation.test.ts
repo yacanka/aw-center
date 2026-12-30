@@ -31,7 +31,7 @@ describe('assistant canonical navigation', () => {
           {
             slug: 'aesa',
             name: 'AESA',
-            capabilities: ['compliance', 'jira', 'organization'],
+            capabilities: ['certification', 'office', 'doors', 'jira'],
             roles: { compliance: 'viewer', jira: 'viewer', organization: 'viewer' }
           }
         ],

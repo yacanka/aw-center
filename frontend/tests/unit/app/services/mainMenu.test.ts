@@ -7,7 +7,7 @@ const user = { id: 1, is_active: true }
 const project: ProjectRegistryItem = {
   slug: 'ozgur',
   name: 'Özgür',
-  capabilities: ['compliance', 'organization', 'jira'],
+  capabilities: ['certification', 'office', 'doors', 'jira'],
   roles: { compliance: 'viewer', organization: 'viewer', jira: 'viewer' }
 }
 
@@ -108,6 +108,14 @@ describe('project-aware main navigation', () => {
     })
     expect(buildNavigationCommands(menu).some((c) => c.path === '/doors/agent')).toBe(false)
     expect(buildNavigationCommands(createMainMenuOptions([], {}))).toEqual([])
+  })
+
+  it('keeps cover rules reachable for a superuser before the first project exists', () => {
+    const admin = { ...user, is_superuser: true }
+    const tool = '/compdocs/coverpagecreator'
+    expect(flatten(createMainMenuOptions([], admin)).map((item) => item.key)).toContain(tool)
+    const restricted = createMainMenuOptions([], { ...admin, dashboard_only: true })
+    expect(flatten(restricted).map((item) => item.key)).not.toContain(tool)
   })
 
   it('uses catalog access for the dashboard, documents, cover pages and organization', () => {

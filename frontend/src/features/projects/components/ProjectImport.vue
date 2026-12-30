@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
+import FileDropzone from '@/shared/components/FileDropzone.vue'
 import { errorText } from '@/shared/api/errorLanguage'
 import { computed, h, ref } from 'vue'
-import { NTag, type UploadFileInfo, type DataTableColumns } from 'naive-ui'
+import { NTag, type DataTableColumns } from 'naive-ui'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import {
   previewProjects,
@@ -12,6 +14,8 @@ import {
 } from '../api/projectManagement'
 import { describeChange, fieldNames } from '../models/management'
 
+const t = useInterfaceText()
+
 const emit = defineEmits<{ close: []; saved: [message: string] }>()
 const file = ref<File>()
 const preview = ref<ImportPreview>()
@@ -20,14 +24,19 @@ const error = ref<ErrorFeedback>('')
 const selected = ref<string[]>([])
 const previousSelection = ref<string[]>([])
 const status = ref<ImportRow['status'] | null>(null)
-const statuses = { new: 'Yeni', changed: 'Değişmiş', same: 'Aynı', error: 'Hatalı' }
+const statuses = computed(() => ({
+  new: t('New'),
+  changed: t('Changed'),
+  same: t('Same'),
+  error: t('Error')
+}))
 const types = { new: 'success', changed: 'warning', same: 'default', error: 'error' } as const
 const rows = computed(() => preview.value?.rows.map((row, index) => ({ ...row, id: index })) ?? [])
 const filtered = computed(() =>
   rows.value.filter((row) => !status.value || row.status === status.value)
 )
 const options = computed(() =>
-  Object.entries(statuses).map(([value, label]) => ({
+  Object.entries(statuses.value).map(([value, label]) => ({
     value,
     label: label + ' (' + rows.value.filter((row) => row.status === value).length + ')'
   }))
@@ -50,43 +59,42 @@ function select(ids: Array<number | string>) {
     ...visible.filter((row) => ids.includes(row.id)).map((row) => row.slug)
   ]
 }
-const columns: DataTableColumns<ImportRow & { id: number }> = [
+const columns = computed<DataTableColumns<ImportRow & { id: number }>>(() => [
   { type: 'selection', disabled: (row) => !selectable(row) },
-  { title: 'Proje kodu', key: 'slug', width: 145 },
+  { title: t('Project code'), key: 'slug', width: 145 },
   {
-    title: 'Durum',
+    title: t('Status'),
     key: 'status',
     width: 116,
-    render: (row) => h(NTag, { size: 'small', type: types[row.status] }, () => statuses[row.status])
+    render: (row) =>
+      h(NTag, { size: 'small', type: types[row.status] }, () => statuses.value[row.status])
   },
   {
-    title: 'Mevcut ve önerilen değerler',
+    title: t('Current and proposed values'),
     key: 'changes',
     render: (row) =>
       h('div', { style: 'overflow-wrap:anywhere' }, [
         ...row.errors.map((msg) => h('p', msg)),
         ...Object.entries(row.changes).map(([key, value]) =>
           h('div', [
-            h('strong', (fieldNames[key] ?? key) + ' · '),
-            describeChange(value.before) + ' → ' + describeChange(value.after)
+            h('strong', (fieldNames[key] ? t(fieldNames[key]) : key) + ' · '),
+            describeChange(value.before, key, t) + ' → ' + describeChange(value.after, key, t)
           ])
         )
       ])
   }
-]
+])
 
-function choose(files: UploadFileInfo[]) {
+function choose(input: File) {
   if (busy.value) return
   previousSelection.value = []
-  const input = files[0]?.file
   error.value =
-    input && (!input.size || !/\.json$/i.test(input.name))
-      ? 'Boş olmayan bir JSON dosyası seçin.'
-      : ''
-  file.value = error.value ? undefined : (input ?? undefined)
+    !input.size || !/\.json$/i.test(input.name) ? t('Select a non-empty JSON file.') : ''
+  file.value = error.value ? undefined : input
   preview.value = undefined
   selected.value = []
   status.value = null
+  if (file.value) void inspect()
 }
 async function inspect() {
   if (!file.value || busy.value) return
@@ -119,14 +127,11 @@ async function confirm() {
     )
     emit(
       'saved',
-      result.created +
-        ' yeni, ' +
-        result.updated +
-        ' güncellenen, ' +
-        result.skipped +
-        ' atlanan, ' +
-        result.errors +
-        ' hatalı proje.'
+      t('{created} new, {updated} updated, {skipped} skipped, {errors} with errors.')
+        .replace('{created}', String(result.created))
+        .replace('{updated}', String(result.updated))
+        .replace('{skipped}', String(result.skipped))
+        .replace('{errors}', String(result.errors))
     )
   } catch (e) {
     error.value = formatApiErrorFeedback(e)
@@ -147,36 +152,28 @@ async function confirm() {
     :close-on-esc="!busy"
     @update:show="emit('close')"
   >
-    <n-drawer-content title="Dosyadan içe aktar" :closable="!busy">
+    <n-drawer-content :title="t('Import from file')" :closable="!busy">
       <n-space vertical size="large">
-        <n-text
-          >JSON dosyasını seçin ve değişiklikleri inceleyin. Yalnızca seçtiğiniz projeler
-          kaydedilir. Kullanıcılar ve yetkiler korunur.</n-text
-        >
-        <n-upload
+        <n-text>{{
+          t(
+            'Choose a JSON file and review the changes. Only selected projects are saved. Users and permissions are preserved.'
+          )
+        }}</n-text>
+        <FileDropzone
           accept=".json"
-          :disabled="busy"
-          :default-upload="false"
-          :max="1"
-          @update:file-list="choose"
-        >
-          <n-button>JSON dosyası seç</n-button>
-        </n-upload>
-        <n-button
-          v-if="!previousSelection.length"
-          :disabled="!file"
-          :loading="busy"
-          @click="inspect"
-          >Önizle</n-button
-        >
+          :busy="busy"
+          :label="t('Drop a JSON file here or click to select')"
+          :hint="file?.name"
+          @selected="choose"
+        />
         <template v-if="preview">
           <n-flex align="center">
             <n-select
-              aria-label="Aktarım durumu"
+              :aria-label="t('Import status')"
               v-model:value="status"
               clearable
               :options="options"
-              :placeholder="'Tüm durumlar (' + rows.length + ')'"
+              :placeholder="t('All statuses') + ' (' + rows.length + ')'"
               style="max-width: 14rem"
             />
             <n-text v-for="option in options" :key="option.value">{{ option.label }}</n-text>
@@ -200,17 +197,24 @@ async function confirm() {
             :action-label="file ? errorText('Refresh differences', 'Farkları yenile') : undefined"
             @action="inspect"
           />
-          <n-text v-if="hiddenCount" type="warning"
-            >{{ hiddenCount }} seçili proje etkin filtrenin dışında.</n-text
-          >
+          <n-text v-if="hiddenCount" type="warning">{{
+            t('{count} selected projects are hidden by the current filter.').replace(
+              '{count}',
+              String(hiddenCount)
+            )
+          }}</n-text>
           <n-flex justify="end">
-            <n-button :disabled="busy" @click="emit('close')">Vazgeç</n-button>
+            <n-button :disabled="busy" @click="emit('close')">{{ t('Cancel') }}</n-button>
             <n-button
               type="primary"
               :loading="busy"
               :disabled="!selected.length || !preview"
               @click="confirm"
-              >{{ selected.length }} projeyi onayla</n-button
+              >{{
+                selected.length === 1
+                  ? t('Confirm 1 project')
+                  : t('Confirm {count} projects').replace('{count}', String(selected.length))
+              }}</n-button
             >
           </n-flex>
         </n-space>

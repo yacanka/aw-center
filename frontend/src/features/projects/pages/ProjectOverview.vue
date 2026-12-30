@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { ArrowDownload24Regular } from '@vicons/fluent'
 import { saveBlobAsFile } from '@/shared/services/download'
 import DashboardExecutableDownload from '@/features/compliance/components/DashboardExecutableDownload.vue'
@@ -8,7 +9,8 @@ import { exportDashboardJson } from '@/features/compliance/api/compdocFiles'
 import { useSessionStore } from '@/features/session/stores/session'
 import ProjectActionButton from '../components/ProjectActionButton.vue'
 import ProjectManagement from '../components/ProjectManagement.vue'
-import { moduleLabels as services } from '../models/management'
+import { featureLabels } from '../models/management'
+import { DOMAIN_FEATURE, type ProjectRoleDomain } from '../models/projectRegistry'
 import { NAlert, NCard, NCollapse, NCollapseItem, NEmpty, NSpace, NSpin, NTag } from 'naive-ui'
 import {
   fetchProjectOverview,
@@ -19,8 +21,22 @@ import {
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { useProjectCatalogStore } from '../stores/projectCatalog'
 
+const t = useInterfaceText()
+
 const session = useSessionStore()
 const catalog = useProjectCatalogStore()
+const roleLabels = computed<Record<ProjectRoleDomain, string>>(() => ({
+  compliance: t('Your Compliance Docs role'),
+  organization: t('Your organization role'),
+  jira: t('Your JIRA role')
+}))
+const roleNames = computed<Record<string, string>>(() => ({
+  viewer: t('Viewer'),
+  editor: t('Editor'),
+  manager: t('Manager'),
+  operator: t('Operator'),
+  publisher: t('Publisher')
+}))
 const projects = ref<ProjectOverview[]>([])
 const loading = ref(false)
 const error = ref<ErrorFeedback>('')
@@ -40,13 +56,28 @@ async function load(refresh = false) {
 
 const exporting = ref(false)
 const exportError = ref<ErrorFeedback>('')
+const selectedSlug = ref<string | null>(null)
+const exportOptions = computed(() =>
+  catalog.complianceProjects.map(({ slug, name }) => ({ value: slug, label: name }))
+)
+const exportSlug = computed(() => {
+  const options = exportOptions.value
+  if (options.length === 1) return options[0].value
+  return options.find(({ value }) => value === selectedSlug.value)?.value ?? null
+})
+
+function selectExportProject(slug: string) {
+  selectedSlug.value = slug
+  exportError.value = ''
+}
 
 async function downloadDashboardJson() {
-  if (exporting.value) return
+  const slug = exportSlug.value
+  if (!slug || exporting.value) return
   exporting.value = true
   exportError.value = ''
   try {
-    saveBlobAsFile(await exportDashboardJson(), 'certification-dashboard.json')
+    saveBlobAsFile(await exportDashboardJson(slug), 'certification-dashboard.json')
   } catch (cause) {
     exportError.value = formatApiErrorFeedback(cause)
   } finally {
@@ -68,32 +99,49 @@ function changeTab(value: string) {
     :value="active"
     @update:value="changeTab"
   >
-    <n-tab-pane name="manage" tab="Proje yönetimi"><ProjectManagement /></n-tab-pane>
-    <n-tab-pane name="dashboard" tab="Dashboard">
-      <n-card title="Certification Dashboard">
+    <n-tab-pane name="manage" :tab="t('Project management')"><ProjectManagement /></n-tab-pane>
+    <n-tab-pane name="dashboard" :tab="t('Dashboard')">
+      <n-card :title="t('Certification Dashboard')">
         <n-flex v-if="catalog.complianceProjects.length" align="center">
           <DashboardExecutableDownload :project="catalog.complianceProjects[0].slug" />
-          <n-button :disabled="exporting" :loading="exporting" @click="downloadDashboardJson">
+          <n-select
+            :value="exportSlug"
+            :options="exportOptions"
+            :input-props="{ 'aria-label': t('Dashboard JSON project') }"
+            :disabled="exporting || exportOptions.length === 1"
+            filterable
+            :placeholder="t('Select a project for JSON export')"
+            style="flex: 1 1 14rem"
+            @update:value="selectExportProject"
+          />
+          <n-button
+            :disabled="!exportSlug || exporting"
+            :loading="exporting"
+            @click="downloadDashboardJson"
+          >
             <template #icon><ArrowDownload24Regular aria-hidden="true" /></template>
-            Download dashboard JSON
+            {{ t('Download dashboard JSON') }}
           </n-button>
         </n-flex>
-        <n-empty v-else description="Etkin bir uyumluluk dokümanları projesi bulunamadı." />
+        <n-empty v-else :description="t('No active projects have certification enabled.')" />
         <n-alert v-if="exportError" type="error" role="alert"
           ><ErrorMessage :message="exportError"
         /></n-alert>
       </n-card>
     </n-tab-pane>
-    <n-tab-pane name="overview" tab="Genel bakış">
-      <n-card title="Projects">
+    <n-tab-pane name="overview" :tab="t('Overview')">
+      <n-card :title="t('Projects')">
         <template #header-extra>
           <ProjectActionButton action="refresh" :loading="loading" @click="load(true)" />
         </template>
-        <n-spin v-if="loading && !projects.length" aria-label="Projeler yükleniyor" />
+        <n-spin v-if="loading && !projects.length" :aria-label="t('Loading projects')" />
         <n-alert v-else-if="error" type="error" role="alert"
           ><ErrorMessage :message="error"
         /></n-alert>
-        <n-empty v-else-if="!projects.length" description="Erişebildiğiniz proje bulunmuyor." />
+        <n-empty
+          v-else-if="!projects.length"
+          :description="t('You have no accessible projects.')"
+        />
         <n-space v-else vertical :size="16" :aria-busy="loading">
           <n-collapse>
             <n-collapse-item v-for="project in projects" :key="project.slug" :name="project.slug">
@@ -101,20 +149,24 @@ function changeTab(value: string) {
                 <n-space align="center" size="small">
                   <strong>{{ project.name }}</strong>
                   <code>{{ project.slug }}</code>
-                  <n-tag v-if="!project.enabled" size="small" type="warning">Devre dışı</n-tag>
+                  <n-tag v-if="!project.enabled" size="small" type="warning">{{
+                    t('Disabled')
+                  }}</n-tag>
                   <n-tag v-for="service in project.capabilities" :key="service" size="small">{{
-                    services[service]
+                    t(featureLabels[service])
                   }}</n-tag>
                 </n-space>
               </template>
               <dl>
-                <template v-for="service in project.capabilities" :key="service">
-                  <dt>{{ services[service] }} rolünüz</dt>
-                  <dd>{{ project.roles[service] || 'Atanmamış' }}</dd>
+                <template v-for="(label, domain) in roleLabels" :key="domain">
+                  <template v-if="project.capabilities.includes(DOMAIN_FEATURE[domain])">
+                    <dt>{{ label }}</dt>
+                    <dd>{{ roleNames[project.roles[domain] || ''] ?? t('Unassigned') }}</dd>
+                  </template>
                 </template>
                 <template v-if="project.capabilities.includes('jira')">
                   <template v-for="(label, key) in fieldLabels" :key="key">
-                    <dt>{{ label }}</dt>
+                    <dt>{{ t(label) }}</dt>
                     <dd v-if="project.configuration[key]">
                       <template
                         v-if="
@@ -122,18 +174,14 @@ function changeTab(value: string) {
                           project.configuration[key]!.value === undefined
                         "
                       >
-                        {{ statusLabels[project.configuration[key]!.status] }}
+                        {{ t(statusLabels[project.configuration[key]!.status]) }}
                       </template>
                       <code v-if="project.configuration[key]!.value !== undefined">{{
                         [project.configuration[key]!.value].flat().join(', ')
                       }}</code>
                     </dd>
-                    <dd v-else>Tanımlanmamış</dd>
+                    <dd v-else>{{ t('Not configured') }}</dd>
                   </template>
-                </template>
-                <template v-else>
-                  <dt>JIRA ve DCC yapılandırması</dt>
-                  <dd>Uygulanmıyor</dd>
                 </template>
               </dl>
             </n-collapse-item>

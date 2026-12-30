@@ -5,9 +5,26 @@ import type { IssueProvider } from '@/features/integrations/api/issueLookup'
  * Adding a capability is a backend/frontend contract change: update
  * backend/projects/constants.py, API/integrity tests, and consumers together.
  */
-export const PROJECT_CAPABILITIES = ['jira', 'compliance', 'organization'] as const
+export const PROJECT_CAPABILITIES = [
+  'certification',
+  'office',
+  'doors',
+  'jira',
+  'docproof',
+  'teamcenter',
+  'numarator'
+] as const
 
 export type ProjectCapability = (typeof PROJECT_CAPABILITIES)[number]
+export const PROJECT_ROLE_DOMAINS = ['compliance', 'organization', 'jira'] as const
+export type ProjectRoleDomain = (typeof PROJECT_ROLE_DOMAINS)[number]
+
+/** Certification shares a feature switch while keeping two independent grants. */
+export const DOMAIN_FEATURE: Record<ProjectRoleDomain, ProjectCapability> = {
+  compliance: 'certification',
+  organization: 'certification',
+  jira: 'jira'
+}
 export type ProjectRole = 'viewer' | 'editor' | 'manager' | 'operator' | 'publisher'
 export type ProjectManagementRole = 'viewer' | 'editor' | 'manager'
 export type ProjectJiraRole = 'viewer' | 'operator' | 'publisher'
@@ -27,7 +44,7 @@ export function hasCompliancePermission(
   project: ProjectRegistryItem | undefined,
   action: CompliancePermission
 ) {
-  if (!project?.roles.compliance || !project.capabilities.includes('compliance')) return false
+  if (!project?.roles.compliance || !project.capabilities.includes('certification')) return false
   if (project.compliance_permissions) return project.compliance_permissions.includes(action)
   const role = project.roles.compliance
   return role === 'manager' || (role === 'editor' && action !== 'delete') || action === 'read'
@@ -39,7 +56,7 @@ export interface ProjectRegistryItem {
   slug: string
   name: string
   capabilities: ProjectCapability[]
-  roles: Record<ProjectCapability, ProjectRole | null>
+  roles: Record<ProjectRoleDomain, ProjectRole | null>
   has_tc_certificate?: boolean
   selection?: ProjectSelection
 }

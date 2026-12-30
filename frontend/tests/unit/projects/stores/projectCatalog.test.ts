@@ -22,6 +22,32 @@ describe('project catalog authorization state', () => {
     vi.clearAllMocks()
   })
 
+  it('checks features per project while keeping document and organization roles separate', async () => {
+    vi.mocked(fetchProjectRegistry).mockResolvedValue([
+      {
+        ...dccProject,
+        capabilities: ['certification', 'office'],
+        roles: { compliance: null, organization: 'manager', jira: null }
+      },
+      {
+        ...dccProject,
+        slug: 'second',
+        capabilities: ['certification'],
+        roles: { compliance: 'viewer', organization: null, jira: null }
+      }
+    ])
+    const catalog = useProjectCatalogStore()
+    await catalog.load()
+    expect(catalog.hasFeature(dccProject.slug, 'office')).toBe(true)
+    expect(catalog.hasFeature('second', 'office')).toBe(false)
+    expect(catalog.hasFeature('missing', 'office')).toBe(false)
+    expect(catalog.hasManagementRole(dccProject.slug, 'organization', 'manager')).toBe(true)
+    expect(catalog.hasManagementRole(dccProject.slug, 'compliance', 'viewer')).toBe(false)
+    expect(catalog.complianceProjects.map(({ slug }) => slug)).toEqual(['second'])
+    catalog.clear()
+    expect(catalog.hasFeature(dccProject.slug, 'office')).toBe(false)
+  })
+
   it('keeps all capability decisions closed when catalog loading fails', async () => {
     vi.mocked(fetchProjectRegistry).mockRejectedValue(new Error('offline'))
     const catalog = useProjectCatalogStore()
@@ -67,7 +93,7 @@ describe('project catalog authorization state', () => {
     let resolveOriginal!: (projects: ProjectRegistryItem[]) => void
     const before = {
       ...dccProject,
-      capabilities: ['compliance' as const],
+      capabilities: ['certification' as const],
       roles: { compliance: 'viewer' as const, jira: null, organization: null }
     }
     vi.mocked(fetchProjectRegistry)

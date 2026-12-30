@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { errorText } from '@/shared/api/errorLanguage'
-import { useFilePreview } from '@/shared/composables/useFilePreview'
+import FileDropzone from '@/shared/components/FileDropzone.vue'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
-import { onMounted, ref, watch } from 'vue'
+import { onMounted, ref } from 'vue'
 import { Image24Regular } from '@vicons/fluent'
-import { useThemeVars, type UploadFileInfo } from 'naive-ui'
+import { useThemeVars } from 'naive-ui'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import {
   artworkPreview,
@@ -13,14 +14,18 @@ import {
   type ProjectArtwork
 } from '../api/projectManagement'
 
+const t = useInterfaceText()
+
 const value = defineModel<string>('value', { required: true })
-defineProps<{ disabled: boolean }>()
-const emit = defineEmits<{ busy: [boolean]; pending: [boolean] }>()
+const props = defineProps<{ disabled: boolean }>()
+const emit = defineEmits<{ busy: [boolean] }>()
 const theme = useThemeVars()
 const options = ref<ProjectArtwork[]>([])
 const failedPreviews = ref(new Set<string>())
 const busy = ref(false)
 const error = ref<ErrorFeedback>('')
+const progress = ref('')
+const failures = ref<{ name: string; message: ErrorFeedback }[]>([])
 
 async function load() {
   busy.value = true
@@ -34,43 +39,37 @@ async function load() {
     busy.value = false
   }
 }
-const staged = ref<File>()
-const preview = useFilePreview(staged)
-watch(staged, (file) => emit('pending', !!file))
-function selectFile({ file }: { file: UploadFileInfo }) {
-  if (busy.value) return
-  error.value = ''
-  staged.value = undefined
-  if (
-    !file.file?.size ||
-    !/\.(png|jpe?g|webp)$/i.test(file.name) ||
-    file.file.size > 10 * 1024 * 1024
-  ) {
-    error.value = errorText(
-      'Choose a PNG, JPEG or WebP image of up to 10 MiB.',
-      'En fazla 10 MiB boyutunda bir PNG, JPEG veya WebP görseli seçin.'
-    )
-    return
-  }
-  staged.value = file.file
-}
-function choose(key: string) {
-  staged.value = undefined
-  value.value = key
-}
-async function upload() {
-  if (!staged.value || busy.value) return
+async function selectFiles(files: File[]) {
+  if (busy.value || props.disabled) return
+  failures.value = []
   busy.value = true
   emit('busy', true)
-  error.value = ''
+  const added = new Map<string, ProjectArtwork>()
   try {
-    const image = await uploadArtwork(staged.value)
-    staged.value = undefined
-    options.value = [image, ...options.value]
-    value.value = image.key
-  } catch (cause) {
-    error.value = formatApiErrorFeedback(cause)
+    for (const [index, file] of files.entries()) {
+      progress.value = `${t('Uploading')} · ${index + 1} / ${files.length}`
+      if (!file.size || !/\.(png|jpe?g|webp)$/i.test(file.name) || file.size > 10 * 1024 * 1024) {
+        failures.value.push({
+          name: file.name,
+          message: errorText(
+            'Choose a PNG, JPEG or WebP image of up to 10 MiB.',
+            'En fazla 10 MiB boyutunda bir PNG, JPEG veya WebP görseli seçin.'
+          )
+        })
+        continue
+      }
+      try {
+        const image = await uploadArtwork(file)
+        if (!added.size) value.value = image.key
+        added.set(image.key, image)
+        failedPreviews.value.delete(image.key)
+      } catch (cause) {
+        failures.value.push({ name: file.name, message: formatApiErrorFeedback(cause) })
+      }
+    }
+    options.value = [...added.values(), ...options.value.filter((option) => !added.has(option.key))]
   } finally {
+    progress.value = ''
     busy.value = false
     emit('busy', false)
   }
@@ -79,40 +78,41 @@ onMounted(load)
 </script>
 <template>
   <n-space vertical>
-    <n-flex align="center" justify="space-between">
-      <strong>Proje görseli</strong>
-      <n-upload
-        style="width: auto"
-        accept=".png,.jpg,.jpeg,.webp"
-        :file-list="[]"
-        :disabled="disabled || busy"
-        :default-upload="false"
-        :show-file-list="false"
-        @change="selectFile"
-      >
-        <n-button size="small" :loading="busy" :disabled="disabled">Görsel seç</n-button>
-      </n-upload>
-    </n-flex>
-    <n-flex v-if="staged" align="center">
-      <img :src="preview" style="max-width: 140px; max-height: 90px" alt="Yüklenecek görsel" />
-      <n-button :disabled="disabled || busy" type="primary" @click="upload"
-        >Kataloğa yükle ve seç</n-button
-      >
-      <n-button :disabled="busy" @click="staged = undefined">Vazgeç</n-button>
-    </n-flex>
-    <n-text depth="3">PNG, JPEG veya WebP · Yüklediğiniz görsel ortak katalogda görünür.</n-text>
-    <n-alert v-if="error" type="error" role="alert"
-      ><ErrorMessage :message="error" /> <n-button text @click="load">Yenile</n-button></n-alert
+    <strong>{{ t('Project image') }}</strong>
+    <FileDropzone
+      accept=".png,.jpg,.jpeg,.webp"
+      :disabled="disabled"
+      :busy="busy"
+      multiple
+      :label="progress || t('Drop images here or click to select')"
+      :hint="
+        t('PNG, JPEG or WebP · Up to 10 MiB per image · Images are added to the shared catalog.')
+      "
+      @batch="selectFiles"
+    />
+    <n-alert
+      v-if="failures.length"
+      type="error"
+      role="alert"
+      :title="t('Images that could not be uploaded')"
     >
-    <div class="artwork-grid" role="group" aria-label="Proje görseli">
+      <div v-for="(failure, index) in failures" :key="index">
+        <strong>{{ failure.name }}</strong> · <ErrorMessage :message="failure.message" />
+      </div>
+    </n-alert>
+    <n-alert v-if="error" type="error" role="alert"
+      ><ErrorMessage :message="error" />
+      <n-button text @click="load">{{ t('Refresh') }}</n-button></n-alert
+    >
+    <div class="artwork-grid" role="group" :aria-label="t('Project image')">
       <n-button
-        v-for="option in [{ key: '', label: 'Resim simgesi' }, ...options]"
+        v-for="option in [{ key: '', label: t('Image icon') }, ...options]"
         :key="option.key"
         :disabled="disabled || busy"
         :aria-pressed="option.key === value"
         :type="option.key === value ? 'primary' : 'default'"
         secondary
-        @click="choose(option.key)"
+        @click="value = option.key"
       >
         <img
           v-if="option.key && !failedPreviews.has(option.key)"

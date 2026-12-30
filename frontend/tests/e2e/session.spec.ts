@@ -274,6 +274,7 @@ for (const [theme, width] of [
 
     await expect(page.getByRole('link', { name: 'Doc Analyzer' })).toHaveCount(0)
     await page.goto('/app/compdocs/coverpagecreator?cover_page_job=dashboard-cover')
+    await expect(page.getByRole('button', { name: 'Kapak ayarları' })).toHaveCount(0)
     const [coverDownload] = await Promise.all([
       page.waitForEvent('download'),
       page.getByRole('button', { name: 'Download result' }).click()

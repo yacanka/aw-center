@@ -5,7 +5,9 @@ import { expect, it, vi } from 'vitest'
 import CoverPageCreator from '@/features/compliance/pages/CoverPageCreator.vue'
 
 const mocks = vi.hoisted(() => ({ create: vi.fn(), inspect: vi.fn(), choose: vi.fn() }))
-vi.mock('@/features/session/stores/session', () => ({ useSessionStore: () => ({ getUser: {} }) }))
+vi.mock('@/features/session/stores/session', () => ({
+  useSessionStore: () => ({ getUser: {}, getPreferences: { language: 'en' } })
+}))
 vi.mock('@/features/tools/api/excelTools', () => ({ inspectExcelColumns: mocks.inspect }))
 vi.mock('@/features/jobs/api/jobs', () => ({ createCoverPageJob: mocks.create }))
 vi.mock('@/features/jobs/composables/usePageJob', () => ({
@@ -26,7 +28,7 @@ const Picker = defineComponent({
   methods: { openOpenFileDialog: mocks.choose }
 })
 
-it('offers a corrected selection for missing headers or skipped rows and never resubmits automatically', async () => {
+it('inspects each selection immediately and only queues a checked workbook on explicit creation', async () => {
   const wrapper = mount(CoverPageCreator, {
     global: {
       stubs: {
@@ -55,7 +57,7 @@ it('offers a corrected selection for missing headers or skipped rows and never r
     await flushPromises()
   }
   const columns = wrapper.get('details div').text().split(', ')
-  mocks.inspect.mockResolvedValueOnce(columns.slice(1)).mockResolvedValueOnce(columns)
+  mocks.inspect.mockResolvedValueOnce(columns.slice(1)).mockResolvedValue(columns)
   mocks.create.mockResolvedValueOnce({
     status: 'succeeded',
     result_summary: {
@@ -65,16 +67,23 @@ it('offers a corrected selection for missing headers or skipped rows and never r
       skipped_rows: [12, 18, 24].map((row) => ({ row, missing: ['Cover Page Number'] }))
     }
   })
+  pick('invalid.txt')
+  await flushPromises()
+  expect(mocks.inspect).not.toHaveBeenCalled()
   pick('first.xlsx')
   await flushPromises()
-  await click('Check, create and download')
+  expect(mocks.inspect).toHaveBeenCalledOnce()
   expect(wrapper.text()).toContain('first row of the workbook: Cover Page Number.')
   expect(mocks.create).not.toHaveBeenCalled()
   await click('Choose corrected file')
   expect(mocks.choose).toHaveBeenCalledOnce()
   pick('second.xlsx')
   await flushPromises()
-  await click('Check, create and download')
+  expect(mocks.inspect).toHaveBeenCalledTimes(2)
+  expect(mocks.create).not.toHaveBeenCalled()
+  await click('Create and download')
+  expect(mocks.create).toHaveBeenCalledWith(mocks.inspect.mock.calls[1][0])
+  expect(mocks.inspect).toHaveBeenCalledTimes(2)
   expect(wrapper.text()).toContain('2 cover pages created. 3 rows skipped.')
   expect(wrapper.findAll('li').map((row) => row.text())).toEqual(
     [12, 18, 24].map((number) => `Row ${number} needs Cover Page Number`)
@@ -83,6 +92,7 @@ it('offers a corrected selection for missing headers or skipped rows and never r
   expect(mocks.choose).toHaveBeenCalledTimes(2)
   pick('final.xlsx')
   await flushPromises()
+  expect(mocks.inspect).toHaveBeenCalledTimes(3)
   expect(wrapper.text()).not.toContain('rows skipped')
   expect(mocks.create).toHaveBeenCalledOnce()
   wrapper.unmount()

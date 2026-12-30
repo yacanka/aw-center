@@ -1,16 +1,25 @@
 <template>
   <n-flex justify="center">
-    <n-card title="Cover Page Creator from Excel" class="app-page-container">
+    <n-card :title="t('Cover Page Creator from Excel')" class="app-page-container">
+      <template v-if="canEditRules" #header-extra>
+        <n-button tertiary aria-haspopup="dialog" @click="showSettings = true">
+          <template #icon><Settings24Regular aria-hidden="true" /></template>
+          {{ t('Cover settings') }}
+        </n-button>
+      </template>
       <n-space vertical size="large">
         <n-alert type="info" :bordered="false">
-          The workbook is checked before queueing. The output is private and remains available for
-          the retention period.
+          {{
+            t(
+              'The workbook is checked before queueing. The output is private and remains available for the retention period.'
+            )
+          }}
           <template v-if="session.getUser.dashboard_only !== true">
-            You can also download it from Job Center.
+            {{ t('You can also download it from Job Center.') }}
           </template>
         </n-alert>
         <details>
-          <summary>Required columns ({{ requiredColumns.length }})</summary>
+          <summary>{{ t('Required columns') }} ({{ requiredColumns.length }})</summary>
           <n-p>{{ requiredColumns.join(', ') }}</n-p>
         </details>
         <n-upload
@@ -20,14 +29,25 @@
           :show-file-list="false"
           :default-upload="false"
           accept=".xlsm,.xlsx"
-          :disabled="queueing || active"
-          @change="selectWorkbook"
+          :disabled="busy"
+          @change="onWorkbook"
         >
           <n-upload-dragger>
-            <n-text style="font-size: 16px">{{
-              selectedFile?.name || 'Click or drag a workbook here'
-            }}</n-text>
-            <n-p depth="3">Required columns are inspected without retaining this preview.</n-p>
+            <n-flex vertical align="center">
+              <n-text v-if="selectedFile" strong>{{ selectedFile.name }}</n-text>
+              <n-button text :disabled="busy">{{
+                selectedFile ? t('Change file') : t('Click or drag a workbook here')
+              }}</n-button>
+            </n-flex>
+            <n-p depth="3" role="status">{{
+              inspecting
+                ? t('Checking required columns…')
+                : checked
+                  ? t(
+                      'All required columns found. Click or drop another file to replace this workbook.'
+                    )
+                  : t('Required columns are inspected without retaining this preview.')
+            }}</n-p>
           </n-upload-dragger>
         </n-upload>
         <RecoveryAlert
@@ -40,7 +60,7 @@
             )
           "
           :action-label="replaceLabel"
-          :busy="queueing || active"
+          :busy="busy"
           @action="picker?.openOpenFileDialog()"
         />
         <n-alert v-if="partial" type="warning" role="alert">
@@ -63,7 +83,7 @@
               </li>
             </ul>
           </details>
-          <n-button :disabled="queueing || active" @click="picker?.openOpenFileDialog()">
+          <n-button :disabled="busy" @click="picker?.openOpenFileDialog()">
             {{ replaceLabel }}
           </n-button>
         </n-alert>
@@ -71,17 +91,17 @@
           v-else-if="
             job?.status === 'failed' && job.error_code.startsWith('COVER_PAGE_') && !replaced
           "
-          :disabled="queueing"
+          :disabled="busy"
           @click="picker?.openOpenFileDialog()"
           >{{ replaceLabel }}</n-button
         >
         <n-button
           type="primary"
           :loading="queueing"
-          :disabled="!selectedFile || missingColumns.length > 0 || queueing || active || !!partial"
+          :disabled="!checked || busy || !!partial"
           @click="queueCoverPages"
         >
-          Check, create and download
+          {{ t('Create and download') }}
         </n-button>
         <n-alert v-if="errorMessage" type="error" closable @close="errorMessage = ''">
           <ErrorMessage :message="errorMessage" />
@@ -98,12 +118,19 @@
       </n-space>
     </n-card>
   </n-flex>
+  <ProjectSettingsEditor
+    v-if="canEditRules && showSettings"
+    @close="showSettings = false"
+    @saved="settingsSaved"
+  />
 </template>
 
 <script setup lang="ts">
+import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import type { UploadInst } from 'naive-ui'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref } from 'vue'
+import { Settings24Regular } from '@vicons/fluent'
+import type { UploadInst, UploadOnChange } from 'naive-ui'
 import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
 import { errorText } from '@/shared/api/errorLanguage'
 import PageJobStatus from '@/features/jobs/components/PageJobStatus.vue'
@@ -114,7 +141,19 @@ import { useSessionStore } from '@/features/session/stores/session'
 import { formatApiErrorFeedback } from '@/shared/api/apiError'
 import { useWorkbookSelection } from '@/shared/composables/useWorkbookSelection'
 
+const t = useInterfaceText()
+
 const session = useSessionStore()
+const canEditRules = computed(() => session.getUser.is_superuser && !session.getUser.dashboard_only)
+const showSettings = ref(false)
+const ProjectSettingsEditor = defineAsyncComponent(
+  () => import('@/features/projects/components/ProjectSettingsEditor.vue')
+)
+
+function settingsSaved(message: string) {
+  showSettings.value = false
+  window.$message.success(message)
+}
 
 const requiredColumns = [
   'Cover Page Number',
@@ -135,15 +174,12 @@ const picker = ref<UploadInst>()
 const replaceLabel = computed(() => errorText('Choose corrected file', 'Düzeltilmiş dosyayı seç'))
 const replaced = ref(false)
 const missingColumns = ref<string[]>([])
+const inspecting = ref(false)
+const checked = ref(false)
 const queueing = ref(false)
 let disposed = false
 onBeforeUnmount(() => {
   disposed = true
-})
-watch(selectedFile, () => {
-  missingColumns.value = []
-  replaced.value = true
-  errorMessage.value = ''
 })
 const {
   active,
@@ -156,6 +192,7 @@ const {
   openJobCenter,
   setJob
 } = usePageJob('cover_page_job', { downloadOnSuccess: true })
+const busy = computed(() => inspecting.value || queueing.value || active.value)
 const partial = computed(() => {
   const summary = job.value?.result_summary
   return !replaced.value &&
@@ -166,17 +203,35 @@ const partial = computed(() => {
     : null
 })
 
-async function queueCoverPages(): Promise<void> {
-  const file = selectedFile.value
-  if (!file || missingColumns.value.length || queueing.value || active.value) return
-  queueing.value = true
+const onWorkbook: UploadOnChange = async (event) => {
+  if (busy.value) return
+  checked.value = false
+  missingColumns.value = []
+  replaced.value = true
   errorMessage.value = ''
+  selectWorkbook(event)
+  const file = selectedFile.value
+  if (!file) return
+  inspecting.value = true
   try {
     const columns = await inspectExcelColumns(file)
     if (disposed || file !== selectedFile.value) return
     const detected = new Set(columns.map((column) => column.trim().toLowerCase()))
     missingColumns.value = requiredColumns.filter((column) => !detected.has(column.toLowerCase()))
-    if (missingColumns.value.length || active.value || partial.value) return
+    checked.value = !missingColumns.value.length
+  } catch (error) {
+    if (!disposed) errorMessage.value = formatApiErrorFeedback(error)
+  } finally {
+    inspecting.value = false
+  }
+}
+
+async function queueCoverPages(): Promise<void> {
+  const file = selectedFile.value
+  if (!file || !checked.value || busy.value || partial.value) return
+  queueing.value = true
+  errorMessage.value = ''
+  try {
     setJob(await createCoverPageJob(file))
     replaced.value = false
   } catch (error) {

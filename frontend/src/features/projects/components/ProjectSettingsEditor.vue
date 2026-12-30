@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { getApiErrorCode, type ErrorFeedback } from '@/shared/api/apiError'
 import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
 import { errorText } from '@/shared/api/errorLanguage'
@@ -9,6 +10,8 @@ import {
   saveProjectSettings,
   type ProjectSettings
 } from '../api/projectManagement'
+const t = useInterfaceText()
+
 const emit = defineEmits<{ close: []; saved: [message: string] }>()
 const settings = ref<ProjectSettings>()
 const busy = ref(false)
@@ -24,7 +27,7 @@ async function load() {
     else settings.value = data
     error.value = ''
   } catch (e) {
-    error.value = projectError(e)
+    error.value = projectError(e, t)
   } finally {
     busy.value = false
   }
@@ -41,10 +44,10 @@ async function save() {
   busy.value = true
   try {
     await saveProjectSettings(settings.value)
-    emit('saved', 'Ortak ayarlar kaydedildi.')
+    emit('saved', t('Cover settings saved.'))
   } catch (e) {
     conflict.value = getApiErrorCode(e) === 'PROJECT_CONFLICT'
-    error.value = projectError(e)
+    error.value = projectError(e, t)
   } finally {
     busy.value = false
   }
@@ -58,35 +61,31 @@ async function save() {
     :close-on-esc="!busy"
     @update:show="emit('close')"
   >
-    <n-drawer-content title="Ortak ayarlar" :closable="!busy">
+    <n-drawer-content :title="t('Cover settings')" :closable="!busy">
       <n-spin v-if="!settings && !error" />
       <n-form v-if="settings" label-placement="top" :disabled="busy">
-        <n-h3>Kapak sayfaları</n-h3>
-        <n-p
-          >İlk satırdaki Cover Page Number tüm kapakların etiketini belirler. Büyük ve küçük harf
-          ayrımı yapılmaz.</n-p
-        >
-        <n-form-item label="Aranacak metin"
+        <n-h3>{{ t('Project label') }}</n-h3>
+        <n-p>{{
+          t(
+            'If the first data row’s Cover Page Number contains the search text, all covers use the matching label. Otherwise they use the default label. The search ignores case.'
+          )
+        }}</n-p>
+        <n-p depth="3">
+          {{
+            t(
+              'This rule applies to all users. For individual covers, Compliance Docs uses the selected document’s cover number.'
+            )
+          }}
+        </n-p>
+        <n-form-item :label="t('Search text')"
           ><n-input v-model:value="settings.cover_pages.match_text"
         /></n-form-item>
-        <n-form-item label="Eşleşen etiket"
+        <n-form-item :label="t('Matching label')"
           ><n-input v-model:value="settings.cover_pages.match_label"
         /></n-form-item>
-        <n-form-item label="Varsayılan etiket"
+        <n-form-item :label="t('Default label')"
           ><n-input v-model:value="settings.cover_pages.default_label"
         /></n-form-item>
-        <n-h3>Güvenilen ağ klasörleri</n-h3>
-        <n-p
-          >Yeni indirilen EXE, bu paylaşımlardaki gömülü veritabanı yoluna ilk bağlantıda onay
-          istemez. Windows erişim izinleri değişmez.</n-p
-        >
-        <n-dynamic-input
-          v-model:value="settings.dashboard_shares"
-          placeholder="\\sunucu\paylaşım"
-          :disabled="busy"
-        >
-          <template #create-button-default>Klasör ekle</template>
-        </n-dynamic-input>
       </n-form>
       <RecoveryAlert
         v-if="error"
@@ -108,23 +107,19 @@ async function save() {
           {{ latest.cover_pages.match_text }} · {{ latest.cover_pages.match_label }} ·
           {{ latest.cover_pages.default_label }}
         </p>
-        <p>
-          {{
-            errorText(
-              `${latest.dashboard_shares.length} trusted folders`,
-              `${latest.dashboard_shares.length} güvenilen klasör`
-            )
-          }}
-        </p>
         <n-button @click="chooseLatest">{{
           errorText('Replace draft with current settings', 'Taslağı güncel ayarlarla değiştir')
         }}</n-button>
       </n-alert>
       <template #footer>
         <n-space>
-          <n-button :disabled="busy" @click="emit('close')">Vazgeç</n-button>
-          <n-button type="primary" :disabled="!settings || conflict" :loading="busy" @click="save"
-            >Kaydet</n-button
+          <n-button :disabled="busy" @click="emit('close')">{{ t('Cancel') }}</n-button>
+          <n-button
+            type="primary"
+            :disabled="!settings || conflict"
+            :loading="busy"
+            @click="save"
+            >{{ t('Save') }}</n-button
           >
         </n-space>
       </template>

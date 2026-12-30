@@ -4,6 +4,10 @@ import { expect, it, vi } from 'vitest'
 import ProjectImport from '@/features/projects/components/ProjectImport.vue'
 
 const api = vi.hoisted(() => ({ inspect: vi.fn(), confirm: vi.fn() }))
+vi.mock('@/features/session/stores/session', () => ({
+  useSessionStore: () => ({ getPreferences: { language: 'en' } })
+}))
+
 vi.mock('@/features/projects/api/projectManagement', () => ({
   previewProjects: api.inspect,
   confirmProjects: api.confirm
@@ -25,7 +29,7 @@ it('refreshes differences after a conflict and re-confirms only still eligible p
       stubs: {
         NDrawer: slot,
         NDrawerContent: { template: '<div><slot /><slot name="footer"/></div>' },
-        NUpload: { name: 'Picker', template: '<div />' },
+        FileDropzone: { name: 'Picker', template: '<div />' },
         NSelect: true,
         NAlert: slot,
         NSpace: slot,
@@ -44,17 +48,18 @@ it('refreshes differences after a conflict and re-confirms only still eligible p
     await flushPromises()
   }
   const file = new File(['[]'], 'projects.json')
-  wrapper.getComponent({ name: 'Picker' }).vm.$emit('update:file-list', [{ file }])
+  wrapper.getComponent({ name: 'Picker' }).vm.$emit('selected', file)
   await flushPromises()
-  await click('Önizle')
+  expect(api.inspect).toHaveBeenCalledExactlyOnceWith(file)
+  expect(api.confirm).not.toHaveBeenCalled()
   wrapper.getComponent({ name: 'Grid' }).vm.$emit('update:checked-row-keys', [0, 1])
   await flushPromises()
-  await click('2 projeyi onayla')
+  await click('Confirm 2 projects')
   expect(wrapper.findComponent({ name: 'Grid' }).exists()).toBe(false)
   await click('Refresh differences')
   expect(api.confirm).toHaveBeenCalledOnce()
   expect(wrapper.getComponent({ name: 'Grid' }).props('checkedRowKeys')).toEqual([0])
-  await click('1 projeyi onayla')
+  await click('Confirm 1 project')
   expect(api.confirm).toHaveBeenLastCalledWith(file, 'fresh', ['right'])
   expect(wrapper.emitted('saved')).toHaveLength(1)
   wrapper.unmount()

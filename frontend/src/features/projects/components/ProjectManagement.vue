@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
 import { showErrorMessage } from '@/shared/services/notify'
 import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
 import { errorText } from '@/shared/api/errorLanguage'
@@ -13,13 +14,14 @@ import {
   fetchManagedProjects,
   type ManagedProject
 } from '../api/projectManagement'
-import { moduleLabels, moduleOptions } from '../models/management'
+import { featureLabels, featureOptions } from '../models/management'
 import type { ProjectCapability } from '../models/projectRegistry'
 import { useProjectCatalogStore } from '../stores/projectCatalog'
 import ProjectActionButton from './ProjectActionButton.vue'
 import ProjectEditor from './ProjectEditor.vue'
 import ProjectImport from './ProjectImport.vue'
-import ProjectSettingsEditor from './ProjectSettingsEditor.vue'
+
+const t = useInterfaceText()
 
 const message = useMessage()
 const catalog = useProjectCatalogStore()
@@ -29,15 +31,15 @@ const exporting = ref(false)
 const error = ref<ErrorFeedback>('')
 const query = ref('')
 const status = ref<'active' | 'inactive' | null>(null)
-const moduleFilter = ref<ProjectCapability | null>(null)
-const dialog = ref<'edit' | 'settings' | 'import' | null>(null)
+const featureFilter = ref<ProjectCapability | null>(null)
+const dialog = ref<'edit' | 'import' | null>(null)
 const current = ref<ManagedProject>()
 const filtered = computed(() => {
   const term = query.value.trim().toLocaleLowerCase('tr')
   return projects.value.filter(
     (p) =>
       (!status.value || p.enabled === (status.value === 'active')) &&
-      (!moduleFilter.value || p.capabilities.includes(moduleFilter.value)) &&
+      (!featureFilter.value || p.capabilities.includes(featureFilter.value)) &&
       [p.name, p.slug, p.group?.label].some((part) => part?.toLocaleLowerCase('tr').includes(term))
   )
 })
@@ -47,7 +49,7 @@ function edit(project?: ManagedProject) {
 }
 const canMove = computed(
   () =>
-    !loading.value && !error.value && !query.value.trim() && !status.value && !moduleFilter.value
+    !loading.value && !error.value && !query.value.trim() && !status.value && !featureFilter.value
 )
 async function move(project: ManagedProject, offset: number) {
   const index = projects.value.indexOf(project)
@@ -75,22 +77,22 @@ function moveButton(project: ManagedProject, direction: -1 | 1) {
       size: 'small',
       quaternary: true,
       circle: true,
-      'aria-label': (up ? 'Yukarı taşı ' : 'Aşağı taşı ') + project.name,
+      'aria-label': (up ? t('Move up') : t('Move down')) + ' ' + project.name,
       disabled: !canMove.value || projects.value[up ? 0 : projects.value.length - 1] === project,
       onClick: () => move(project, direction)
     },
     { icon: () => h(NIcon, null, () => h(up ? ArrowUp20Regular : ArrowDown20Regular)) }
   )
 }
-const columns: DataTableColumns<ManagedProject> = [
+const columns = computed<DataTableColumns<ManagedProject>>(() => [
   {
-    title: 'Sıra',
+    title: t('Order'),
     key: 'order',
     width: 90,
     render: (p) => h(NFlex, { size: 4, wrap: false }, () => [moveButton(p, -1), moveButton(p, 1)])
   },
   {
-    title: 'Proje',
+    title: t('Project'),
     key: 'name',
     minWidth: 175,
     render: (p) =>
@@ -100,20 +102,32 @@ const columns: DataTableColumns<ManagedProject> = [
         h(NText, { depth: 3 }, () => p.slug)
       ])
   },
-  { title: 'Grup', key: 'group', minWidth: 118, render: (p) => p.group?.label || '—' },
   {
-    title: 'Modüller',
-    key: 'capabilities',
-    minWidth: 148,
-    render: (p) => p.capabilities.map((key) => moduleLabels[key]).join(' · ') || '—'
+    title: t('Group'),
+    key: 'group',
+    width: '16%',
+    render: (p) => h('div', { style: 'overflow-wrap:anywhere' }, p.group?.label || '—')
   },
   {
-    title: 'Durum',
+    title: t('Project features'),
+    key: 'capabilities',
+    width: '30%',
+    render: (p) =>
+      p.capabilities.length
+        ? h(NFlex, { size: [6, 4], wrap: true }, () =>
+            p.capabilities.map((key) =>
+              h(NTag, { key, size: 'small', bordered: false }, () => t(featureLabels[key]))
+            )
+          )
+        : '—'
+  },
+  {
+    title: t('Status'),
     key: 'enabled',
     width: 96,
     render: (p) =>
       h(NTag, { size: 'small', type: p.enabled ? 'success' : 'default' }, () =>
-        p.enabled ? 'Etkin' : 'Pasif'
+        p.enabled ? t('Active') : t('Inactive')
       )
   },
   {
@@ -127,13 +141,13 @@ const columns: DataTableColumns<ManagedProject> = [
         {
           size: 'small',
           disabled: loading.value,
-          'aria-label': 'Düzenle ' + p.name,
+          'aria-label': t('Edit') + ' ' + p.name,
           onClick: () => edit(p)
         },
-        () => 'Düzenle'
+        () => t('Edit')
       )
   }
-]
+])
 
 async function load(refresh = false) {
   if (loading.value) return
@@ -161,7 +175,7 @@ function saved(result: string) {
 async function download() {
   exporting.value = true
   try {
-    saveBlobAsFile(await exportProjects(), 'aw-center-projects.v1.json')
+    saveBlobAsFile(await exportProjects(), 'aw-center-projects.v2.json')
   } catch (e) {
     showErrorMessage(formatApiErrorFeedback(e), message)
   } finally {
@@ -172,15 +186,15 @@ onMounted(() => load())
 </script>
 
 <template>
-  <n-card title="Projeler">
+  <n-card :title="t('Projects')">
     <template #header-extra>
       <ProjectActionButton action="refresh" :loading="loading" @click="load(true)" />
     </template>
     <n-space vertical size="large">
       <n-flex>
-        <n-button type="primary" :disabled="loading || !!error" @click="edit()"
-          >Yeni proje</n-button
-        >
+        <n-button type="primary" :disabled="loading || !!error" @click="edit()">{{
+          t('New project')
+        }}</n-button>
         <n-flex :size="4" :wrap="false">
           <ProjectActionButton
             action="import"
@@ -194,7 +208,6 @@ onMounted(() => load())
             @click="download"
           />
         </n-flex>
-        <n-button @click="dialog = 'settings'">Ortak ayarlar</n-button>
       </n-flex>
       <RecoveryAlert
         v-if="error"
@@ -203,50 +216,53 @@ onMounted(() => load())
         :action-label="errorText('Reload projects', 'Projeleri yenile')"
         @action="load(true)"
       />
-      <n-spin v-else-if="loading && !projects.length" aria-label="Projeler yükleniyor" />
+      <n-spin v-else-if="loading && !projects.length" :aria-label="t('Loading projects')" />
       <n-empty
         v-else-if="!projects.length"
-        description="Henüz proje yok. İlk projenizi oluşturun veya proje dosyanızı içe aktarın."
+        :description="t('No projects yet. Create your first project or import a project file.')"
       />
       <template v-else>
         <n-flex align="center">
           <n-input
             v-model:value="query"
             clearable
-            placeholder="Ad, kod veya grup ara"
-            aria-label="Proje ara"
+            :placeholder="t('Search by name, code or group')"
+            :aria-label="t('Search projects')"
             style="flex: 2 1 14rem"
           />
           <n-select
             v-model:value="status"
             clearable
-            aria-label="Durum"
-            placeholder="Tüm durumlar"
+            :aria-label="t('Status')"
+            :placeholder="t('All statuses')"
             style="flex: 1 1 10rem"
             :options="[
-              { value: 'active', label: 'Etkin' },
-              { value: 'inactive', label: 'Pasif' }
+              { value: 'active', label: t('Active') },
+              { value: 'inactive', label: t('Inactive') }
             ]"
           />
           <n-select
-            v-model:value="moduleFilter"
+            v-model:value="featureFilter"
             clearable
-            aria-label="Modül"
-            placeholder="Tüm modüller"
-            :options="moduleOptions"
+            :aria-label="t('Project feature')"
+            :placeholder="t('All features')"
+            :options="featureOptions(t)"
             style="flex: 1 1 12rem"
           />
           <n-text depth="3" role="status"
-            >{{ filtered.length }} / {{ projects.length }} proje</n-text
+            >{{ filtered.length }} / {{ projects.length }} {{ t('projects') }}</n-text
           >
         </n-flex>
-        <n-text v-if="!canMove && !loading" depth="3">Sıralamak için filtreleri temizleyin.</n-text>
+        <n-text v-if="!canMove && !loading" depth="3">{{
+          t('Clear the filters to reorder projects.')
+        }}</n-text>
         <n-data-table
+          table-layout="fixed"
           :columns="columns"
           :data="filtered"
           :loading="loading"
           :row-key="(p: ManagedProject) => p.slug"
-          :scroll-x="770"
+          :scroll-x="880"
           :pagination="{ pageSize: 25 }"
         />
       </template>
@@ -260,5 +276,4 @@ onMounted(() => load())
     @saved="saved"
   />
   <ProjectImport v-if="dialog === 'import'" @close="dialog = null" @saved="saved" />
-  <ProjectSettingsEditor v-if="dialog === 'settings'" @close="dialog = null" @saved="saved" />
 </template>

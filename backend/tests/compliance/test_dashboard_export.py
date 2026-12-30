@@ -1,11 +1,10 @@
 from tests.fixtures.workflow import CatalogTestMixin
 from datetime import date, datetime, timezone
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.test import TestCase
-from django.utils.crypto import salted_hmac
 
 from orgs.models import Panel, PanelAtaChapter, Project, ProjectRoleAssignment
 from users.dashboard_role import DASHBOARD_USER_GROUP
@@ -28,9 +27,9 @@ class DashboardExportTests(CatalogTestMixin, TestCase):
         ProjectRoleAssignment.objects.create(project=project, domain="compliance", role="viewer", **assignee)
 
     def test_requires_a_session_and_at_least_one_certification_project(self):
-        self.assertEqual(self.client.get(EXPORT_URL).status_code, 403)
+        self.assertEqual(self.client.get(EXPORT_URL, {"project": self.project.slug}).status_code, 403)
         self.client.force_login(self.user)
-        response = self.client.get(EXPORT_URL)
+        response = self.client.get(EXPORT_URL, {"project": self.project.slug})
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()["code"], "PROJECT_ROLE_REQUIRED")
 
@@ -47,21 +46,24 @@ class DashboardExportTests(CatalogTestMixin, TestCase):
         self.grant(disabled, user=self.user)
         self.client.force_login(self.user)
 
-        response = self.client.get(EXPORT_URL)
+        response = self.client.get(EXPORT_URL, {"project": self.project.slug})
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "application/json")
         self.assertEqual(response["Content-Disposition"], 'attachment; filename="certification-dashboard.json"')
         self.assertEqual(set(response["Cache-Control"].split(", ")), {"private", "no-store"})
         projects = response.json()["projects"]
-        self.assertEqual([project["id"] for project in projects], ["project-01", "project-02"])
+        self.assertEqual([project["id"] for project in projects], ["project-01"])
         for project in projects:
             self.assertEqual(project["analytics"]["total"], 0)
             self.assertEqual(project["panels"], [])
             self.assertEqual(project["panel_groups"], [])
         self.assertEqual(self.client.post(EXPORT_URL).status_code, 405)
+        self.assertEqual(self.client.get(EXPORT_URL, {"project": disabled.slug}).status_code, 403)
+        self.assertEqual(self.client.get(EXPORT_URL, {"project": group_project.slug}).status_code, 200)
         self.user.groups.remove(dashboard_group)
-        self.assertEqual(len(self.client.get(EXPORT_URL).json()["projects"]), 1)
+        self.assertEqual(self.client.get(EXPORT_URL, {"project": group_project.slug}).status_code, 403)
+        self.assertEqual(len(self.client.get(EXPORT_URL, {"project": self.project.slug}).json()["projects"]), 1)
 
     def test_exports_only_project_and_panel_chart_values_with_anonymous_dimensions(self):
         self.grant(self.project, user=self.user)
@@ -86,7 +88,7 @@ class DashboardExportTests(CatalogTestMixin, TestCase):
         ComplianceDocument.objects.create(project=self.project, cover_page=cover, document_name="Unassigned document")
 
         with patch("compliance.dashboard_export.timezone.now", return_value=CAPTURED_AT):
-            response = self.client.get(EXPORT_URL)
+            response = self.client.get(EXPORT_URL, {"project": self.project.slug})
 
         self.assertEqual(response.status_code, 200)
         raw = response.content.decode()
@@ -128,23 +130,19 @@ class DashboardExportTests(CatalogTestMixin, TestCase):
         self.assertEqual(by_panel["analytics"]["total"], 2)
         self.assertEqual([row["analytics"]["total"] for row in by_ata], [1, 1])
 
-    def test_project_alias_order_does_not_follow_the_public_slug_catalog(self):
+    def test_single_project_export_rejects_missing_or_multiple_projects(self):
         self.grant(self.project, user=self.user)
         self.grant(Project.objects.get(slug="aesa"), user=self.user)
         self.client.force_login(self.user)
         cover = CoverPage.objects.create(project=self.project, number="SYNTHETIC-COVER")
         ComplianceDocument.objects.create(project=self.project, cover_page=cover, document_name="Synthetic document")
 
-        def digest(namespace, value, **kwargs):
-            if namespace != "compliance.dashboard.export.project":
-                return salted_hmac(namespace, value, **kwargs)
-            return Mock(digest=lambda: {"hys": b"a", "aesa": b"z"}[value])
-
-        with patch("compliance.dashboard_export.salted_hmac", side_effect=digest):
-            response = self.client.get(EXPORT_URL)
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            [(project["id"], project["analytics"]["total"]) for project in response.json()["projects"]],
-            [("project-01", 1), ("project-02", 0)],
-        )
+        for query in ({}, {"project": ["hys", "aesa"]}, {"project": ""}):
+            self.assertEqual(self.client.get(EXPORT_URL, query).status_code, 400)
+        for slug, expected in (("hys", 1), ("aesa", 0)):
+            response = self.client.get(EXPORT_URL, {"project": slug})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                [(row["id"], row["analytics"]["total"]) for row in response.json()["projects"]],
+                [("project-01", expected)],
+            )

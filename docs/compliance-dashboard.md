@@ -305,10 +305,12 @@ Regression coverage lives in `tests.compliance.test_dashboard`, `tests.complianc
 
 ## Downloading a public dashboard snapshot
 
-Under **Administration → Projects → Dashboard**, select **Download dashboard JSON**. The file
-`certification-dashboard.json` includes all enabled Certification projects for
-which the current session has at least the Compliance Viewer role. Calculations
-use the same Istanbul calendar date across all exported projects.
+Under **Administration → Projects → Dashboard**, select a project and download
+`certification-dashboard.json`. A single eligible project is selected automatically.
+The export requires read access to the selected Certification project. Supply
+exactly one `project` query parameter. The projects array contains only this
+project, calculated using the Istanbul calendar date. Publishing the new file
+replaces the previous public snapshot.
 
 Schema version 1 contains the Panel and ATA breakdowns and the values used by
 Delivery status, CAT, unissued MoC, Burndown and Document release status. Project,

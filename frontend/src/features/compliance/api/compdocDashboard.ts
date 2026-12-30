@@ -25,7 +25,9 @@ export async function readCertificationTargets(slug: string, signal: AbortSignal
 }
 
 export async function saveCertificationTargets(slug: string, targets: CertificationTargets) {
-  await axios.put(targetsPath(slug), targets)
+  const { data } = await axios.put<unknown>(targetsPath(slug), targets)
+  if (!isCertificationTargets(data)) throw new Error('Geçersiz sertifikasyon tarihleri.')
+  return data
 }
 
 /** Fetch complete project analytics without depending on paginated table rows. */

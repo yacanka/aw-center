@@ -38,9 +38,11 @@ export async function downloadTcCertificate(project: string, signal: AbortSignal
   return data
 }
 
-/** Download the anonymized analytics for the projects readable by the current session. */
-export async function exportDashboardJson(): Promise<Blob> {
-  const { data } = await apiClient.get<unknown>('compliance/dashboard/export/')
+/** Download the anonymized analytics for one authorized project. */
+export async function exportDashboardJson(project: string): Promise<Blob> {
+  const { data } = await apiClient.get<unknown>('compliance/dashboard/export/', {
+    params: { project }
+  })
   if (typeof data !== 'object' || data === null || Array.isArray(data)) {
     throw new Error('Dashboard JSON dosyası alınamadı.')
   }

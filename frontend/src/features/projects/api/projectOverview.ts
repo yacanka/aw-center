@@ -3,19 +3,19 @@ import type { ProjectRegistryItem } from '../models/projectRegistry'
 
 export const fieldLabels = {
   jira_component: 'JIRA component',
-  aliases: 'Alternatif adlar',
-  dcc_label: 'DCC etiketi',
-  dcc_template_name: 'DCC Word şablonu',
-  mail_template_name: 'Mail şablonu adı'
+  aliases: 'Aliases',
+  dcc_label: 'DCC label',
+  dcc_template_name: 'DCC Word template',
+  mail_template_name: 'Email template name'
 } as const
 
 export const statusLabels = {
-  configured: 'Tanımlı',
-  invalid: 'Geçersiz',
-  missing: 'Tanımlanmamış',
-  unavailable: 'Yapılandırma okunamadı',
-  partial: 'Kısmen geçerli',
-  ambiguous: 'Çakışan ad'
+  configured: 'Configured',
+  invalid: 'Invalid',
+  missing: 'Not configured',
+  unavailable: 'Could not read configuration',
+  partial: 'Partially valid',
+  ambiguous: 'Conflicting name'
 } as const
 
 interface FieldDetail {
