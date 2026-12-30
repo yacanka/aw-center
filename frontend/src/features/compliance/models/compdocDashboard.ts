@@ -146,6 +146,17 @@ export interface DashboardAnalytics {
   data_quality: DashboardDataQuality
 }
 
+/** Read-only charts need neither document-level risks nor quality findings. */
+export type ChartAnalytics = Omit<DashboardAnalytics, 'risk' | 'data_quality' | 'status_counts'>
+export type ChartPanel = Omit<DashboardPanel, 'analytics'> & { analytics: ChartAnalytics }
+export type ChartSummary = ChartAnalytics & {
+  statuses?: CompDocDashboardSummary['statuses']
+  certification_targets?: Pick<CertificationTargets, 'tc_date' | 'stc_date'>
+  panels: ChartPanel[]
+  panel_groups: ChartPanel[]
+  unassigned_ata_groups?: Array<{ ata: string; analytics: ChartAnalytics }>
+}
+
 export interface CertificationTargets {
   tc_date: string | null
   stc_date: string | null

@@ -3,7 +3,7 @@
 from django.contrib import admin
 from django.urls import include, path
 
-from compliance.dashboard_export import DashboardExportView, WebDashboardExportView
+from compliance.dashboard_export import DashboardExportView, DashboardHtmlExportView, WebDashboardExportView
 from compliance.developer import DeveloperResetView
 from compliance.follow_views import FollowListView, RevisionCheckView
 
@@ -25,6 +25,7 @@ urlpatterns = [
     path("api/compliance/follows/", FollowListView.as_view(), name="compliance-follows"),
     path("api/compliance/follows/check/", RevisionCheckView.as_view(), name="compliance-follow-check"),
     path("api/compliance/dashboard/export/", DashboardExportView.as_view(), name="compliance-dashboard-export"),
+    path("api/compliance/dashboard/html-export/", DashboardHtmlExportView.as_view(), name="compliance-dashboard-html-export"),
     path("api/compliance/dashboard/web-export/", WebDashboardExportView.as_view(), name="compliance-dashboard-web-export"),
     path(
         "api/projects/<slug:project_slug>/organization/",

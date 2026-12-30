@@ -4,7 +4,7 @@
   "packageManager": "npm@10.9.4",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && node scripts/check-bundle-budget.mjs && node scripts/postbuild.js",
+    "build": "vite build && node scripts/build-dashboard-html.mjs && node scripts/check-bundle-budget.mjs && node scripts/postbuild.js",
     "build:viewer": "vite build --config vite.viewer.config.ts",
     "test:viewer": "npm run build:viewer && playwright test -c playwright.viewer.config.ts",
     "typecheck": "vue-tsc --noEmit",

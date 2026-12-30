@@ -1,0 +1,785 @@
+{
+  "format": "certification-dashboard-web",
+  "schema_version": 1,
+  "generated_at": "2026-11-29T22:30:00+00:00",
+  "artwork": {
+    "img-aaaaaaaaaaaaaaaaaaaaaaaaaaaa": "UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==",
+    "img-bbbbbbbbbbbbbbbbbbbbbbbbbbbb": "UklGRkYAAABXRUJQVlA4WAoAAAAQAAAAAgAAAQAAQUxQSAcAAAAAAAAAAAAAAFZQOCAYAAAAMAEAnQEqAwACAAFAJiWkAANwAP79NmgA"
+  },
+  "projects": [
+    {
+      "slug": "empty",
+      "name": "Empty Project",
+      "selection": {
+        "order": 13,
+        "label": "Empty Project",
+        "group": {
+          "key": "demo",
+          "label": "Other Projects"
+        },
+        "artwork": "img-aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "summary": {
+        "total": 0,
+        "chart_status_counts": {},
+        "cat_counts": {},
+        "unissued_moc_counts": {},
+        "publication": {
+          "issued": {
+            "total": 0,
+            "status_counts": {},
+            "cat_counts": {}
+          },
+          "not_issued": {
+            "total": 0,
+            "status_counts": {},
+            "cat_counts": {}
+          }
+        },
+        "performance": {
+          "scheduled": {
+            "filled": 0,
+            "empty": 0,
+            "percentage": 0
+          },
+          "actual": {
+            "filled": 0,
+            "empty": 0,
+            "percentage": 0
+          },
+          "approved": {
+            "filled": 0,
+            "empty": 0,
+            "percentage": 0
+          }
+        },
+        "pending_days": {
+          "authority": 0,
+          "ubm": 0,
+          "aw": 0
+        },
+        "timeline": {
+          "scheduled": [],
+          "revised_scheduled": [],
+          "actual": [
+            {
+              "x": "2026-11-30",
+              "y": 0
+            }
+          ],
+          "today": [
+            {
+              "x": "2026-11-30",
+              "y": 0
+            }
+          ],
+          "last_actual": null
+        },
+        "statuses": [
+          {
+            "value": "unknown",
+            "label": "Unknown"
+          }
+        ],
+        "certification_targets": {
+          "tc_date": null,
+          "stc_date": null
+        },
+        "panels": [],
+        "panel_groups": [],
+        "unassigned_ata_groups": []
+      }
+    },
+    {
+      "slug": "aviation",
+      "name": "Aviation Demo",
+      "selection": {
+        "order": 14,
+        "label": "Aviation Demo",
+        "group": null,
+        "artwork": "img-aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "summary": {
+        "total": 6,
+        "chart_status_counts": {
+          "unknown": 2,
+          "delayed": 4
+        },
+        "cat_counts": {
+          "1": 2,
+          "2": 2,
+          "3": 2
+        },
+        "unissued_moc_counts": {
+          "3": 2,
+          "4": 2
+        },
+        "publication": {
+          "issued": {
+            "total": 2,
+            "status_counts": {
+              "unknown": 2
+            },
+            "cat_counts": {
+              "1": 2
+            }
+          },
+          "not_issued": {
+            "total": 4,
+            "status_counts": {
+              "delayed": 4
+            },
+            "cat_counts": {
+              "2": 2,
+              "3": 2
+            }
+          }
+        },
+        "performance": {
+          "scheduled": {
+            "filled": 6,
+            "empty": 0,
+            "percentage": 100
+          },
+          "actual": {
+            "filled": 2,
+            "empty": 4,
+            "percentage": 33
+          },
+          "approved": {
+            "filled": 0,
+            "empty": 6,
+            "percentage": 0
+          }
+        },
+        "pending_days": {
+          "authority": 0,
+          "ubm": 0,
+          "aw": 0
+        },
+        "timeline": {
+          "scheduled": [
+            {
+              "x": "2026-01-01",
+              "y": 4
+            },
+            {
+              "x": "2026-02-01",
+              "y": 2
+            },
+            {
+              "x": "2026-03-01",
+              "y": 0
+            }
+          ],
+          "revised_scheduled": [
+            {
+              "x": "2026-02-03",
+              "y": 4
+            },
+            {
+              "x": "2026-03-03",
+              "y": 2
+            },
+            {
+              "x": "2026-04-03",
+              "y": 0
+            }
+          ],
+          "actual": [
+            {
+              "x": "2026-02-02",
+              "y": 4
+            },
+            {
+              "x": "2026-11-30",
+              "y": 4
+            }
+          ],
+          "today": [
+            {
+              "x": "2026-11-30",
+              "y": 4
+            }
+          ],
+          "last_actual": {
+            "x": "2026-02-02",
+            "y": 4
+          }
+        },
+        "statuses": [
+          {
+            "value": "unknown",
+            "label": "Unknown"
+          }
+        ],
+        "certification_targets": {
+          "tc_date": "2026-11-18",
+          "stc_date": null
+        },
+        "panels": [
+          {
+            "id": "1:27-00",
+            "panel": "Flight Controls",
+            "ata": "27-00",
+            "analytics": {
+              "total": 3,
+              "chart_status_counts": {
+                "unknown": 1,
+                "delayed": 2
+              },
+              "cat_counts": {
+                "1": 1,
+                "2": 1,
+                "3": 1
+              },
+              "unissued_moc_counts": {
+                "3": 1,
+                "4": 1
+              },
+              "publication": {
+                "issued": {
+                  "total": 1,
+                  "status_counts": {
+                    "unknown": 1
+                  },
+                  "cat_counts": {
+                    "1": 1
+                  }
+                },
+                "not_issued": {
+                  "total": 2,
+                  "status_counts": {
+                    "delayed": 2
+                  },
+                  "cat_counts": {
+                    "2": 1,
+                    "3": 1
+                  }
+                }
+              },
+              "performance": {
+                "scheduled": {
+                  "filled": 3,
+                  "empty": 0,
+                  "percentage": 100
+                },
+                "actual": {
+                  "filled": 1,
+                  "empty": 2,
+                  "percentage": 33
+                },
+                "approved": {
+                  "filled": 0,
+                  "empty": 3,
+                  "percentage": 0
+                }
+              },
+              "pending_days": {
+                "authority": 0,
+                "ubm": 0,
+                "aw": 0
+              },
+              "timeline": {
+                "scheduled": [
+                  {
+                    "x": "2026-01-01",
+                    "y": 2
+                  },
+                  {
+                    "x": "2026-02-01",
+                    "y": 1
+                  },
+                  {
+                    "x": "2026-03-01",
+                    "y": 0
+                  }
+                ],
+                "revised_scheduled": [
+                  {
+                    "x": "2026-02-03",
+                    "y": 2
+                  },
+                  {
+                    "x": "2026-03-03",
+                    "y": 1
+                  },
+                  {
+                    "x": "2026-04-03",
+                    "y": 0
+                  }
+                ],
+                "actual": [
+                  {
+                    "x": "2026-02-02",
+                    "y": 2
+                  },
+                  {
+                    "x": "2026-11-30",
+                    "y": 2
+                  }
+                ],
+                "today": [
+                  {
+                    "x": "2026-11-30",
+                    "y": 2
+                  }
+                ],
+                "last_actual": {
+                  "x": "2026-02-02",
+                  "y": 2
+                }
+              }
+            }
+          },
+          {
+            "id": "2:32-00",
+            "panel": "Landing Gear",
+            "ata": "32-00",
+            "analytics": {
+              "total": 3,
+              "chart_status_counts": {
+                "unknown": 1,
+                "delayed": 2
+              },
+              "cat_counts": {
+                "1": 1,
+                "2": 1,
+                "3": 1
+              },
+              "unissued_moc_counts": {
+                "3": 1,
+                "4": 1
+              },
+              "publication": {
+                "issued": {
+                  "total": 1,
+                  "status_counts": {
+                    "unknown": 1
+                  },
+                  "cat_counts": {
+                    "1": 1
+                  }
+                },
+                "not_issued": {
+                  "total": 2,
+                  "status_counts": {
+                    "delayed": 2
+                  },
+                  "cat_counts": {
+                    "2": 1,
+                    "3": 1
+                  }
+                }
+              },
+              "performance": {
+                "scheduled": {
+                  "filled": 3,
+                  "empty": 0,
+                  "percentage": 100
+                },
+                "actual": {
+                  "filled": 1,
+                  "empty": 2,
+                  "percentage": 33
+                },
+                "approved": {
+                  "filled": 0,
+                  "empty": 3,
+                  "percentage": 0
+                }
+              },
+              "pending_days": {
+                "authority": 0,
+                "ubm": 0,
+                "aw": 0
+              },
+              "timeline": {
+                "scheduled": [
+                  {
+                    "x": "2026-01-01",
+                    "y": 2
+                  },
+                  {
+                    "x": "2026-02-01",
+                    "y": 1
+                  },
+                  {
+                    "x": "2026-03-01",
+                    "y": 0
+                  }
+                ],
+                "revised_scheduled": [
+                  {
+                    "x": "2026-02-03",
+                    "y": 2
+                  },
+                  {
+                    "x": "2026-03-03",
+                    "y": 1
+                  },
+                  {
+                    "x": "2026-04-03",
+                    "y": 0
+                  }
+                ],
+                "actual": [
+                  {
+                    "x": "2026-02-02",
+                    "y": 2
+                  },
+                  {
+                    "x": "2026-11-30",
+                    "y": 2
+                  }
+                ],
+                "today": [
+                  {
+                    "x": "2026-11-30",
+                    "y": 2
+                  }
+                ],
+                "last_actual": {
+                  "x": "2026-02-02",
+                  "y": 2
+                }
+              }
+            }
+          }
+        ],
+        "panel_groups": [
+          {
+            "id": "panel:Flight Controls",
+            "panel": "Flight Controls",
+            "ata": "27-00",
+            "analytics": {
+              "total": 3,
+              "chart_status_counts": {
+                "unknown": 1,
+                "delayed": 2
+              },
+              "cat_counts": {
+                "1": 1,
+                "2": 1,
+                "3": 1
+              },
+              "unissued_moc_counts": {
+                "3": 1,
+                "4": 1
+              },
+              "publication": {
+                "issued": {
+                  "total": 1,
+                  "status_counts": {
+                    "unknown": 1
+                  },
+                  "cat_counts": {
+                    "1": 1
+                  }
+                },
+                "not_issued": {
+                  "total": 2,
+                  "status_counts": {
+                    "delayed": 2
+                  },
+                  "cat_counts": {
+                    "2": 1,
+                    "3": 1
+                  }
+                }
+              },
+              "performance": {
+                "scheduled": {
+                  "filled": 3,
+                  "empty": 0,
+                  "percentage": 100
+                },
+                "actual": {
+                  "filled": 1,
+                  "empty": 2,
+                  "percentage": 33
+                },
+                "approved": {
+                  "filled": 0,
+                  "empty": 3,
+                  "percentage": 0
+                }
+              },
+              "pending_days": {
+                "authority": 0,
+                "ubm": 0,
+                "aw": 0
+              },
+              "timeline": {
+                "scheduled": [
+                  {
+                    "x": "2026-01-01",
+                    "y": 2
+                  },
+                  {
+                    "x": "2026-02-01",
+                    "y": 1
+                  },
+                  {
+                    "x": "2026-03-01",
+                    "y": 0
+                  }
+                ],
+                "revised_scheduled": [
+                  {
+                    "x": "2026-02-03",
+                    "y": 2
+                  },
+                  {
+                    "x": "2026-03-03",
+                    "y": 1
+                  },
+                  {
+                    "x": "2026-04-03",
+                    "y": 0
+                  }
+                ],
+                "actual": [
+                  {
+                    "x": "2026-02-02",
+                    "y": 2
+                  },
+                  {
+                    "x": "2026-11-30",
+                    "y": 2
+                  }
+                ],
+                "today": [
+                  {
+                    "x": "2026-11-30",
+                    "y": 2
+                  }
+                ],
+                "last_actual": {
+                  "x": "2026-02-02",
+                  "y": 2
+                }
+              }
+            },
+            "breakdown_counts": {
+              "document_name": {
+                "unknown": 1,
+                "delayed": 2
+              },
+              "cover_page_no": {
+                "delayed": 1
+              }
+            }
+          },
+          {
+            "id": "panel:Landing Gear",
+            "panel": "Landing Gear",
+            "ata": "32-00",
+            "analytics": {
+              "total": 3,
+              "chart_status_counts": {
+                "unknown": 1,
+                "delayed": 2
+              },
+              "cat_counts": {
+                "1": 1,
+                "2": 1,
+                "3": 1
+              },
+              "unissued_moc_counts": {
+                "3": 1,
+                "4": 1
+              },
+              "publication": {
+                "issued": {
+                  "total": 1,
+                  "status_counts": {
+                    "unknown": 1
+                  },
+                  "cat_counts": {
+                    "1": 1
+                  }
+                },
+                "not_issued": {
+                  "total": 2,
+                  "status_counts": {
+                    "delayed": 2
+                  },
+                  "cat_counts": {
+                    "2": 1,
+                    "3": 1
+                  }
+                }
+              },
+              "performance": {
+                "scheduled": {
+                  "filled": 3,
+                  "empty": 0,
+                  "percentage": 100
+                },
+                "actual": {
+                  "filled": 1,
+                  "empty": 2,
+                  "percentage": 33
+                },
+                "approved": {
+                  "filled": 0,
+                  "empty": 3,
+                  "percentage": 0
+                }
+              },
+              "pending_days": {
+                "authority": 0,
+                "ubm": 0,
+                "aw": 0
+              },
+              "timeline": {
+                "scheduled": [
+                  {
+                    "x": "2026-01-01",
+                    "y": 2
+                  },
+                  {
+                    "x": "2026-02-01",
+                    "y": 1
+                  },
+                  {
+                    "x": "2026-03-01",
+                    "y": 0
+                  }
+                ],
+                "revised_scheduled": [
+                  {
+                    "x": "2026-02-03",
+                    "y": 2
+                  },
+                  {
+                    "x": "2026-03-03",
+                    "y": 1
+                  },
+                  {
+                    "x": "2026-04-03",
+                    "y": 0
+                  }
+                ],
+                "actual": [
+                  {
+                    "x": "2026-02-02",
+                    "y": 2
+                  },
+                  {
+                    "x": "2026-11-30",
+                    "y": 2
+                  }
+                ],
+                "today": [
+                  {
+                    "x": "2026-11-30",
+                    "y": 2
+                  }
+                ],
+                "last_actual": {
+                  "x": "2026-02-02",
+                  "y": 2
+                }
+              }
+            },
+            "breakdown_counts": {
+              "document_name": {
+                "unknown": 1,
+                "delayed": 2
+              },
+              "cover_page_no": {
+                "delayed": 1
+              }
+            }
+          }
+        ],
+        "unassigned_ata_groups": []
+      }
+    },
+    {
+      "slug": "branch",
+      "name": "Example </script><script>window.injected=true</script> & \"demo\"",
+      "selection": {
+        "order": 13,
+        "label": "Example </script><script>window.injected=true</script> & \"demo\"",
+        "group": {
+          "key": "demo",
+          "label": "Other Projects"
+        },
+        "artwork": "img-bbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "summary": {
+        "total": 0,
+        "chart_status_counts": {},
+        "cat_counts": {},
+        "unissued_moc_counts": {},
+        "publication": {
+          "issued": {
+            "total": 0,
+            "status_counts": {},
+            "cat_counts": {}
+          },
+          "not_issued": {
+            "total": 0,
+            "status_counts": {},
+            "cat_counts": {}
+          }
+        },
+        "performance": {
+          "scheduled": {
+            "filled": 0,
+            "empty": 0,
+            "percentage": 0
+          },
+          "actual": {
+            "filled": 0,
+            "empty": 0,
+            "percentage": 0
+          },
+          "approved": {
+            "filled": 0,
+            "empty": 0,
+            "percentage": 0
+          }
+        },
+        "pending_days": {
+          "authority": 0,
+          "ubm": 0,
+          "aw": 0
+        },
+        "timeline": {
+          "scheduled": [],
+          "revised_scheduled": [],
+          "actual": [
+            {
+              "x": "2026-11-30",
+              "y": 0
+            }
+          ],
+          "today": [
+            {
+              "x": "2026-11-30",
+              "y": 0
+            }
+          ],
+          "last_actual": null
+        },
+        "statuses": [
+          {
+            "value": "unknown",
+            "label": "Unknown"
+          }
+        ],
+        "certification_targets": {
+          "tc_date": null,
+          "stc_date": null
+        },
+        "panels": [],
+        "panel_groups": [],
+        "unassigned_ata_groups": []
+      }
+    }
+  ]
+}

@@ -22,7 +22,7 @@ const intervals = monthIntervals.map((value) => ({
 defineProps<{
   projectName?: string
   picker: RouteLocationRaw
-  alternate: RouteLocationRaw
+  alternate?: RouteLocationRaw
   documents?: boolean
   settings?: ReturnType<typeof useDashboardSettings>
 }>()
@@ -41,7 +41,7 @@ defineProps<{
         Proje seçimi
       </n-button>
     </router-link>
-    <router-link v-if="projectName" :to="alternate" v-slot="{ href, navigate }" custom>
+    <router-link v-if="projectName && alternate" :to="alternate" v-slot="{ href, navigate }" custom>
       <n-button tag="a" type="primary" secondary :href="href" @click="navigate">
         <template #icon
           ><component
@@ -99,7 +99,9 @@ defineProps<{
               @update:value="settings.update({ monthInterval: $event })"
             />
           </n-flex>
-          <n-text depth="3">Bu ayarlar {{ projectName }} için bu cihazda saklanır.</n-text>
+          <n-text v-if="alternate" depth="3"
+            >Bu ayarlar {{ projectName }} için bu cihazda saklanır.</n-text
+          >
           <slot name="viewer-settings" />
           <n-alert v-if="settings.state.error" type="warning" role="alert">{{
             settings.state.error

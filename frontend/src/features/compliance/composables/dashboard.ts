@@ -1,3 +1,4 @@
+import { dashboardAtas } from '../models/dashboardAta'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type {
   CompDocDashboardSummary,
@@ -30,18 +31,9 @@ export function useCompdocDashboard(
   const breakdownMode = ref<DashboardBreakdownMode>('panel')
   const breakdowns = computed<Record<DashboardBreakdownMode, DashboardPanel[]>>(() => {
     const data = summary.value
-    const unresolved = (data?.unassigned_ata_groups || []).map(({ ata, analytics }) => ({
-      id: `unassigned:${ata}`,
-      panel_id: 'unassigned',
-      panel: 'Unassigned',
-      ata,
-      analytics
-    }))
     return {
       panel: data?.panel_groups || [],
-      ata: [...(data?.panels || []), ...unresolved].filter(
-        (row) => row.ata.trim() && row.analytics.total
-      ),
+      ata: dashboardAtas(data),
       cover: data?.panel_groups || []
     }
   })
@@ -97,7 +89,7 @@ export function useCompdocDashboard(
     }
   }
 
-  function togglePanel(panel: DashboardPanel) {
+  function togglePanel(panel: Pick<DashboardPanel, 'id'>) {
     selectedPanelId.value = selectedPanelId.value === panel.id ? null : panel.id
   }
 

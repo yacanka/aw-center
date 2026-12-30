@@ -54,6 +54,9 @@ _EXACT_GUIDANCE = {
     "RECONCILIATION_REQUIRED": _CHECK_EXTERNAL_WRITE,
     "COVER_PAGE_COLUMNS_MISSING": ErrorGuidance(False, "Add every required workbook column and upload a corrected file."),
     "COVER_PAGE_ROWS_EMPTY": ErrorGuidance(False, "Provide at least one row with both cover-page number and issue."),
+    "DASHBOARD_TEMPLATE_UNAVAILABLE": ErrorGuidance(
+        False, "Ask an administrator to rebuild the AW Center frontend and verify the dashboard HTML template."
+    ),
     "COVER_TEMPLATE_UNAVAILABLE": ErrorGuidance(False, "Ask a superuser to check the Word template under Project features > Certification."),
     "COVER_PAGE_ROW_LIMIT": ErrorGuidance(False, "Split the workbook into smaller batches and queue each batch separately."),
     "MEDIA_CONVERSION_FAILED": ErrorGuidance(False, "Verify that the selected output format is compatible with the source media."),

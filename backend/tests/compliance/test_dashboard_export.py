@@ -1,11 +1,17 @@
-from tests.fixtures.workflow import CatalogTestMixin
+import json
+from base64 import b64decode
 from datetime import date, datetime, timezone
+from html import unescape
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.test import TestCase
 
+from projects.artwork import catalog
+from tests.fixtures.workflow import CatalogTestMixin
 from orgs.models import Panel, PanelAtaChapter, Project, ProjectRoleAssignment
 from users.dashboard_role import DASHBOARD_USER_GROUP
 
@@ -14,6 +20,7 @@ from compliance.models import ComplianceDocument, CoverPage, DocumentAtaChapter,
 
 
 EXPORT_URL = "/api/compliance/dashboard/export/"
+HTML_URL = "/api/compliance/dashboard/html-export/"
 WEB_URL = "/api/compliance/dashboard/web-export/"
 CAPTURED_AT = datetime(2026, 11, 29, 22, 30, tzinfo=timezone.utc)
 REPORT_DAY = date(2026, 11, 30)
@@ -26,6 +33,85 @@ class DashboardExportTests(CatalogTestMixin, TestCase):
 
     def grant(self, project, **assignee):
         ProjectRoleAssignment.objects.create(project=project, domain="compliance", role="viewer", **assignee)
+
+    def test_html_is_a_private_attachment_with_current_readable_projects_and_inert_labels(self):
+        self.assertEqual(self.client.get(HTML_URL).status_code, 403)
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.get(HTML_URL).status_code, 403)
+        self.grant(self.project, user=self.user)
+        template = '<iframe srcdoc="__AW_DASHBOARD_SNAPSHOT_V1__"></iframe>'
+        with TemporaryDirectory() as directory, self.settings(FRONTEND_DIST_DIR=Path(directory)):
+            (Path(directory) / "certification-dashboard.template.html").write_text(template, encoding="utf-8")
+            response = self.client.get(HTML_URL)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response["Content-Type"], "text/html; charset=utf-8")
+            self.assertEqual(response["Content-Disposition"], 'attachment; filename="certification-dashboard.html"')
+            self.assertEqual(set(response["Cache-Control"].split(", ")), {"private", "no-store"})
+            self.assertEqual(len(json.loads(unescape(response.content.decode().split('"')[1]))["projects"]), 1)
+
+            self.grant(Project.objects.get(slug="aesa"), user=self.user)
+            self.project.name = 'X</script><script>alert(1)</script>" &amp; Ş'
+            self.project.save(update_fields=["name"])
+            content = self.client.get(HTML_URL).content.decode()
+            self.assertNotIn("<script>", content)
+            self.assertEqual(content.count('"'), 2)
+            data = json.loads(unescape(content.split('"')[1]))
+            self.assertCountEqual([p["slug"] for p in data["projects"]], [self.project.slug, "aesa"])
+            self.assertIn(self.project.name, [p["name"] for p in data["projects"]])
+            self.assertEqual(self.client.post(HTML_URL).status_code, 405)
+
+    def test_html_embeds_only_the_selected_covers_and_deduplicates_shared_images(self):
+        self.client.force_login(self.user)
+        other = Project.objects.get(slug="aesa")
+        self.grant(self.project, user=self.user)
+        self.grant(other, user=self.user)
+        with TemporaryDirectory() as directory, self.settings(
+            FRONTEND_DIST_DIR=Path(directory), PRIVATE_MEDIA_ROOT=Path(directory),
+        ):
+            root = Path(directory) / "project-artwork"
+            root.mkdir()
+            first = "UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="
+            second = "UklGRkYAAABXRUJQVlA4WAoAAAAQAAAAAgAAAQAAQUxQSAcAAAAAAAAAAAAAAFZQOCAYAAAAMAEAnQEqAwACAAFAJiWkAANwAP79NmgA"
+            (root / "first.webp").write_bytes(b64decode(first))
+            (root / "second.webp").write_bytes(b64decode(second))
+            keys = {item["label"]: item["key"] for item in catalog()}
+            (Path(directory) / "certification-dashboard.template.html").write_text(
+                '<iframe srcdoc="__AW_DASHBOARD_SNAPSHOT_V1__"></iframe>', encoding="utf-8",
+            )
+            self.project.artwork = keys["first"]
+            self.project.save(update_fields=["artwork"])
+            other.artwork = keys["second"]
+            other.save(update_fields=["artwork"])
+            content = self.client.get(HTML_URL).content.decode()
+            data = json.loads(unescape(content.split('"')[1]))
+            self.assertEqual(data["artwork"], {keys["first"]: first, keys["second"]: second})
+            self.assertEqual(
+                {p["slug"]: p["selection"]["artwork"] for p in data["projects"]},
+                {self.project.slug: keys["first"], other.slug: keys["second"]},
+            )
+            other.artwork = keys["first"]
+            other.save(update_fields=["artwork"])
+            content = self.client.get(HTML_URL).content.decode()
+            self.assertEqual(content.count(first), 1)
+            self.assertNotIn(second, content)
+            anonymous = self.client.get(EXPORT_URL, {"project": self.project.slug})
+            self.assertEqual(anonymous.status_code, 200)
+            self.assertNotIn(first, anonymous.content.decode())
+
+    def test_html_export_fails_closed_for_missing_or_incompatible_template(self):
+        self.client.force_login(self.user)
+        self.grant(self.project, user=self.user)
+        with TemporaryDirectory() as directory, self.settings(FRONTEND_DIST_DIR=Path(directory)):
+            for template in (None, "old", "__AW_DASHBOARD_SNAPSHOT_V1__" * 2):
+                if template is not None:
+                    (Path(directory) / "certification-dashboard.template.html").write_text(template, encoding="utf-8")
+                response = self.client.get(HTML_URL)
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(response.json()["code"], "DASHBOARD_TEMPLATE_UNAVAILABLE")
+                self.assertFalse(response.json()["retryable"])
+                self.assertNotIn("Content-Disposition", response)
+                self.assertNotIn(directory, response.content.decode())
+                self.assertNotIn("projects", response.content.decode())
 
     def test_web_export_requires_access_and_excludes_disabled_and_unrelated_projects(self):
         self.assertEqual(self.client.get(WEB_URL).status_code, 403)

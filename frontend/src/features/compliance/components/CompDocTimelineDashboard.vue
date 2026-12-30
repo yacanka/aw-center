@@ -165,7 +165,7 @@ const props = defineProps<{
   capture?: number
   themeName: ThemeName
   display?: TimelineDisplay
-  targets?: CertificationTargets
+  targets?: Pick<CertificationTargets, 'tc_date' | 'stc_date'>
   documentCount: number
   timeline: DashboardTimeline
   performance: Record<'scheduled' | 'actual' | 'approved', DashboardMetric>

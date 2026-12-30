@@ -5,9 +5,9 @@ import { darkTheme, lightTheme, NConfigProvider, NRadioButton, NRadioGroup } fro
 import { themeOverrides, type ThemeName } from '@/app/services/theme'
 import { saveBlobAsFile } from '@/shared/services/download'
 import { dashboardPng, fitsPng } from '../models/dashboardPng'
-import type { DashboardAnalytics } from '../models/compdocDashboard'
+import type { ChartAnalytics } from '../models/compdocDashboard'
 
-const props = defineProps<{ themeName: ThemeName; scope: DashboardAnalytics }>()
+const props = defineProps<{ themeName: ThemeName; scope: ChartAnalytics }>()
 const trigger = shallowRef<HTMLElement>()
 const theme = ref<ThemeName>('light')
 const transparent = ref(true)

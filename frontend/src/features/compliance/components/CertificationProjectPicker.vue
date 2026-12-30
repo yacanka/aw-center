@@ -6,7 +6,7 @@ import { useThemeVars } from 'naive-ui'
 import { Certificate24Filled, ChevronRight20Regular, Open20Regular } from '@vicons/fluent'
 import type { CertificationCard } from '../models/certificationProjects'
 import CertificationArtwork from './CertificationArtwork.vue'
-import CertificationCertificatePreview from './CertificationCertificatePreview.vue'
+import type CertificationCertificatePreview from './CertificationCertificatePreview.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -15,7 +15,8 @@ const props = withDefaults(
     title?: string
     newTab?: boolean
     loadArtwork: (project: string, signal: AbortSignal) => Promise<Blob>
-    loadCertificate: (project: string, signal: AbortSignal) => Promise<Blob>
+    certificatePreview?: typeof CertificationCertificatePreview
+    loadCertificate?: (project: string, signal: AbortSignal) => Promise<Blob>
     loading?: boolean
     error?: ErrorFeedback | null
     emptyDescription?: string
@@ -195,7 +196,9 @@ function cardDescription(card: CertificationCard) {
       </router-link>
     </ul>
   </n-modal>
-  <CertificationCertificatePreview
+  <component
+    :is="certificatePreview"
+    v-if="certificatePreview && loadCertificate"
     :project="previewProject"
     :load-certificate="loadCertificate"
     @close="previewProject = undefined"

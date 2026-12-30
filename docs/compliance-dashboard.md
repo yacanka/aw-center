@@ -336,29 +336,29 @@ The published JSON and earlier versions in the repository history are public.
 
 [pages-repository]: https://github.com/yacanka/certification-dashboard
 
-## Building a private dashboard for Confluence
+## Downloading a private dashboard for Confluence
 
-In **Administration → Projects → Dashboard**, choose **Web Dashboard JSON indir**
-(**Download Web Dashboard JSON**). The single-project picker applies only to the
-anonymous export. The authenticated `GET /api/compliance/dashboard/web-export/`
-returns all enabled Certification projects the caller can read, using one Istanbul
-report date. The version 1 `certification-dashboard-web` format includes project
-names, groups, artwork, milestones and chart aggregates. It excludes document
-rows, cover identifiers, risk priorities, assignments and certificate PDFs.
+In **Administration → Projects → Dashboard**, choose **html indir** (**Download HTML**).
+Upload `certification-dashboard.html` to the restricted Confluence HTML macro. The
+macro must preserve the sandboxed iframe, its srcdoc and permission to run scripts.
+The file also opens directly in a browser offline. It needs no AW Center session.
 
-Keep `certification-dashboard-web.json` outside the public repository. In the
-`web/` folder of the [dashboard repository][pages-repository], run `npm ci` once,
-then run the following command for each new export.
+Each download includes every enabled Certification project the caller can read,
+with real project names, artwork, milestones, panel/ATA, CAT and MoC charts.
+The HTML embeds each selected project image once, even when several projects
+share it. Group cards use the first selected image in display order. Open the
+group to see each project's own cover. The project dropdown applies only to the
+anonymous JSON for the mobile site.
+Document records, certificate PDFs, risk priorities and document links are excluded.
+**Anyone who receives the HTML can read all embedded data.** Never publish it on
+GitHub Pages. Download and replace the file after data or access changes.
 
-```powershell
-npm run build -- --data "C:\Exports\certification-dashboard-web.json"
-```
-
-Replace the HTML in the restricted Confluence macro with the resulting
-`dist/certification-dashboard.html`. The macro must preserve the embedded
-`iframe`, its `srcdoc` and script permissions. Anyone with access to this file
-can read every included project. The HTML does not check AW Center permissions
-or fetch updates. Republish after project access or data changes.
+AW Center builds the standalone template from its shared Vue components during
+`npm --prefix frontend run build`. Deploy the entire frontend dist directory.
+The authenticated `GET /api/compliance/dashboard/html-export/` fills that template
+in memory at download time using a single Istanbul report date. The internal
+`web-export/` JSON endpoint remains available for existing integrations. Updating
+data requires no separate build, export repository or local JSON file.
 
 ## Downloadable Windows viewer
 

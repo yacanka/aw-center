@@ -50,14 +50,14 @@ export async function exportDashboardJson(project: string): Promise<Blob> {
 }
 
 /** Internal snapshot with real labels and artwork for every readable Certification project. */
-export async function exportWebDashboardJson(): Promise<Blob> {
-  const { data } = await apiClient.get<Blob>('compliance/dashboard/web-export/', {
+export async function exportDashboardHtml(): Promise<Blob> {
+  const { data } = await apiClient.get<Blob>('compliance/dashboard/html-export/', {
     responseType: 'blob',
     // This request aggregates every accessible project's full timeline and images.
     timeout: 120_000
   })
-  if (!(data instanceof Blob) || !data.size || !data.type.startsWith('application/json')) {
-    throw new Error('Web Dashboard JSON dosyası alınamadı.')
+  if (!(data instanceof Blob) || !data.size || !data.type.startsWith('text/html')) {
+    throw new Error('Dashboard HTML dosyası alınamadı.')
   }
   return data
 }

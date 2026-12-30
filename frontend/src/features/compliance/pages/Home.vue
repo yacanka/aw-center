@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useProjectCatalogStore } from '@/features/projects/stores/projectCatalog'
 import { downloadArtwork, downloadTcCertificate } from '../api/compdocFiles'
 import { certificationCards, onlyCertificationProject } from '../models/certificationProjects'
+import CertificationCertificatePreview from '../components/CertificationCertificatePreview.vue'
 import CertificationProjectPicker from '../components/CertificationProjectPicker.vue'
 
 const route = useRoute()
@@ -33,6 +34,7 @@ watch(
   <CertificationProjectPicker
     :cards="cards"
     :load-artwork="downloadArtwork"
+    :certificate-preview="CertificationCertificatePreview"
     :load-certificate="downloadTcCertificate"
     :route-name="documents ? 'compdocs' : 'certificationProject'"
     :title="documents ? 'Compliance Docs' : undefined"

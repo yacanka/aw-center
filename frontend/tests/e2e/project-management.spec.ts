@@ -454,21 +454,17 @@ test('dashboard JSON requires one project with document access', async ({ page }
   await page.getByRole('main').getByText('Pano', { exact: true }).click()
   const download = page.getByRole('button', { name: 'Pano JSON dosyasını indir' })
   await expect(download).toBeDisabled()
-  const web = page.getByRole('button', { name: 'Web Dashboard JSON indir' })
-  const exported = {
-    format: 'certification-dashboard-web',
-    schema_version: 1,
-    projects: [{ slug: 'alpha' }, { slug: 'beta' }]
-  }
-  await page.route('**/api/compliance/dashboard/web-export/**', async (route) => {
+  const html = page.getByRole('button', { name: 'html indir', exact: true })
+  const exported = '<!doctype html><title>Certification Dashboard</title>'
+  await page.route('**/api/compliance/dashboard/html-export/**', async (route) => {
     expect(new URL(route.request().url()).search).toBe('')
-    await route.fulfill({ json: exported })
+    await route.fulfill({ contentType: 'text/html; charset=utf-8', body: exported })
   })
   const file = page.waitForEvent('download')
-  await web.click()
+  await html.click()
   const snapshot = await file
-  expect(snapshot.suggestedFilename()).toBe('certification-dashboard-web.json')
-  expect(JSON.parse(await readFile(await snapshot.path(), 'utf8'))).toEqual(exported)
+  expect(snapshot.suggestedFilename()).toBe('certification-dashboard.html')
+  expect(await readFile(await snapshot.path(), 'utf8')).toBe(exported)
   await expect(download).toBeDisabled()
   await page.getByLabel('Pano JSON projesi', { exact: true }).click()
   await expect(page.locator('.n-base-select-option')).toHaveText(['ALPHA', 'BETA'])

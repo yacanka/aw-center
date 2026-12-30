@@ -9,6 +9,8 @@ from django.test import Client
 
 from .pwa_resources import PWA_RESOURCES
 
+DASHBOARD_TEMPLATE = "certification-dashboard.template.html"
+DASHBOARD_MARKER = "__AW_DASHBOARD_SNAPSHOT_V1__"
 MAX_INDEX_BYTES = 2 * 1024 * 1024
 UNSAFE_STATIC_SUFFIXES = frozenset({".py", ".pyc", ".pyo"})
 PWA_ARTIFACTS = {f"app/{path}": content_type for path, content_type in PWA_RESOURCES.items()}
@@ -38,6 +40,7 @@ def verify_frontend_artifact():
     verify_static_source_directories()
     verify_collected_static_files()
     verify_pwa_files()
+    read_dashboard_template()
     index_bytes = read_index_bytes()
     asset_paths = extract_asset_paths(decode_index(index_bytes))
     verify_asset_types(asset_paths)
@@ -57,6 +60,8 @@ def frontend_files_are_ready(*, require_collected=True):
         asset_paths = extract_asset_paths(decode_index(index_bytes))
         verify_asset_types(asset_paths)
         verify_pwa_files()
+        if not (Path(settings.FRONTEND_DIST_DIR) / DASHBOARD_TEMPLATE).is_file():
+            return False
         for asset_path in asset_paths:
             verify_asset_file(asset_path, require_collected=require_collected)
     except (FrontendArtifactError, OSError):
@@ -76,6 +81,17 @@ def verify_static_source_directories():
                 "STATICFILES_DIRS exposes server-side source: "
                 f"{unsafe.relative_to(directory)}"
             )
+
+
+def read_dashboard_template():
+    """Require a single data slot in the standalone Vue shell shipped with this build."""
+    try:
+        template = (Path(settings.FRONTEND_DIST_DIR) / DASHBOARD_TEMPLATE).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        raise FrontendArtifactError("Dashboard HTML template is missing or unreadable.") from None
+    if template.count(DASHBOARD_MARKER) != 1:
+        raise FrontendArtifactError("Dashboard HTML template is incompatible.")
+    return template
 
 
 def verify_pwa_files():

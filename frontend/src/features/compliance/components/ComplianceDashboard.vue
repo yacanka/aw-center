@@ -130,7 +130,7 @@ import type {
   DashboardRiskLoader,
   DashboardRiskScope,
   PresentationLoader,
-  DashboardPanel
+  ChartPanel
 } from '../models/compdocDashboard'
 import {
   useCompdocDashboard,
@@ -177,7 +177,7 @@ const {
 const view = ref<'executive' | 'detailed'>('detailed')
 const pngExport = useTemplateRef<InstanceType<typeof DashboardPngExport>>('pngExport')
 const categoryFilter = ref<DashboardCategoryFilter>('all')
-function focusScope(row: DashboardPanel | null, mode: 'panel' | 'ata') {
+function focusScope(row: ChartPanel | null, mode: 'panel' | 'ata') {
   if (!row) {
     clearPanel()
     return

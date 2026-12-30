@@ -3,18 +3,18 @@ import { computed } from 'vue'
 import { useThemeVars } from 'naive-ui'
 import type { RouteLocationRaw } from 'vue-router'
 import { errorText as t } from '@/shared/api/errorLanguage'
-import type { DashboardAnalytics, DashboardPanel } from '../models/compdocDashboard'
+import type { ChartAnalytics, ChartPanel } from '../models/compdocDashboard'
 import { delayedCount, scheduleVariance } from '../models/executive'
 
 const props = defineProps<{
-  scope: DashboardAnalytics
-  panels: DashboardPanel[]
-  atas: DashboardPanel[]
-  selected: DashboardPanel | null
+  scope: ChartAnalytics
+  panels: ChartPanel[]
+  atas: ChartPanel[]
+  selected: ChartPanel | null
   updated: string
-  sliceRoute: (query: Record<string, string>) => RouteLocationRaw
+  sliceRoute?: (query: Record<string, string>) => RouteLocationRaw
 }>()
-const emit = defineEmits<{ focus: [row: DashboardPanel | null, mode: 'panel' | 'ata'] }>()
+const emit = defineEmits<{ focus: [row: ChartPanel | null, mode: 'panel' | 'ata'] }>()
 const theme = useThemeVars()
 const variance = computed(() => scheduleVariance(props.scope))
 const varianceLabel = computed(() => {
@@ -99,15 +99,16 @@ function choose(id: string | null) {
       </n-flex>
     </n-card>
     <div class="metrics">
-      <router-link
+      <component
+        :is="sliceRoute ? 'router-link' : 'div'"
         v-for="item in metrics"
         :key="item.slice"
         class="metric"
-        :to="sliceRoute({ dashboard_delivery: item.slice })"
+        :to="sliceRoute?.({ dashboard_delivery: item.slice })"
       >
         <span>{{ item.title }}</span>
         <strong>{{ item.count }}</strong>
-      </router-link>
+      </component>
     </div>
   </section>
 </template>
@@ -146,7 +147,7 @@ function choose(id: string | null) {
   font-size: 20px;
   font-variant-numeric: tabular-nums;
 }
-.metric:is(:hover, :focus-visible) {
+a.metric:is(:hover, :focus-visible) {
   color: v-bind('theme.primaryColor');
   border-color: currentColor;
 }

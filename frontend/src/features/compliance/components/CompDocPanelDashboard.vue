@@ -47,7 +47,7 @@
       :data="panels"
       :scroll-x="tableMinWidth"
       :max-height="250"
-      :row-key="(row: DashboardPanel) => row.id"
+      :row-key="(row: ChartPanel) => row.id"
       :row-props="rowProps"
     >
       <template #empty>
@@ -59,8 +59,8 @@
         Each {{ mode === 'cover' ? 'cover page number' : 'document name' }} counts once per panel.
         Blank values count separately. Each group uses its least advanced status.
       </template>
-      Double-click a row or press Enter to focus charts and risks on all matching records. Repeat to
-      show all documents.
+      Double-click a row or press Enter to focus charts on all matching records. Repeat to show all
+      documents.
     </n-text>
   </n-card>
 </template>
@@ -73,7 +73,7 @@ import type { CompdocOption } from '@/features/compliance/api/compdocCatalog'
 import type { DataTableColumns } from 'naive-ui'
 import type {
   DashboardBreakdownMode,
-  DashboardPanel
+  ChartPanel
 } from '@/features/compliance/models/compdocDashboard'
 
 const props = defineProps<{
@@ -81,14 +81,14 @@ const props = defineProps<{
   loading: boolean
   hasAta: boolean
   hasCover: boolean
-  panels: DashboardPanel[]
+  panels: ChartPanel[]
   selectedPanel?: string
 }>()
-const emit = defineEmits<{ select: [panel: DashboardPanel] }>()
+const emit = defineEmits<{ select: [panel: ChartPanel] }>()
 
 const mode = defineModel<DashboardBreakdownMode>('mode', { default: 'panel' })
 
-const columns = computed<DataTableColumns<DashboardPanel>>(() => {
+const columns = computed<DataTableColumns<ChartPanel>>(() => {
   const statuses = new Map(
     (props.statuses || []).map((item) => [
       item.value,
@@ -100,7 +100,7 @@ const columns = computed<DataTableColumns<DashboardPanel>>(() => {
       if (!statuses.has(value)) statuses.set(value, humanizeCompdocStatus(value))
     })
   )
-  const identity: DataTableColumns<DashboardPanel> = [
+  const identity: DataTableColumns<ChartPanel> = [
     {
       title: 'Panel',
       key: 'panel',
@@ -137,7 +137,7 @@ function statusColumn(
   title: string,
   key: string,
   includeDelayed = false
-): DataTableColumns<DashboardPanel>[number] {
+): DataTableColumns<ChartPanel>[number] {
   return {
     title,
     key,
@@ -150,17 +150,17 @@ function statusColumn(
   }
 }
 
-function counts(panel: DashboardPanel) {
+function counts(panel: ChartPanel) {
   if (mode.value === 'ata' || !panel.breakdown_counts) return panel.analytics.chart_status_counts
   return panel.breakdown_counts[mode.value === 'cover' ? 'cover_page_no' : 'document_name']
 }
 
-function readCount(panel: DashboardPanel, status: string): number {
+function readCount(panel: ChartPanel, status: string): number {
   const value = counts(panel)[status]
   return typeof value === 'number' ? value : 0
 }
 
-function rowProps(panel: DashboardPanel) {
+function rowProps(panel: ChartPanel) {
   return {
     class: props.selectedPanel === panel.id ? 'selected-panel' : '',
     tabindex: 0,

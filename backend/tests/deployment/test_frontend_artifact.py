@@ -26,6 +26,8 @@ class FrontendArtifactTests(SimpleTestCase):
             SECURE_SSL_REDIRECT=False,
         )
         self.override.enable()
+        self.dashboard_template = self.directory / "certification-dashboard.template.html"
+        self.dashboard_template.write_text("__AW_DASHBOARD_SNAPSHOT_V1__", encoding="utf-8")
         self.write_pwa_artifact()
 
     def tearDown(self):
@@ -110,6 +112,18 @@ class FrontendArtifactTests(SimpleTestCase):
         (self.assets / "app.js").unlink()
 
         with self.assertRaisesMessage(CommandError, "missing or empty"):
+            call_command("verify_frontend_artifact", verbosity=0)
+
+    def test_dashboard_template_is_required_for_deployment(self):
+        from awcenter.frontend_artifact import frontend_files_are_ready
+
+        self.write_valid_artifact()
+        self.dashboard_template.unlink()
+        self.assertFalse(frontend_files_are_ready())
+        with self.assertRaisesMessage(CommandError, "Dashboard HTML template"):
+            call_command("verify_frontend_artifact", verbosity=0)
+        self.dashboard_template.write_text("obsolete", encoding="utf-8")
+        with self.assertRaisesMessage(CommandError, "incompatible"):
             call_command("verify_frontend_artifact", verbosity=0)
 
     def test_missing_pwa_artifact_blocks_deployment(self):

@@ -5,7 +5,7 @@ import { computed, ref } from 'vue'
 import { ArrowDownload24Regular } from '@vicons/fluent'
 import { saveBlobAsFile } from '@/shared/services/download'
 import DashboardExecutableDownload from '@/features/compliance/components/DashboardExecutableDownload.vue'
-import { exportDashboardJson, exportWebDashboardJson } from '@/features/compliance/api/compdocFiles'
+import { exportDashboardJson, exportDashboardHtml } from '@/features/compliance/api/compdocFiles'
 import { useSessionStore } from '@/features/session/stores/session'
 import ProjectActionButton from '../components/ProjectActionButton.vue'
 import ProjectManagement from '../components/ProjectManagement.vue'
@@ -54,7 +54,7 @@ async function load(refresh = false) {
   }
 }
 
-const exporting = ref<'web' | 'public' | null>(null)
+const exporting = ref<'html' | 'public' | null>(null)
 const exportError = ref<ErrorFeedback>('')
 const selectedSlug = ref<string | null>(null)
 const exportOptions = computed(() =>
@@ -71,14 +71,14 @@ function selectExportProject(slug: string) {
   exportError.value = ''
 }
 
-async function downloadDashboardJson(format: 'web' | 'public') {
+async function downloadDashboard(format: 'html' | 'public') {
   const slug = exportSlug.value
   if (exporting.value || (format === 'public' && !slug)) return
   exporting.value = format
   exportError.value = ''
   try {
-    if (format === 'web') {
-      saveBlobAsFile(await exportWebDashboardJson(), 'certification-dashboard-web.json')
+    if (format === 'html') {
+      saveBlobAsFile(await exportDashboardHtml(), 'certification-dashboard.html')
     } else if (slug) {
       saveBlobAsFile(await exportDashboardJson(slug), 'certification-dashboard.json')
     }
@@ -121,7 +121,7 @@ function changeTab(value: string) {
           <n-button
             :disabled="!exportSlug || !!exporting"
             :loading="exporting === 'public'"
-            @click="downloadDashboardJson('public')"
+            @click="downloadDashboard('public')"
           >
             <template #icon><ArrowDownload24Regular aria-hidden="true" /></template>
             {{ t('Download dashboard JSON') }}
@@ -131,11 +131,11 @@ function changeTab(value: string) {
         <n-flex v-if="exportOptions.length" align="center" class="web-export">
           <n-button
             :disabled="!!exporting"
-            :loading="exporting === 'web'"
-            @click="downloadDashboardJson('web')"
+            :loading="exporting === 'html'"
+            @click="downloadDashboard('html')"
           >
             <template #icon><ArrowDownload24Regular aria-hidden="true" /></template>
-            {{ t('Download Web Dashboard JSON') }}
+            {{ t('Download HTML') }}
           </n-button>
           <n-text depth="2">{{
             t('All accessible projects with real names. Internal use only.')

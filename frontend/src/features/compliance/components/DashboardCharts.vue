@@ -84,9 +84,9 @@ import { useThemeVars } from 'naive-ui'
 import type { RouteLocationRaw } from 'vue-router'
 import type { ThemeName } from '@/app/services/theme'
 import type {
-  DashboardAnalytics,
+  ChartAnalytics,
   DashboardCategoryFilter,
-  CompDocDashboardSummary
+  ChartSummary
 } from '../models/compdocDashboard'
 import type { TimelineDisplay } from '../composables/dashboardSettings'
 import {
@@ -101,12 +101,12 @@ import CompDocTimelineDashboard from './CompDocTimelineDashboard.vue'
 const props = defineProps<{
   themeName: ThemeName
   capture?: number
-  focusedAnalytics: DashboardAnalytics
-  summary: CompDocDashboardSummary
+  focusedAnalytics: ChartAnalytics
+  summary: ChartSummary
   showSliceLabels?: boolean
   timelineDisplay?: TimelineDisplay
-  deliverySliceRoute: (value: string, group?: 'issued' | 'not_issued') => RouteLocationRaw
-  catSliceRoute: (value: string) => RouteLocationRaw
+  deliverySliceRoute?: (value: string, group?: 'issued' | 'not_issued') => RouteLocationRaw
+  catSliceRoute?: (value: string) => RouteLocationRaw
 }>()
 const themeVars = useThemeVars()
 const categoryFilter = defineModel<DashboardCategoryFilter>('categoryFilter', { default: 'all' })

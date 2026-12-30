@@ -162,6 +162,10 @@ const codes: Record<string, Copy> = {
     'Açık numara talepleri var.',
     'Bağlantıyı değiştirmeden önce açık talepleri kontrol edin.'
   ],
+  DASHBOARD_TEMPLATE_UNAVAILABLE: [
+    'Dashboard HTML şablonu kullanılamıyor.',
+    'Yöneticinizden AW Center arayüzünü yeniden derleyip HTML şablonunu doğrulamasını isteyin.'
+  ],
   COVER_TEMPLATE_UNAVAILABLE: [
     'Projenin kapak şablonu kullanılamadı.',
     'Yöneticinizden Proje özellikleri → Sertifikasyon altındaki Word şablonunu kontrol etmesini isteyin.'

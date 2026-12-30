@@ -1,17 +1,21 @@
 """Separate anonymous and internal Certification Dashboard snapshot contracts."""
 
+import json
 from base64 import b64encode
 from collections import defaultdict
 from datetime import datetime
+from html import escape
 
-from django.http import JsonResponse
+from django.core.serializers.json import DjangoJSONEncoder
+from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 from django.utils.cache import patch_cache_control
 from django.utils.crypto import salted_hmac
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from awcenter.frontend_artifact import DASHBOARD_MARKER, FrontendArtifactError, read_dashboard_template
 from orgs.models import ProjectRoleAssignment
 from projects.artwork import read_artwork
 from projects.configuration import selection
@@ -59,38 +63,76 @@ class WebDashboardExportView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        projects = dashboard_projects(request.user, ProjectRoleAssignment.Role.VIEWER).select_related(
-            "group",
-        ).order_by("order", "slug")
-        if not projects:
-            raise PermissionDenied({
-                "detail": "You do not have access to a Certification Dashboard project.",
-                "code": "PROJECT_ROLE_REQUIRED",
-            })
-        now = timezone.now()
-        today = timezone.localdate(now, timezone.get_default_timezone())
-        artwork = {}
-        rows = []
-        for project in projects:
-            card = selection(project)
-            key = card.get("artwork")
-            if key and key not in artwork:
-                image = read_artwork(key)
-                if image:
-                    artwork[key] = b64encode(image).decode("ascii")
-                else:
-                    card.pop("artwork")
-            rows.append({
-                "slug": project.slug, "name": project.name, "selection": card,
-                "summary": _web_summary(build_dashboard(project, today=today)),
-            })
-        response = JsonResponse({
-            "format": "certification-dashboard-web", "schema_version": 1,
-            "generated_at": now.isoformat(), "artwork": artwork, "projects": rows,
-        }, headers={"Content-Disposition": 'attachment; filename="certification-dashboard-web.json"'},
-            json_dumps_params={"separators": (",", ":")})
+        response = JsonResponse(
+            _web_snapshot(request.user),
+            headers={"Content-Disposition": 'attachment; filename="certification-dashboard-web.json"'},
+            json_dumps_params={"separators": (",", ":")},
+        )
         patch_cache_control(response, private=True, no_store=True)
         return response
+
+
+class DashboardTemplateUnavailable(APIException):
+    status_code = 503
+    default_detail = "Dashboard HTML template is unavailable. Rebuild the AW Center frontend."
+    default_code = "DASHBOARD_TEMPLATE_UNAVAILABLE"
+
+
+class DashboardHtmlExportView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        snapshot = _web_snapshot(request.user)
+        response = HttpResponse(
+            render_dashboard_html(snapshot),
+            content_type="text/html; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="certification-dashboard.html"'},
+        )
+        patch_cache_control(response, private=True, no_store=True)
+        return response
+
+
+def render_dashboard_html(snapshot):
+    """Insert inert JSON into the sandboxed dashboard's quoted srcdoc attribute."""
+    try:
+        template = read_dashboard_template()
+    except FrontendArtifactError:
+        raise DashboardTemplateUnavailable() from None
+    # Escape raw-text script termination before escaping the outer HTML attribute.
+    payload = json.dumps(snapshot, cls=DjangoJSONEncoder, separators=(",", ":")).replace("<", r"\u003c")
+    return template.replace(DASHBOARD_MARKER, escape(payload))
+
+
+def _web_snapshot(user):
+    projects = dashboard_projects(user, ProjectRoleAssignment.Role.VIEWER).select_related(
+        "group",
+    ).order_by("order", "slug")
+    if not projects:
+        raise PermissionDenied({
+            "detail": "You do not have access to a Certification Dashboard project.",
+            "code": "PROJECT_ROLE_REQUIRED",
+        })
+    now = timezone.now()
+    today = timezone.localdate(now, timezone.get_default_timezone())
+    artwork = {}
+    rows = []
+    for project in projects:
+        card = selection(project)
+        key = card.get("artwork")
+        if key and key not in artwork:
+            image = read_artwork(key)
+            if image:
+                artwork[key] = b64encode(image).decode("ascii")
+            else:
+                card.pop("artwork")
+        rows.append({
+            "slug": project.slug, "name": project.name, "selection": card,
+            "summary": _web_summary(build_dashboard(project, today=today)),
+        })
+    return {
+        "format": "certification-dashboard-web", "schema_version": 1,
+        "generated_at": now.isoformat(), "artwork": artwork, "projects": rows,
+    }
 
 
 def _web_summary(dashboard):

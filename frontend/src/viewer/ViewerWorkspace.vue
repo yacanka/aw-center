@@ -5,6 +5,7 @@ import type { ThemeName } from '@/app/services/theme'
 import CertificationProjectHeading from '@/features/compliance/components/CertificationProjectHeading.vue'
 import { useDashboardSettings } from '@/features/compliance/composables/dashboardSettings'
 import ComplianceDashboard from '@/features/compliance/components/ComplianceDashboard.vue'
+import CertificationCertificatePreview from '@/features/compliance/components/CertificationCertificatePreview.vue'
 import CertificationProjectPicker from '@/features/compliance/components/CertificationProjectPicker.vue'
 import {
   certificationCards,
@@ -166,6 +167,7 @@ onBeforeUnmount(() => sourceRequest?.abort())
       v-if="selectingProject"
       :cards="cards"
       :load-artwork="readArtwork"
+      :certificate-preview="CertificationCertificatePreview"
       :load-certificate="readTcCertificate"
       :route-name="route.query.view === 'documents' ? 'compdocs' : 'dashboard'"
       :new-tab="route.query.view !== 'documents'"
