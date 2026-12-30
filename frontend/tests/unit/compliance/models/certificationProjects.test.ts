@@ -50,3 +50,14 @@ it('uses a stable order and never merges a standalone project with an identicall
   expect(cards[0].members.map((member) => member.slug)).toEqual(['a', 'b'])
   expect(cards[0].key).not.toBe(cards[1].key)
 })
+
+it('uses the first selected artwork in display order with its own project for access', () => {
+  const first = project('first', 0, 'First', sivil)
+  const second = project('second', 1, 'Second', sivil)
+  const third = project('third', 2, 'Third', sivil)
+  second.selection!.artwork = 'img-' + 'b'.repeat(28)
+  third.selection!.artwork = 'img-' + 'c'.repeat(28)
+  const [card] = certificationCards([third, first, second])
+  expect(card.artwork).toEqual({ key: second.selection!.artwork, project: 'second' })
+  expect(card.members.map((item) => item.slug)).toEqual(['first', 'second', 'third'])
+})

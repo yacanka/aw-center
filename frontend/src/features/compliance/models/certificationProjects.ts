@@ -6,7 +6,7 @@ export type CertificationProject = Pick<
 >
 
 export type CertificationCard = {
-  artwork?: string
+  artwork?: { key: string; project: string }
   key: string
   label: string
   grouped: boolean
@@ -34,13 +34,18 @@ export function certificationCards(projects: readonly CertificationProject[]): C
   const cards = new Map<string, CertificationCard>()
   for (const { project, selection } of entries) {
     const key = selection.group ? `group:${selection.group.key}` : project.slug
+    // The artwork endpoint checks the grant on the member that owns the image.
+    const artwork = selection.artwork
+      ? { key: selection.artwork, project: project.slug }
+      : undefined
     const card = cards.get(key)
     if (card) {
       card.members.push(project)
+      card.artwork ??= artwork
     } else {
       cards.set(key, {
         key,
-        artwork: selection.artwork,
+        artwork,
         label: selection.group?.label ?? selection.label,
         grouped: selection.group !== null,
         members: [project]

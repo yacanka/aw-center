@@ -96,8 +96,8 @@ function cardDescription(card: CertificationCard) {
             >
               <span class="project-artwork">
                 <CertificationArtwork
-                  :artwork="card.artwork"
-                  :project="card.members[0].slug"
+                  :artwork="card.artwork?.key"
+                  :project="card.artwork?.project ?? card.members[0].slug"
                   :load-artwork="loadArtwork"
                 />
               </span>
@@ -164,6 +164,13 @@ function cardDescription(card: CertificationCard) {
             class="project-option"
             @click="navigate"
           >
+            <span v-if="item.selection?.artwork" class="project-artwork project-option-artwork">
+              <CertificationArtwork
+                :artwork="item.selection.artwork"
+                :project="item.slug"
+                :load-artwork="loadArtwork"
+              />
+            </span>
             <span class="project-option-name">{{ item.selection?.label ?? item.name }}</span>
             <component
               :is="newTab ? Open20Regular : ChevronRight20Regular"
@@ -319,7 +326,13 @@ h1 {
   gap: 12px;
   padding-block: 12px;
 }
+.project-option-artwork {
+  flex: 0 0 clamp(52px, 16vw, 80px);
+  border-radius: 6px;
+  overflow: hidden;
+}
 .project-option-name {
+  flex: 1;
   min-width: 0;
   color: var(--picker-text);
   font-size: 1rem;

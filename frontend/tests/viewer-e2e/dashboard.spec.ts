@@ -204,7 +204,11 @@ for (const [width, theme] of [
           if (pathname === '/viewer/projects/ogm_sah_10_ton_gmh/artwork')
             return route.fulfill({ status: 404 })
           if (
-            ['/viewer/projects/hrj/artwork', '/viewer/projects/blok30/artwork'].includes(pathname)
+            [
+              '/viewer/projects/hrj/artwork',
+              '/viewer/projects/blok30/artwork',
+              '/viewer/projects/aesa/artwork'
+            ].includes(pathname)
           )
             return route.fulfill({
               body: Buffer.from(projectImageBase64, 'base64'),
@@ -323,6 +327,10 @@ for (const [width, theme] of [
       picker.getByRole('link', { name: 'AESA', exact: true })
     ).toHaveAccessibleDescription('Yeni sekmede açılır.')
     const projectCard = picker.getByRole('link', { name: 'Blok 30', exact: true })
+    await expect(projectCard.locator('img')).toHaveJSProperty('naturalWidth', 1)
+    await expect(
+      picker.getByRole('link', { name: 'AESA', exact: true }).locator('img')
+    ).toHaveJSProperty('naturalWidth', 1)
     await expect(projectCard).toHaveCSS('border-top-style', 'solid')
     await expect(projectCard).toHaveClass(/\bn-card\b/)
     // Both rectangles must be sampled after the modal's enter transition.
