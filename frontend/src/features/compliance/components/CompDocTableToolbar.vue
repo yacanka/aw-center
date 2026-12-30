@@ -33,6 +33,7 @@ const props = defineProps<{
   canImportDoors: boolean
   issueProviders: readonly IssueProvider[]
   canNumberExisting: boolean
+  canExportExcel: boolean
   canExportDoors?: boolean
   exportingExcel?: boolean
   canCreate: boolean
@@ -102,7 +103,9 @@ const importOptions = computed<DropdownOption[]>(() => {
   return options
 })
 const exportOptions = computed<DropdownOption[]>(() => [
-  { key: 'excel', label: t('Export Excel'), icon: importIcon(DocumentArrowDown20Regular) },
+  ...(props.canExportExcel
+    ? [{ key: 'excel', label: t('Export Excel'), icon: importIcon(DocumentArrowDown20Regular) }]
+    : []),
   ...(props.canExportDoors
     ? [{ key: 'doors', label: t('Export DOORS'), icon: importIcon(DatabaseLink20Regular) }]
     : [])
@@ -143,8 +146,8 @@ function importIcon(component: Component) {
 }
 
 function selectImportAction(key: string) {
-  if (key === 'excel') emit('import')
-  if (key === 'doors') emit('importDoors')
+  if (key === 'excel' && props.canImport) emit('import')
+  if (key === 'doors' && props.canImportDoors) emit('importDoors')
   if (key === 'history') importHistory.value?.openModal()
 }
 
@@ -154,7 +157,7 @@ function setExportMenu(open: boolean) {
 }
 
 function selectExportAction(key: string) {
-  if (key === 'excel') emit('exportExcel')
+  if (key === 'excel' && props.canExportExcel) emit('exportExcel')
   if (key === 'doors' && props.canExportDoors) emit('exportDoors')
 }
 
@@ -219,6 +222,7 @@ function selectNumberingAction(key: string) {
       </n-button>
     </n-dropdown>
     <n-dropdown
+      v-if="exportOptions.length"
       :show="exportMenuOpen"
       size="medium"
       trigger="click"

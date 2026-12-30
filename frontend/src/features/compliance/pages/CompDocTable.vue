@@ -74,7 +74,10 @@ const canIntegrate = permission('integrate')
 const canWriteWithIntegration = computed(
   () => canIntegrate.value && (canAdd.value || canChange.value)
 )
-const canImportDoors = canWriteWithIntegration
+const officeEnabled = computed(() => projectCatalog.hasFeature(project.value, 'office'))
+const doorsEnabled = computed(() => projectCatalog.hasFeature(project.value, 'doors'))
+const canImportExcel = computed(() => officeEnabled.value && canAdd.value)
+const canImportDoors = computed(() => doorsEnabled.value && canWriteWithIntegration.value)
 const numberingConfigured = ref(false)
 const canOpenAllocations = computed(
   () => numberingConfigured.value && canWriteWithIntegration.value
@@ -155,16 +158,20 @@ const coverRequest = shallowRef<AbortController>()
 const rowActions = computed(() => [
   { key: 'open', label: t('Open workspace') },
   ...(canChange.value ? [{ key: 'edit', label: t('Edit') }] : []),
-  {
-    key: 'cover',
-    label: coverRequest.value ? t('Creating cover page…') : t('Create cover page'),
-    disabled: Boolean(coverRequest.value)
-  },
+  ...(officeEnabled.value
+    ? [
+        {
+          key: 'cover',
+          label: coverRequest.value ? t('Creating cover page…') : t('Create cover page'),
+          disabled: Boolean(coverRequest.value)
+        }
+      ]
+    : []),
   { key: 'mail', label: 'E-posta hazırla' }
 ])
 
 async function createCoverPage(id: string) {
-  if (coverRequest.value) return
+  if (!officeEnabled.value || coverRequest.value) return
   const request = new AbortController()
   coverRequest.value = request
   try {
@@ -233,9 +240,16 @@ watch(
 const doorsAvailability = shallowRef<DoorsExportAvailability>()
 const exportAvailabilityRefresh = ref(0)
 watch(
-  [project, catalogReady, canView, () => session.getUser.dashboard_only, exportAvailabilityRefresh],
-  async ([slug, ready, allowed, dashboardOnly], previous, onCleanup) => {
-    if (!slug || !ready || !allowed || dashboardOnly) {
+  [
+    project,
+    catalogReady,
+    canView,
+    () => session.getUser.dashboard_only,
+    doorsEnabled,
+    exportAvailabilityRefresh
+  ],
+  async ([slug, ready, allowed, dashboardOnly, doors], previous, onCleanup) => {
+    if (!slug || !ready || !allowed || dashboardOnly || !doors) {
       doorsAvailability.value = undefined
       return
     }
@@ -254,14 +268,18 @@ watch(
 const issueProviders = computed(() =>
   canIntegrate.value
     ? (activeProject.value?.issue_check_providers ?? []).filter(
-        (provider) => provider !== 'teamcenter' || !session.getUser.dashboard_only
+        (provider) =>
+          projectCatalog.hasFeature(project.value, provider) &&
+          (provider !== 'teamcenter' || !session.getUser.dashboard_only)
       )
     : []
 )
 const issueChecks = useCompdocIssueChecks(
   computed(() => store.getCompdocs),
   () => issueProviders.value,
-  followMonitor?.manual,
+  followMonitor
+    ? (provider, number, signal) => followMonitor.manual(project.value, provider, number, signal)
+    : undefined,
   useConnectionPrompt(),
   () => project.value
 )
@@ -485,11 +503,12 @@ void projectCatalog.load().catch(() => undefined)
         ref="toolbar"
         :key="project"
         :project="project"
-        :can-import="canAdd"
+        :can-import="canImportExcel"
+        :can-export-excel="officeEnabled"
         :can-import-doors="canImportDoors"
         :issue-providers="issueProviders"
         :can-number-existing="canNumberExisting"
-        :can-export-doors="doorsAvailability?.allowed"
+        :can-export-doors="doorsEnabled && doorsAvailability?.allowed"
         :exporting-excel="store.exporting"
         :can-create="canAdd"
         :can-open-allocations="canOpenAllocations"
@@ -607,6 +626,7 @@ void projectCatalog.load().catch(() => undefined)
 
     <CompDocQuality
       v-if="qualityOpen"
+      :can-export="officeEnabled"
       :project="project"
       :query="store.lastQuery"
       :selection="[...qualitySelection]"
@@ -624,6 +644,7 @@ void projectCatalog.load().catch(() => undefined)
       @updated="store.acceptUpdatedCompdoc"
     />
     <CompDocWorkspace
+      :issue-providers="issueProviders"
       :show="workspaceVisible"
       @update:show="changeWorkspaceVisibility"
       :document="activeDocument"
@@ -637,7 +658,7 @@ void projectCatalog.load().catch(() => undefined)
       @changed="workspace.refreshWorkspaceDocument"
     />
     <UploadPopup
-      v-if="canAdd"
+      v-if="canImportExcel"
       ref="upload"
       :upload-url="store.getUploadUrl"
       :can-view-audits="canViewAudits"
@@ -652,10 +673,12 @@ void projectCatalog.load().catch(() => undefined)
       :collection-path="store.getUploadUrl"
     />
     <DoorsExportPopup
-      v-if="doorsAvailability?.allowed"
+      v-if="doorsEnabled && doorsAvailability?.allowed"
       ref="doorsExport"
       :project="project"
       :available="doorsAvailability.available"
+      :unavailable-reason="doorsAvailability.unavailable_reason"
+      :lock-default="doorsAvailability.module_path_editable === false"
       :default-path="doorsAvailability.default_module_path"
     />
   </template>

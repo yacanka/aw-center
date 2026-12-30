@@ -55,7 +55,7 @@ async function syntheticSession(page: Page, persona: Persona) {
         {
           slug: 'ozgur',
           name: 'OZGUR',
-          capabilities: ['compliance'],
+          capabilities: ['certification', 'office', 'doors', 'docproof', 'teamcenter'],
           roles: {
             compliance: persona === 'editor' ? 'editor' : 'viewer',
             organization: null,
@@ -80,6 +80,8 @@ async function syntheticSession(page: Page, persona: Persona) {
                 id: followId,
                 document_id: documentId,
                 project: 'ozgur',
+                can_integrate: true,
+                issue_check_providers: ['docproof', 'teamcenter'],
                 document_no: document.document_no,
                 cover_page_no: document.cover_page.number
               }

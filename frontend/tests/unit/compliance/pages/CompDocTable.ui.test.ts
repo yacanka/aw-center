@@ -14,7 +14,7 @@ import { saveBlobAsFile } from '@/shared/services/download'
 
 const project = vi.hoisted(() => ({
   slug: 'hys',
-  capabilities: ['compliance'],
+  capabilities: ['certification', 'office', 'doors', 'docproof', 'teamcenter'],
   issue_check_providers: ['docproof'],
   roles: { compliance: 'manager' },
   compliance_permissions: undefined as CompliancePermission[] | undefined
@@ -26,7 +26,12 @@ vi.mock('@/shared/services/notify', () => ({ notifyError, notifySuccess: vi.fn()
 vi.mock('@/features/projects/stores/projectCatalog', () => ({
   useProjectCatalogStore: () => ({
     status: 'ready',
-    projects: [project, { ...project, slug: 'other' }],
+    projects: [
+      project,
+      { ...project, slug: 'other', capabilities: ['certification'], issue_check_providers: [] }
+    ],
+    hasFeature: (slug: string, feature: string) =>
+      slug === project.slug ? project.capabilities.includes(feature) : feature === 'certification',
     load: async () => {}
   })
 }))
@@ -77,6 +82,7 @@ async function mountTable(
       return { data: { provider: 'numarator', configured: true, available: false, formats: [] } }
     if (url.endsWith('/options/')) return page([])
     if (url.endsWith('/a/')) return detail
+    if (url.startsWith('projects/other/')) return page([{ ...row, project_slug: 'other' }])
     return page([row], 9)
   })
   notifyError.mockClear()
@@ -85,6 +91,7 @@ async function mountTable(
       plugins: [createPinia(), router],
       stubs: {
         NDataTable: table,
+        NCard: { template: '<div><slot /></div>' },
         NDropdown: { name: 'NDropdown', props: ['options'], template: '<n-dropdown-stub />' },
         NText: true,
         NFlex: true,
@@ -146,6 +153,38 @@ it.each([
     }
   }
 )
+
+it('hides Office, DOORS and issue actions on project change while keeping add access', async () => {
+  const { wrapper, router } = await mountTable({}, undefined, ['read', 'add', 'integrate'])
+  try {
+    expect(wrapper.getComponent(CompDocTableToolbar).props()).toMatchObject({
+      canImport: true,
+      canExportExcel: true,
+      canImportDoors: true,
+      issueProviders: ['docproof']
+    })
+    await router.push('/other')
+    await flushPromises()
+    expect(wrapper.getComponent(CompDocTableToolbar).props()).toMatchObject({
+      canCreate: true,
+      canImport: false,
+      canExportExcel: false,
+      canImportDoors: false,
+      canExportDoors: false,
+      issueProviders: []
+    })
+    expect(wrapper.findComponent(DoorsImportPopup).exists()).toBe(false)
+    expect(wrapper.findComponent(UploadPopup).exists()).toBe(false)
+    expect(
+      get.mock.calls.some(([url]) => url.includes('other/compliance-documents/exports/doors/'))
+    ).toBe(false)
+    await wrapper.get('button').trigger('contextmenu')
+    const options = wrapper.getComponent({ name: 'NDropdown' }).props('options')
+    expect(options.map(({ key }: { key: string }) => key)).toEqual(['open', 'mail'])
+  } finally {
+    wrapper.unmount()
+  }
+})
 
 it('hides numbering on project change and ignores the previous project response', async () => {
   const { wrapper, router } = await mountTable({})

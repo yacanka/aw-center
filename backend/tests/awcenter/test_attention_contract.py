@@ -35,6 +35,7 @@ class AttentionContractTests(CatalogTestMixin, TestCase):
         self.client.force_login(self.user)
         self.audit = create_partial_audit()
         self.role = grant_project_role(self.user, self.audit.project, "compliance", "viewer")
+        self.role.save(permissions=["read", "integrate"])
         grant_project_role(self.user, self.audit.project, "jira", "viewer")
         self.doc = self.document(self.audit.project, 1)
         self.follow = DocumentFollow.objects.create(id=UUID(int=2), document=self.doc, user=self.user)
@@ -93,6 +94,13 @@ class AttentionContractTests(CatalogTestMixin, TestCase):
             self.assertNotIn("private", json.dumps(payload))
             rows.append({"status": status, "error": payload})
         return rows
+
+    def test_revoking_integration_hides_revision_but_preserves_due_alert(self):
+        self.role.save(permissions=["read"])
+        items = self.client.get("/api/attention/").json()["items"]
+        kinds = {item["kind"] for item in items}
+        self.assertIn("compliance_overdue", kinds)
+        self.assertNotIn("compliance_revision", kinds)
 
     def test_revoked_project_rows_do_not_hide_authorized_follows(self):
         revoked = Project.objects.get(slug="aesa")

@@ -5,7 +5,8 @@ async function openRegister(
   page: Page,
   theme: 'light' | 'dark',
   integrate = true,
-  providers: IssueProvider[] = ['docproof', 'teamcenter']
+  providers: IssueProvider[] = ['docproof', 'teamcenter'],
+  office = true
 ) {
   const calls: { dp: string[]; tc: string[] } = { dp: [], tc: [] }
   await page.route('**/api/**', async (route) => {
@@ -29,7 +30,7 @@ async function openRegister(
         {
           slug: 'atlas',
           name: 'Atlas',
-          capabilities: ['compliance'],
+          capabilities: ['certification', ...providers, ...(office ? ['office'] : [])],
           roles: { compliance: 'viewer', jira: null, organization: null },
           issue_check_providers: providers,
           compliance_permissions: integrate ? ['read', 'integrate'] : ['read']
@@ -149,6 +150,34 @@ for (const theme of ['light', 'dark'] as const) {
   }
 }
 
+for (const [code, message] of [
+  ['DOCPROOF_PUBLISHED_REVISION_UNAVAILABLE', 'EDMS’te yayımlandı, son revizyon doğrulanamadı'],
+  ['DOCPROOF_INCOMPLETE_RESULTS', 'Sonuçlar eksik'],
+  ['AMBIGUOUS_COMPANY', 'Belge numarası birden fazla şirkete ait']
+]) {
+  test(`shows ${code} without an unverified revision`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 })
+    await openRegister(page, 'dark')
+    let lookups = 0
+    await page.route('**/docproof/search/**', (route) => {
+      lookups++
+      return route.fulfill({
+        status: code === 'AMBIGUOUS_COMPANY' ? 409 : 502,
+        json: { code, detail: 'Verification unavailable' }
+      })
+    })
+    const issue = page.locator('.issue-trigger').first()
+    await issue.click()
+    const dialog = page.getByRole('dialog', { name: 'Revizyon kontrolü' })
+    await dialog.getByRole('button', { name: 'Revizyonları kontrol et · DocProof' }).click()
+    await expect(dialog).toContainText(message)
+    await expect(dialog).not.toContainText('Yayımlanmadı')
+    await expect(issue).not.toContainText('≠')
+    expect(lookups).toBe(1)
+    expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+  })
+}
+
 test('bulk menu checks only the selected provider', async ({ page }) => {
   const calls = await openRegister(page, 'light')
   await page.getByRole('button', { name: 'Revizyonları kontrol et' }).click()
@@ -263,9 +292,13 @@ test('read-only users see recorded issues without lookup controls', async ({ pag
 test('a project with no issue providers displays recorded issues without lookup controls', async ({
   page
 }) => {
-  const calls = await openRegister(page, 'light', true, [])
+  const calls = await openRegister(page, 'light', true, [], false)
   await expect(page.getByText('ATL-027-04').first()).toBeVisible()
   await expect(page.locator('.issue-trigger')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Revizyonları kontrol et' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Dışa aktar', exact: true })).toHaveCount(0)
+  await page.getByText('ATL-027-04').first().click({ button: 'right' })
+  await expect(page.getByText('Çalışma alanını aç', { exact: true })).toBeVisible()
+  await expect(page.getByText('Kapak sayfası oluştur')).toHaveCount(0)
   expect(calls).toEqual({ dp: [], tc: [] })
 })

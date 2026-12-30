@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import { useInterfaceText } from '@/features/session/composables/useInterfaceText'
@@ -15,14 +15,17 @@ const props = defineProps<{
   show: boolean
   document: ICompDoc
   project: string
+  issueProviders: IssueProvider[]
 }>()
 
 const t = useInterfaceText()
 const monitor = useFollowMonitor()
+const warning = computed(() => monitor?.status(props.project, props.issueProviders))
 const connect = useConnectionPrompt()
 const connecting = ref(false)
 async function reconnect(provider: IssueProvider) {
-  if (connecting.value || !monitor || !props.show) return
+  if (connecting.value || !monitor || !props.show || !props.issueProviders.includes(provider))
+    return
   connecting.value = true
   try {
     if (await connect(provider)) await monitor.refresh()
@@ -85,25 +88,27 @@ function toggle() {
           <p>
             {{
               t(
-                'Follow this document to see revision differences and late deliveries in the Action Center.'
+                issueProviders.length
+                  ? 'Follow this document to see revision differences and late deliveries in the Action Center.'
+                  : 'Follow this document to see late deliveries in the Action Center.'
               )
             }}
           </p>
-          <n-text depth="3">{{
+          <n-text v-if="issueProviders.length" depth="3">{{
             t(
-              'AW Center checks the document and cover every 30 minutes while the app is open, using your DocProof and Teamcenter connections.'
+              'AW Center checks the document and cover every 30 minutes while the app is open, using the revision sources available in this project.'
             )
           }}</n-text>
         </n-card>
       </n-spin>
-      <n-alert v-if="following && monitor?.unavailable.value" type="warning">
+      <n-alert v-if="following && warning?.unavailable" type="warning">
         {{
           t(
             'Some revision checks could not finish. Check your connections or try again from the document table.'
           )
         }}
         <n-button
-          v-for="provider in monitor.disconnectedProviders?.value"
+          v-for="provider in warning.disconnectedProviders"
           :key="provider"
           :disabled="connecting"
           @click="reconnect(provider)"

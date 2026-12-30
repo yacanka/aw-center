@@ -40,6 +40,7 @@ const rows = computed(() =>
       name: ISSUE_PROVIDER_LABELS[key],
       short: key === 'docproof' ? 'DP' : 'TC',
       result,
+      showExplanation: Boolean(result?.error) && status?.type === 'warning',
       status,
       colors: color ? accessibleTagColors(color, theme.value.cardColor) : undefined
     }
@@ -60,6 +61,8 @@ function describe(
   result: IssueResult | null
 ): { type: 'default' | 'success' | 'warning' | 'error'; icon: string; label: string } {
   if (!result) return { type: 'default', icon: '…', label: t('Checking') }
+  if (result.error === 'Published, revision unavailable' || result.error === 'Ambiguous company')
+    return { type: 'warning', icon: '!', label: t(result.error) }
   if (result.error) return { type: 'error', icon: '!', label: t(result.error) }
   if (!result.issue) return { type: 'default', icon: '—', label: t('No released issue') }
   const same = result.issue === props.expected
@@ -165,7 +168,7 @@ function close() {
           <strong>{{ row.name }}</strong>
           <strong>{{ row.result?.issue }}</strong>
           <n-tag
-            v-if="row.status"
+            v-if="row.status && !row.showExplanation"
             :type="row.status.type"
             :color="row.colors"
             size="small"
@@ -173,6 +176,9 @@ function close() {
             >{{ row.status.icon }} {{ row.status.label }}</n-tag
           >
         </div>
+        <n-text v-if="row.showExplanation" type="warning" role="status">
+          {{ row.status?.label }}
+        </n-text>
         <n-text v-if="row.key === 'teamcenter' && row.result?.issue" class="issue-time">
           {{ t('Release date') }}
           {{ row.result.releasedAt ? formatTurkishDateTime(row.result.releasedAt) : '—' }}

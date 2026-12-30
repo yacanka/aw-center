@@ -14,12 +14,16 @@ from rest_framework.exceptions import NotFound
 
 from awcenter.cache_locks import atomic_cache_add, cache_entry_lock
 from integrations.connections import service as connections
-from integrations.docproof import normalize_document_number, search_document_issue
+from integrations.docproof import (
+    DocProofIncompleteResults, DocProofPublishedRevisionUnavailable, normalize_document_number, search_document_issue,
+)
 from integrations.teamcenter.exceptions import TeamcenterAuthenticationError, TeamcenterError
 from integrations.teamcenter.revisions import published_revision
+from orgs.access_policy import (
+    authorized_compliance_project_ids, require_compliance_permission, require_project_features,
+)
 
-from orgs.access_policy import authorized_compliance_project_ids, require_compliance_permission
-
+from .dashboard_access import AmbiguousCompany, require_unique_document_company
 from .follows import active_follows
 from .models import RevisionCheck
 from .reset_guard import reset_sensitive_write
@@ -29,6 +33,7 @@ from .services import VersionConflict
 @dataclass(frozen=True)
 class Subject:
     follow_id: UUID
+    project_id: int
     target: str
     number: str
     issue: str
@@ -36,14 +41,16 @@ class Subject:
     cover_version: int
 
 
-def _subjects(user, number, *, lock=False):
-    """Include all followed occurrences of the same number, including shared covers."""
+def _subjects(user, project_id, provider, number, *, lock=False):
+    """Share evidence only among matching follows in the same authorized project."""
     follows = active_follows(user).filter(
         Q(document__document_no=number) | Q(document__cover_page__number=number),
+        document__project_id=project_id,
+        document__project__module_links__domain=provider,
         document__project_id__in=authorized_compliance_project_ids(user, "integrate"),
     ).order_by("document_id")
     if lock:
-        follows = follows.select_for_update(of=("self", "document", "document__cover_page"))
+        follows = follows.select_for_update(of=("self", "document", "document__project", "document__cover_page"))
     subjects = {}
     for follow in follows:
         document = follow.document
@@ -54,7 +61,7 @@ def _subjects(user, number, *, lock=False):
         ):
             if (identifier or "").strip() == number:
                 subjects[follow.pk, target] = Subject(
-                    follow.pk, target, number, (issue or "").strip(), document.version, cover.version,
+                    follow.pk, project_id, target, number, (issue or "").strip(), document.version, cover.version,
                 )
     return subjects
 
@@ -78,9 +85,11 @@ def _record(user, provider, version, requested, subjects, published, checked_at)
     _, current = connections.fence_credential(user, provider, with_version=True)
     if current != version:
         raise connections.connection_changed()
-    active = _subjects(user, subjects[requested].number, lock=True)
+    subject = subjects[requested]
+    active = _subjects(user, subject.project_id, provider, subject.number, lock=True)
     if active.get(requested) != subjects[requested]:
         raise VersionConflict("The followed document changed during the revision check.")
+    require_unique_document_company(subject.project_id, provider, subject.number)
     # The credential and matching follows are locked. Write shared covers together
     # and preserve newer results even if a previous request outlived its cache lock.
     newer = set(RevisionCheck.objects.filter(
@@ -109,16 +118,25 @@ def _response(number, *, issue=None, in_work=None, checked_at=None, error=None, 
 
 def check_revision(*, user, follow_id, target, number, provider, manual=False):
     requested = (follow_id, target)
-    subjects = _subjects(user, number)
-    if requested not in subjects:
-        follow = active_follows(user).filter(pk=follow_id).first()
-        if follow:
-            require_compliance_permission(user, follow.document.project, "integrate")
-            raise VersionConflict("The followed document number changed.")
+    follow = active_follows(user).filter(pk=follow_id).first()
+    if not follow:
         raise NotFound()
+    project = follow.document.project
+    require_compliance_permission(user, project, "integrate")
+    require_project_features(project, provider)
+    subjects = _subjects(user, project.pk, provider, number)
+    if requested not in subjects:
+        raise VersionConflict("The followed document number changed.")
     try:
+        require_unique_document_company(project.pk, provider, number)
         _, version = connections.require_credential(user, provider, with_version=True)
         return _check_connected(user, provider, version, requested, subjects, manual)
+    except AmbiguousCompany:
+        return _response(number, error="Ambiguous company")
+    except DocProofPublishedRevisionUnavailable:
+        return _response(number, error="Published, revision unavailable")
+    except DocProofIncompleteResults:
+        return _response(number, error="Incomplete results")
     except (connections.ConnectionsError, TeamcenterAuthenticationError):
         return _response(number, error="Connection required")
     except (RequestException, TeamcenterError):
@@ -127,7 +145,8 @@ def check_revision(*, user, follow_id, target, number, provider, manual=False):
 
 def _check_connected(user, provider, version, requested, subjects, manual):
     number = subjects[requested].number
-    key = "compliance:revision:" + sha256(f"{user.pk}:{provider}:{number}".encode()).hexdigest()
+    lookup_scope = f"{user.pk}:{subjects[requested].project_id}:{provider}:{number}"
+    key = "compliance:revision:" + sha256(lookup_scope.encode()).hexdigest()
     token = uuid4().hex
     if not atomic_cache_add(key, token, timeout=120):
         raise VersionConflict("A revision check for this number is already in progress.")

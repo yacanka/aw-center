@@ -4,13 +4,17 @@ import { fetchAllPages } from '@/shared/services/pagination'
 import type { IssueProvider, IssueResult } from './issueLookup'
 
 interface Follow {
-  can_integrate?: boolean
+  project: string
+  can_integrate: boolean
+  issue_check_providers: IssueProvider[]
   id: string
   document_no: string | null
   cover_page_no: string | null
 }
 
 export interface FollowTarget {
+  project: string
+  providers: IssueProvider[]
   follow_id: string
   target: 'document' | 'cover'
   number: string
@@ -42,7 +46,11 @@ export async function setFollowing(project: string, documentId: string, followin
   else await apiClient.delete(path)
 }
 
-/** One lookup per number. The server applies it to every matching personal follow. */
+export function followKey(project: string, number: string) {
+  return project + ':' + number
+}
+
+/** A number or shared cover belongs to one project, even when other projects reuse it. */
 export async function fetchFollowTargets(signal: AbortSignal) {
   const follows = await fetchAllPages<Follow>(
     async (page) => {
@@ -56,11 +64,19 @@ export async function fetchFollowTargets(signal: AbortSignal) {
   )
   const targets = new Map<string, FollowTarget>()
   for (const follow of follows) {
-    if (follow.can_integrate === false) continue
+    if (!follow.project || !follow.can_integrate || !follow.issue_check_providers?.length) continue
     for (const target of ['document', 'cover'] as const) {
       const number = (target === 'document' ? follow.document_no : follow.cover_page_no)?.trim()
-      if (number && !targets.has(number))
-        targets.set(number, { follow_id: follow.id, target, number })
+      if (!number) continue
+      const key = followKey(follow.project, number)
+      if (!targets.has(key))
+        targets.set(key, {
+          project: follow.project,
+          providers: follow.issue_check_providers,
+          follow_id: follow.id,
+          target,
+          number
+        })
     }
   }
   return { targets, hasFollows: follows.length > 0 }
@@ -74,7 +90,7 @@ export async function checkFollowTarget(
 ): Promise<IssueResult> {
   const { data } = await apiClient.post<RevisionCheck>(
     'compliance/follows/check/',
-    { ...target, provider, manual },
+    { follow_id: target.follow_id, target: target.target, number: target.number, provider, manual },
     { signal, timeout: 120_000 }
   )
   if (data.number !== target.number || !Array.isArray(data.in_work))

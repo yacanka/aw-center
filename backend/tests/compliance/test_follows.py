@@ -16,8 +16,9 @@ from rest_framework.test import APIClient
 from compliance.models import ComplianceDocument, CoverPage, DocumentFollow, RevisionCheck
 from integrations.connections.models import PersonalIntegrationConnection
 from integrations.connections.service import seal_credential
+from integrations.docproof import DocProofIncompleteResults, DocProofPublishedRevisionUnavailable
 from integrations.teamcenter.revisions import _published
-from orgs.models import Project, ProjectConfiguration, ProjectRoleAssignment
+from orgs.models import Project, ProjectCapability, ProjectRoleAssignment
 from tests.fixtures.workflow import CatalogTestMixin
 from users.dashboard_role import DASHBOARD_USER_GROUP
 
@@ -135,19 +136,55 @@ class FollowTests(CatalogTestMixin, TestCase):
         self.assertEqual(mail.outbox, [])
         self.lookup.assert_not_called()
 
+    def test_ambiguous_company_blocks_scoped_and_cached_checks_before_remote_lookup(self):
+        follow_id = self.follow()
+        self.check(follow_id)
+        before = RevisionCheck.objects.get(follow_id=follow_id)
+        self.lookup.reset_mock()
+        sibling = ComplianceDocument.objects.create(
+            project=self.project, document_name="Other", company="Another", document_no="T-1/B",
+            document_issue="3", cover_page=self.cover,
+        )
+        self.assertEqual(self.check(follow_id, manual=False).data["error"], "Ambiguous company")
+        self.lookup.assert_not_called()
+        self.assertEqual(RevisionCheck.objects.get(pk=before.pk).checked_at, before.checked_at)
+        with patch("integrations.docproof_views.search_response") as service:
+            response = self.client.get("/api/integrations/docproof/search/", {
+                "project_slug": self.project.slug, "document_no": "T-1",
+            })
+            self.assertEqual(response.data["code"], "AMBIGUOUS_COMPANY")
+            service.assert_not_called()
+        sibling.document_no = "t-1"
+        sibling.save()
+        with patch("integrations.teamcenter.views.execute") as service:
+            response = self.client.post("/api/integrations/teamcenter/document-issue/", {
+                "project_slug": self.project.slug, "document_number": "T-1",
+            }, format="json")
+            self.assertEqual(response.data["code"], "AMBIGUOUS_COMPANY")
+            self.assertEqual(self.check(follow_id, provider="teamcenter").data["error"], "Ambiguous company")
+            service.assert_not_called()
+        self.assertEqual(self.check(follow_id, target="cover", number="C-1").data["issue"], "2")
+
     def test_company_change_retires_only_that_documents_technical_evidence(self):
         follow_id = self.follow()
+        self.assertEqual(self.check(follow_id).data["issue"], "2")
         sibling = ComplianceDocument.objects.create(
             project=self.project, document_name="Other", company="Another", document_no="T-1",
             document_issue="3", cover_page=self.cover,
         )
         other = DocumentFollow.objects.create(document=sibling, user=self.user)
-        self.assertEqual(self.check(follow_id).status_code, 200)
+        # Simulate historical evidence from before the company collision guard.
+        RevisionCheck.objects.create(
+            follow=other, target="document", provider="docproof", number="T-1",
+            registered_issue="3", published_issue="4", checked_at=timezone.now(),
+        )
+        self.assertEqual(self.check(other.pk).data["error"], "Ambiguous company")
         self.assertEqual(self.check(follow_id, target="cover", number="C-1").status_code, 200)
         response = self.client.patch(self.url, {"company": "New", "version": 1}, format="json")
         self.assertEqual(response.status_code, 200, response.data)
         self.assertCountEqual(RevisionCheck.objects.filter(follow_id=follow_id).values_list("target", flat=True), ["cover"])
         self.assertCountEqual(RevisionCheck.objects.filter(follow=other).values_list("target", flat=True), ["cover", "document"])
+        self.assertEqual(RevisionCheck.objects.get(follow=other, target="document").published_issue, "4")
 
     def test_panel_change_retires_only_technical_evidence(self):
         follow_id = self.follow()
@@ -195,6 +232,30 @@ class FollowTests(CatalogTestMixin, TestCase):
         for expected in ("Not published", "Document not found", "Lookup failed", None):
             self.assertEqual(self.check(follow_id).data["error"], expected)
             self.assertEqual(self.items(), [])
+
+    def test_unverified_edms_revision_and_partial_results_keep_the_last_verified_issue(self):
+        follow_id = self.follow()
+        self.assertEqual(self.check(follow_id).data["issue"], "2")
+        before = RevisionCheck.objects.get(follow_id=follow_id)
+        self.lookup.side_effect = [DocProofPublishedRevisionUnavailable(), DocProofIncompleteResults()]
+        for expected in ("Published, revision unavailable", "Incomplete results"):
+            self.assertEqual(self.check(follow_id).data["error"], expected)
+            after = RevisionCheck.objects.get(pk=before.pk)
+            self.assertEqual((after.published_issue, after.checked_at), ("2", before.checked_at))
+
+    def test_company_collision_appearing_during_a_lookup_blocks_the_write(self):
+        follow_id = self.follow()
+
+        def collide(*args, **kwargs):
+            ComplianceDocument.objects.create(
+                project=self.project, document_name="Other", company="Other", document_no="T-1 /B",
+                cover_page=self.cover,
+            )
+            return 3, None
+
+        self.lookup.side_effect = collide
+        self.assertEqual(self.check(follow_id).data["error"], "Ambiguous company")
+        self.assertFalse(RevisionCheck.objects.exists())
 
     def test_blank_registered_issue_counts_as_difference_and_in_work_is_not_published(self):
         self.doc.document_issue = None
@@ -268,18 +329,17 @@ class FollowTests(CatalogTestMixin, TestCase):
     @patch("integrations.teamcenter.views.execute", return_value=Response({"results": []}))
     @patch("integrations.docproof_views.search_response", return_value=Response(3))
     def test_scoped_lookup_uses_only_the_project_enabled_provider(self, docproof, teamcenter):
+        self.project.module_links.filter(domain__in=("teamcenter", "docproof")).delete()
         scope = {"project_slug": self.project.slug}
         tc_url = "/api/integrations/teamcenter/document-issue/"
         dp_url = "/api/integrations/docproof/search/"
         self.assertEqual(self.client.get(dp_url, {**scope, "document_no": "T-1"}).status_code, 403)
         docproof.assert_not_called()
-        ProjectConfiguration.objects.update_or_create(
-            project=self.project, defaults={"issue_check_providers": ["docproof"]},
-        )
+        ProjectCapability.objects.create(project=self.project, domain="docproof")
         self.assertEqual(self.client.get(dp_url, {**scope, "document_no": "T-1"}).status_code, 200)
         self.assertEqual(self.client.post(tc_url, {**scope, "document_number": "T-1"}, format="json").status_code, 403)
         teamcenter.assert_not_called()
-        ProjectConfiguration.objects.filter(project=self.project).update(issue_check_providers=["teamcenter"])
+        self.project.module_links.filter(domain="docproof").update(domain="teamcenter")
         self.assertEqual(self.client.post(tc_url, {**scope, "document_number": "T-1"}, format="json").status_code, 200)
         self.assertEqual(self.client.get(dp_url, {**scope, "document_no": "T-1"}).status_code, 403)
         docproof.assert_called_once()
@@ -300,6 +360,43 @@ class FollowTests(CatalogTestMixin, TestCase):
         self.lookup.assert_not_called()
         self.assertEqual(self.check(follow_id).status_code, 200)
         self.assertFalse(RevisionCheck.objects.filter(follow=blocked).exists())
+
+    def test_same_number_in_two_authorized_projects_requires_separate_checks(self):
+        follow_id = self.follow()
+        other = Project.objects.get(slug="hrj")
+        ProjectRoleAssignment.objects.create(user=self.user, project=other, domain="compliance", role="editor")
+        sibling = ComplianceDocument.objects.create(
+            project=other, document_name="Other", document_no="T-1",
+            cover_page=CoverPage.objects.create(project=other, number="C-1"),
+        )
+        second = DocumentFollow.objects.create(user=self.user, document=sibling)
+        self.assertEqual(self.check(follow_id, manual=False).status_code, 200)
+        self.assertFalse(RevisionCheck.objects.filter(follow=second).exists())
+        self.assertEqual(self.check(second.pk, manual=False).status_code, 200)
+        self.assertEqual(self.lookup.call_count, 2)
+
+    def test_disabled_provider_hides_alerts_and_blocks_both_modes(self):
+        follow_id = self.follow()
+        self.assertEqual(self.check(follow_id).status_code, 200)
+        self.assertTrue(self.items())
+        self.project.module_links.filter(domain="docproof").delete()
+        self.assertEqual(self.items(), [])
+        result = self.client.get("/api/compliance/follows/").data["results"][0]
+        self.assertEqual(result["issue_check_providers"], ["teamcenter"])
+        for manual in (True, False):
+            self.assertEqual(self.check(follow_id, manual=manual).status_code, 403)
+        self.lookup.assert_called_once()
+
+    def test_provider_disabled_during_lookup_does_not_write_evidence(self):
+        follow_id = self.follow()
+
+        def disable(*args, **kwargs):
+            self.project.module_links.filter(domain="docproof").delete()
+            return 2, None
+
+        self.lookup.side_effect = disable
+        self.assertEqual(self.check(follow_id).status_code, 409)
+        self.assertFalse(RevisionCheck.objects.exists())
 
     def test_permission_loss_hides_results_and_prevents_lookups(self):
         follow_id = self.follow()

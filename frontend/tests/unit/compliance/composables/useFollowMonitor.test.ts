@@ -4,8 +4,13 @@ import { createFollowMonitor } from '@/features/compliance/composables/useFollow
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('@/shared/api/http', () => ({ apiClient: http }))
-const first = { id: 'one', document_no: 'D-01', cover_page_no: 'C-1' }
-const second = { id: 'two', document_no: 'D-02', cover_page_no: 'C-1' }
+const project = {
+  project: 'alpha',
+  can_integrate: true,
+  issue_check_providers: ['docproof', 'teamcenter']
+}
+const first = { ...project, id: 'one', document_no: 'D-01', cover_page_no: 'C-1' }
+const second = { ...project, id: 'two', document_no: 'D-02', cover_page_no: 'C-1' }
 const page = (results: unknown[], next: string | null = null, count = results.length) => ({
   data: { results, count, next, previous: null }
 })
@@ -26,6 +31,28 @@ beforeEach(() => {
 })
 afterEach(() => vi.useRealTimers())
 
+it('isolates identical numbers by project and scans only the enabled providers', async () => {
+  http.get.mockResolvedValue(
+    page([
+      { ...first, issue_check_providers: ['docproof'] },
+      { ...first, id: 'two', project: 'beta', issue_check_providers: ['teamcenter'] },
+      { ...first, id: 'three', project: 'closed', issue_check_providers: [] }
+    ])
+  )
+  const { user, monitor, session } = scope()
+  user.value = 1
+  await vi.advanceTimersByTimeAsync(0)
+  const calls = http.post.mock.calls.map(
+    ([, request]) => request.follow_id + ':' + request.provider
+  )
+  expect(calls.sort()).toEqual(['one:docproof', 'one:docproof', 'two:teamcenter', 'two:teamcenter'])
+  const signal = new AbortController().signal
+  expect(await monitor.manual('beta', 'docproof', 'D-01', signal)).toBeUndefined()
+  expect(await monitor.manual('beta', 'teamcenter', 'D-01', signal)).toMatchObject({ issue: 'A' })
+  expect(http.post.mock.calls.at(-1)?.[1].follow_id).toBe('two')
+  session.stop()
+})
+
 it('identifies the disconnected provider once and forgets it on account change', async () => {
   http.post.mockImplementation(async (_, target) => ({
     data: {
@@ -36,10 +63,15 @@ it('identifies the disconnected provider once and forgets it on account change',
   const { user, monitor, session } = scope()
   user.value = 1
   await vi.advanceTimersByTimeAsync(0)
-  expect(monitor.disconnectedProviders.value).toEqual(['teamcenter'])
-  expect(monitor.unavailable.value).toBe(true)
+  expect(monitor.status('alpha', ['docproof', 'teamcenter']).disconnectedProviders).toEqual([
+    'teamcenter'
+  ])
+  expect(monitor.status('alpha', ['docproof', 'teamcenter']).unavailable).toBe(true)
+  expect(monitor.status('alpha', ['docproof']).unavailable).toBe(false)
+  expect(monitor.status('alpha', []).disconnectedProviders).toEqual([])
+  expect(monitor.status('beta', ['teamcenter']).unavailable).toBe(false)
   user.value = undefined
-  expect(monitor.disconnectedProviders.value).toEqual([])
+  expect(monitor.status('alpha', ['docproof', 'teamcenter']).disconnectedProviders).toEqual([])
   session.stop()
 })
 
@@ -71,7 +103,9 @@ it('only scans signed-in eligible accounts, deduplicates covers across pages, an
   user.value = undefined
   await vi.advanceTimersByTimeAsync(30 * 60 * 1000)
   expect(http.get).toHaveBeenCalledTimes(3)
-  expect(await monitor.manual('docproof', 'D-01', new AbortController().signal)).toBeUndefined()
+  expect(
+    await monitor.manual('alpha', 'docproof', 'D-01', new AbortController().signal)
+  ).toBeUndefined()
   session.stop()
 })
 
@@ -80,15 +114,15 @@ it('uses a personal check only on a matching number and keeps other providers wo
   const { user, monitor, session } = scope()
   user.value = 1
   await vi.advanceTimersByTimeAsync(0)
-  expect(monitor.unavailable.value).toBe(true)
+  expect(monitor.status('alpha', ['docproof', 'teamcenter']).unavailable).toBe(true)
   expect(http.post).toHaveBeenCalledTimes(4)
   const signal = new AbortController().signal
-  expect(await monitor.manual('docproof', 'other', signal)).toBeUndefined()
+  expect(await monitor.manual('alpha', 'docproof', 'other', signal)).toBeUndefined()
   const releasedAt = '2026-10-25T23:05:00-04:00'
   http.post.mockResolvedValueOnce({
     data: { number: 'D-01', issue: 'A', in_work: ['B'], released_at: releasedAt }
   })
-  const result = await monitor.manual('teamcenter', 'D-01', signal)
+  const result = await monitor.manual('alpha', 'teamcenter', 'D-01', signal)
   expect(http.post).toHaveBeenLastCalledWith(
     'compliance/follows/check/',
     { follow_id: 'one', target: 'document', number: 'D-01', provider: 'teamcenter', manual: true },
@@ -109,7 +143,9 @@ it('fences a late follow list when the signed-in account changes', async () => {
   pending.resolve(page([first]))
   await vi.advanceTimersByTimeAsync(0)
   expect(http.post).not.toHaveBeenCalled()
-  expect(await monitor.manual('docproof', 'D-01', new AbortController().signal)).toBeUndefined()
+  expect(
+    await monitor.manual('alpha', 'docproof', 'D-01', new AbortController().signal)
+  ).toBeUndefined()
   session.stop()
 })
 
@@ -119,7 +155,7 @@ it('shares a pending scheduled lookup with a simultaneous manual check', async (
   const { user, monitor, session } = scope()
   user.value = 1
   await vi.advanceTimersByTimeAsync(0)
-  const manual = monitor.manual('docproof', 'D-01', new AbortController().signal)
+  const manual = monitor.manual('alpha', 'docproof', 'D-01', new AbortController().signal)
   expect(http.post).toHaveBeenCalledTimes(4)
   pending.resolve(result('D-01'))
   expect(await manual).toMatchObject({ issue: 'A' })
@@ -145,10 +181,12 @@ it('retries failed list requests on the next poll and allows direct lookups mean
   http.get.mockRejectedValueOnce(new Error('List unavailable'))
   user.value = 1
   await vi.advanceTimersByTimeAsync(0)
-  expect(monitor.unavailable.value).toBe(true)
-  expect(await monitor.manual('docproof', 'D-01', new AbortController().signal)).toBeUndefined()
+  expect(monitor.status('alpha', ['docproof', 'teamcenter']).unavailable).toBe(true)
+  expect(
+    await monitor.manual('alpha', 'docproof', 'D-01', new AbortController().signal)
+  ).toBeUndefined()
   await vi.advanceTimersByTimeAsync(30 * 60 * 1000)
-  expect(monitor.unavailable.value).toBe(false)
+  expect(monitor.status('alpha', ['docproof', 'teamcenter']).unavailable).toBe(false)
   expect(http.post).toHaveBeenCalledTimes(4)
   session.stop()
 })
@@ -159,7 +197,7 @@ it('discards results of a manual lookup when the account changes', async () => {
   await vi.advanceTimersByTimeAsync(0)
   const pending = Promise.withResolvers<unknown>()
   http.post.mockReturnValueOnce(pending.promise)
-  const manual = monitor.manual('docproof', 'D-01', new AbortController().signal)
+  const manual = monitor.manual('alpha', 'docproof', 'D-01', new AbortController().signal)
   user.value = undefined
   pending.resolve(result('D-01'))
   expect(await manual).toMatchObject({ issue: null, error: 'Lookup failed' })

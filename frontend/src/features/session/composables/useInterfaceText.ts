@@ -70,8 +70,10 @@ const turkish = {
   'Personal alerts': 'Kişisel bildirimler',
   'Follow this document to see revision differences and late deliveries in the Action Center.':
     'Revizyon farklarını ve geciken teslimleri Aksiyon Merkezi’nde görmek için bu belgeyi takip edin.',
-  'AW Center checks the document and cover every 30 minutes while the app is open, using your DocProof and Teamcenter connections.':
-    'AW Center açıkken belge ve kapak sayfası, kişisel DocProof ve Teamcenter bağlantılarınız üzerinden 30 dakikada bir kontrol edilir.',
+  'Follow this document to see late deliveries in the Action Center.':
+    'Geciken teslimleri Aksiyon Merkezi’nde görmek için bu belgeyi takip edin.',
+  'AW Center checks the document and cover every 30 minutes while the app is open, using the revision sources available in this project.':
+    'AW Center açıkken belge ve kapak sayfası, bu projede kullanabildiğiniz revizyon kaynakları üzerinden 30 dakikada bir kontrol edilir.',
   'Some revision checks could not finish. Check your connections or try again from the document table.':
     'Bazı revizyonlar kontrol edilemedi. Bağlantılarınızı kontrol edin veya belge tablosundan tekrar deneyin.',
   Language: 'Dil',
@@ -207,6 +209,8 @@ const turkish = {
   'Connection required': 'Bağlantı gerekli',
   'Lookup failed': 'Sorgulama başarısız',
   'Incomplete results': 'Sonuçlar eksik',
+  'Ambiguous company': 'Belge numarası birden fazla şirkete ait',
+  'Published, revision unavailable': 'EDMS’te yayımlandı, son revizyon doğrulanamadı',
   'Document not found': 'Belge bulunamadı',
   'Not published': 'Yayımlanmadı',
   Checking: 'Kontrol ediliyor',

@@ -101,7 +101,7 @@ it('resets activity pagination and ignores an older cursor page after switching 
 
 it('offers personal tracking and keeps dashboard-only DocProof access', async () => {
   const panel = mount(CompDocWorkspace, {
-    props: { ...props, canEdit: true, canDelete: false },
+    props: { ...props, canEdit: true, canDelete: false, issueProviders: ['docproof'] },
     global: {
       ...global,
       stubs: {
@@ -136,6 +136,8 @@ it('offers personal tracking and keeps dashboard-only DocProof access', async ()
   expect(
     panel.getComponent({ name: 'InlinePersonalIntegrationConnection' }).props('provider')
   ).toBe('docproof')
+  await panel.setProps({ issueProviders: [] })
+  expect(panel.findComponent({ name: 'InlinePersonalIntegrationConnection' }).exists()).toBe(false)
   session.getUser.dashboard_only = false
   await flushPromises()
   expect(tracking()).toBe(true)

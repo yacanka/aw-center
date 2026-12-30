@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { ref } from 'vue'
 import { createEmptyCompdoc } from '@/features/compliance/api/compdocCatalog'
 import CompDocTrackingPanel from '@/features/compliance/components/CompDocTrackingPanel.vue'
 
@@ -12,7 +11,10 @@ vi.mock('@/features/session/stores/session', () => ({
   useSessionStore: () => ({ getPreferences: { language: 'tr' } })
 }))
 vi.mock('@/features/compliance/composables/useFollowMonitor', () => ({
-  useFollowMonitor: () => ({ refresh, unavailable: ref(false) })
+  useFollowMonitor: () => ({
+    refresh,
+    status: () => ({ unavailable: false, disconnectedProviders: [] })
+  })
 }))
 const Slot = { template: '<div><slot /></div>' }
 const stubs = {
@@ -27,7 +29,7 @@ const stubs = {
 const doc = (id: string) => ({ ...createEmptyCompdoc(), id, version: 3 })
 function render(show = true) {
   return mount(CompDocTrackingPanel, {
-    props: { project: 'sample', document: doc('first'), show },
+    props: { project: 'sample', document: doc('first'), show, issueProviders: [] },
     global: { stubs }
   })
 }
@@ -46,6 +48,10 @@ it('lets a viewer toggle their own follow without modifying the document', async
   const path = 'projects/sample/compliance-documents/first/follow/'
   expect(http.get).toHaveBeenCalledExactlyOnceWith(path)
   expect(panel.get('button').text()).toBe('Takip et')
+  expect(panel.text()).toContain('Geciken teslimleri')
+  expect(panel.text()).not.toContain('30 dakikada')
+  await panel.setProps({ issueProviders: ['docproof'] })
+  expect(panel.text()).toContain('30 dakikada')
   await panel.get('button').trigger('click')
   await flushPromises()
   expect(http.put).toHaveBeenCalledExactlyOnceWith(path, {})

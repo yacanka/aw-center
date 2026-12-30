@@ -16,16 +16,15 @@
         :disabled="busy"
         directory-dnd
         ref="uploader"
-        :default-upload="false"
-        @change="onSelection"
+        :on-before-upload="beforeUpload"
         :max="1"
         accept=".xlsm,.xlsx"
         :custom-request="handleUploadReq"
       >
         <n-upload-dragger>
-          <n-text strong>{{
+          <n-button text :disabled="busy">{{
             errorText('Click or drag a workbook here', 'Dosyayı buraya sürükleyin veya seçin')
-          }}</n-text>
+          }}</n-button>
           <n-p depth="3" style="margin: 8px 0 0">{{
             errorText('.xlsx or .xlsm', '.xlsx veya .xlsm')
           }}</n-p>
@@ -33,17 +32,10 @@
       </n-upload>
       <n-alert v-if="fileError" type="error">{{ fileError }}</n-alert>
       <ImportProgressIndicator :progress="progress" />
-      <n-space justify="space-between">
+      <n-space justify="end">
         <n-button :disabled="busy" @click="setActive(false)">{{
           errorText('Cancel', 'Vazgeç')
         }}</n-button>
-        <n-button
-          type="primary"
-          :loading="busy"
-          :disabled="!workbook || busy"
-          @click="selectedId ? uploader?.submit(selectedId) : replaceWorkbook(workbook)"
-          >{{ errorText('Upload and review', 'Yükle ve incele') }}</n-button
-        >
       </n-space>
     </n-space>
   </n-modal>
@@ -121,12 +113,18 @@
         :show-file-list="false"
         :file-list="[]"
         :disabled="busy"
+        :max="1"
         accept=".xlsm,.xlsx"
         @change="onCorrection"
       >
-        <n-button :disabled="busy">{{
-          errorText('Choose corrected file', 'Düzeltilmiş dosyayı seç')
-        }}</n-button>
+        <n-upload-dragger>
+          <n-p depth="3">{{
+            errorText('Drop a corrected workbook here.', 'Düzeltilmiş dosyayı buraya bırakın.')
+          }}</n-p>
+          <n-button :disabled="busy">{{
+            errorText('Choose corrected file', 'Düzeltilmiş dosyayı seç')
+          }}</n-button>
+        </n-upload-dragger>
       </n-upload>
       <details>
         <summary>
@@ -197,7 +195,7 @@ import ImportProgressIndicator from './ImportProgressIndicator.vue'
 import ImportValidationErrors from './ImportValidationErrors.vue'
 import ImportFieldMapping from './ImportFieldMapping.vue'
 import TransferSteps from './TransferSteps.vue'
-import type { DataTableColumns, UploadInst, UploadOnChange } from 'naive-ui'
+import type { DataTableColumns, UploadFileInfo, UploadInst, UploadOnChange } from 'naive-ui'
 import { computed, ref, watch } from 'vue'
 import { errorText } from '@/shared/api/errorLanguage'
 import { useWorkbookSelection } from '@/shared/composables/useWorkbookSelection'
@@ -242,15 +240,14 @@ const {
 } = useCompdocImport(() => props.uploadUrl)
 
 const uploader = ref<UploadInst>()
-const selectedId = ref<string>()
-const onSelection: UploadOnChange = (event) => {
-  selectedId.value = event.fileList[0]?.id
-  selectWorkbook(event)
-}
 const { workbook, fileError, selectWorkbook, resetWorkbook } = useWorkbookSelection()
+function beforeUpload({ file }: { file: UploadFileInfo }) {
+  if (busy.value || pendingReceipt.value) return false
+  selectWorkbook({ fileList: [file] })
+  return !!workbook.value
+}
 const onCorrection: UploadOnChange = (event) => {
   if (busy.value || pendingReceipt.value) return
-  selectedId.value = undefined
   selectWorkbook(event)
   void replaceWorkbook(workbook.value)
 }

@@ -1,11 +1,15 @@
 import { inject, provide, ref, watch, type InjectionKey } from 'vue'
 import { mapWithConcurrencyLimit } from '@/shared/utils/concurrency'
 import { usePolling } from '@/shared/composables/usePolling'
-import { checkFollowTarget, fetchFollowTargets, type FollowTarget } from '../api/compdocFollows'
+import {
+  checkFollowTarget,
+  fetchFollowTargets,
+  followKey,
+  type FollowTarget
+} from '../api/compdocFollows'
 import type { IssueProvider, IssueResult } from '../api/issueLookup'
 
 const INTERVAL = 30 * 60 * 1000
-const PROVIDERS = ['docproof', 'teamcenter'] as const
 
 const monitorKey: InjectionKey<ReturnType<typeof createFollowMonitor>> = Symbol('documentFollows')
 
@@ -20,8 +24,21 @@ export function useFollowMonitor() {
 /** Keep one in-memory index per signed-in user, with no background work after logout. */
 export function createFollowMonitor(account: () => number | undefined) {
   const attentionVersion = ref(0)
-  const unavailable = ref(false)
-  const disconnectedProviders = ref<IssueProvider[]>([])
+  const listUnavailable = ref(false)
+  const failures = ref(new Set<string>())
+  const disconnected = ref(new Set<string>())
+
+  function status(project: string, providers: IssueProvider[]) {
+    return {
+      unavailable:
+        providers.length > 0 &&
+        (listUnavailable.value ||
+          providers.some((provider) => failures.value.has(followKey(project, provider)))),
+      disconnectedProviders: providers.filter((provider) =>
+        disconnected.value.has(followKey(project, provider))
+      )
+    }
+  }
   const polling = usePolling(refresh, INTERVAL)
   let index = { targets: new Map<string, FollowTarget>(), hasFollows: false }
   let loading: ReturnType<typeof loadIndex> | undefined
@@ -43,7 +60,7 @@ export function createFollowMonitor(account: () => number | undefined) {
     manual: boolean,
     signal: AbortSignal
   ) {
-    const key = provider + ':' + target.number
+    const key = provider + ':' + followKey(target.project, target.number)
     const active = pending.get(key)
     if (active) return active
     const request = checkFollowTarget(target, provider, manual, signal).finally(() => {
@@ -59,11 +76,12 @@ export function createFollowMonitor(account: () => number | undefined) {
       if (signal.aborted) return false
       const hadFollows = index.hasFollows
       index = updated
-      unavailable.value = false
-      disconnectedProviders.value = []
+      listUnavailable.value = false
+      failures.value.clear()
+      disconnected.value.clear()
       return updated.hasFollows || hadFollows
     } catch {
-      if (!signal.aborted) unavailable.value = true
+      if (!signal.aborted) listUnavailable.value = true
       return false
     }
   }
@@ -78,33 +96,27 @@ export function createFollowMonitor(account: () => number | undefined) {
     if (signal.aborted) return
     loading = undefined
     if (needsScan) {
-      const disconnected = new Set<IssueProvider>()
       await mapWithConcurrencyLimit([...index.targets.values()], 2, (target) =>
-        Promise.all(PROVIDERS.map((provider) => scan(target, provider, signal, disconnected)))
+        Promise.all(target.providers.map((provider) => scan(target, provider, signal)))
       )
       if (signal.aborted) return
-      disconnectedProviders.value = [...disconnected]
       // A numberless follow can still produce an overdue delivery reminder.
       attentionVersion.value++
     }
     polling.schedule(true)
   }
 
-  async function scan(
-    target: FollowTarget,
-    provider: IssueProvider,
-    signal: AbortSignal,
-    disconnected: Set<IssueProvider>
-  ) {
-    if (signal.aborted || disconnected.has(provider)) return
+  async function scan(target: FollowTarget, provider: IssueProvider, signal: AbortSignal) {
+    const key = followKey(target.project, provider)
+    if (signal.aborted || disconnected.value.has(key)) return
     try {
       const { error } = await check(target, provider, false, signal)
       if (signal.aborted) return
-      if (error === 'Connection required') disconnected.add(provider)
+      if (error === 'Connection required') disconnected.value.add(key)
       if (error && error !== 'Document not found' && error !== 'Not published')
-        unavailable.value = true
+        failures.value.add(key)
     } catch {
-      if (!signal.aborted) unavailable.value = true
+      if (!signal.aborted) failures.value.add(key)
     }
   }
 
@@ -113,8 +125,9 @@ export function createFollowMonitor(account: () => number | undefined) {
     (id, _, cleanup) => {
       index.targets.clear()
       index.hasFollows = false
-      disconnectedProviders.value = []
-      unavailable.value = false
+      disconnected.value.clear()
+      failures.value.clear()
+      listUnavailable.value = false
       cleanup(stop)
       if (id) void refresh()
     },
@@ -122,6 +135,7 @@ export function createFollowMonitor(account: () => number | undefined) {
   )
 
   async function manual(
+    project: string,
     provider: IssueProvider,
     number: string,
     signal: AbortSignal
@@ -132,8 +146,8 @@ export function createFollowMonitor(account: () => number | undefined) {
       if (loading) await loading
       current.signal.throwIfAborted()
       signal.throwIfAborted()
-      const target = index.targets.get(number)
-      if (!target) return
+      const target = index.targets.get(followKey(project, number))
+      if (!target?.providers.includes(provider)) return
       const result = await check(target, provider, true, signal)
       current.signal.throwIfAborted()
       if (!signal.aborted) attentionVersion.value++
@@ -144,5 +158,5 @@ export function createFollowMonitor(account: () => number | undefined) {
     }
   }
 
-  return { refresh, attentionVersion, manual, unavailable, disconnectedProviders }
+  return { refresh, attentionVersion, manual, status }
 }

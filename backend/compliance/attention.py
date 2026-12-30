@@ -7,6 +7,8 @@ from django.db.models import F, Q, Value
 from django.db.models.functions import Coalesce, Trim
 from django.utils import timezone
 
+from orgs.access_policy import authorized_compliance_project_ids
+
 from .follows import active_follows
 from .models import RevisionCheck
 
@@ -23,6 +25,8 @@ def compliance_attention_items(user, item_factory, visible):
     # while the identity and registered issue still match the checked snapshot.
     revisions = RevisionCheck.objects.filter(
         follow__in=follows,
+        follow__document__project_id__in=authorized_compliance_project_ids(user, "integrate"),
+        follow__document__project__module_links__domain=F("provider"),
     ).exclude(published_issue="").exclude(published_issue=F("registered_issue")).filter(
         _matches(RevisionCheck.Target.DOCUMENT, "document_no", "document_issue")
         | _matches(RevisionCheck.Target.COVER, "cover_page__number", "cover_page__issue")

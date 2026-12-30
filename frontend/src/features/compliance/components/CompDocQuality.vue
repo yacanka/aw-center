@@ -21,7 +21,12 @@ import {
   type QualitySeverity
 } from '../models/qualityRules'
 
-const props = defineProps<{ project: string; query: PaginationQuery; selection: string[] }>()
+const props = defineProps<{
+  canExport: boolean
+  project: string
+  query: PaginationQuery
+  selection: string[]
+}>()
 const emit = defineEmits<{ close: []; open: [id: string] }>()
 const t = useInterfaceText()
 const session = useSessionStore()
@@ -51,6 +56,7 @@ const error = ref<ErrorFeedback>('')
 let pending: AbortController | undefined
 
 async function run(action: 'check' | 'export') {
+  if (action === 'export' && !props.canExport) return
   pending?.abort()
   pending = new AbortController()
   const { signal } = pending
@@ -216,6 +222,7 @@ const columns = computed<DataTableColumns<QualityFinding>>(() => [
           t('Recheck')
         }}</n-button>
         <n-button
+          v-if="canExport"
           :title="t('Export all results in this scope')"
           :loading="busy === 'export'"
           :disabled="!!busy || !report"

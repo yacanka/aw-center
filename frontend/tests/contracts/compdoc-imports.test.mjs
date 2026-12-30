@@ -436,7 +436,23 @@ test('CompDoc UI gates every mutation with independent project permissions', asy
     /canNumberExisting = computed\(\(\) => canOpenAllocations\.value && canChange\.value\)/
   )
   assert.doesNotMatch(table, /hasEffectiveRole|_compdoc/)
-  assert.match(table, /<UploadPopup\s+v-if="canAdd"/)
+  assert.match(
+    table,
+    /officeEnabled = computed\(\(\) => projectCatalog\.hasFeature\(project\.value, 'office'\)/
+  )
+  assert.match(
+    table,
+    /doorsEnabled = computed\(\(\) => projectCatalog\.hasFeature\(project\.value, 'doors'\)/
+  )
+  assert.match(table, /canImportExcel = computed\(\(\) => officeEnabled\.value && canAdd\.value\)/)
+  assert.match(
+    table,
+    /canImportDoors = computed\(\(\) => doorsEnabled\.value && canWriteWithIntegration\.value\)/
+  )
+  assert.match(table, /<UploadPopup\s+v-if="canImportExcel"/)
+  assert.match(table, /:can-export-excel="officeEnabled"/)
+  assert.match(table, /:can-export="officeEnabled"/)
+  assert.match(toolbar, /v-if="exportOptions.length"/)
   assert.match(table, /<DoorsImportPopup\s+v-if="canImportDoors"/)
   assert.match(table, /canIntegrate\.value\s*\? \(activeProject\.value\?\.issue_check_providers/)
   assert.match(toolbar, /v-if="issueOptions.length"/)

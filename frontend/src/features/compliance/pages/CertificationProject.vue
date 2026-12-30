@@ -53,7 +53,7 @@ load()
     :preferences="viewPreferences(session.getUser.id, 'dashboard-filter', project)"
     :load-dashboard="fetchCompdocDashboard"
     :load-risks="fetchDashboardRisks"
-    :load-presentation="fetchPresentation"
+    :load-presentation="catalog.hasFeature(project, 'office') ? fetchPresentation : undefined"
     :theme-name="themeName"
     :timeline-display="settings.state"
     :show-slice-labels="settings.state.showSliceLabels"

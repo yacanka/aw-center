@@ -30,7 +30,7 @@ const HELP_BY_TAB: Record<string, TabHelp> = {
     sections: [
       section(
         'Revision checks',
-        'AW Center compares the document and cover with published DocProof and released Teamcenter revisions using your connections.'
+        'AW Center checks the document and cover using the revision sources available in this project.'
       ),
       section(
         'Late delivery',
@@ -53,9 +53,13 @@ const HELP_BY_TAB: Record<string, TabHelp> = {
   }
 }
 
-const props = defineProps<{ tab: string; active: boolean }>()
+const props = defineProps<{ tab: string; active: boolean; checks?: boolean }>()
 const show = ref(false)
-const help = computed(() => HELP_BY_TAB[props.tab] || HELP_BY_TAB.overview)
+const help = computed(() => {
+  const tab = HELP_BY_TAB[props.tab] || HELP_BY_TAB.overview
+  if (props.tab !== 'tracking' || props.checks) return tab
+  return { ...tab, sections: tab.sections.filter((item) => item.title !== 'Revision checks') }
+})
 
 watch(
   () => props.active,

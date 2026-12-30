@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useThemeVars } from 'naive-ui'
 import { Delete24Regular } from '@vicons/fluent'
+import type { IssueProvider } from '../api/issueLookup'
 import type { ICompDoc } from '@/features/compliance/models/compdocs'
 import { useSessionStore } from '@/features/session/stores/session'
 import InlinePersonalIntegrationConnection from '@/features/integrations/components/InlinePersonalIntegrationConnection.vue'
@@ -24,6 +25,7 @@ const props = defineProps<{
   show: boolean
   document: ICompDoc | null
   project: string
+  issueProviders: IssueProvider[]
   canEdit: boolean
   canDelete: boolean
   initialTab?: WorkspaceTab
@@ -114,7 +116,13 @@ watch([canFollow, () => props.canEdit], ([tracking, edit]) => {
             @edit="emit('edit', document)"
           />
           <InlinePersonalIntegrationConnection
-            v-if="show && activeTab === 'overview' && canEdit && session.getUser.dashboard_only"
+            v-if="
+              show &&
+              activeTab === 'overview' &&
+              canEdit &&
+              session.getUser.dashboard_only &&
+              issueProviders.includes('docproof')
+            "
             provider="docproof"
             name="DocProof"
           />
@@ -127,9 +135,14 @@ watch([canFollow, () => props.canEdit], ([tracking, edit]) => {
         >
           <div class="workspace-pane-heading">
             <n-text strong>Tracking & alerts</n-text>
-            <CompDocContextHelp tab="tracking" :active="show && activeTab === 'tracking'" />
+            <CompDocContextHelp
+              tab="tracking"
+              :checks="issueProviders.length > 0"
+              :active="show && activeTab === 'tracking'"
+            />
           </div>
           <CompDocTrackingPanel
+            :issue-providers="issueProviders"
             :show="show && activeTab === 'tracking'"
             :document="document"
             :project="project"
