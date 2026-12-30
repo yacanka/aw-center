@@ -1,10 +1,11 @@
 """Exercise real export endpoints and job fencing with an in-process DOORS boundary."""
 
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
@@ -18,8 +19,9 @@ from awcenter.job_executors import resolve_worker_executor
 from compliance.doors_export_access import APPLY_KIND, PREVIEW_KIND, approved_databases
 from compliance.doors_export_plan import FIELDS
 from compliance.models import ComplianceDocument, CoverPage, DocumentPurgeAudit, DoorsExportBinding, DoorsImportMapping
-from integrations.doors.compliance_export import ApplyResult, TargetRow, TargetSnapshot
-from integrations.doors.exceptions import DoorsOperationError
+from integrations.doors import DoorsClient, DoorsClientConfig
+from integrations.doors.compliance_export import ApplyResult, TargetRow, TargetSnapshot, apply_target, read_target
+from integrations.doors.exceptions import DoorsDxlError, DoorsOperationError
 from jobs.models import Job, JobStatus
 from jobs.worker import claim_specific_job, execute_claimed_job
 from orgs.models import DoorsExportTarget, Panel, Project, ProjectCapability, ProjectConfiguration, ProjectRoleAssignment
@@ -366,6 +368,56 @@ class ComplianceDoorsExportTests(TestCase):
         self.assertFalse(DoorsExportBinding.objects.exists())
         replay = self.submit("apply", {"preview_job_id": str(preview.pk)})
         self.assertEqual(replay.data["id"], str(job.pk))
+        self.apply.assert_called_once()
+
+    def test_rejected_dxl_check_ends_preview_and_apply_without_dispatch_or_polling(self):
+        preview, _ = self.preview()
+        for action, kind, body, operation in (
+            ("preview", PREVIEW_KIND, {"module_path": PATH}, read_target),
+            ("apply", APPLY_KIND, {"preview_job_id": str(preview.pk)}, apply_target),
+        ):
+            client = DoorsClient(DoorsClientConfig())
+            application = client.transport.application = Mock()
+
+            def reject(script):
+                marker = re.search(r'oleSetResult\("(AW_DOORS_CHECK_FAILED\|[a-f0-9]+)"\)', script)
+                if marker:
+                    application.Result = marker.group(1)
+
+            application.runStr.side_effect = reject
+            with (
+                self.subTest(action=action),
+                patch(f"compliance.doors_export_executor.adapter.{operation.__name__}", operation),
+                patch("integrations.doors.compliance_export.execute_with_client", lambda run: run(client)),
+                patch.object(client.transport, "wait_for_result", return_value="") as wait,
+            ):
+                job = self.run_job(self.submit(action, body), kind)
+                detail = self.client.get(f"/api/jobs/{job.pk}/").data
+                self.assertEqual(detail["status"], JobStatus.FAILED)
+                self.assertEqual(detail["error_code"], "DOORS_DXL_FAILED")
+                self.assertIn("syntax", detail["message"])
+                self.assertNotIn(PATH, detail["message"])
+                self.assertFalse(detail["download_url"])
+                self.assertFalse(job.retryable)
+                self.assertFalse(DoorsExportBinding.objects.exists())
+                wait.assert_not_called()
+                application.runStr.assert_called_once()
+                self.assertIn("checkDXL(", application.runStr.call_args.args[0])
+
+    def test_dxl_timeout_reports_the_read_failure_but_never_retries_an_unconfirmed_write(self):
+        preview, _ = self.preview()
+        error = DoorsDxlError("private vendor text", reason="result_timeout")
+        self.read.side_effect = error
+        job = self.run_job(self.submit("preview", {"module_path": PATH}), PREVIEW_KIND)
+        self.assertEqual(job.status, JobStatus.FAILED)
+        self.assertEqual(job.error_code, "DOORS_DXL_FAILED")
+        self.assertEqual(job.message, error.public_message)
+        self.read.side_effect = self.read_target
+        self.apply.side_effect = error
+        job = self.run_job(self.submit("apply", {"preview_job_id": str(preview.pk)}), APPLY_KIND)
+        self.assertEqual(job.status, JobStatus.RECONCILIATION_REQUIRED)
+        self.assertNotIn("private", job.message)
+        self.assertFalse(job.retryable)
         self.apply.assert_called_once()
 
     def test_scope_dashboard_and_incompatible_schema_are_blocked(self):

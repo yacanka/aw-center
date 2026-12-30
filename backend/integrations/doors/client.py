@@ -34,8 +34,10 @@ class DoorsClient:
         self.transport.connect()
         return self
 
-    def run_dxl(self, body: str, result_mode: str | None = None) -> OperationResult:
-        """Execute generated DXL, echoing the complete script only in debug mode."""
+    def run_dxl(
+        self, body: str, result_mode: str | None = None, *, check_syntax: bool = False,
+    ) -> OperationResult:
+        """Execute generated DXL, optionally requiring a successful DOORS syntax check first."""
         mode = result_mode or self.config.result_mode
         result_file = self.create_result_file(mode)
         result_token = uuid4().hex if mode == RESULT_MODE_APPLICATION else ""
@@ -43,7 +45,7 @@ class DoorsClient:
             script = wrap_dxl(body, result_file, mode, result_token)
             if self.config.debug_dxl:
                 print(f"[DOORS run_dxl]\n{script}\n[/DOORS run_dxl]", flush=True)
-            execution = self.transport.run_dxl(script, result_file, mode, result_token)
+            execution = self.transport.run_dxl(script, result_file, mode, result_token, check_syntax=check_syntax)
             if not execution.lines or not any(execution.lines):
                 raise DoorsDxlError("DOORS returned an empty operation result.", reason="empty_result")
             errors = tuple(line for line in execution.lines if line.startswith("ERR\t"))

@@ -183,7 +183,7 @@ def _execute(script):
         # Export scripts contain private values and the destination snapshot.
         if client.config.debug_dxl:
             client.config = replace(client.config, debug_dxl=False)
-        return client.run_dxl(script)
+        return client.run_dxl(script, check_syntax=True)
 
     result = execute_with_client(run)
     if not result.ok:

@@ -177,7 +177,7 @@ web process'i COM çalıştırmaz. Gerçek bağlantı ilk kuyruk işi sırasınd
 | `DOORS_STARTUP_MEMORY_ERROR` | Masaüstündeki hata penceresini inceleyin, DOORS'u yeniden açın ve işi tekrar gönderin |
 | `DOORS_MULTIPLE_CLIENTS` | Aynı oturumda yalnız bir DOORS istemcisi bırakın |
 | `DOORS_OPEN_MODULE` / `DOORS_ATTRIBUTE_NOT_FOUND` | Modül yolu, okuma izni ve attribute isimleri |
-| `DOORS_DXL_FAILED` | `message` alanı sonuç boyutu, boş/bozuk çıktı, eksik tamamlanma işareti, sonuç timeout'u, UTF-8, geçici dosya veya OLE çağrısı hatasını ayırır; yalnız DXL syntax hatası anlamına gelmez |
+| `DOORS_DXL_FAILED` | `message` alanı DXL sözdizimi denetimi, sonuç boyutu, boş veya bozuk çıktı, eksik tamamlanma işareti, zaman aşımı, UTF-8, geçici dosya ve OLE çağrısı hatalarını ayırır. |
 | `RECONCILIATION_REQUIRED` | Yazma gönderildikten sonra sonuç belirsiz; DOORS durumunu incelemeden tekrar göndermeyin |
 
 DXL öncesi bağlantı hataları yazma işi için de normal failure olur. DXL gönderildikten
@@ -200,6 +200,14 @@ sonuç hâlâ bekleniyorsa ek bekleme yapılmaz. Worker'ın toplam hard timeout 
 belirsiz yazmalar için reconciliation sınırı korunur. Sonuç hatalarının API kodu
 uyumluluk için `DOORS_DXL_FAILED` kalır; açıklama sabit, güvenli mesajlardan seçilir,
 ham DXL/COM hata metni veya modül verileri yayımlanmaz.
+
+Compliance Docs dışa aktarımında worker, hedefi okuyan ve değişiklikleri uygulayan
+betiklerin her birini çalıştırmadan önce [`checkDXL` ile denetler](https://www.ibm.com/docs/en/SSYQBZ_9.7.2/com.ibm.doors.requirements.doc/topics/dxl_reference_manual.pdf#page=39).
+Denetim ve çalıştırma aynı `DOORS_RUN_TIMEOUT_SECONDS` süresini paylaşır.
+Denetim hata bildirirse veya çağrı döndüğünde o denetime ait onay yoksa worker
+ilgili betiği çalıştırmadan ve sonucunu beklemeden işi `failed` durumuna geçirir.
+Yazma betiği çalıştırılmak üzere gönderildikten sonra sonuç doğrulanamazsa
+`reconciliation_required` geçerlidir. Yeni bir önizleme almadan önce modülü inceleyin.
 
 DXL'de yan yana yazılan değerler birleştirilirken satır sonu ifadeyi bitirebilir.
 `awc_emit` çağrısındaki alanları tek satırda tutun veya bölünen satırın sonuna

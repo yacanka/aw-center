@@ -154,6 +154,36 @@ describe('Compliance Docs DOORS export', () => {
     })
   })
 
+  it('stops polling and unlocks the preview after the worker reports a DXL failure', async () => {
+    const wrapper = await openPopup()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const running = { id: 'preview-1', status: 'running', progress: 45 }
+      const message = 'DOORS rejected the DXL syntax. The operation did not start.'
+      mocks.queuePreview.mockResolvedValueOnce(running)
+      mocks.fetchJob.mockResolvedValueOnce(running).mockResolvedValueOnce({
+        ...running,
+        status: 'failed',
+        error_code: 'DOORS_DXL_FAILED',
+        message
+      })
+      await click(wrapper, 'Preview export')
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(findButton(wrapper, 'Close').attributes('disabled')).toBeDefined()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(wrapper.text()).toContain(message)
+      expect(findButton(wrapper, 'Close').attributes('disabled')).toBeUndefined()
+      expect(findButton(wrapper, 'Preview export').attributes('disabled')).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(mocks.fetchJob).toHaveBeenCalledTimes(2)
+      expect(mocks.readPreview).not.toHaveBeenCalled()
+      expect(mocks.queueApply).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it('reviews field changes and requires removal acknowledgement before applying', async () => {
     const wrapper = await openPopup()
     try {

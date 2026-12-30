@@ -1,8 +1,9 @@
 from contextlib import redirect_stdout
 from io import StringIO
+import json
 from pathlib import Path
 import re
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from django.test import SimpleTestCase, override_settings
@@ -11,7 +12,7 @@ from integrations.doors import baselines, builder_link, builder_metadata, builde
 from integrations.doors.builder_common import COMMON_DXL, wrap_dxl
 from integrations.doors.client import DoorsClient
 from integrations.doors.config import RESULT_MODE_APPLICATION, RESULT_MODE_FILE, DoorsClientConfig
-from integrations.doors.exceptions import DoorsDxlError, DoorsOperationError
+from integrations.doors.exceptions import DoorsDxlCheckError, DoorsDxlError, DoorsOperationError
 from integrations.doors.models import OperationResult
 from integrations.doors.services import build_client_config
 from integrations.doors.transport import APPLICATION_RESULT_PREFIX, DoorsOleTransport
@@ -116,6 +117,57 @@ class ApplicationResultTransportTests(SimpleTestCase):
         self.assertEqual(result.raw_lines, ("OK\tAPPLICATION_RESULT_AVAILABLE",))
         script = self.application.runStr.call_args.args[0]
         self.assertIn('awc_ok("APPLICATION_RESULT_AVAILABLE")', script)
+
+    def test_syntax_check_receives_the_exact_script_as_data_before_one_execution(self):
+        client = DoorsClient(self.transport.config, self.transport)
+        for mode in (RESULT_MODE_APPLICATION, RESULT_MODE_FILE):
+            calls = []
+
+            def execute(script):
+                calls.append(script)
+                if len(calls) == 1:
+                    self.application.Result = re.search(r'oleSetResult\("(AW_DOORS_CHECK_OK\|\w+)"\)', script)[1]
+                elif mode == RESULT_MODE_APPLICATION:
+                    self.publish_result(script)
+                else:
+                    path = Path(json.loads(re.search(r'string awc_result_file = (".*")', script)[1]))
+                    path.write_text("OK\tAPPLICATION_RESULT_AVAILABLE\n", encoding="utf-8")
+                    self.application.Result = f"AW_DOORS_OK|{path}"
+
+            with self.subTest(mode=mode):
+                self.application.runStr.side_effect = execute
+                body = 'string value = "Şirket \\"A\\"\\tC:\\\\Test"\nawc_ok("APPLICATION_RESULT_AVAILABLE")'
+                result = client.run_dxl(body, mode, check_syntax=True)
+                self.assertEqual(result.raw_lines, ("OK\tAPPLICATION_RESULT_AVAILABLE",))
+                probe, operation = calls
+                literal = re.search(r'checkDXL\(("(?:[^"\\]|\\.)*")\)', probe)[1]
+                self.assertEqual(json.loads(literal), operation)
+                self.assertNotIn("eval_(", probe)
+                self.assertIn(body, operation)
+
+    def test_missing_stale_late_or_failed_syntax_check_never_dispatches_the_operation(self):
+        client = DoorsClient(self.transport.config, self.transport)
+        for case in ("missing", "stale", "late", "exception"):
+            def execute(script):
+                if case == "exception":
+                    raise RuntimeError("private OLE diagnostics")
+                if case == "stale":
+                    self.application.Result = "AW_DOORS_CHECK_OK|old"
+                if case == "late":
+                    self.application.Result = re.search(r'oleSetResult\("(AW_DOORS_CHECK_OK\|\w+)"\)', script)[1]
+
+            self.application.runStr.reset_mock()
+            self.application.runStr.side_effect = execute
+            with (
+                self.subTest(case=case),
+                patch("integrations.doors.transport.time.monotonic", side_effect=[0, 121 if case == "late" else 1]),
+                patch.object(self.transport, "wait_for_result") as wait,
+                self.assertRaises(DoorsDxlCheckError) as raised,
+            ):
+                client.run_dxl('awc_ok("PROBE")', check_syntax=True)
+            self.application.runStr.assert_called_once()
+            wait.assert_not_called()
+            self.assertNotIn("private", raised.exception.public_message)
 
     def test_operation_error_keeps_dxl_reason(self):
         """The Windows-side adapter retains structured DXL diagnostics."""

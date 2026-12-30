@@ -10,7 +10,7 @@ from functools import cached_property
 from uuid import uuid4
 
 from .config import RESULT_MODE_APPLICATION, DoorsClientConfig
-from .exceptions import DoorsConnectionError, DoorsDxlError
+from .exceptions import DoorsConnectionError, DoorsDxlCheckError, DoorsDxlError
 from .escape import dxl_quote
 from .ole_reference import desktop_environment, offer_application, retained_application
 from .startup import has_startup_dialog, registered_application, registered_executable
@@ -198,13 +198,39 @@ class DoorsOleTransport:
         except Exception:
             return False
 
+    def _check_dxl(self, dxl: str, deadline: float) -> None:
+        """Check the exact wrapped script without running it or publishing compiler diagnostics."""
+        token = uuid4().hex
+        accepted = f"AW_DOORS_CHECK_OK|{token}"
+        rejected = f"AW_DOORS_CHECK_FAILED|{token}"
+        probe = f'''string awc_errors = checkDXL({dxl_quote(dxl)})
+if (null awc_errors || awc_errors == "") {{
+    oleSetResult("{accepted}")
+}} else {{
+    oleSetResult("{rejected}")
+}}'''
+        # As with the readiness probe, require a synchronous, correlated reply.
+        # A missing reply must never authorize a write or start result polling.
+        try:
+            self.invoke(probe, token)
+        except DoorsDxlError:
+            raise DoorsDxlCheckError("DXL check failed.", reason="check_unconfirmed") from None
+        status = self.read_status()
+        if status == rejected:
+            raise DoorsDxlCheckError("DXL syntax check failed.", reason="syntax_error")
+        if status != accepted or time.monotonic() >= deadline:
+            raise DoorsDxlCheckError("DXL check was not confirmed in time.", reason="check_unconfirmed")
+
     def run_dxl(
-        self, dxl: str, result_file: Path | None, result_mode: str, result_token: str = ""
+        self, dxl: str, result_file: Path | None, result_mode: str, result_token: str = "", *,
+        check_syntax: bool = False,
     ) -> DxlExecution:
         """Run generated DXL and read its configured result transport."""
         if self.application is None:
             self.connect()
         deadline = time.monotonic() + self.config.run_timeout_seconds
+        if check_syntax:
+            self._check_dxl(dxl, deadline)
         correlation = str(result_file) if result_file else result_token or RESULT_MODE_APPLICATION
         self.invoke(dxl, correlation)
         if result_mode == RESULT_MODE_APPLICATION:

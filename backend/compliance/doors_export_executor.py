@@ -8,7 +8,9 @@ from django.db import transaction
 from django.utils import timezone
 
 from integrations.doors import compliance_export as adapter
-from integrations.doors.exceptions import DoorsConnectionError, DoorsError, DoorsOperationError
+from integrations.doors.exceptions import (
+    DoorsConnectionError, DoorsDxlCheckError, DoorsDxlError, DoorsError, DoorsOperationError,
+)
 from integrations.doors.job_executor import connection_failure
 from jobs.artifacts import materialize_job_input, remove_temporary_artifact, temporary_output
 from jobs.contracts import JobCancelled, JobExecutionFailure, JobExecutionResult, JobExecutionUncertain
@@ -68,6 +70,8 @@ def _snapshot(path, databases, row_limit, fields):
         target = adapter.read_target(path, fields, row_limit=row_limit, allowed_database_ids=databases)
     except DoorsConnectionError as error:
         raise connection_failure(error) from None
+    except DoorsDxlError as error:
+        raise JobExecutionFailure(error.public_message, error.code) from None
     except DoorsError as error:
         detail, code = PRE_WRITE_ERRORS.get(
             error.code, ("The DOORS destination could not be read.", "COMPDOC_DOORS_TARGET_UNAVAILABLE"),
@@ -171,6 +175,9 @@ def _apply_target(path, target, plan, limit, fields):
         )
     except DoorsConnectionError as error:
         raise connection_failure(error) from None
+    except DoorsDxlCheckError as error:
+        # Only the non-executing check ran. A missing write receipt remains uncertain.
+        raise JobExecutionFailure(error.public_message, error.code) from None
     except DoorsError as error:
         if isinstance(error, DoorsOperationError) and error.code in PRE_WRITE_ERRORS:
             detail, code = PRE_WRITE_ERRORS[error.code]
