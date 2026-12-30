@@ -54,7 +54,7 @@
         <n-tag v-if="tc" size="small" type="success">TC · {{ formatTurkishDate(tc.date) }}</n-tag>
         <n-tag v-if="stc" size="small" type="info">STC · {{ formatTurkishDate(stc.date) }}</n-tag>
       </n-flex>
-      <div v-if="hasTimeline" class="timeline-surface">
+      <div v-if="hasTimeline" class="timeline-surface" :class="{ 'timeline-capture': capture }">
         <!-- Panel changes can replace a horizontal annotation with Today at the same index. -->
         <div
           class="timeline-plot"
@@ -351,6 +351,11 @@ const metrics = computed(() => [
   min-height: 390px;
   min-width: 0;
   overflow-x: auto;
+}
+
+/* Fractional canvas sizing can trigger both scrollbars in the rasterized copy. */
+.timeline-surface.timeline-capture {
+  overflow: hidden;
 }
 
 .timeline-plot {

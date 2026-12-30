@@ -86,12 +86,25 @@ for (const width of [1440, 390]) {
       await app.locator('body').evaluate(() => document.documentElement.scrollWidth <= innerWidth)
     ).toBe(true)
     if (width === 1440) {
+      await expect(app.locator('.timeline-surface')).toHaveCSS('overflow-x', 'auto')
+      // The off-screen export is mounted only while the PNG is being prepared.
+      await app.locator('body').evaluate((body) => {
+        const observer = new MutationObserver(() => {
+          const plot = body.querySelector('.png-surface .timeline-surface')
+          if (!plot) return
+          observer.disconnect()
+          const style = getComputedStyle(plot)
+          body.dataset.exportOverflow = [style.overflowX, style.overflowY].join(' ')
+        })
+        observer.observe(body, { childList: true, subtree: true })
+      })
       await app.getByRole('button', { name: 'Tüm grafikleri indir (PNG)' }).click()
       const download = page.waitForEvent('download', { timeout: 12000 })
       await app.getByRole('button', { name: /PNG indir/ }).click()
       const result = await download
       expect(result.suggestedFilename()).toBe('dashboard-charts.png')
       expect(readFileSync(await result.path()).readUInt32BE(16)).toBe(3720)
+      expect(await app.locator('body').getAttribute('data-export-overflow')).toBe('hidden hidden')
     }
     expect(errors).toEqual([])
   })
