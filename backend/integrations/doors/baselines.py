@@ -34,9 +34,9 @@ def list_baselines(module_path):
             awc_issue = "BASELINE_NOT_FOUND"
             break
         }}
-        awc_emit("BASELINE\t" (awc_escape(versionString(awc_version))) "\t"
-            (major(awc_baseline) "") "\t" (minor(awc_baseline) "") "\t"
-            (awc_escape(suffix(awc_baseline))) "\t" (awc_escape(user(awc_baseline))) "\t"
+        awc_emit("BASELINE\t" (awc_escape(versionString(awc_version))) "\t" //-
+            (major(awc_baseline) "") "\t" (minor(awc_baseline) "") "\t" //-
+            (awc_escape(suffix(awc_baseline))) "\t" (awc_escape(user(awc_baseline))) "\t" //-
             (intOf(dateOf(awc_baseline)) "") "\t" (awc_escape(annotation(awc_baseline))))
         awc_count++
     }}'''

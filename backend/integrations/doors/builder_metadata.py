@@ -91,8 +91,8 @@ def get_object_history(module_path, absolute_number, limit):
                 awc_old = awc_record.plainOldValue
                 awc_new = awc_record.plainNewValue
             }}
-            awc_emit("HISTORY\t" (awc_escape(stringOf(awc_kind))) "\t" (intOf(awc_date) "") "\t"
-                (awc_escape(awc_record.author)) "\t" (awc_escape(awc_name)) "\t"
+            awc_emit("HISTORY\t" (awc_escape(stringOf(awc_kind))) "\t" (intOf(awc_date) "") "\t" //-
+                (awc_escape(awc_record.author)) "\t" (awc_escape(awc_name)) "\t" //-
                 (awc_escape(awc_old)) "\t" (awc_escape(awc_new)))
             awc_count++
         }}'''
@@ -142,7 +142,7 @@ bool awc_read_link(Link awc_link) {
     string awc_from = awc_database_path(name(awc_source), getParentFolder(awc_source))
     string awc_to = awc_database_path(name(awc_target), getParentFolder(awc_target))
     string awc_via = awc_database_path(name(awc_relation), getParentFolder(awc_relation))
-    awc_emit("LINK\t" (awc_escape(awc_via)) "\t" (awc_escape(awc_from)) "\t"
+    awc_emit("LINK\t" (awc_escape(awc_via)) "\t" (awc_escape(awc_from)) "\t" //-
         (sourceAbsNo(awc_link) "") "\t" (awc_escape(awc_to)) "\t" (targetAbsNo(awc_link) ""))
     return true
 }'''

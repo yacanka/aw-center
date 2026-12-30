@@ -1,9 +1,11 @@
 """Exercise the Compliance export's fixed DXL and strict result boundary."""
 
 from dataclasses import asdict
+from pathlib import Path
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
+from integrations.doors.builder_common import wrap_dxl
 from integrations.doors.client import DoorsClient
 
 from integrations.doors.compliance_export import (
@@ -16,7 +18,7 @@ from integrations.doors.compliance_export import (
     read_target,
     validate_apply_target,
 )
-from integrations.doors.config import DoorsClientConfig
+from integrations.doors.config import RESULT_MODE_APPLICATION, RESULT_MODE_FILE, DoorsClientConfig
 from integrations.doors.exceptions import DoorsDxlError, DoorsOperationError
 from integrations.doors.models import OperationResult
 
@@ -92,6 +94,21 @@ class ComplianceDoorsAdapterTests(SimpleTestCase):
         self.assertIn('awc_database_path(name(target_item), getParentFolder(target_item)) != awc_target_path', script)
         self.assertIn('awc_database_path(name(target), getParentFolder(target))', script)
         self.assertNotIn('fullName(', script)
+
+    def test_both_target_headers_are_complete_dxl_statements_on_one_line(self):
+        self._reply(f"TARGET\tABSENT\tdb\tdb:parent\t\t{PATH}", "OK\tCOMPLIANCE_TARGET_READ")
+        read_target(PATH, FIELDS, row_limit=30, allowed_database_ids=("db",))
+        body = self._capture_script()
+        identity = r'(awc_escape(awc_database)) "\t" (awc_escape(parent_id))'
+        for mode, output in ((RESULT_MODE_APPLICATION, None), (RESULT_MODE_FILE, Path("result.txt"))):
+            with self.subTest(mode=mode):
+                script = wrap_dxl(body, output, mode, "current")
+                headers = [line.strip() for line in script.splitlines() if 'awc_emit("TARGET' in line]
+                self.assertEqual(headers, [
+                    rf'awc_emit("TARGET\tABSENT\t" {identity} "\t\t" (awc_escape(awc_target_path)))',
+                    rf'awc_emit("TARGET\tEXISTS\t" {identity} "\t" '
+                    r'(awc_escape(qualifiedUniqueID(target))) "\t" (awc_escape(module_path)))',
+                ])
 
     def test_preview_checks_links_without_the_exclusive_delete_permission_call(self):
         self._reply("TARGET\tABSENT\tdb\tdb:parent\t\t/Project/Register", "OK\tCOMPLIANCE_TARGET_READ")

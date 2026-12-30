@@ -201,6 +201,10 @@ belirsiz yazmalar için reconciliation sınırı korunur. Sonuç hatalarının A
 uyumluluk için `DOORS_DXL_FAILED` kalır; açıklama sabit, güvenli mesajlardan seçilir,
 ham DXL/COM hata metni veya modül verileri yayımlanmaz.
 
+DXL'de yan yana yazılan değerler birleştirilirken satır sonu ifadeyi bitirebilir.
+`awc_emit` çağrısındaki alanları tek satırda tutun veya bölünen satırın sonuna
+[`//-` devam işaretini ekleyin](https://www.ibm.com/docs/en/SSYQBZ_9.7.2/com.ibm.doors.requirements.doc/topics/dxl_reference_manual.pdf#page=24).
+
 DXL sonuç satırlarında, ardından TAB veya başka alan gelen tek parametreli
 fonksiyon çağrısının tamamı paranteze alınmalıdır: `(awc_escape(value)) "\t"`.
 Yalnız argümanın parantezi (`awc_escape(value) "\t"`) yeterli değildir; DXL'in

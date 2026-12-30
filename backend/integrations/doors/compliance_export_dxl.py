@@ -286,8 +286,7 @@ void awc_read_target() {
     }
     string parent_id = qualifiedUniqueID(folder_item)
     if (null target_item) {
-        awc_emit("TARGET\tABSENT\t" (awc_escape(awc_database)) "\t" (awc_escape(parent_id))
-            "\t\t" (awc_escape(awc_target_path)))
+        awc_emit("TARGET\tABSENT\t" (awc_escape(awc_database)) "\t" (awc_escape(parent_id)) "\t\t" (awc_escape(awc_target_path)))
         awc_ok("COMPLIANCE_TARGET_READ")
         return
     }
@@ -316,8 +315,7 @@ void awc_read_target() {
     } else if (unsaved(target)) {
         awc_export_error("EXPORT_TARGET_OPEN")
     } else {
-        awc_emit("TARGET\tEXISTS\t" (awc_escape(awc_database)) "\t" (awc_escape(parent_id))
-            "\t" (awc_escape(qualifiedUniqueID(target))) "\t" (awc_escape(module_path)))
+        awc_emit("TARGET\tEXISTS\t" (awc_escape(awc_database)) "\t" (awc_escape(parent_id)) "\t" (awc_escape(qualifiedUniqueID(target))) "\t" (awc_escape(module_path)))
         if (awc_load_schema(target, true)) {
             Object tail = null
             Skip unused = create

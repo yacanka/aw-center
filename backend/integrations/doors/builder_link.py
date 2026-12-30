@@ -219,12 +219,10 @@ if (!null awc_ref_open_error || null awc_ref_module) {
             }
         }
         if (!awc_has_error) {
-            awc_emit(
-                "SUMMARY\t" (awc_reference_count "") "\t" (awc_group_count "") "\t"
-                (awc_candidate_count "") "\t" (awc_match_count "") "\t"
-                (awc_missing_count "") "\t" (awc_created_count "") "\t"
-                (awc_existing_count "")
-            )
+            awc_emit("SUMMARY\t" (awc_reference_count "") "\t" (awc_group_count "") "\t" //-
+                (awc_candidate_count "") "\t" (awc_match_count "") "\t" //-
+                (awc_missing_count "") "\t" (awc_created_count "") "\t" //-
+                (awc_existing_count ""))
             awc_ok("REQUIREMENT_LINKER_DONE")
         }
 

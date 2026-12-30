@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from django.test import SimpleTestCase, override_settings
 
-from integrations.doors import builder_link, builder_read, checklist
+from integrations.doors import baselines, builder_link, builder_metadata, builder_read, checklist
 from integrations.doors.builder_common import COMMON_DXL, wrap_dxl
 from integrations.doors.client import DoorsClient
 from integrations.doors.config import RESULT_MODE_APPLICATION, RESULT_MODE_FILE, DoorsClientConfig
@@ -72,6 +72,25 @@ class ApplicationResultTransportTests(SimpleTestCase):
                         "absolute_number": 1, "identifier": "REQ-1", "level": 2,
                         "attributes": {"Object Text": "Türkçe\ttext\nnext\\tail"},
                     })
+
+    def test_concatenated_output_fields_do_not_cross_dxl_statement_boundaries(self):
+        path = "/Project/Module"
+        linker = builder_link.link_requirements(
+            path, "/Project/Target", "/Project/Links", "PoC", "Requirement", "Info", 0, -1, "ref2tar", False,
+        )
+        for tag, script, fields in (
+            ("BASELINE", baselines.list_baselines(path), 7),
+            ("HISTORY", builder_metadata.get_object_history(path, 1, 20), 6),
+            ("LINK", builder_metadata.object_links(path, 1, 20, incoming=True), 5),
+            ("SUMMARY", linker, 7),
+        ):
+            with self.subTest(tag=tag):
+                # DXL ignores newlines after an opening parenthesis or a //- continuation.
+                logical = re.sub(r"(\(|//-)\n\s*", r"\1 ", script)
+                row, = [line for line in logical.splitlines() if f'"{tag}\\t"' in line]
+                self.assertIn("awc_emit(", row)
+                self.assertEqual(row.count(r"\t"), fields)
+                self.assertEqual(row.count("("), row.count(")"))
 
     def test_application_result_script_has_no_result_stream(self):
         """Application.Result mode publishes the buffer without a temp file."""
