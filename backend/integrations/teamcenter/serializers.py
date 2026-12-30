@@ -10,6 +10,11 @@ class ModelReferenceSerializer(serializers.Serializer):
     type = serializers.CharField(max_length=128, default="WorkspaceObject")
 
 
+class DownloadDatasetSerializer(serializers.Serializer):
+    dataset = ModelReferenceSerializer()
+    file_uid = serializers.CharField(max_length=128, required=False)
+
+
 class PageSerializer(serializers.Serializer):
     start = serializers.IntegerField(default=0, min_value=0, max_value=MAX_OFFSET)
     limit = serializers.IntegerField(default=25, min_value=1, max_value=100)

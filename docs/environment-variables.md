@@ -34,6 +34,7 @@ Windows için **30 kurulum ayarı**, **15 isteğe bağlı ayar** ve **6 gizli de
 | `NUMARATOR_BASE_URL` | Belge numarası tahsis hizmetini etkinleştirir. Proje eşlemesi de gerekir. | URL | Boş |
 | `NUMARATOR_CERTIFICATE_FILE` | Dosya mevcutsa Numarator doğrulamasında kullanılır. | CA dosyası | `backend/certificates/numarator.crt` |
 | `TEAMCENTER_BASE_URL` | Teamcenter sunucusunun uygulama kökü. Bağlantıyı etkinleştirir. | URL | Boş |
+| `TEAMCENTER_FMS_FILES_URL` | Yalnız veri kümesi indirmek için kullanılan HTTPS FMS dosya koleksiyonu. Boşsa indirme kapalıdır. | URL | Boş |
 | `TEAMCENTER_CERTIFICATE_FILE` | Teamcenter doğrulaması için kurumsal CA dosyasını seçer. | CA dosyası | `backend/certificates/teamcenter.crt` |
 | `DOORS_EXECUTABLE` | Windows DOORS istemcisini seçer. Bu yol veya veritabanı adresi bağlantıyı etkinleştirir. | Dosya yolu | Boş |
 | `DOORS_DATABASE` | DOORS veritabanının bağlantı adresi. | port@sunucu | Boş |

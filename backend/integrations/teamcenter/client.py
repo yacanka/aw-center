@@ -6,9 +6,10 @@ from typing import Any
 
 from .auth import CookieAuthenticator
 from .config import TeamcenterClientConfig
+from .dataset import DatasetFile, download_dataset
 from .exceptions import TeamcenterError, TeamcenterProtocolError
 from .models import ModelReference, PropertyUpdate
-from .search import search_body, search_page
+from .search import model_objects, property_values, search_body, search_page, service_data
 from .transport import TeamcenterTransport
 
 
@@ -131,6 +132,26 @@ class TeamcenterClient:
         if not 1 <= len(body["objects"]) <= 250 or not 1 <= len(body["attributes"]) <= 100:
             raise ValueError("Invalid property batch size.")
         return self.call(self.config.endpoints.get_properties, body, idempotent=True)
+
+    def get_workflow_status(self, reference: ModelReference) -> dict:
+        """Keep process stages and release statuses distinct. Missing fields are not empty stages."""
+        names = {"stages": "process_stage_list", "release_statuses": "release_status_list"}
+        data = service_data(self.get_properties([reference], names.values()))
+        model = model_objects(data).get(reference.uid)
+        result = {}
+        for key, name in names.items():
+            uids = property_values(model, name)
+            labels = property_values(model, name, display=True)
+            if uids is None or any(not uid.strip() for uid in uids) or (labels and len(labels) != len(uids)):
+                raise TeamcenterProtocolError("Workflow status unavailable.")
+            result[key] = [
+                {"uid": uid, "label": labels[index] if labels else uid} for index, uid in enumerate(uids)
+            ]
+        return result
+
+    def download_dataset(self, dataset: ModelReference, file_uid: str | None = None) -> DatasetFile:
+        """Download one named reference, requiring explicit selection for multi-file datasets."""
+        return download_dataset(self, dataset, file_uid)
 
     def set_properties(
         self, updates: Mapping[ModelReference, Iterable[PropertyUpdate]]

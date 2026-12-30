@@ -42,6 +42,7 @@ for (const [theme, width] of [
       if (path.endsWith('teamcenter/status/'))
         json = {
           configured: true,
+          dataset_downloads: true,
           auth_mode: 'cookie',
           service_root: 'RestServices',
           tls_verification_enabled: true
@@ -66,7 +67,30 @@ for (const [theme, width] of [
         ])
         json = { rows: [{ property: 'object_name', left: ['A'], right: ['B'], changed: true }] }
       }
-      if (path.endsWith('objects/related/')) {
+      if (path.endsWith('objects/workflow-status/')) {
+        expect(request.postDataJSON()).toEqual({ uid: 'R1', type: 'ItemRevision' })
+        json = { stages: [{ uid: 'P', label: 'Final review' }], release_statuses: [] }
+      }
+      if (path.endsWith('datasets/download/')) {
+        expect(request.postDataJSON()).toEqual({
+          dataset: { uid: 'D1', type: 'Dataset' },
+          file_uid: 'F1'
+        })
+        return route.fulfill({
+          contentType: 'application/octet-stream',
+          headers: { 'Content-Disposition': "attachment; filename*=utf-8''%C3%96rnek.pdf" },
+          body: 'example'
+        })
+      }
+      if (path.endsWith('objects/related/') && request.postDataJSON().relation === 'ref_list') {
+        expect(request.postDataJSON().object.uid).toBe('D1')
+        json = {
+          results: [{ ...hit, uid: 'F1', type: 'ImanFile' }],
+          start: 0,
+          total: 1,
+          next_start: null
+        }
+      } else if (path.endsWith('objects/related/')) {
         expect(request.postDataJSON()).toEqual({
           object: { uid: 'R1', type: 'ItemRevision' },
           relation: 'IMAN_specification',
@@ -108,8 +132,18 @@ for (const [theme, width] of [
     expect(pages).toEqual([0, 1, 0])
     await button('Compare').click()
     await expect(page.getByText('Changed', { exact: true })).toBeVisible()
+    await button('Workflow status').click()
+    await expect(page.getByText('Final review')).toBeVisible()
     await button('Show linked objects').click()
     await expect(button('D1')).toBeVisible()
+    await button('D1').click()
+    await page.locator('.n-select').filter({ hasText: 'Specifications' }).click()
+    await page.getByText('Dataset files', { exact: true }).click()
+    await button('Show linked objects').click()
+    await expect(button('F1')).toBeVisible()
+    const download = page.waitForEvent('download')
+    await button('Download').click()
+    expect((await download).suggestedFilename()).toBe('Örnek.pdf')
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width + 1
     )

@@ -29,6 +29,7 @@ Ayarları web sunucusuna ve genel iş yürütücüsüne aynı güvenli ortamdan 
 | Ayar | Kullanım |
 | --- | --- |
 | `TEAMCENTER_BASE_URL` | HTTPS uygulama kökü, örneğin `https://tc.example.test/tc`. |
+| `TEAMCENTER_FMS_FILES_URL` | İsteğe bağlı HTTPS dosya koleksiyonu, örneğin `https://files.example.test/fmsRest/v1/files`. Boşsa dosya indirme kapalı kalır. |
 | `TEAMCENTER_SERVICE_ROOT` | Örnekteki varsayılan `RestServices`. Kurulumun öngördüğü kök farklıysa yöneticiyle doğrulayın. |
 | `TEAMCENTER_CERTIFICATE_FILE` | Gerekiyorsa kurum CA zincirini içeren PEM dosyasının mutlak yolu. TLS doğrulamasını açık tutun. |
 | `INTEGRATION_CREDENTIAL_ENCRYPTION_KEY` | Kişisel bağlantıları şifreleyen mevcut uygulama anahtarı. Web ve iş yürütücüsü aynı anahtarı kullanır. |
@@ -59,12 +60,22 @@ Kök `/api/integrations/teamcenter/`. Django oturumu gereklidir. POST ve DELETE 
 | `objects/properties/` | `Core-2006-03-DataManagement/getProperties` | `objects` en fazla 250, `properties` en fazla 100 |
 | `objects/compare/` | Tek toplu `getProperties` | İki farklı `objects` kaydı ve `properties` |
 | `objects/related/` | `getProperties` ardından toplu `loadObjects` | `{"object":{"uid":"R1"},"relation":"IMAN_specification"}` |
+| `objects/workflow-status/` | Tek `getProperties` çağrısı | `{"uid":"R1","type":"ItemRevision"}` |
+| `datasets/download/` | `ref_list`, `original_file_name`, `getFileReadTickets`, ardından FMS | `{"dataset":{"uid":"D1","type":"Dataset"},"file_uid":"F1"}` |
 | `objects/where-used/` | `Core-2007-01-DataManagement/whereUsed` | `objects` en fazla 25, `levels` 1–5, isteğe bağlı `precise` ve `rule_uid` |
 | `property-update-jobs/` | İş yürütücüsünde `Core-2010-09-DataManagement/setProperties` | Yönetici, `Idempotency-Key`, tekil UID başına bir kayıt ve en fazla 50 nesne |
 
 Kuyruğa alınan yazma işlemi iş sahibinin bağlantı sürümünü taşır. Bağlantı değiştiğinde veya süresi dolduğunda iş yeni hesaba aktarılmaz. Önceki sürümden kalan bağlantı sürümsüz işler çalıştırılmaz. Güncel durumu doğrulayıp gerekiyorsa yeni bir istek oluşturun.
 
 `objects` girdisi `[{"uid":"R1","type":"ItemRevision"}]` biçimindedir. Arama ve ilişki sayfalarında `results`, `start`, `total` ve `next_start` döner. Toplam bilinmiyorsa `total` null olur. Sayfa boyutu 1–100, başlangıç 0–100000 aralığındadır. İlişki seçenekleri `revision_list`, `items_tag`, `IMAN_specification`, `IMAN_reference`, `IMAN_Rendering`, `contents`, `ref_list` ve `release_status_list` ile sınırlıdır. Dosya ilişkileri yalnız üst veri döndürür.
+
+### İş akışı ve dosya indirme
+
+Developer ekranındaki Teamcenter aramasında nesneyi seçip **Workflow status** düğmesine basın. `get_workflow_status`, `process_stage_list` aşamalarını ve `release_status_list` yayın durumlarını ayrı döndürür. Eksik alanları boş listeye dönüştürmez. Bu alanların erişilebilirliğini kurulumun nesne tipleri için kontrol edin. [Örnek Teamcenter nesne alanları](https://docs.snaplogic.com/snaps/examples/sp-plm-tc/example-resolve-resolve-object/example-resolve-resolve-object) iki özelliği gösterir.
+
+Veri kümesini seçip **Linked objects → Dataset files → Show linked objects** yolunu izleyin. İndirme etkinse her `ImanFile` satırındaki **Download** düğmesi yalnızca o dosyayı indirir. Birden çok dosya varsa Python çağrısında da `file_uid` zorunludur. `download_dataset` üyeliği yeniden doğrular, dosya adına bakar ve [SOA dosya okuma bileti](https://docs.mendix.com/appstore/industry/teamcenter-connector/teamcenter-reference/) alır. Bilet, oturum çerezleri taşımayan ayrı bir HTTPS isteğiyle [kurumun FMS dosya yolunda](https://teamviewer.scene7.com/is/content/teamviewergmbh/knowledge-hub/teamviewer-frontline/en/0000frontinecommand/spatial-/teamcenterpdfs/bom-integration-installation-manual-frontline-spatial.pdf#page=13) kullanılır. Yönlendirme kabul edilmez. Tarayıcı yalnızca dosya verisini ve güvenli adı alır.
+
+İki işlem de personel yetkisi ve kişisel Teamcenter bağlantısı gerektirir. İndirme için TLS doğrulaması açık olmalıdır. Mevcut 10 MiB yanıt sınırı dosyada da geçerlidir. Canlıya almadan önce test ortamında birden çok dosyası olan bir veri kümesiyle eşleşen UID, dosya boyutu ve dosya içeriğini kontrol edin. Bilet yanıtının serileştirme şekli ve dosya koleksiyonu yolu kuruluma göre doğrulanmalıdır. Bilet, oturum bilgisi veya gerçek dosya içeriğini tanılama kaydına eklemeyin.
 
 ### Python otomasyonu
 

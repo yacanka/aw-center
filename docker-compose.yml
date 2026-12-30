@@ -17,6 +17,7 @@ x-awcenter-backend-integrations: &awcenter-backend-integrations
   DOCPROOF_URL: "${DOCPROOF_URL:-}"
   NUMARATOR_BASE_URL: "${NUMARATOR_BASE_URL:-}"
   TEAMCENTER_BASE_URL: "${TEAMCENTER_BASE_URL:-}"
+  TEAMCENTER_FMS_FILES_URL: "${TEAMCENTER_FMS_FILES_URL:-}"
   TEAMCENTER_SERVICE_ROOT: "${TEAMCENTER_SERVICE_ROOT:-RestServices}"
   # Null passthrough preserves unset versus explicitly empty central settings.
   DDF_ASSESSMENT_POLICY_FILE: /app/document-templates/ddf-assessment-policy.json

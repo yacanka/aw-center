@@ -1,12 +1,24 @@
 import { API_PATHS } from '@/shared/api/apiPaths'
 import { apiClient } from '@/shared/api/http'
+import { saveBlobAsFile } from '@/shared/services/download'
 import type { Job } from '@/features/jobs/api/jobs'
 
 export interface TeamcenterStatus {
   configured: boolean
+  dataset_downloads?: boolean
   auth_mode: string
   service_root: string
   tls_verification_enabled: boolean
+}
+
+interface WorkflowValue {
+  uid: string
+  label: string
+}
+
+export interface TeamcenterWorkflow {
+  stages: WorkflowValue[]
+  release_statuses: WorkflowValue[]
 }
 
 export interface TeamcenterObjectReference {
@@ -56,6 +68,29 @@ async function read<T>(path: string, body: object, signal?: AbortSignal): Promis
 
 export function searchTeamcenter(text: string, start = 0, limit = 25) {
   return read<TeamcenterPage>('search', { text, start, limit })
+}
+
+export function getTeamcenterWorkflow(object: TeamcenterObjectReference) {
+  return read<TeamcenterWorkflow>('objects/workflow-status', object)
+}
+
+export async function downloadTeamcenterDataset(
+  dataset: TeamcenterObjectReference,
+  fileUid: string
+) {
+  const response = await apiClient.post<Blob>(
+    `${API_PATHS.teamcenter}/datasets/download/`,
+    { dataset, file_uid: fileUid },
+    { responseType: 'blob', timeout: 90000 }
+  )
+  const disposition = response.headers['content-disposition'] || ''
+  const encoded = /filename\*=utf-8''([^;]+)/i.exec(disposition)?.[1]
+  const filename = encoded
+    ? decodeURIComponent(encoded)
+    : /filename="([^"]+)"/i.exec(disposition)?.[1]
+  if (!filename || /[\\/]/.test(filename) || response.data.type !== 'application/octet-stream')
+    throw new Error('Invalid Teamcenter download response')
+  saveBlobAsFile(response.data, filename)
 }
 
 export function relatedTeamcenterObjects(

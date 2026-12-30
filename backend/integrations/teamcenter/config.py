@@ -25,6 +25,7 @@ class EndpointCatalog:
     get_item: str = "Core-2007-01-DataManagement/getItemFromId"
     where_used: str = "Core-2007-01-DataManagement/whereUsed"
     get_properties: str = "Core-2006-03-DataManagement/getProperties"
+    file_read_tickets: str = "Core-2006-03-FileManagement/getFileReadTickets"
     set_properties: str = "Core-2010-09-DataManagement/setProperties"
 
     def contains(self, service: str) -> bool:
@@ -135,13 +136,20 @@ def server_settings() -> dict[str, Any]:
 
 def integration_status() -> dict[str, Any]:
     """Return non-secret transport status without borrowing a user session."""
+    from .dataset import files_root
+
     try:
         TeamcenterServerConfig(**server_settings())
         configured = True
     except TeamcenterConfigurationError:
         configured = False
+    try:
+        downloads_enabled = configured and tls_verification() is not False and bool(files_root())
+    except TeamcenterConfigurationError:
+        downloads_enabled = False
     return {
         "configured": configured,
+        "dataset_downloads": downloads_enabled,
         "auth_mode": "cookie",
         "service_root": settings.TEAMCENTER_SERVICE_ROOT,
         "tls_verification_enabled": tls_verification() is not False,

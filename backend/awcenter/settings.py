@@ -149,6 +149,7 @@ DOORS_RESULT_MODE = env.str("DOORS_RESULT_MODE", default="application_result")
 _LOCAL_APP_DATA = Path(os.environ.get("LOCALAPPDATA", BASE_DIR / ".runtime"))
 DOORS_WORKER_LOCK_FILE = _LOCAL_APP_DATA / "AWCenter" / "state" / "doors-worker.lock"
 TEAMCENTER_BASE_URL = env.str("TEAMCENTER_BASE_URL", default="").strip()
+TEAMCENTER_FMS_FILES_URL = env.str("TEAMCENTER_FMS_FILES_URL", default="").strip()
 TEAMCENTER_SERVICE_ROOT = env.str("TEAMCENTER_SERVICE_ROOT", default="RestServices")
 TEAMCENTER_VERIFY_SSL = True
 TEAMCENTER_CONNECT_TIMEOUT_SECONDS = 10.0

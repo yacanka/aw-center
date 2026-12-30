@@ -106,12 +106,21 @@
           Compare
         </n-button>
         <n-button :disabled="!canRead" @click="whereUsed">Where used</n-button>
+        <n-button :disabled="!canRead" @click="readWorkflow">Workflow status</n-button>
       </n-space>
       <n-form-item label="Linked objects">
         <n-select v-model:value="relation" :options="relations" aria-label="Relation" />
       </n-form-item>
       <n-button :disabled="!canRead" @click="related">Show linked objects</n-button>
     </n-form>
+    <n-descriptions v-if="workflow" :column="narrow ? 1 : 2" bordered aria-live="polite">
+      <n-descriptions-item label="Process stages">
+        {{ workflow.stages.map((entry) => entry.label).join(', ') || 'None' }}
+      </n-descriptions-item>
+      <n-descriptions-item label="Release statuses">
+        {{ workflow.release_statuses.map((entry) => entry.label).join(', ') || 'None' }}
+      </n-descriptions-item>
+    </n-descriptions>
     <n-data-table
       v-if="comparison"
       :columns="comparisonColumns"
@@ -128,22 +137,26 @@ import { useTeamcenterConnection } from '../composables/useConnectionPrompt'
 import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
 import { errorText } from '@/shared/api/errorLanguage'
 import { computed, h, ref, watch } from 'vue'
-import { NButton, type DataTableColumns, type InputInst } from 'naive-ui'
+import { NButton, NSpace, type DataTableColumns, type InputInst } from 'naive-ui'
 import { formatApiErrorFeedback, getApiErrorCode, type ErrorFeedback } from '@/shared/api/apiError'
 import { useMediaQuery } from '@/shared/composables/mediaQuery'
 import { formatTurkishDateTime } from '@/shared/utils/time'
 import {
   compareTeamcenterObjects,
+  downloadTeamcenterDataset,
   getTeamcenterProperties,
+  getTeamcenterWorkflow,
   relatedTeamcenterObjects,
   searchTeamcenter,
   whereUsedTeamcenter,
   type TeamcenterComparison,
   type TeamcenterHit,
+  type TeamcenterObjectReference,
+  type TeamcenterWorkflow,
   type TeamcenterPage
 } from '@/features/integrations/api/teamcenter'
 
-const props = defineProps<{ disabled: boolean }>()
+const props = defineProps<{ disabled: boolean; downloadsEnabled?: boolean }>()
 const narrow = useMediaQuery('(max-width: 700px)')
 const relations = [
   { value: 'revision_list', label: 'Item revisions' },
@@ -172,6 +185,8 @@ const selected = ref<TeamcenterHit>()
 const fields = ref('object_name, object_desc, release_status_list')
 const relation = ref('IMAN_specification')
 const detail = ref<Record<string, unknown>>()
+const workflow = ref<TeamcenterWorkflow>()
+const fileSource = ref<TeamcenterObjectReference>()
 const comparison = ref<TeamcenterComparison[]>()
 const properties = computed(() => [
   ...new Set(
@@ -217,19 +232,32 @@ const columns: DataTableColumns<TeamcenterHit> = [
   {
     title: '',
     key: 'compare',
-    width: 110,
+    width: 125,
     render: (hit) =>
-      h(
-        NButton,
-        {
-          size: 'small',
-          disabled: busy.value || hit.uid === uid.value.trim(),
-          onClick: () => {
-            other.value = hit.uid
-          }
-        },
-        () => 'Use as B'
-      )
+      h(NSpace, { vertical: true, size: 'small' }, () => [
+        fileSource.value && props.downloadsEnabled && hit.type === 'ImanFile'
+          ? h(
+              NButton,
+              {
+                size: 'small',
+                disabled: busy.value || props.disabled,
+                onClick: () => downloadFile(hit.uid)
+              },
+              () => 'Download'
+            )
+          : null,
+        h(
+          NButton,
+          {
+            size: 'small',
+            disabled: busy.value || hit.uid === uid.value.trim(),
+            onClick: () => {
+              other.value = hit.uid
+            }
+          },
+          () => 'Use as B'
+        )
+      ])
   }
 ]
 const display = (values: string[] | null) =>
@@ -247,6 +275,7 @@ const comparisonColumns: DataTableColumns<TeamcenterComparison> = [
 
 function resetDetail() {
   detail.value = undefined
+  workflow.value = undefined
   comparison.value = undefined
 }
 watch([uid, other, fields], resetDetail)
@@ -277,9 +306,10 @@ async function run(action: () => Promise<void>) {
 
 type LoadPage = (start: number) => Promise<TeamcenterPage>
 let loadPage: LoadPage
-function openList(title: string, load: LoadPage) {
+function openList(title: string, load: LoadPage, dataset?: TeamcenterObjectReference) {
   return run(async () => {
     const result = await load(0)
+    fileSource.value = dataset
     pageTitle.value = title
     page.value = result
     history.value = []
@@ -295,9 +325,22 @@ function search() {
 function related() {
   const source = object.value
   const name = relation.value
-  return openList(source.uid + ' · ' + name, (start) =>
-    relatedTeamcenterObjects(source, name, start)
+  return openList(
+    source.uid + ' · ' + name,
+    (start) => relatedTeamcenterObjects(source, name, start),
+    name === 'ref_list' ? source : undefined
   )
+}
+function downloadFile(fileUid: string) {
+  const dataset = fileSource.value
+  if (dataset && props.downloadsEnabled)
+    return run(() => downloadTeamcenterDataset(dataset, fileUid))
+}
+function readWorkflow() {
+  resetDetail()
+  return run(async () => {
+    workflow.value = await getTeamcenterWorkflow(object.value)
+  })
 }
 function next() {
   const current = page.value

@@ -54,6 +54,89 @@ class ConnectorTests(TestCase):
     def request(self, name, **data):
         return self.client.post(reverse("teamcenter_" + name), data, format="json")
 
+    def test_workflow_separates_stages_from_release_statuses_in_one_read(self):
+        self.post.return_value = reply({"modelObjects": {"R": {"props": {
+            "process_stage_list": {"dbValues": ["P"], "uiValues": ["Review"]},
+            "release_status_list": {"dbValues": [], "uiValues": []},
+        }}}})
+        response = self.request("workflow_status", uid="R", type="ItemRevision")
+        self.assertEqual(response.data, {"stages": [{"uid": "P", "label": "Review"}], "release_statuses": []})
+        self.post.assert_called_once()
+        self.post.return_value = reply({"modelObjects": {"R": {"props": {}}}})
+        self.assertEqual(self.request("workflow_status", uid="R").status_code, 502)
+
+    @override_settings(TEAMCENTER_FMS_FILES_URL="https://files.example.test/fmsRest/v1/files/")
+    @patch.object(Session, "send", autospec=True)
+    def test_download_checks_membership_and_keeps_ticket_and_session_out_of_browser(self, send):
+        self.post.side_effect = [
+            reply({"modelObjects": {"D": {"props": {"ref_list": {"dbValues": ["F", "G"]}}}}}),
+            reply({"modelObjects": {"F": {"type": "ImanFile", "props": {
+                "original_file_name": {"dbValues": ["drawing.pdf"]},
+            }}}}),
+            reply({"tickets": [[{"uid": "F", "type": "ImanFile"}], ["opaque+sample="]]}),
+        ]
+        response = Response()
+        response.status_code = 200
+        response._content = b"sample data"
+        response._content_consumed = True
+        send.return_value = response
+        result = self.request("download_dataset", dataset={"uid": "D", "type": "Dataset"}, file_uid="F")
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.content, b"sample data")
+        self.assertIn("drawing.pdf", result["Content-Disposition"])
+        self.assertEqual(result["Cache-Control"], "no-store")
+        self.assertNotIn("opaque", str(result.headers))
+        self.assertTrue(self.post.call_args.args[1].endswith("/Core-2006-03-FileManagement/getFileReadTickets"))
+        request = send.call_args.args[1]
+        self.assertEqual(request.url, "https://files.example.test/fmsRest/v1/files/opaque%2Bsample%3D")
+        self.assertFalse(send.call_args.kwargs["allow_redirects"])
+        for name in ("Cookie", "X-XSRF-TOKEN", "Authorization"):
+            self.assertNotIn(name, request.headers)
+
+    @override_settings(TEAMCENTER_FMS_FILES_URL="https://files.example.test/files")
+    @patch.object(Session, "get", autospec=True)
+    def test_rejects_unbound_ticket_or_invalid_download_without_disclosing_ticket(self, get):
+        for ticket, status, headers in (
+            ({"other": "private-example"}, 200, {}),
+            ({"F": "../traversal"}, 200, {}),
+            ({"F": "private-example"}, 302, {"Location": "https://other.example.test/"}),
+            ({"F": "private-example"}, 200, {"Content-Type": "text/html"}),
+            ({"F": "private-example"}, 200, {"Content-Length": "123"}),
+            ({"F": "private-example"}, 200, {"Content-Length": str(11 * 1024 * 1024)}),
+        ):
+            with self.subTest(status=status, headers=headers):
+                self.post.side_effect = [
+                    reply({"modelObjects": {"D": {"props": {"ref_list": {"dbValues": ["F"]}}}}}),
+                    reply({"modelObjects": {"F": {"type": "ImanFile", "props": {
+                        "original_file_name": {"dbValues": ["valid.pdf"]},
+                    }}}}),
+                    reply({"tickets": ticket}),
+                ]
+                get.reset_mock()
+                get.return_value = reply({}, status)
+                get.return_value.headers.update(headers)
+                result = self.request("download_dataset", dataset={"uid": "D"})
+                self.assertEqual(result.status_code, 502)
+                self.assertNotIn("private-example", str(result.data))
+                self.assertEqual(get.call_count, int(ticket.get("F") == "private-example"))
+
+    @override_settings(TEAMCENTER_FMS_FILES_URL="https://files.example.test/files")
+    def test_download_refuses_unrelated_or_ambiguous_files_before_minting_tickets(self):
+        for opts in ({}, {"file_uid": "other"}):
+            self.post.return_value = reply({"modelObjects": {"D": {"props": {"ref_list": {"dbValues": ["A", "B"]}}}}})
+            result = self.request("download_dataset", dataset={"uid": "D"}, **opts)
+            self.assertEqual(result.status_code, 400)
+        self.assertEqual(self.post.call_count, 2)
+
+    def test_both_reads_require_staff_and_downloading_requires_an_explicit_https_root(self):
+        for url in ("", "https://user:pass@example.test", "http://files.example.test/files"):
+            with self.settings(TEAMCENTER_FMS_FILES_URL=url):
+                self.assertEqual(self.request("download_dataset", dataset={"uid": "D"}).status_code, 503)
+        self.user.is_staff = False
+        for name in ("workflow_status", "download_dataset"):
+            self.assertEqual(self.request(name).status_code, 403)
+        self.post.assert_not_called()
+
     def test_probe_validates_cookie_session_and_only_returns_version_and_status(self):
         cookies = {}
 

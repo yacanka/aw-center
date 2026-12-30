@@ -1,5 +1,7 @@
 import logging
 from django.conf import settings
+from django.http import HttpResponse
+from django.utils.http import content_disposition_header
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
@@ -10,6 +12,7 @@ from compliance.dashboard_access import dashboard_can_search_document
 from integrations.connections.service import ConnectionsError
 
 from .config import integration_status
+from .dataset import DatasetFile
 from .exceptions import (
     TeamcenterAuthenticationError,
     TeamcenterConfigurationError,
@@ -23,10 +26,12 @@ from .operations import compare_objects, document_issues, related_objects
 from .serializers import (
     CompareObjectsSerializer,
     DocumentIssueSerializer,
+    DownloadDatasetSerializer,
     ExecuteSavedQuerySerializer,
     GetPropertiesSerializer,
     ItemSerializer,
     LoadObjectsSerializer,
+    ModelReferenceSerializer,
     RelatedObjectsSerializer,
     SearchSerializer,
     WhereUsedSerializer,
@@ -52,7 +57,13 @@ def execute(request, operation):
             503,
         )
     try:
-        response = Response(execute_with_client(operation, owner=request.user))
+        result = execute_with_client(operation, owner=request.user)
+        if isinstance(result, DatasetFile):
+            response = HttpResponse(result.content, content_type="application/octet-stream")
+            response["Content-Disposition"] = content_disposition_header(True, result.filename)
+            response["X-Content-Type-Options"] = "nosniff"
+        else:
+            response = Response(result)
         response["Cache-Control"] = "no-store"
         return response
     except ConnectionsError as error:
@@ -110,6 +121,21 @@ def document_issue(request):
 def saved_queries(request):
     """Return saved queries visible to the connected user."""
     return execute(request, lambda client: client.find_saved_queries())
+
+
+@api_view(["POST"])
+@permission_classes([IsAdminUser])
+def workflow_status(request):
+    reference = ModelReference(**validate(ModelReferenceSerializer, request.data))
+    return execute(request, lambda client: client.get_workflow_status(reference))
+
+
+@api_view(["POST"])
+@permission_classes([IsAdminUser])
+def download_dataset(request):
+    values = validate(DownloadDatasetSerializer, request.data)
+    dataset = ModelReference(**values["dataset"])
+    return execute(request, lambda client: client.download_dataset(dataset, values.get("file_uid")))
 
 
 @api_view(["POST"])

@@ -33,7 +33,10 @@
     <n-card title="Read Operations">
       <n-tabs type="line">
         <n-tab-pane name="search" tab="Search" display-directive="show">
-          <TeamcenterExplorer :disabled="!status?.configured" />
+          <TeamcenterExplorer
+            :disabled="!status?.configured"
+            :downloads-enabled="status?.dataset_downloads"
+          />
         </n-tab-pane>
         <n-tab-pane name="item" tab="Item revision">
           <n-form @submit.prevent="resolveItem">
