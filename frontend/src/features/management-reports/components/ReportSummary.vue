@@ -47,8 +47,8 @@ const columns: DataTableColumns<ProjectReportMetrics> = [
 </script>
 
 <template>
-  <n-alert v-if="!envelope.report.totals.document_count" type="info" title="Empty portfolio">
-    No active compliance documents exist in this scope. Approval is 0%.
+  <n-alert v-if="!envelope.report.totals.document_count" type="info" title="No documents">
+    This project has no active compliance documents. Approval is 0%.
   </n-alert>
   <div class="metric-grid">
     <n-card v-for="[label, value] in cards" :key="label" size="small">
@@ -92,8 +92,8 @@ const columns: DataTableColumns<ProjectReportMetrics> = [
       description="No compatible snapshot from the previous calendar week."
     />
     <n-p depth="3" class="definition">
-      Differences are net changes in the same portfolio, not counts of events during the period.
-      Approval differences use percentage points. An explicit older baseline may be selected below.
+      Differences show the net change in this project since the selected report. Approval
+      differences use percentage points. An explicit older baseline may be selected below.
     </n-p>
   </n-card>
   <n-card title="Project overview" size="small">

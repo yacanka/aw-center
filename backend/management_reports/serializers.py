@@ -3,7 +3,7 @@ from rest_framework import serializers
 
 class CaptureSerializer(serializers.Serializer):
     project_slugs = serializers.ListField(
-        child=serializers.SlugField(max_length=64), allow_empty=False,
+        child=serializers.SlugField(max_length=50), allow_empty=False, max_length=1,
     )
     title = serializers.CharField(max_length=120, trim_whitespace=True)
     management_note = serializers.CharField(max_length=2000, allow_blank=True, default="", trim_whitespace=False)

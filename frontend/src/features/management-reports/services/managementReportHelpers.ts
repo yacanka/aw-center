@@ -1,12 +1,10 @@
 import type { ManagementReport, ReportListItem } from '../models/managementReports'
 
-/** Validate against server-authorized options, then produce a stable report scope. */
-export function normalizeReportScope(selected: string[], authorized: string[]): string[] {
-  if (!selected.length) throw new Error('Select at least one project.')
-  if (selected.some((slug) => !authorized.includes(slug))) {
-    throw new Error('Select only authorized projects.')
-  }
-  return [...new Set(selected)].sort()
+/** Validate a single project against server-authorized options. */
+export function normalizeReportScope(selected: string | null, authorized: string[]): string {
+  if (!selected || typeof selected !== 'string') throw new Error('Select one project.')
+  if (!authorized.includes(selected)) throw new Error('Select an authorized project.')
+  return selected
 }
 
 export function formatReportDelta(value: number | null, percentage = false): string {
@@ -19,12 +17,13 @@ export function compatibleBaselines(
   reports: ReportListItem[],
   current: Pick<ManagementReport, 'id' | 'captured_at' | 'schema_version' | 'project_slugs'>
 ): ReportListItem[] {
-  const scope = [...current.project_slugs].sort().join(',')
+  if (current.project_slugs.length !== 1) return []
   return reports.filter(
     (report) =>
       report.id !== current.id &&
       report.schema_version === current.schema_version &&
-      [...report.project_slugs].sort().join(',') === scope &&
+      report.project_slugs.length === 1 &&
+      report.project_slugs[0] === current.project_slugs[0] &&
       Date.parse(report.captured_at) < Date.parse(current.captured_at)
   )
 }

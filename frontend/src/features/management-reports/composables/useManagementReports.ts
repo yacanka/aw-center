@@ -38,21 +38,14 @@ export function useManagementReports(userId?: number) {
   const moreBaselines = ref(false)
   const baselineResults = ref<ReportPage['results'] | null>(null)
   const options = ref<ReportProjectOption[]>([])
-  const selected = ref<string[]>([])
+  const selected = ref<string | null>(null)
   const envelope = ref<ReportEnvelope | null>(null)
   const history = ref<ReportPage>({ count: 0, next: null, previous: null, results: [] })
   const page = ref(1)
   const title = ref('')
-  let previousTitle = ''
   function suggestTitle() {
-    const names = options.value
-      .filter((item) => selected.value.includes(item.slug))
-      .map((item) => item.display_name)
-    const scopeName =
-      names.length === options.value.length && names.length > 1 ? 'All projects' : names.join(', ')
-    const generated = scopeName ? scopeName.slice(0, 100) + ' · ' + getTodayEUFormat() : ''
-    if (title.value === previousTitle) title.value = generated
-    previousTitle = generated
+    const name = options.value.find((item) => item.slug === selected.value)?.display_name
+    title.value = name ? name.slice(0, 100) + ' · ' + getTodayEUFormat() : ''
   }
   const note = ref('')
   const baseline = ref<string | null>(null)
@@ -98,7 +91,7 @@ export function useManagementReports(userId?: number) {
     moreBaselines.value = false
     if (nextPage === 1) baselineResults.value = []
     try {
-      const result = await fetchReportHistory(current.project_slugs, nextPage, request.signal, {
+      const result = await fetchReportHistory(scope(), nextPage, request.signal, {
         compatible_with: current.id,
         search
       })
@@ -136,8 +129,6 @@ export function useManagementReports(userId?: number) {
       if (!request.isCurrent()) return
       envelope.value = result
       if (mode === 'save') {
-        title.value = ''
-        previousTitle = ''
         suggestTitle()
         note.value = ''
         await Promise.all([loadHistory(), findBaselines()])
@@ -167,7 +158,7 @@ export function useManagementReports(userId?: number) {
     }
   }
 
-  async function changeScope(value: string[]) {
+  async function changeScope(value: string | null) {
     checkHistory.value = false
     guard.cancel()
     historyGuard.cancel()
@@ -185,13 +176,14 @@ export function useManagementReports(userId?: number) {
       }
     }
     selected.value = value
+    note.value = ''
     suggestTitle()
     envelope.value = null
     baseline.value = null
     error.value = ''
     history.value = { count: 0, next: null, previous: null, results: [] }
     page.value = 1
-    if (value.length) await Promise.all([loadReport('live'), loadHistory()])
+    if (value) await Promise.all([loadReport('live'), loadHistory()])
   }
 
   async function openSaved(id: string) {
@@ -239,8 +231,8 @@ export function useManagementReports(userId?: number) {
       } catch {
         saved = null
       }
-      const restored = Array.isArray(saved) ? allowed.filter((slug) => saved.includes(slug)) : []
-      await changeScope(allowed.length > 1 && Array.isArray(saved) ? restored : allowed)
+      const restored = typeof saved === 'string' && allowed.includes(saved) ? saved : null
+      await changeScope(allowed.length === 1 ? allowed[0] : restored)
     } catch (cause) {
       if (request.isCurrent()) error.value = formatApiErrorFeedback(cause)
     } finally {

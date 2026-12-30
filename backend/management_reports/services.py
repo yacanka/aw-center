@@ -1,4 +1,4 @@
-"""Server-calculated portfolio metrics and immutable report capture."""
+"""Server-calculated project metrics and immutable report capture."""
 
 import hashlib
 from uuid import UUID, uuid5
@@ -27,32 +27,18 @@ METRIC_KEYS = (
 )
 
 
-def scope_key(slugs):
-    return hashlib.sha256(",".join(sorted(slugs)).encode("utf-8")).hexdigest()
+def scope_key(slug):
+    return hashlib.sha256(slug.encode("utf-8")).hexdigest()
 
 
 def monday_of(value):
     return value - timedelta(days=value.weekday())
 
 
-def build_report(definitions, title="Executive summary", management_note=""):
+def build_report(project, title="Executive summary", management_note=""):
     """Capture current metrics using the existing dashboard definitions."""
     captured_at = timezone.now()
-    projects, priorities = [], []
-    for definition in definitions:
-        metrics, project_priorities = _project_report(
-            definition, timezone.localdate(captured_at)
-        )
-        projects.append({
-            "slug": definition.slug,
-            "display_name": definition.name,
-            **metrics,
-        })
-        priorities.extend(project_priorities)
-    totals = {key: sum(item[key] for item in projects) for key in METRIC_KEYS}
-    totals["approval_percentage"] = _percentage(
-        totals["approved_count"], totals["document_count"]
-    )
+    totals, priorities = _project_report(project, timezone.localdate(captured_at))
     priorities.sort(key=lambda item: (
         -item["score"], -item["stage_age_days"],
         item["document_name"].casefold(), item["document_id"],
@@ -64,9 +50,9 @@ def build_report(definitions, title="Executive summary", management_note=""):
         "captured_at": captured_at.isoformat(),
         "week_start": monday_of(timezone.localdate(captured_at)).isoformat(),
         "schema_version": SCHEMA_VERSION,
-        "project_slugs": sorted(item.slug for item in definitions),
+        "project_slugs": [project.slug],
         "totals": totals,
-        "projects": projects,
+        "projects": [{"slug": project.slug, "display_name": project.name, **totals}],
         "priorities": priorities[:5],
     }
 
@@ -77,10 +63,10 @@ class CaptureConflict(APIException):
     default_detail = "This operation key was already used for a different capture."
 
 
-def capture_report(user, definitions, title, management_note, operation_key=None):
+def capture_report(user, project, title, management_note, operation_key=None):
     """Persist only server-calculated metrics and the validated author inputs."""
     identity = {}
-    project_slugs = sorted(project.slug for project in definitions)
+    project_slugs = [project.slug]
     if operation_key:
         namespace = UUID("61029a97-6630-4f9b-a59c-b6cba7e35f5a")
         identity["pk"] = uuid5(namespace, f"{user.pk}:{operation_key}")
@@ -95,14 +81,14 @@ def capture_report(user, definitions, title, management_note, operation_key=None
 
     if identity and (existing := existing_capture()):
         return existing
-    report = build_report(definitions, title, management_note)
+    report = build_report(project, title, management_note)
     snapshot = ReportSnapshot(
         **identity,
         owner=user,
         captured_at=report["captured_at"],
         week_start=report["week_start"],
         schema_version=report["schema_version"],
-        scope_key=scope_key(report["project_slugs"]),
+        scope_key=scope_key(project.slug),
         project_slugs=report["project_slugs"],
         payload=report,
     )

@@ -50,8 +50,11 @@ for (const theme of ['light', 'dark'] as const) {
         } else if (path === '/api/projects/') {
           body = []
         } else if (path === '/api/management-reports/options/') {
-          body = { projects: [{ slug: 'ozgur', display_name: 'Özgür' }] }
+          const projects = [{ slug: 'ozgur', display_name: 'Özgür' }]
+          if (theme === 'dark') projects.push({ slug: 'other', display_name: 'Other' })
+          body = { projects }
         } else if (path === '/api/management-reports/overview/') {
+          expect(new URL(request.url()).searchParams.getAll('projects')).toEqual(['ozgur'])
           if (rejectOverview) {
             return route.fulfill({
               status: 403,
@@ -74,6 +77,7 @@ for (const theme of ['light', 'dark'] as const) {
           saved = true
           return route.fulfill({ status: 201, json: { report, comparison } })
         } else if (path === '/api/management-reports/reports/') {
+          expect(new URL(request.url()).searchParams.getAll('projects')).toEqual(['ozgur'])
           body = {
             count: saved ? 1 : 0,
             results: saved ? [report] : [],
@@ -99,6 +103,12 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(
         page.getByRole('heading', { name: 'Project Reports', exact: true })
       ).toBeVisible()
+      if (theme === 'dark') {
+        await expect(page.getByText('Select a project to view its report.')).toBeVisible()
+        await expect(page.getByRole('button', { name: 'Refresh live overview' })).toBeDisabled()
+        await page.getByLabel('Report project', { exact: true }).click()
+        await page.locator('.n-base-select-option').filter({ hasText: 'Özgür' }).click()
+      }
       await expect(
         page.getByText('Captured 27.10.2026 12:30:00 · Week of 26.10.2026')
       ).toBeVisible()

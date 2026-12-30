@@ -241,7 +241,7 @@ def build_report_pdf(report, comparison):
         _paragraph(
             "Authority approved and issued documents are separate measures. Plan variance is "
             "issued minus scheduled documents at capture time. Approval rate is approved / "
-            "active documents across the selected projects. Risk scores are policy-based "
+            "active documents in the selected project. Risk scores are policy-based "
             "priorities, not delay probabilities. Data-quality counts represent issues, "
             "not unique documents. Capture time does not assert external-source freshness.", "muted",
         ),

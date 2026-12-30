@@ -13,31 +13,31 @@ export async function fetchReportOptions(signal?: AbortSignal): Promise<ReportPr
     .data.projects
 }
 
-export async function fetchReportOverview(projects: string[], signal?: AbortSignal) {
+export async function fetchReportOverview(project: string, signal?: AbortSignal) {
   return (
     await apiClient.get<ReportEnvelope>(`${base}overview/`, {
-      params: { projects: projects.join(',') },
+      params: { projects: project },
       signal
     })
   ).data
 }
 
 export async function fetchReportHistory(
-  projects: string[],
+  project: string,
   page: number,
   signal?: AbortSignal,
   filters?: { compatible_with?: string; search?: string }
 ) {
   return (
     await apiClient.get<ReportPage>(`${base}reports/`, {
-      params: { projects: projects.join(','), page, ...filters },
+      params: { projects: project, page, ...filters },
       signal
     })
   ).data
 }
 
 export async function captureReport(
-  project_slugs: string[],
+  project: string,
   title: string,
   management_note: string,
   signal?: AbortSignal,
@@ -46,7 +46,7 @@ export async function captureReport(
   return (
     await apiClient.post<ReportEnvelope>(
       `${base}reports/`,
-      { project_slugs, title, management_note },
+      { project_slugs: [project], title, management_note },
       { signal, headers: operationKey ? { 'Idempotency-Key': operationKey } : undefined }
     )
   ).data

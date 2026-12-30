@@ -12,21 +12,20 @@ from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from management_reports.access import authorized_projects, project_options
+from management_reports.access import authorized_project, project_options
 from management_reports.comparison import compare_report
 from management_reports.models import ReportSnapshot
 from management_reports.serializers import CaptureSerializer
 from management_reports.services import build_report, capture_report, report_list_item, scope_key
 
 
-def _query_projects(request):
-    value = request.query_params.get("projects", "")
-    return authorized_projects(request.user, value.split(",") if value else [])
+def _query_project(request):
+    return authorized_project(request.user, request.query_params.getlist("projects"))
 
 
 def _snapshot(request, pk):
     snapshot = get_object_or_404(ReportSnapshot.objects.filter(owner=request.user), pk=pk)
-    authorized_projects(request.user, snapshot.project_slugs)
+    authorized_project(request.user, snapshot.project_slugs)
     return snapshot
 
 
@@ -60,8 +59,9 @@ class OptionsView(ReportView):
 
 class OverviewView(ReportView):
     def get(self, request):
-        report = build_report(_query_projects(request))
-        latest = ReportSnapshot.objects.filter(owner=request.user, scope_key=scope_key(report["project_slugs"])).first()
+        project = _query_project(request)
+        report = build_report(project)
+        latest = ReportSnapshot.objects.filter(owner=request.user, scope_key=scope_key(project.slug)).first()
         envelope = _envelope(request, report)
         envelope["capture_schedule"] = {
             "latest": latest.captured_at if latest else None,
@@ -78,13 +78,11 @@ class ReportsView(ReportView):
     def get(self, request):
         queryset = ReportSnapshot.objects.filter(owner=request.user)
         if "projects" in request.query_params:
-            definitions = _query_projects(request)
-            queryset = queryset.filter(scope_key=scope_key([item.slug for item in definitions]))
+            project = _query_project(request)
+            queryset = queryset.filter(scope_key=scope_key(project.slug))
         else:
-            # Read scope metadata only; enumerating all possible portfolios grows exponentially.
-            visible = {item["slug"] for item in project_options(request.user)}
-            keys = [key for key, slugs in queryset.order_by().values_list("scope_key", "project_slugs").distinct()
-                    if slugs and set(slugs).issubset(visible)]
+            # Only single-project captures with current read access may appear in history.
+            keys = [scope_key(item["slug"]) for item in project_options(request.user)]
             queryset = queryset.filter(scope_key__in=keys)
         if current_id := request.query_params.get("compatible_with"):
             try:
@@ -111,7 +109,7 @@ class ReportsView(ReportView):
         values = CaptureSerializer(data=request.data)
         values.is_valid(raise_exception=True)
         data = values.validated_data
-        definitions = authorized_projects(request.user, data["project_slugs"])
+        project = authorized_project(request.user, data["project_slugs"])
         key = request.headers.get("Idempotency-Key")
         if key is not None:
             try:
@@ -119,7 +117,7 @@ class ReportsView(ReportView):
             except ValueError:
                 raise ValidationError({"idempotency_key": "Expected a UUID."})
         with transaction.atomic():
-            snapshot = capture_report(request.user, definitions, data["title"], data["management_note"], key)
+            snapshot = capture_report(request.user, project, data["title"], data["management_note"], key)
             envelope = _envelope(request, snapshot.payload)
         return Response(envelope, status=201)
 

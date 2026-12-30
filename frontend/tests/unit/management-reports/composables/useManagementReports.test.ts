@@ -54,7 +54,7 @@ test.each([
   const calls = vi.mocked(api.captureReport).mock.calls
   expect(calls[0][4]).toBeTruthy()
   expect(calls[1][4]).toEqual(calls[0][4])
-  await controller.changeScope([])
+  await controller.changeScope(null)
   expect(controller.checkHistory.value).toBe(false)
   expect(controller.report.value).toBeNull()
   wrapper.unmount()
@@ -99,13 +99,22 @@ test('a late overview and history cannot replace the newly selected project', as
     .mockResolvedValueOnce({ count: 0, next: null, previous: null, results: [] })
   const { wrapper, controller } = setup()
   await flushPromises()
-  await controller.changeScope(['piku'])
+  expect(controller.selected.value).toBeNull()
+  expect(api.fetchReportOverview).not.toHaveBeenCalled()
+  expect(api.fetchReportHistory).not.toHaveBeenCalled()
+  const pending = controller.changeScope('ozgur')
+  controller.note.value = 'Private note for Özgür'
+  controller.title.value = 'Özgür weekly report'
+  await controller.changeScope('piku')
+  expect(controller.note.value).toBe('')
+  expect(controller.title.value).toMatch(/^Piku /)
   resolveOverview({ report: { title: 'Stale portfolio' } })
   resolveHistory({ count: 1, results: [{ id: 'stale' }] })
+  await pending
   await flushPromises()
   expect(controller.report.value?.title).toBe('Current Piku')
   expect(controller.history.value.results).toEqual([])
-  expect(controller.selected.value).toEqual(['piku'])
+  expect(controller.selected.value).toEqual('piku')
   wrapper.unmount()
 })
 

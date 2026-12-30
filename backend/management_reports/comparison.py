@@ -7,7 +7,7 @@ from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import ValidationError
 
-from management_reports.access import authorized_projects
+from management_reports.access import authorized_project
 from management_reports.models import ReportSnapshot
 from management_reports.services import METRIC_KEYS, report_list_item, scope_key
 
@@ -18,7 +18,7 @@ def compare_report(user, report, baseline_id=None):
     week_start = date.fromisoformat(report["week_start"])
     compatible = ReportSnapshot.objects.filter(
         owner=user,
-        scope_key=scope_key(report["project_slugs"]),
+        scope_key=scope_key(report["project_slugs"][0]),
         schema_version=report["schema_version"],
         captured_at__lt=captured_at,
     )
@@ -33,7 +33,8 @@ def compare_report(user, report, baseline_id=None):
             "available": False, "baseline": None,
             "elapsed_days": None, "deltas": None,
         }
-    authorized_projects(user, baseline.project_slugs)
+    if baseline_id is None:
+        authorized_project(user, baseline.project_slugs)
     previous = {row["slug"]: row for row in baseline.payload.get("projects", [])}
     project_deltas = [
         {"slug": row["slug"], "display_name": row["display_name"],
@@ -62,7 +63,7 @@ def _explicit_baseline(user, report, captured_at, baseline_id):
     baseline = get_object_or_404(
         ReportSnapshot.objects.filter(owner=user), pk=identifier
     )
-    authorized_projects(user, baseline.project_slugs)
+    authorized_project(user, baseline.project_slugs)
     if baseline.project_slugs != report["project_slugs"]:
         raise ValidationError({"baseline": "Baseline scope must match the report."})
     if baseline.schema_version != report["schema_version"]:

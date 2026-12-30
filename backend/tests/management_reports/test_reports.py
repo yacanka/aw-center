@@ -93,19 +93,43 @@ class ManagementReportTests(CatalogTestMixin, TestCase):
         self.assertEqual(self.create_report(title="x" * 121).status_code, 400)
         self.assertEqual(self.create_report(management_note="x" * 2001).status_code, 400)
 
-    def test_weighted_totals_snapshot_immutability_and_priority_context(self):
+    def test_two_authorized_projects_cannot_be_combined_in_one_report(self):
+        self.grant(self.user, "mmu")
+        self.assertEqual(self.create_report(project_slugs=["hys", "mmu"]).status_code, 400)
+        for endpoint in ("overview", "reports"):
+            for query in ("projects=hys,mmu", "projects=hys&projects=mmu"):
+                with self.subTest(endpoint=endpoint, query=query):
+                    response = self.client.get(f"/api/management-reports/{endpoint}/?{query}")
+                    self.assertEqual(response.status_code, 400)
+        self.assertFalse(ReportSnapshot.objects.exists())
+
+    def test_turning_off_certification_hides_captures_and_disallows_new_ones(self):
+        report = self.create_report().data["report"]
+        self.project.module_links.filter(domain="certification").delete()
+        base = "/api/management-reports/"
+        self.assertEqual(self.client.get(base + "options/").data["projects"], [])
+        self.assertEqual(self.client.get(base + "reports/").data["count"], 0)
+        self.assertEqual(self.create_report().status_code, 400)
+        for suffix in ("overview/?projects=hys", f'reports/{report["id"]}/', f'reports/{report["id"]}/pdf/'):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(self.client.get(base + suffix).status_code, 400)
+        self.assertEqual(ReportSnapshot.objects.count(), 1)
+
+    def test_single_project_totals_snapshot_immutability_and_priority_context(self):
         self.grant(self.user, "mmu")
         self.document(document_name="Approved", cover_page_no="CP-1", status_flow=[
             {"status": "to_be_issued", "date": "2020-01-01"},
             {"status": "authority_approved", "date": "2020-01-02"},
         ])
         for index in range(3):
-            self.document(project_slug="mmu", document_name=f"Pending {index}", cover_page_no=f"CP-P-{index}",
+            self.document(document_name=f"Pending {index}", cover_page_no=f"CP-P-{index}",
                 status_flow=[{"status": "to_be_issued", "date": "2020-01-01"}])
-        response = self.create_report(project_slugs=["mmu", "hys"])
+        self.document(project_slug="mmu", document_name="Other project")
+        response = self.create_report()
         self.assertEqual(response.status_code, 201, response.data)
         report = response.data["report"]
-        self.assertEqual(report["project_slugs"], ["hys", "mmu"])
+        self.assertEqual(report["project_slugs"], ["hys"])
+        self.assertEqual({item["project_slug"] for item in report["priorities"]}, {"hys"})
         self.assertEqual(report["totals"]["document_count"], 4)
         self.assertEqual(report["totals"]["approval_percentage"], 25.0)
         self.assertEqual(report["totals"]["issued_count"], 1)
@@ -258,7 +282,7 @@ class ManagementReportTests(CatalogTestMixin, TestCase):
 
     def test_baseline_scope_ownership_and_revoked_scope_are_rejected(self):
         self.grant(self.user, "mmu")
-        baseline = self.create_report(project_slugs=["hys", "mmu"]).data["report"]
+        baseline = self.create_report(project_slugs=["mmu"]).data["report"]
         current = self.create_report().data["report"]
         url = f'/api/management-reports/reports/{current["id"]}/'
         self.assertEqual(self.client.get(url, {"baseline": baseline["id"]}).status_code, 400)
@@ -339,19 +363,20 @@ class ManagementReportTests(CatalogTestMixin, TestCase):
         ProjectRoleAssignment.objects.create(group=group, project=project, domain="compliance", role="viewer")
         options = self.client.get("/api/management-reports/options/").data["projects"]
         self.assertIn({"slug": "mmu", "display_name": "Portfolio display name"}, options)
-        report_id = self.create_report(project_slugs=["hys", "mmu"]).data["report"]["id"]
+        report_id = self.create_report(project_slugs=["mmu"]).data["report"]["id"]
         project.enabled = False
         project.save(update_fields=["enabled"])
         self.assertEqual(self.client.get(f"/api/management-reports/reports/{report_id}/").status_code, 400)
         self.assertEqual(self.client.get("/api/management-reports/reports/").data["count"], 0)
 
-    def test_full_catalog_can_be_captured_and_history_query_is_bounded(self):
+    def test_full_catalog_capture_is_rejected_and_history_query_is_bounded(self):
         self.user.is_superuser = True
         self.user.save(update_fields=["is_superuser"])
         options = self.client.get("/api/management-reports/options/").data["projects"]
         slugs = [item["slug"] for item in options]
         self.assertGreater(len(slugs), 8)
-        response = self.create_report(project_slugs=slugs)
+        self.assertEqual(self.create_report(project_slugs=slugs).status_code, 400)
+        response = self.create_report(project_slugs=[slugs[0]])
         self.assertEqual(response.status_code, 201, response.data)
         with CaptureQueriesContext(connection) as queries:
             history = self.client.get("/api/management-reports/reports/")

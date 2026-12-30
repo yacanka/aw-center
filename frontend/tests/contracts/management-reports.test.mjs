@@ -7,13 +7,11 @@ import {
   createReportRequestGuard
 } from '../../src/features/management-reports/services/managementReportHelpers.ts'
 
-test('canonicalizes scope without silently introducing unauthorized projects', () => {
-  assert.deepEqual(normalizeReportScope(['hys', 'ozgur', 'hys'], ['ozgur', 'hys']), [
-    'hys',
-    'ozgur'
-  ])
-  assert.throws(() => normalizeReportScope(['unknown'], ['ozgur']), /authorized/)
-  assert.throws(() => normalizeReportScope([], ['ozgur']), /Select/)
+test('requires one authorized project without merging scopes', () => {
+  assert.equal(normalizeReportScope('hys', ['ozgur', 'hys']), 'hys')
+  assert.throws(() => normalizeReportScope(['hys', 'ozgur'], ['ozgur', 'hys']), /Select/)
+  assert.throws(() => normalizeReportScope('unknown', ['ozgur']), /authorized/)
+  assert.throws(() => normalizeReportScope(null, ['ozgur']), /Select/)
 })
 
 test('keeps missing baseline distinct from a zero net change and labels percentage points', () => {
@@ -28,13 +26,13 @@ test('offers only older identical-scope/schema snapshots for explicit baseline',
     id: 'current',
     captured_at: '2026-10-27T12:00:00Z',
     schema_version: 1,
-    project_slugs: ['ozgur', 'hys']
+    project_slugs: ['hys']
   }
   const baseline = {
     id: 'old',
     captured_at: '2026-10-20T12:00:00Z',
     schema_version: 1,
-    project_slugs: ['hys', 'ozgur']
+    project_slugs: ['hys']
   }
   assert.deepEqual(
     compatibleBaselines(
@@ -42,6 +40,7 @@ test('offers only older identical-scope/schema snapshots for explicit baseline',
         baseline,
         current,
         { ...baseline, id: 'scope', project_slugs: ['ozgur'] },
+        { ...baseline, id: 'multi', project_slugs: ['hys', 'ozgur'] },
         { ...baseline, id: 'schema', schema_version: 2 }
       ],
       current
@@ -80,7 +79,7 @@ test('report transport submits only editable fields and downloads a saved UUID w
   }
   try {
     assert.deepEqual(await api.fetchReportOptions(controller.signal), [])
-    await api.captureReport(['ozgur'], 'Weekly', 'Context', controller.signal, 'one-capture')
+    await api.captureReport('ozgur', 'Weekly', 'Context', controller.signal, 'one-capture')
     await api.downloadReportPdf('saved/uuid', 'baseline', controller.signal)
     assert.deepEqual(calls[1], [
       'post',

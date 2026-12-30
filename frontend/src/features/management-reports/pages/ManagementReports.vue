@@ -57,7 +57,7 @@ const latestBaseline = computed(
 )
 const canSave = computed(
   () =>
-    selected.value.length > 0 &&
+    !!selected.value &&
     title.value.trim().length > 0 &&
     title.value.length <= 120 &&
     note.value.length <= 2000 &&
@@ -70,7 +70,7 @@ const canSave = computed(
     <n-flex justify="space-between" align="center">
       <div>
         <n-h1 style="margin: 0">Project Reports</n-h1>
-        <n-text depth="3">Executive portfolio summary · weekly net comparison · saved PDF</n-text>
+        <n-text depth="3">Project summary · weekly net comparison · saved PDF</n-text>
       </div>
       <n-tag :type="report?.id ? 'info' : 'default'" round>
         {{ report?.id ? 'Saved snapshot' : 'Live overview' }}
@@ -88,36 +88,37 @@ const canSave = computed(
     />
     <n-empty
       v-if="initialized && !options.length"
-      description="No authorized compliance projects are available."
+      description="No authorized Certification projects are available."
     />
-    <n-card v-else title="Portfolio scope" size="small">
-      <n-form-item label="Projects">
+    <n-card v-else size="small">
+      <n-form-item label="Project">
         <n-select
           :value="selected"
           :options="projectOptions"
-          multiple
+          filterable
           clearable
-          placeholder="Select projects"
+          placeholder="Select a project"
+          :input-props="{ 'aria-label': 'Report project' }"
           :disabled="!initialized"
           @update:value="changeScope"
         />
       </n-form-item>
       <n-flex justify="space-between" align="center">
         <n-text depth="3">Only projects you can currently view are listed.</n-text>
-        <n-button :disabled="!selected.length || loading" :loading="loading" @click="refresh"
+        <n-button :disabled="!selected || loading" :loading="loading" @click="refresh"
           >Refresh live overview</n-button
         >
       </n-flex>
     </n-card>
     <n-empty
-      v-if="initialized && options.length && !selected.length"
-      description="Select at least one project to build a portfolio."
+      v-if="initialized && options.length && !selected"
+      description="Select a project to view its report."
     />
     <n-spin :show="loading">
       <section v-if="envelope" class="report-content" aria-label="Executive report">
         <n-flex justify="space-between" align="center">
           <div>
-            <n-h2 style="margin: 0">{{ report?.title || 'Current portfolio' }}</n-h2>
+            <n-h2 style="margin: 0">{{ report?.title || 'Current report' }}</n-h2>
             <n-text depth="3"
               >Captured {{ isoToTurkishDateTime(envelope.report.captured_at) }} · Week of
               {{ formatTurkishDate(envelope.report.week_start) }}</n-text
@@ -186,13 +187,13 @@ const canSave = computed(
           <n-text depth="3">Clear the selection to restore the previous-week baseline.</n-text>
         </n-card>
       </section>
-      <n-empty v-else-if="loading" description="Loading portfolio…" />
+      <n-empty v-else-if="loading" description="Loading report…" />
     </n-spin>
 
-    <n-card v-if="initialized && selected.length" title="Save a report" size="small">
+    <n-card v-if="initialized && selected" title="Save a report" size="small">
       <n-text depth="3"
-        >Capture the current server data for this scope. Saved reports are private to you and cannot
-        be edited.</n-text
+        >Capture the current server data for this project. Saved reports are private to you and
+        cannot be edited.</n-text
       >
       <n-form class="capture-form" @submit.prevent="canSave && save()">
         <n-form-item label="Report title" required>
@@ -221,16 +222,13 @@ const canSave = computed(
       </n-form>
     </n-card>
     <section
-      v-if="initialized && selected.length"
+      v-if="initialized && selected"
       ref="historyRegion"
       tabindex="-1"
       aria-label="Saved report history"
     >
       <n-card title="Saved report history" size="small">
-        <n-empty
-          v-if="!history.results.length"
-          description="No saved reports for this exact project scope."
-        />
+        <n-empty v-if="!history.results.length" description="No saved reports for this project." />
         <n-list v-else>
           <n-list-item v-for="item in history.results" :key="item.id">
             <n-flex justify="space-between" align="center" class="history-row">
