@@ -7,14 +7,14 @@ from queue import Empty, Queue
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Event, Thread
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, ttk
 import webbrowser
 
 from compliance.executable_config import validate_database_path
 from compliance.offline_reader import DashboardReader
 
 from .server import ViewerServer
-from .source import DatabaseSource, SourceError, is_network_path
+from .source import DatabaseSource, SourceError
 
 
 def preference_path(embedded, local_app_data):
@@ -55,7 +55,7 @@ def browser_handoff(server, directory):
 
 
 class ViewerWindow:
-    def __init__(self, root, assets, directory, embedded, trusted_network, *, certificates=None):
+    def __init__(self, root, assets, directory, embedded, *, certificates=None):
         self.root = root
         self.directory = directory
         self.assets = assets
@@ -65,11 +65,8 @@ class ViewerWindow:
         self.closing = Event()
         self.events = Queue()
         self.preference = preference_path(embedded, Path(os.environ['LOCALAPPDATA']))
-        self.remembered = remembered_source(self.preference)
-        self.embedded = embedded
-        self.trusted_network = trusted_network
         self.certificates = certificates
-        self.path = tk.StringVar(value=self.remembered or embedded)
+        self.path = tk.StringVar(value=remembered_source(self.preference) or embedded)
         self.status = tk.StringVar()
         self.busy = False
 
@@ -108,12 +105,6 @@ class ViewerWindow:
         except ValueError:
             self.status.set('Tam bir Windows dosya yolu girin veya Gözat ile bir SQLite dosyası seçin.')
             return
-        if (is_network_path(Path(path)) and path != self.remembered
-                and not (self.trusted_network and path == self.embedded)):
-            if not messagebox.askyesno('Ağ yedeğini aç', f'Windows hesabınızla bu konuma bağlanılsın mı?\n\n{path}',
-                                       parent=self.root):
-                self.status.set('Başka bir veritabanı yolu girebilirsiniz.')
-                return
         self.busy = True
         self.submit.state(['disabled'])
         self.browse.state(['disabled'])
@@ -163,7 +154,6 @@ class ViewerWindow:
             if error:
                 self.status.set(error + ' Veritabanı yolunu girin veya Gözat ile seçin.')
             else:
-                self.remembered = path
                 try:
                     remember_source(self.preference, path)
                     saved = ''
@@ -209,8 +199,8 @@ def create_branded_window(bundle):
     return root
 
 
-def run_desktop(assets, embedded, trusted_network, *, certificates=None):
+def run_desktop(assets, embedded, *, certificates=None):
     root = create_branded_window(assets.parent)
     with TemporaryDirectory(prefix='AW-Certification-') as directory:
-        ViewerWindow(root, assets, Path(directory), embedded, trusted_network, certificates=certificates)
+        ViewerWindow(root, assets, Path(directory), embedded, certificates=certificates)
         root.mainloop()

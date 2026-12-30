@@ -54,15 +54,6 @@ def validate_database_path(value: str) -> str:
     return path
 
 
-def permitted_share(path: str, roots: tuple[str, ...]) -> bool:
-    """Compare a validated UNC path to complete configured server/share components."""
-    # DNS host is ASCII. Preserve the administrator's literal Unicode share name
-    # instead of conflating distinct names through Unicode casefold expansion.
-    server, share, *_ = path[2:].split("\\")
-    requested = f"\\\\{server.lower()}\\{share.lower()}"
-    return any(root.rstrip("\\").lower() == requested for root in roots)
-
-
 def _check_template(stream: BinaryIO, marker_offset: int) -> None:
     """Check the PE header and the adjacent CPython 3.11 PyInstaller archive cookie."""
     if marker_offset < _COOKIE.size + 64:
@@ -112,10 +103,11 @@ def template_size(stream: BinaryIO) -> int:
     return end
 
 
-def database_path_trailer(path: str, *, auto_open_network: bool = False) -> bytes:
-    """Encode the validated path and the publisher's trusted-share decision."""
-    payload = validate_database_path(path).encode("utf-8")
-    return payload + len(payload).to_bytes(2, "big") + bytes([auto_open_network]) + _CONFIG
+def database_path_trailer(path: str) -> bytes:
+    """Retain the v1 flag for older templates. Current readers open all validated paths."""
+    path = validate_database_path(path)
+    payload = path.encode("utf-8")
+    return payload + len(payload).to_bytes(2, "big") + bytes([path.startswith("\\\\")]) + _CONFIG
 
 
 class CertificateBundleLimit(ValueError):
@@ -231,8 +223,8 @@ def embedded_viewer_configuration(executable: Path) -> tuple[str, bool, dict[str
 
 
 def embedded_configuration(executable: Path) -> tuple[str, bool]:
-    path, trusted, _ = embedded_viewer_configuration(executable)
-    return path, trusted
+    path, legacy_flag, _ = embedded_viewer_configuration(executable)
+    return path, legacy_flag
 
 
 def embedded_database_path(executable: Path) -> str:

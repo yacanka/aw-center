@@ -110,7 +110,7 @@ DOORS ve SMTP kullanıcı adlarını ve parolalarını UTF-8 metninin Base64 kar
 | Eski ad | Yeni yer | Geçiş |
 | --- | --- | --- |
 | `DB_OLD_URL` | `copy_users` | Yalnız komutu çalıştıran sürecin ortamına verin. |
-| `AWCENTER_DASHBOARD_SHARES` | Projeler → Ortak ayarlar | Güvenilen UNC paylaşım köklerini ekleyin. |
+| `AWCENTER_DASHBOARD_SHARES` | Kullanımdan kaldırıldı | Güncel EXE geçerli ağ yollarını onay sormadan açar. Windows izinleri geçerlidir. |
 | `AWCENTER_USERNAME` | Servis hesapları | `DOORS_USERNAME`, `EMAIL_HOST_USER` kullanın. |
 | `AWCENTER_PASSWORD` | Servis hesapları | Her servisin kendi parola alanını kullanın. Ortak hesaptan devralma kaldırıldı. |
 | `NUMARATOR_PROJECT_FORMATS` | Projeler | Her etkin proje için izinli Numarator format kodlarını kaydedin. |

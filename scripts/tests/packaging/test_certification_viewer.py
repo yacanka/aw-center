@@ -343,29 +343,41 @@ class WindowsFileSelectionTests(unittest.TestCase):
                 self.assertEqual(Path(os.environ['TK_LIBRARY']), bundle / 'viewer-tk' / '_tk_data')
                 open_dashboard.assert_not_called()
 
-    def test_network_confirmation_only_skips_exact_trusted_or_remembered_paths(self):
+    def test_valid_sources_start_without_any_network_confirmation(self):
         from scripts.certification_viewer import desktop
 
-        embedded = r"\\files\approved\first.sqlite3"
-        alternate = r"\\files\approved\second.sqlite3"
-        for selected, trusted, remembered, prompt, accept in (
-            (embedded, True, None, False, True),
-            (embedded, False, None, True, True),
-            (alternate, True, None, True, False),
-            (alternate, True, alternate, False, True),
+        embedded = r"\\files\reports\first.sqlite3"
+        for selected, remembered in (
+            (embedded, None),
+            (embedded, embedded),
+            (r"\\files\reports\second.sqlite3", embedded),
+            (r"\\other\backups\another.db", None),
+            (r"Z:\reports\mapped.sqlite", None),
+            (r"C:\reports\local.db", None),
         ):
-            with self.subTest(selected=selected, trusted=trusted, remembered=remembered):
-                window = Mock(busy=False, remembered=remembered, trusted_network=trusted, embedded=embedded)
+            with self.subTest(selected=selected, remembered=remembered):
+                window = Mock(busy=False, remembered=remembered, trusted_network=False, embedded=embedded)
                 window.closing.is_set.return_value = False
                 window.path.get.return_value = selected
-                with (patch.object(desktop, "is_network_path", return_value=True),
-                      patch.object(desktop.messagebox, "askyesno", return_value=accept) as ask,
+                with (patch("tkinter.messagebox.askyesno", return_value=False) as ask,
                       patch.object(desktop, "DatabaseSource") as source,
                       patch.object(desktop, "Thread") as thread):
                     desktop.ViewerWindow.open(window)
-                self.assertEqual(ask.called, prompt)
-                self.assertEqual(source.called, accept)
-                self.assertEqual(thread.return_value.start.called, accept)
+                ask.assert_not_called()
+                source.assert_called_once_with(window.directory, desktop.DashboardReader)
+                thread.assert_called_once_with(target=window.load, args=(selected, source.return_value), daemon=True)
+                thread.return_value.start.assert_called_once_with()
+
+    def test_invalid_source_stays_in_path_editor_without_opening(self):
+        from scripts.certification_viewer import desktop
+
+        window = Mock(busy=False)
+        window.closing.is_set.return_value = False
+        window.path.get.return_value = r"\\files\reports\..\other.db"
+        with patch.object(desktop, "DatabaseSource") as source:
+            desktop.ViewerWindow.open(window)
+        source.assert_not_called()
+        window.status.set.assert_called_once()
 
     def test_missing_embedded_path_can_be_replaced_and_remembered(self):
         import tkinter as tk
@@ -389,7 +401,7 @@ class WindowsFileSelectionTests(unittest.TestCase):
                 self.assertTrue(predicate())
 
             with patch('scripts.certification_viewer.desktop.browser_handoff', return_value=True) as handoff:
-                app = ViewerWindow(root, directory, directory, embedded, False)
+                app = ViewerWindow(root, directory, directory, embedded)
                 try:
                     wait_for(lambda: 'bulunamadı' in app.status.get())
                     handoff.assert_not_called()

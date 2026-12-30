@@ -7,13 +7,12 @@ from django.http import StreamingHttpResponse
 from awcenter.api_errors import error_response
 from orgs.models import ProjectRoleAssignment
 from projects.artwork import read_artwork
-from projects.configuration import dashboard_shares
 from projects.tc_certificates import read_project_certificate
 
 from .dashboard_access import dashboard_projects
 from .executable_config import (
     CertificateBundleLimit, certificate_trailer, database_path_trailer,
-    permitted_share, template_size, validate_database_path,
+    template_size, validate_database_path,
 )
 
 
@@ -74,13 +73,12 @@ def download_executable(request):
         path = validate_database_path(value)
     except ValueError as exc:
         return error_response(str(exc), "INVALID_DATABASE_PATH")
-    trusted = path.startswith("\\\\") and permitted_share(path, dashboard_shares())
     try:
         template = settings.DASHBOARD_EXECUTABLE_TEMPLATE.open("rb")
         try:
             size = template_size(template)
             trailer = (*certificate_trailer(_authorized_certificates(request.user)),
-                       database_path_trailer(path, auto_open_network=trusted))
+                       database_path_trailer(path))
             return ExecutableResponse(template, size, trailer, asynchronous=hasattr(request, "scope"))
         except BaseException:
             template.close()

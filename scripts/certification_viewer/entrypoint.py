@@ -46,7 +46,7 @@ def main():
     bundle = Path(sys._MEIPASS).resolve()
     configure_packaged_tk(bundle)
     try:
-        path, trusted, certificates = embedded_viewer_configuration(Path(sys.executable))
+        path, _, certificates = embedded_viewer_configuration(Path(sys.executable))
     except (ValueError, OSError):
         root = create_branded_window(bundle)
         root.withdraw()
@@ -58,7 +58,7 @@ def main():
         finally:
             root.destroy()
         return
-    run_desktop(bundle / 'viewer', path, trusted, certificates=certificates)
+    run_desktop(bundle / 'viewer', path, certificates=certificates)
 
 
 if __name__ == '__main__':

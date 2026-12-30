@@ -125,7 +125,7 @@ def run(directory, count, share=None, *, legacy=False):
     pdf = b'%PDF-1.4\n%%EOF\n'
     with exe.open('ab') as stream:
         stream.writelines(certificate_trailer([('demo_tc', pdf), (f'artwork:demo_tc:{artwork_key}', artwork)]))
-        stream.write(database_path_trailer(str(selected), auto_open_network=bool(share)))
+        stream.write(database_path_trailer(str(selected)))
     # Intercept the default browser for automation. Production uses the same local HTML handoff.
     env = {**os.environ, 'TEMP': str(directory), 'TMP': str(directory), 'LOCALAPPDATA': str(directory),
            'BROWSER': f'"{Path(sys.executable).as_posix()}" -c pass %s'}

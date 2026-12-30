@@ -131,19 +131,18 @@ class DashboardExecutableApiTests(TestCase):
         self.assertEqual(self.client.get(self.url).status_code, 405)
         self.assertEqual(self.client.post(self.url.replace("hys", "missing"), body, format="json").status_code, 404)
 
-    def test_request_local_attachment_has_no_database_bytes_and_unc_requires_consent_unless_listed(self):
+    def test_request_local_attachment_has_no_database_bytes_and_all_unc_paths_auto_open(self):
         self.grant_role()
         self.client.force_login(self.user)
         template = self.template.read_bytes()
         cases = (
             (r"C:\Grup\işler.sqlite3", False),
             (r"\\files\approved\db.sqlite3", True),
-            (r"\\files\approved2\db.sqlite3", False),
-            (r"\\other\approved\db.sqlite3", False),
+            (r"\\files\approved2\db.sqlite3", True),
+            (r"\\other\approved\db.sqlite3", True),
         )
-        with patch("compliance.executable_download.dashboard_shares", return_value=(r"\\FILES\Approved",)):
-            responses = [self.post(path) for path, _ in cases]
-        for response, (path, expected_trust) in zip(responses, cases):
+        responses = [self.post(path) for path, _ in cases]
+        for response, (path, legacy_flag) in zip(responses, cases):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response["Content-Disposition"], 'attachment; filename="CertificationDashboard.exe"')
             self.assertEqual(response["Cache-Control"], "private, no-store")
@@ -153,7 +152,7 @@ class DashboardExecutableApiTests(TestCase):
             self.assertLessEqual(len(content) - len(template), 4096)
             downloaded = self.template.with_name("downloaded.exe")
             downloaded.write_bytes(content)
-            self.assertEqual(embedded_configuration(downloaded), (path, expected_trust))
+            self.assertEqual(embedded_configuration(downloaded), (path, legacy_flag))
         self.assertEqual(self.template.read_bytes(), template)
 
     def test_errors_are_bounded_and_do_not_disclose_paths(self):

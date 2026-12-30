@@ -351,12 +351,12 @@ Istanbul date. The local dashboard shows all enabled Certification projects
 accessible in the selected file. Windows file and share permissions control
 access to the full database, including content outside the viewer.
 
-A superuser can add approved `\\server\share` roots in
-[project management](private-workflow-configuration.md). The EXE remembers
-whether its exact embedded destination was trusted at download time. A different
-network path requires confirmation before first use, even on that same share.
-The viewer can reuse a previously accepted, remembered path. These settings do
-not grant Windows permissions.
+At startup the viewer opens the last successfully used path for this download
+or the embedded path on first use. It connects to network paths using the
+current Windows account without asking for confirmation. This also applies when
+you choose another path. Only run executables from a trusted publisher. If the
+file cannot be read, enter a different path or select a backup with **Gözat**.
+Download a new EXE to update an older viewer.
 
 The selected SQLite copy must include project groups, display settings and module
 assignments. Use a new backup if the viewer rejects an older catalog schema.
