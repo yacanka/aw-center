@@ -22,7 +22,7 @@ function select(key: string): void {
 <template>
   <div class="record-actions">
     <n-button secondary type="primary" @click="emit('details')">Details</n-button>
-    <n-button aria-label="Send reminder" @click="emit('reminder')">Remind</n-button>
+    <n-button aria-label="Prepare reminder" @click="emit('reminder')">Remind</n-button>
     <n-dropdown
       v-model:show="menuOpen"
       trigger="click"

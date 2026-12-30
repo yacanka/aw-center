@@ -1,6 +1,5 @@
-"""Authenticated Watcher reminder enqueue endpoint."""
+"""Authenticated Watcher reminder draft endpoint."""
 
-from django.shortcuts import get_object_or_404
 from jira import JIRAError
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
@@ -13,27 +12,19 @@ from integrations.jira.sessions import JiraSessionError
 from .permissions import WATCHER, application_access
 from .session_http import jira_session_error_response, reject_jira_credentials
 from .document_snapshot import DccSnapshotError
-from .access_policy import project_records_for_user
-from .reminder_serializers import DccReminderCreateSerializer, JiraReminderDeliverySerializer
-from .reminder_service import enqueue_dcc_reminder
+from .reminder_serializers import ReminderDraftSerializer
+from .reminder_service import prepare_reminder_draft
 
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated, application_access(WATCHER)])
 @reject_jira_credentials
-def create_dcc_reminder(request, record_id):
-    """Queue a reminder; the web process never receives SMTP credentials."""
-
-    get_object_or_404(project_records_for_user(request.user), pk=record_id)
-    serializer = DccReminderCreateSerializer(data=request.data)
+def reminder_draft(request, record_id):
+    """Return only the fields required by the operator's local mail client."""
+    serializer = ReminderDraftSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     try:
-        delivery, created = enqueue_dcc_reminder(
-            request.user,
-            record_id,
-            serializer.validated_data,
-            request.headers.get("Idempotency-Key", ""),
-        )
+        draft = prepare_reminder_draft(request.user, record_id, serializer.validated_data)
     except JiraSessionError as error:
         return jira_session_error_response(error)
     except DccSnapshotError as error:
@@ -48,10 +39,4 @@ def create_dcc_reminder(request, record_id):
             "DCC_REMINDER_JIRA_UNAVAILABLE",
             response_status=502,
         )
-    response = Response(
-        JiraReminderDeliverySerializer(delivery).data,
-        status=201 if created else 200,
-    )
-    if not created:
-        response["Idempotency-Replayed"] = "true"
-    return response
+    return Response(draft, headers={"Cache-Control": "private, no-store"})

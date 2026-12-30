@@ -25,15 +25,15 @@ export const watcher=jira('jira-watcher','JIRA bağlantısı ve takip listesi',[
     if (!await outstanding.isChecked()) await d.click(outstanding)
     await gone(drawer(d).getByText('Sürüm geçmişini doğrula',{exact:true}))
   }),
-  beat('Hatırlatma kuyruğu','Yanıtı beklenen alt görevler için kurul numarası ve hedef tarih giriliyor. Bu örnekte bildirim demo kuyruğunda kalıyor.',async d=>{
+  beat('Hatırlatma taslağı','Açık alt görevler için kurul numarası ve son kapatma tarihi giriliyor. Gönderim kullanıcının Outlook hesabında yapılır.',async d=>{
     await clickButton(d,'Close details',drawer(d))
-    await clickButton(d,'Send reminder',issueRow(d,'DEMO-102'))
-    await d.fill(modal(d).getByPlaceholder('CCB number'),'12')
+    await clickButton(d,'Prepare reminder',issueRow(d,'DEMO-102'))
+    await d.fill(modal(d).getByPlaceholder('CCB numarası'),'12')
     const date=modal(d).locator('.n-date-picker input')
     await d.fill(date,'25.11.2026')
     await date.press('Tab')
-    await clickButton(d,'Queue reminder',modal(d))
-    await seen(d.page.getByText(/Reminder queued for DEMO-102/))
+    await seen(modal(d).getByText('Kopyala ve Outlook’u aç'))
+    await clickButton(d,'Kapat',modal(d))
   }),
   beat('Bileşene göre ayrıntı ayarları','Bileşen için hangi ayrıntıların görüneceğini belirleyebiliyoruz. Seçim kullanıcı tercihine kaydediliyor.',async d=>{
     await clickButton(d,'Watcher settings')

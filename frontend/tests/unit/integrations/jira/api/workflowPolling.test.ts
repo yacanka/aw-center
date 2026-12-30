@@ -159,10 +159,12 @@ afterEach(() => {
 })
 
 describe('JIRA workflow request lifetimes', () => {
-  it('reuses reminder keys for lost responses and renews them when the form changes', async () => {
-    const keys: string[] = []
+  it('avoids duplicate draft requests and retries without enqueueing after a lost response', async () => {
+    const gate = deferred<void>()
+    const requests: unknown[] = []
     apiClient.defaults.adapter = async (config) => {
-      keys.push(String(config.headers.get('Idempotency-Key')))
+      requests.push([config.url, JSON.parse(config.data), config.headers.get('Idempotency-Key')])
+      await gate.promise
       throw new Error('lost response')
     }
     const wrapper = mount(DccReminderDialog, { global: { plugins: [naiveUi] } })
@@ -170,19 +172,25 @@ describe('JIRA workflow request lifetimes', () => {
     wrapper.vm.open({ id: 'issue', version: 1, issue: 'TEST-1' } as IJiraTrackedIssue)
     await flushPromises()
     wrapper.findComponent(NDatePicker).vm.$emit('update:formattedValue', '2026-12-25')
-    for (const number of [42, 42, 43]) {
-      wrapper.findComponent(NInputNumber).vm.$emit('update:value', number)
-      await flushPromises()
-      const queue = wrapper
-        .findAllComponents(NButton)
-        .find((button) => button.text().includes('Queue reminder'))!
-      await queue.trigger('click')
-      await flushPromises()
-    }
-    expect(keys).toHaveLength(3)
-    expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/)
-    expect(keys[1]).toBe(keys[0])
-    expect(keys[2]).not.toBe(keys[0])
+    wrapper.findComponent(NInputNumber).vm.$emit('update:value', 42)
+    await flushPromises()
+    const prepare = wrapper
+      .findAllComponents(NButton)
+      .find((button) => button.text().includes('Kopyala ve Outlook’u aç'))!
+    await prepare.trigger('click')
+    await prepare.trigger('click')
+    await flushPromises()
+    const expected = [
+      'integrations/jira/records/issue/reminder-draft/',
+      { version: 1, ccb_no: 42, due_date: '2026-12-25' },
+      undefined
+    ]
+    expect(requests).toEqual([expected])
+    gate.resolve()
+    await flushPromises()
+    await prepare.trigger('click')
+    await flushPromises()
+    expect(requests).toEqual([expected, expected])
   })
 
   it('keeps a PDF retry key across reordered projects but rotates it for changed scope', async () => {

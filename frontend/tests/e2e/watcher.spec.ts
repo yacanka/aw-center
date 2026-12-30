@@ -163,15 +163,23 @@ async function shell(page: Page, theme: string) {
         results: results.slice(start, start + size)
       }
       if (gate) await gate
-    } else if (path.endsWith('/reminders/')) {
+    } else if (path.endsWith('/reminder-draft/')) {
       expect(route.request().postDataJSON()).toEqual({
         version: 2,
         ccb_no: 12,
         due_date: '2026-10-20'
       })
-      expect(route.request().headers()['idempotency-key']).toBeTruthy()
+      expect(route.request().headers()['idempotency-key']).toBeUndefined()
       state.reminders++
-      body = { id: 'delivery-1', status: 'pending' }
+      body = {
+        to: ['one@example.invalid', 'two@example.invalid'],
+        subject: '[TEST] CCB 12 · Açık Görev Hatırlatması',
+        issue: record.issue,
+        title: record.title,
+        jira_url: record.jira_issue_url,
+        ccb_no: 12,
+        due_date: '2026-10-20'
+      }
     } else if (path === '/api/integrations/jira/assessments/')
       body = {
         document: { title: 'Change' },
@@ -266,12 +274,47 @@ for (const theme of ['light', 'dark']) {
       await page.getByRole('button', { name: 'More actions for CHN-42' }).click()
       await expect(page.getByRole('menuitem', { name: 'Edit', exact: true })).toHaveCount(0)
       await page.keyboard.press('Escape')
-      await page.getByRole('button', { name: 'Send reminder', exact: true }).click()
-      await modal.getByPlaceholder('CCB number').fill('12')
+      // Never touch the OS clipboard or launch a real mail client in automated runs.
+      await page.evaluate(() => {
+        const root = document.documentElement.dataset
+        const click = HTMLAnchorElement.prototype.click
+        HTMLAnchorElement.prototype.click = function () {
+          if (this.protocol === 'mailto:') root.reminder = this.href
+          else click.call(this)
+        }
+        let attempts = 0
+        Object.defineProperty(navigator.clipboard, 'write', {
+          value: async ([item]: ClipboardItem[]) => {
+            if (++attempts === 1) throw new DOMException('Denied', 'NotAllowedError')
+            root.html = await (await item.getType('text/html')).text()
+            root.plain = await (await item.getType('text/plain')).text()
+          }
+        })
+      })
+      await page.getByRole('button', { name: 'Prepare reminder', exact: true }).click()
+      await modal.getByPlaceholder('CCB numarası').fill('12')
       await modal.locator('.n-date-picker input').fill('20.10.2026')
       await modal.locator('.n-date-picker input').press('Tab')
-      await modal.getByRole('button', { name: 'Queue reminder', exact: true }).click()
-      await expect.poll(() => state.reminders).toBe(1)
+      const prepare = modal.getByRole('button', { name: 'Kopyala ve Outlook’u aç', exact: true })
+      await prepare.click()
+      await expect(modal.getByText(/İleti panoya kopyalanamadı/)).toBeVisible()
+      expect(await page.locator('html').getAttribute('data-reminder')).toBeNull()
+      await prepare.click()
+      await expect(modal.getByText(/İleti panoya kopyalandı/)).toBeVisible()
+      expect(state.reminders).toBe(2)
+      const output = await page.evaluate(() => ({ ...document.documentElement.dataset }))
+      expect(decodeURIComponent(output.reminder!)).toBe(
+        'mailto:one@example.invalid,two@example.invalid?subject=[TEST] CCB 12 · Açık Görev Hatırlatması'
+      )
+      expect(output.html).toContain('src="data:image/png;base64,')
+      expect(output.html).toContain('href="https://jira.example.test/browse/CHN-42"')
+      expect(output.plain).toContain('20.10.2026 tarihine kadar')
+      expect(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+      await page.screenshot({
+        path: test.info().outputPath('reminder.png'),
+        animations: 'disabled'
+      })
+      await modal.getByRole('button', { name: 'Kapat', exact: true }).click()
       await expect(page.locator('.n-modal-mask')).toHaveCount(0)
       if (width < 900) {
         await page.getByRole('button', { name: 'More tools' }).click()
@@ -378,7 +421,7 @@ test('Watcher grant allows mutations regardless of a project viewer role', async
   state.records = [state.seed]
   await page.goto('/app/jira')
   await expect(page.getByRole('button', { name: 'Add JIRA issue', exact: true })).toBeEnabled()
-  await expect(page.getByRole('button', { name: 'Send reminder', exact: true })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Prepare reminder', exact: true })).toBeEnabled()
   await page.getByRole('button', { name: 'Details', exact: true }).click()
   await expect(page.getByText('Safety review', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Close details' }).click()
@@ -473,7 +516,7 @@ test('live desktop column filters reload and clear without active gating', async
   await expect(page.getByRole('columnheader', { name: 'Issue status' })).toBeVisible()
   await page.getByRole('button', { name: 'Sync this page', exact: true }).click()
   await expect.poll(() => state.checks).toBe(1)
-  await expect(page.getByRole('button', { name: 'Send reminder', exact: true })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Prepare reminder', exact: true })).toBeEnabled()
   await page.getByRole('columnheader', { name: 'Title' }).locator('.n-data-table-filter').click()
   await page.getByPlaceholder('Filter Title', { exact: true }).fill('unmatched')
   await expect(page.getByText('No issues match these filters')).toBeVisible()

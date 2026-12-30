@@ -14,13 +14,14 @@ export interface JiraTrackedIssuePage {
   pagination: PaginationMeta
 }
 
-export interface JiraReminderDelivery {
-  id: string
-  status: 'pending' | 'claimed' | 'sent' | 'failed'
-  recipient_count: number
-  error_code: string
-  created_at: string
-  sent_at: string | null
+export interface ReminderDraft {
+  to: string[]
+  subject: string
+  issue: string
+  title: string
+  jira_url: string | null
+  ccb_no: number
+  due_date: string
 }
 
 /** Load one server-authorized DCC page without retaining route state globally. */
@@ -46,18 +47,30 @@ export async function fetchJiraTrackedIssues(
   }
 }
 
-/** Queue a durable reminder without sending JIRA or SMTP credentials from the browser. */
-export async function createDccReminder(
+/** Resolve current assignees without creating a server-side delivery. */
+export async function fetchReminderDraft(
   record: IJiraTrackedIssue,
   ccbNo: number,
   dueDate: string,
-  idempotencyKey: string
-): Promise<JiraReminderDelivery> {
-  return (
-    await apiClient.post<JiraReminderDelivery>(
-      `integrations/jira/records/${record.id}/reminders/`,
-      { version: record.version, ccb_no: ccbNo, due_date: dueDate },
-      { headers: { 'Idempotency-Key': idempotencyKey } }
-    )
-  ).data
+  signal: AbortSignal
+): Promise<ReminderDraft> {
+  const { data } = await apiClient.post<ReminderDraft>(
+    `integrations/jira/records/${record.id}/reminder-draft/`,
+    { version: record.version, ccb_no: ccbNo, due_date: dueDate },
+    { signal }
+  )
+  if (
+    data?.issue !== record.issue ||
+    data.ccb_no !== ccbNo ||
+    data.due_date !== dueDate ||
+    typeof data.title !== 'string' ||
+    typeof data.subject !== 'string' ||
+    !data.subject.trim() ||
+    /[\r\n]/.test(data.subject) ||
+    !Array.isArray(data.to) ||
+    !data.to.length ||
+    data.to.some((address) => typeof address !== 'string' || !/^[^\s,;@]+@[^\s,;@]+$/.test(address))
+  )
+    throw new Error('Invalid reminder draft')
+  return data
 }

@@ -280,7 +280,6 @@ _RECOVERY_STEPS = {
     "DCC_PREVIEW_NOT_FOUND": "Open your recent DCC jobs and select an available preview. If it has expired, capture the task again.",
     "DCC_PROJECT_CHANGED": "Create a new preview using the current project settings and review the template and signatories before confirming.",
     "DCC_RECORD_ALREADY_TRACKED": "Search for the issue key in Watcher and update the existing tracked record.",
-    "DCC_REMINDER_COOLDOWN": "Check the latest reminder status for this record and wait for the current delivery before sending another reminder.",
     "DCC_REMINDER_JIRA_UNAVAILABLE": "Verify that the connected JIRA account can open the parent issue and see its subtasks. Then prepare the reminder again.",
     "DCC_REMINDER_SUBTASK_LIMIT": "Review the subtasks in JIRA and contact the remaining assignees directly if the issue exceeds the reminder limit.",
     "DDF_ASSESSMENT_CONFLICT": "Reload the DDF and compare its current comments with the ones you selected. Assess the updated comments.",

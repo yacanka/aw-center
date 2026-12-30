@@ -101,7 +101,7 @@ class EndpointSecurityTests(SimpleTestCase):
             ("get", "/api/integrations/jira/records/"),
             (
                 "post",
-                "/api/integrations/jira/records/00000000-0000-0000-0000-000000000001/reminders/",
+                "/api/integrations/jira/records/00000000-0000-0000-0000-000000000001/reminder-draft/",
             ),
             ("post", "/api/integrations/jira/subtasks/fields/"),
             ("post", "/api/integrations/jira/subtasks/workbook/"),

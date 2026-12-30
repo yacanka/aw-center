@@ -164,8 +164,9 @@ test('DCC records and JIRA browser links are owned by canonical backend response
     records,
     /apiClient\.get<PaginatedResponse<IJiraTrackedIssue>>\(\s*'integrations\/jira\/records\/'/
   )
-  assert.match(records, /integrations\/jira\/records\/\$\{record\.id\}\/reminders\//)
-  assert.match(records, /Idempotency-Key/)
+  assert.match(records, /integrations\/jira\/records\/\$\{record\.id\}\/reminder-draft\//)
+  assert.match(records, /apiClient\.post<ReminderDraft>/)
+  assert.doesNotMatch(records, /\/reminders\/|JiraReminderDelivery|Idempotency-Key/)
   assert.doesNotMatch(records, /JSESSIONID|getSessionId|sessionId/)
   assert.doesNotMatch(
     sources,

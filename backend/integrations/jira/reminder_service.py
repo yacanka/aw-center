@@ -1,101 +1,35 @@
-"""Create durable Watcher reminder snapshots without exposing mail credentials."""
-
-import uuid
-from datetime import timedelta
+"""Prepare an authorized, transient Watcher draft without enqueueing mail."""
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import validate_email
-from django.db import IntegrityError, transaction
-from django.utils import timezone
-from rest_framework.exceptions import APIException, ValidationError
+from django.shortcuts import get_object_or_404
+from rest_framework.exceptions import ValidationError
 
 from integrations.jira.sessions import jira_connector_for
-from jobs.services import IdempotencyConflict, require_idempotency_key
 
-from .access_policy import OPERATOR, require_resource_role
+from .access_policy import OPERATOR, project_records_for_user, require_resource_role
 from .document_fields import field
 from .document_snapshot import DccSnapshotError, validate_parent_issue
-from .workflow_models import JiraTrackedIssue, JiraReminderDelivery
 from .services.jira_links import build_jira_issue_url
 from .services.project_resolver import DccProjectResolutionError, resolve_projects_from_jira_components
 
-REMINDER_COOLDOWN = timedelta(hours=1)
 MAX_RECIPIENTS = 200
 
 
-class DccReminderCooldown(APIException):
-    status_code = 429
-    default_code = "DCC_REMINDER_COOLDOWN"
-    default_detail = "A reminder for this DCC record was already queued recently."
-
-    def __init__(self, retry_after_seconds):
-        super().__init__(
-            {
-                "detail": self.default_detail,
-                "code": self.default_code,
-                "retry_after_seconds": max(1, int(retry_after_seconds)),
-            }
-        )
-
-
-def enqueue_dcc_reminder(actor, record_id, values, idempotency_key):
-    """Read current JIRA recipients and atomically materialize one mail outbox row."""
-
-    key = require_idempotency_key(idempotency_key)
-    existing = JiraReminderDelivery.objects.filter(
-        requested_by=actor,
-        idempotency_key=key,
-    ).first()
-    if existing:
-        verify_replay(existing, record_id, values)
-        return existing, False
-
-    record = JiraTrackedIssue.objects.prefetch_related("projects", "assigned_users").get(pk=record_id)
+def authorized_record(actor, record_id, version):
+    record = get_object_or_404(project_records_for_user(actor), pk=record_id)
     require_resource_role(actor, record, OPERATOR)
-    require_current_version(record, values["version"])
-    snapshot = build_reminder_snapshot(actor, record, values)
-    try:
-        with transaction.atomic():
-            locked = JiraTrackedIssue.objects.select_for_update().prefetch_related(
-                "projects", "assigned_users"
-            ).get(pk=record_id)
-            require_resource_role(actor, locked, OPERATOR)
-            require_current_version(locked, values["version"])
-            existing = JiraReminderDelivery.objects.filter(
-                requested_by=actor,
-                idempotency_key=key,
-            ).first()
-            if existing:
-                verify_replay(existing, record_id, values)
-                return existing, False
-            recent = JiraReminderDelivery.objects.filter(
-                record=locked,
-                created_at__gte=timezone.now() - REMINDER_COOLDOWN,
-            ).order_by("-created_at").first()
-            if recent:
-                retry_at = recent.created_at + REMINDER_COOLDOWN
-                raise DccReminderCooldown((retry_at - timezone.now()).total_seconds())
-            delivery_id = uuid.uuid4()
-            delivery = JiraReminderDelivery.objects.create(
-                id=delivery_id,
-                record=locked,
-                requested_by=actor,
-                idempotency_key=key,
-                message_id=f"<dcc-reminder-{delivery_id.hex}@awcenter>",
-                subject=snapshot["subject"],
-                context=snapshot["context"],
-                recipients=snapshot["recipients"],
-            )
-        return delivery, True
-    except IntegrityError:
-        existing = JiraReminderDelivery.objects.filter(
-            requested_by=actor,
-            idempotency_key=key,
-        ).first()
-        if existing is None:
-            raise
-        verify_replay(existing, record_id, values)
-        return existing, False
+    if record.version != version:
+        raise ValidationError({"version": "The DCC record changed; reload and retry."})
+    return record
+
+
+def prepare_reminder_draft(actor, record_id, values):
+    """Recheck scope after remote JIRA calls before disclosing recipient addresses."""
+    record = authorized_record(actor, record_id, values["version"])
+    draft = build_reminder_snapshot(actor, record, values)
+    authorized_record(actor, record_id, values["version"])
+    return draft
 
 
 def build_reminder_snapshot(actor, record, values):
@@ -111,7 +45,7 @@ def build_reminder_snapshot(actor, record, values):
             "DCC_PROJECT_INVALID",
         ) from error
     jira_slugs = {definition.slug for definition in definitions}
-    record_slugs = set(record.projects.values_list("slug", flat=True))
+    record_slugs = {project.slug for project in record.projects.all()}
     if jira_slugs != record_slugs:
         raise ValidationError(
             {"record": "The DCC record projects no longer match the JIRA task."}
@@ -125,19 +59,17 @@ def build_reminder_snapshot(actor, record, values):
         str(definition.dcc_label or definition.jira_component or definition.slug)
         for definition in definitions
     })
+    subject = f"[{', '.join(labels)}] CCB {values['ccb_no']} · Açık Görev Hatırlatması"
+    if not subject.isprintable():
+        raise ValidationError({"subject": "The project label contains invalid characters."})
     return {
-        "subject": f"[{', '.join(labels)}] CCB - {values['ccb_no']} toplantı gündemi",
-        "recipients": recipients,
-        "context": {
-            "issue": record.issue,
-            "title": record.title,
-            "jira_url": build_jira_issue_url(record.issue),
-            "project_labels": labels,
-            "ccb_no": values["ccb_no"],
-            "due_date": values["due_date"].isoformat(),
-            "record_id": str(record.id),
-            "record_version": values["version"],
-        },
+        "subject": subject,
+        "to": recipients,
+        "issue": record.issue,
+        "title": record.title,
+        "jira_url": build_jira_issue_url(record.issue),
+        "ccb_no": values["ccb_no"],
+        "due_date": values["due_date"].isoformat(),
     }
 
 
@@ -146,7 +78,7 @@ def reminder_recipients(subtasks):
     for subtask in subtasks:
         assignee = field(subtask.fields, "assignee")
         candidate = str(field(assignee, "emailAddress") or "").strip()
-        if not candidate:
+        if not candidate or any(char in candidate for char in ",;\r\n"):
             continue
         try:
             validate_email(candidate)
@@ -156,20 +88,3 @@ def reminder_recipients(subtasks):
     if len(recipients) > MAX_RECIPIENTS:
         raise ValidationError({"recipients": "The reminder has too many recipients."})
     return sorted(recipients)
-
-
-def require_current_version(record, expected_version):
-    if record.version != expected_version:
-        raise ValidationError({"version": "The DCC record changed; reload and retry."})
-
-
-def verify_replay(delivery, record_id, values):
-    context = delivery.context
-    expected = {
-        "record_id": str(record_id),
-        "record_version": values["version"],
-        "ccb_no": values["ccb_no"],
-        "due_date": values["due_date"].isoformat(),
-    }
-    if any(context.get(key) != value for key, value in expected.items()):
-        raise IdempotencyConflict()

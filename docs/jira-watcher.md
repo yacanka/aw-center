@@ -23,17 +23,22 @@ outbox contracts instead of restoring retired routes.
   Titles are read-only and refreshed from JIRA; active/passive tracking is retired.
   Remove the local watch with optimistic version checks. Removing a watch
   does not delete the JIRA issue.
-- **Send reminder:** enter CCB number and due date. Open subtask assignees are
-  resolved automatically. The existing durable notification outbox handles
-  delivery, retry, lease fencing, idempotency and the per-record cooldown.
-  As in the historical implementation, enqueueing is user-triggered; there is
-  no recurring automatic mail scheduler.
+- **Remind** opens the reminder form. Enter the CCB number and the deadline for closing all open subtasks.
+  **Kopyala ve Outlook’u aç** replaces the clipboard with the formatted reminder and a plain text version.
+  The default mail application receives the subject and one visible To list with each valid open-subtask
+  assignee address once. Paste above your Outlook signature with Ctrl+V. Choose Keep Source Formatting
+  if necessary. Check the sending account and recipients before sending.
+  Use HTTPS or localhost. If copying fails or the mail link exceeds 2,000 characters, the form
+  shows an error without opening a partial draft. You can retry immediately. The browser cannot
+  confirm that Outlook opened. Watcher does not enqueue or send new reminders.
 - **Display settings:** Settings → JIRA Watcher loads available field names from
-  an authorized tracked issue. Field IDs are saved per user/project in the existing
-  preferences store. Empty selections hide the detail fields; multi-project issues
-  combine selections. Missing fields are omitted; unknown object data is never rendered.
+  an authorized tracked issue. It discovers unknown components in batches grouped
+  by project and reuses the results while the dialog is open.
+  Field IDs are saved per user/project in the existing
+  preferences store. Empty selections hide the detail fields.
+  Missing fields are omitted. Unknown object data is never rendered.
   Outstanding only is saved for the current user and survives reloads.
-- **Assessment:** choose governed projects and select or drag an ECR PDF. The bounded canonical
+- **Assessment:** choose one project and select or drag an ECR PDF. The bounded canonical
   ECR parser supplies document data to the configured AI service for the nine
   historical panels. Results are plain-text draft advice for specialist review.
   The browser allows up to 390 seconds for parsing, connecting and assessment.

@@ -125,8 +125,10 @@ Do not disable TLS verification to work around a migration error.
 
 No fixed institutional recipient list was found in the current tracked source.
 Watcher reminders keep using valid assignee addresses from unfinished JIRA
-subtasks, with deduplication. The notification worker delivers Watcher reminders
-and password resets using fenced outboxes, retry limits and stable message IDs.
+subtasks, with deduplication. The authorized operator receives those addresses in a
+non-cacheable draft response and sends the reminder from their mail client.
+The notification worker delivers previously queued reminders and password resets
+using fenced outboxes, retry limits and stable message IDs.
 Only this worker receives SMTP credentials. Compliance followers receive revision
 differences and overdue reminders in the Action Center. Compliance sends no email.
 

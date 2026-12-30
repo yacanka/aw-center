@@ -1,8 +1,9 @@
-"""Durability and credential-boundary tests for Watcher reminder mail."""
+"""Watcher drafts and delivery of previously queued reminders."""
 
 from datetime import timedelta
 from pathlib import Path
 import uuid
+from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 from django.core import mail
@@ -43,86 +44,95 @@ class DccReminderTests(CatalogTestMixin, TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 
-    @override_settings(AWCENTER_MAIL_TRANSPORT="django",
-                       EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
-    @patch("integrations.jira.reminder_service.jira_connector_for")
-    def test_private_project_label_reaches_durable_reminder_and_mail_without_record_changes(self, factory):
-        from datetime import date
-        from types import SimpleNamespace as NS
-        from integrations.jira.reminder_service import enqueue_dcc_reminder
-        factory.return_value.get_issue.return_value = NS(fields=NS(
-            issuetype=NS(subtask=False), subtasks=[], components=[NS(name="HYS")],
+        self.url = f"/api/integrations/jira/records/{self.record.id}/reminder-draft/"
+        self.payload = {"version": 1, "ccb_no": 142, "due_date": "2027-01-08"}
+
+    def prepare_jira(self, factory, components=("HYS",), addresses=("reviewer@example.invalid",)):
+        connector = factory.return_value
+        connector.get_issue.return_value = NS(fields=NS(
+            issuetype=NS(subtask=False), subtasks=[], components=[NS(name=name) for name in components],
         ))
-        factory.return_value.get_open_subtask.return_value = [NS(fields=NS(
-            assignee=NS(emailAddress="reviewer@example.invalid"),
-        ))]
-        delivery, created = enqueue_dcc_reminder(self.user, self.record.pk, {
-            "version": self.record.version, "ccb_no": 12, "due_date": date(2026, 10, 20),
-        }, "private-project-label-reminder")
-        self.assertTrue(created)
-        self.assertEqual(delivery.subject, "[Example hys] CCB - 12 toplantı gündemi")
-        self.assertEqual(delivery.context["project_labels"], ["Example hys"])
-        self.assertEqual(delivery.recipients, ["reviewer@example.invalid"])
-        delivery_id, token = claim_dcc_reminders()[0]
-        self.assertTrue(deliver_dcc_reminder(delivery_id, token))
-        self.assertEqual(mail.outbox[-1].subject, delivery.subject)
-        self.assertEqual(mail.outbox[-1].to, ["reviewer@example.invalid"])
+        connector.get_open_subtask.return_value = [
+            NS(fields=NS(assignee=NS(emailAddress=address))) for address in addresses
+        ]
+        return connector
+
+    @patch("integrations.jira.reminder_service.jira_connector_for")
+    def test_draft_is_private_repeatable_and_never_queued(self, factory):
+        self.prepare_jira(factory)
+        for _ in range(2):
+            response = self.client.post(self.url, self.payload, format="json")
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertIn("no-store", response["Cache-Control"])
+            self.assertEqual(response.json(), {
+                "subject": "[Example hys] CCB 142 · Açık Görev Hatırlatması",
+                "to": ["reviewer@example.invalid"],
+                "issue": "CHN-42",
+                "title": "ECD title",
+                "jira_url": "https://jira.example.invalid/browse/CHN-42",
+                "ccb_no": 142,
+                "due_date": "2027-01-08",
+            })
+        self.assertFalse(JiraReminderDelivery.objects.exists())
+        self.assertEqual(len(mail.outbox), 0)
         self.record.refresh_from_db()
         self.assertEqual(self.record.owner_id, self.user.pk)
         self.assertEqual(self.record.issue, "CHN-42")
         self.assertEqual(self.record.version, 1)
         self.assertEqual(list(self.record.projects.values_list("slug", flat=True)), ["hys"])
 
-    @patch("integrations.jira.reminder_service.build_reminder_snapshot")
-    def test_api_materializes_idempotent_outbox_without_credentials(self, build_snapshot):
-        build_snapshot.return_value = reminder_snapshot(self.record)
-        payload = {"version": 1, "ccb_no": 12, "due_date": "2026-09-10"}
+    @patch("integrations.jira.reminder_service.jira_connector_for")
+    def test_multi_project_record_is_hidden(self, factory):
+        self.record.projects.add(Project.objects.get(slug="aesa"))
+        response = self.client.post(self.url, self.payload, format="json")
+        self.assertEqual(response.status_code, 404)
+        factory.assert_not_called()
 
-        first = self.client.post(
-            f"/api/integrations/jira/records/{self.record.id}/reminders/",
-            payload,
-            format="json",
-            HTTP_IDEMPOTENCY_KEY="dcc-reminder-001",
-        )
-        replay = self.client.post(
-            f"/api/integrations/jira/records/{self.record.id}/reminders/",
-            payload,
-            format="json",
-            HTTP_IDEMPOTENCY_KEY="dcc-reminder-001",
-        )
+    @patch("integrations.jira.reminder_service.jira_connector_for")
+    def test_single_project_subject_and_unique_recipients(self, factory):
+        self.prepare_jira(factory, ("HYS", "HYS"), (
+            "B@example.invalid", "a@example.invalid", "b@example.invalid", None, "invalid",
+        ))
+        response = self.client.post(self.url, self.payload, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["subject"], "[Example hys] CCB 142 · Açık Görev Hatırlatması")
+        self.assertEqual(response.data["to"], ["a@example.invalid", "b@example.invalid"])
 
-        self.assertEqual(first.status_code, 201)
-        self.assertEqual(replay.status_code, 200)
-        self.assertEqual(replay["Idempotency-Replayed"], "true")
-        self.assertEqual(JiraReminderDelivery.objects.count(), 1)
-        delivery = JiraReminderDelivery.objects.get()
-        self.assertNotIn("JSESSIONID", str(delivery.context))
-        self.assertNotIn("recipient@example.test", str(first.data))
+    @patch("integrations.jira.reminder_service.jira_connector_for")
+    def test_no_valid_recipient_or_project_mismatch_never_returns_addresses(self, factory):
+        self.prepare_jira(factory, addresses=(None, "invalid", "x@example.invalid\r\nBcc: y@example.invalid"))
+        response = self.client.post(self.url, self.payload, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn("example.invalid", str(response.data))
+        self.prepare_jira(factory, ("AESA",))
+        response = self.client.post(self.url, self.payload, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn("reviewer@", str(response.data))
 
-    @patch("integrations.jira.reminder_service.build_reminder_snapshot")
-    def test_second_distinct_request_is_rate_limited(self, build_snapshot):
-        build_snapshot.return_value = reminder_snapshot(self.record)
-        payload = {"version": 1, "ccb_no": 12, "due_date": "2026-09-10"}
-        self.client.post(
-            f"/api/integrations/jira/records/{self.record.id}/reminders/",
-            payload,
-            format="json",
-            HTTP_IDEMPOTENCY_KEY="dcc-reminder-002",
-        )
+    @patch("integrations.jira.reminder_service.jira_connector_for")
+    def test_version_is_rechecked_after_jira_lookup(self, factory):
+        connector = self.prepare_jira(factory)
 
+        def concurrent_change(*args):
+            JiraTrackedIssue.objects.filter(pk=self.record.pk).update(version=2)
+            return connector.get_open_subtask.return_value
+
+        connector.get_open_subtask.side_effect = concurrent_change
+        response = self.client.post(self.url, self.payload, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn("reviewer@", str(response.data))
+
+    def test_retired_enqueue_endpoint_cannot_send(self):
         response = self.client.post(
             f"/api/integrations/jira/records/{self.record.id}/reminders/",
-            payload,
-            format="json",
-            HTTP_IDEMPOTENCY_KEY="dcc-reminder-003",
+            self.payload, format="json", HTTP_IDEMPOTENCY_KEY="old-frontend",
         )
-
-        self.assertEqual(response.status_code, 429)
-        self.assertEqual(response.data["code"], "DCC_REMINDER_COOLDOWN")
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(JiraReminderDelivery.objects.exists())
 
     def test_legacy_session_payload_is_rejected(self):
         response = self.client.post(
-            f"/api/integrations/jira/records/{self.record.id}/reminders/",
+            self.url,
             {
                 "version": 1,
                 "ccb_no": 12,
@@ -130,7 +140,6 @@ class DccReminderTests(CatalogTestMixin, TestCase):
                 "JSESSIONID": "must-not-be-accepted",
             },
             format="json",
-            HTTP_IDEMPOTENCY_KEY="dcc-reminder-004",
         )
 
         self.assertEqual(response.status_code, 400)
@@ -138,18 +147,17 @@ class DccReminderTests(CatalogTestMixin, TestCase):
 
     @patch("integrations.jira.reminder_service.build_reminder_snapshot")
     def test_legacy_inactive_record_can_receive_reminders(self, build_snapshot):
-        build_snapshot.return_value = reminder_snapshot(self.record)
+        build_snapshot.return_value = {"to": ["recipient@example.test"]}
         self.record.active = False
         self.record.save(update_fields=("active",))
 
         response = self.client.post(
-            f"/api/integrations/jira/records/{self.record.id}/reminders/",
+            self.url,
             {"version": 1, "ccb_no": 12, "due_date": "2026-09-10"},
             format="json",
-            HTTP_IDEMPOTENCY_KEY="dcc-reminder-inactive-001",
         )
 
-        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.status_code, 200, response.data)
         build_snapshot.assert_called_once()
 
     @patch("integrations.jira.reminder_service.build_reminder_snapshot")
@@ -158,27 +166,25 @@ class DccReminderTests(CatalogTestMixin, TestCase):
         self.record.save(update_fields=("version",))
 
         response = self.client.post(
-            f"/api/integrations/jira/records/{self.record.id}/reminders/",
+            self.url,
             {"version": 1, "ccb_no": 12, "due_date": "2026-09-10"},
             format="json",
-            HTTP_IDEMPOTENCY_KEY="dcc-reminder-stale-001",
         )
 
         self.assertEqual(response.status_code, 400)
         build_snapshot.assert_not_called()
 
     @patch("integrations.jira.reminder_service.build_reminder_snapshot")
-    def test_unassigned_user_cannot_discover_or_queue_record(self, build_snapshot):
+    def test_unassigned_user_cannot_discover_or_draft_record(self, build_snapshot):
         from django.contrib.auth import get_user_model
 
         outsider = get_user_model().objects.create_user("reminder-outsider", password="pass")
         self.client.force_authenticate(grant_jira(outsider, "watcher"))
 
         response = self.client.post(
-            f"/api/integrations/jira/records/{self.record.id}/reminders/",
+            self.url,
             {"version": 1, "ccb_no": 12, "due_date": "2026-09-10"},
             format="json",
-            HTTP_IDEMPOTENCY_KEY="dcc-reminder-outsider-001",
         )
 
         self.assertEqual(response.status_code, 404)
@@ -378,7 +384,6 @@ def reminder_snapshot(record):
 class ReminderRecipientRegressionTests(SimpleTestCase):
     @override_settings(JIRA_VERIFY_SSL=True, JIRA_CERTIFICATE_FILE=Path("/missing-fixture-ca"))
     def test_only_open_jira_assignees_receive_mail_with_no_fixed_extra_recipients(self):
-        from types import SimpleNamespace as NS
         from integrations.jira.client import JiraConnector
         from integrations.jira.reminder_service import reminder_recipients
         issues = {

@@ -8,7 +8,7 @@ from .issue_draft_views import (
     issue_draft_publish,
 )
 from .job_views import confirm_dcc_document_job, preview_dcc_document_job
-from .reminder_views import create_dcc_reminder
+from .reminder_views import reminder_draft
 from .subtask_views import (
     create_subtask_job,
     inspect_subtask_fields,
@@ -48,9 +48,9 @@ urlpatterns = [
         name="dcc-record-detail",
     ),
     path(
-        "records/<uuid:record_id>/reminders/",
-        create_dcc_reminder,
-        name="dcc-record-reminders",
+        "records/<uuid:record_id>/reminder-draft/",
+        reminder_draft,
+        name="dcc-record-reminder-draft",
     ),
     path("subtasks/fields/", inspect_subtask_fields, name="dcc-subtask-fields"),
     path(

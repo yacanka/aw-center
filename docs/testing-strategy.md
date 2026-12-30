@@ -123,7 +123,7 @@ Frontend artifact-serving değişikliğinde build sonrasında, `backend/` içind
 | Job/executor | Catalog resolution, queue allowlist, idempotency, lease/token fencing, heartbeat, cancellation, recovery, retention |
 | ECR workflow | Owner scope, bounded PDF/immutable review create replay'i, versioned approve/reject, ephemeral JIRA session, publish/resume idempotency, job fencing ve no-auto-retry reconciliation |
 | JIRA subtask | Operator/project scope, credential-free manual/Excel plan, live field contract, marker idempotency, uncertain write ve explicit resume |
-| DCC reminder | Record/version/role scope, recipient sınırı, idempotency/cooldown, outbox lease, stable Message-ID ve SMTP'siz web enqueue |
+| DCC reminder | Kayıt, sürüm ve rol denetimleri, alıcı sınırı, kuyruksuz taslak, pano izni, Outlook bağlantısı ve eski kayıtların teslimi |
 | DOORS worker | Combined allowlist, spawn isolation, singleton lock ve adapter belirsizlikleri |
 | Frontend service/store | Vitest + ilgili script contract + typecheck |
 | Session/router/browser shell | Backend auth/CSRF + frontend unit/route contracts + `test:e2e` |
@@ -157,7 +157,7 @@ Değişen yüzeyle orantılı olarak en az şunları değerlendirin:
 - ECR'de cross-owner erişim, stale approve/reject version, credential payload reddi, missing/expired JIRA session, stale publication fence ve explicit resume öncesi reconciliation doğrulaması;
 - JIRA'da `DEBUG=False` + Windows-native file cache ile şifreli oturumun ayrı process'ten okunması/silinmesi, owner scope, expiry/corrupt kayıt temizliği ve deployment profiline uymayan cache'in reddi; container Redis gereksiniminin korunması;
 - subtask create/resume'da legacy credential reddi, unknown/required field kontrolü, marker reuse ve uncertain provider write sonrası otomatik retry olmaması;
-- Watcher reminder'da record/project scope, stale version, aynı idempotency replay'i, saatlik cooldown, alıcıların response'ta gizlenmesi ve stale mail lease;
+- Watcher taslağında kayıt ve proje kapsamı, güncel sürüm, benzersiz açık görev adresleri, önbelleksiz yanıt, kuyruk oluşturmadan tekrar deneme ve Outlook açılmadan önce başarılı pano yazımı kontrol edilir.
 - expired/recovered lease ve stale worker publish;
 - Job silmede gerçek commit, outer/savepoint/cascade rollback, artifact adlarının snapshot'ı, storage hatasında diğer dosyanın silinmesi ve cleanup worker retry; retention rollback'te input/output korunması;
 - untrusted proxy, missing/invalid/expired certificate ve fingerprint mismatch;
