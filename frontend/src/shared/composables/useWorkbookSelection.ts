@@ -2,7 +2,7 @@ import { ref } from 'vue'
 import type { UploadFileInfo } from 'naive-ui'
 import { selectedUploadFile } from '../utils/uploads'
 
-/** Stage a workbook locally. The caller owns the explicit preview or submit action. */
+/** Validate a workbook before the caller starts its upload or inspection. */
 export function useWorkbookSelection() {
   const workbook = ref<File | null>(null)
   const fileError = ref('')

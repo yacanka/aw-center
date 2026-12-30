@@ -134,8 +134,7 @@ it.each([404, 409, undefined])('never repeats a one-use attachment after %s', as
     .vm.$emit('update:fileList', [{ id: '1', name: file.name, status: 'pending', file }])
   await flushPromises()
   const button = (text: string) => wrapper.findAll('button').find((item) => item.text() === text)
-  await button('Read message')!.trigger('click')
-  await flushPromises()
+  expect(button('Read message')).toBeUndefined()
   await button('Download')!.trigger('click')
   await flushPromises()
   expect(button('Download')).toBeUndefined()
@@ -171,7 +170,7 @@ it.each([
     expect(button('Convert and download').attributes('disabled')).toBeDefined()
     await button(action).trigger('click')
     expect(createMediaJob).toHaveBeenCalledOnce()
-    expect(previewMediaConversion).not.toHaveBeenCalled()
+    expect(previewMediaConversion).toHaveBeenCalledOnce()
     expect(wrapper.get('details').element.hasAttribute('open')).toBe(extension === 'mp4')
     wrapper.unmount()
   }

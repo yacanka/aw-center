@@ -103,22 +103,37 @@ describe('document and media tools', () => {
     ['a.jpg', 'png'],
     ['a.wav', 'mp3'],
     ['a.mov', 'mp4']
-  ])('chooses the default output for %s without uploading', async (name, extension) => {
+  ])('estimates the default output size once on selection of %s', async (name, extension) => {
     const wrapper = mount(MediaConverter, { global })
     wrapper
       .getComponent({ name: 'MediaUploadDropzone' })
       .vm.$emit('selected', new File(['a'], name))
     await nextTick()
     expect(wrapper.findComponent(NSelect).props('value')).toBe(extension)
-    expect(previewMediaConversion).not.toHaveBeenCalled()
+    expect(previewMediaConversion).toHaveBeenCalledOnce()
+    expect(previewMediaConversion).toHaveBeenCalledWith(
+      expect.objectContaining({ name }),
+      expect.objectContaining({ output_extension: extension })
+    )
     wrapper.unmount()
+  })
+
+  it('rejects empty media and Outlook files before starting either request', async () => {
+    const media = mount(MediaConverter, { global })
+    media.getComponent({ name: 'MediaUploadDropzone' }).vm.$emit('selected', new File([], 'a.jpg'))
+    const mail = mount(Outlook, { global })
+    mail.getComponent(NUpload).vm.$emit('update:fileList', [{ file: new File([], 'a.msg') }])
+    await flushPromises()
+    expect(previewMediaConversion).not.toHaveBeenCalled()
+    expect(parseOutlookMessage).not.toHaveBeenCalled()
+    expect(mail.text()).toContain('Choose a non-empty .msg file.')
+    media.unmount()
+    mail.unmount()
   })
 
   it('drops a late estimate after a bitrate change and clears a displayed estimate after a file change', async () => {
     const wrapper = mount(MediaConverter, { global })
     const picker = wrapper.getComponent({ name: 'MediaUploadDropzone' })
-    picker.vm.$emit('selected', new File(['a'], 'a.mp4'))
-    await nextTick()
     let finish!: (estimate: MediaPreviewResult) => void
     vi.mocked(previewMediaConversion).mockImplementationOnce(
       () =>
@@ -126,10 +141,8 @@ describe('document and media tools', () => {
           finish = resolve
         })
     )
-    const preview = wrapper
-      .findAllComponents(NButton)
-      .find((button) => button.text() === 'Preview output size')!
-    preview.vm.$emit('click')
+    picker.vm.$emit('selected', new File(['a'], 'a.mp4'))
+    await nextTick()
     wrapper.findAllComponents(NSelect)[1].vm.$emit('update:value', 3000)
     await nextTick()
     const estimate = { estimated_bytes: 123, duration_seconds: 3, method: 'test estimate' }
@@ -137,7 +150,10 @@ describe('document and media tools', () => {
     await flushPromises()
     expect(wrapper.text()).not.toContain('test estimate')
     vi.mocked(previewMediaConversion).mockResolvedValueOnce(estimate)
-    preview.vm.$emit('click')
+    wrapper
+      .findAllComponents(NButton)
+      .find((button) => button.text() === 'Preview output size')!
+      .vm.$emit('click')
     await flushPromises()
     expect(wrapper.text()).toContain('test estimate')
     picker.vm.$emit('selected', new File(['b'], 'b.mp4'))
@@ -164,13 +180,8 @@ describe('document and media tools', () => {
     async function parse() {
       const calls = vi.mocked(parseOutlookMessage).mock.calls.length
       upload.vm.$emit('update:fileList', [{ file: new File(['msg'], 'one.msg') }])
-      await nextTick()
-      expect(parseOutlookMessage).toHaveBeenCalledTimes(calls)
-      wrapper
-        .findAllComponents(NButton)
-        .find((button) => button.text() === 'Read message')!
-        .vm.$emit('click')
       await flushPromises()
+      expect(wrapper.text()).not.toContain('Read message')
       expect(parseOutlookMessage).toHaveBeenCalledTimes(calls + 1)
     }
     await parse()

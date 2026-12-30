@@ -18,7 +18,9 @@ it('only reuses a pending key for the same file and title, even when metadata ma
     global: { stubs: { NSpace: true, NFormItem: true, NText: true }, renderStubDefaultSlot: true }
   })
   try {
-    const submit = wrapper.findComponent(NUpload).props('customRequest')!
+    const uploader = wrapper.findComponent(NUpload)
+    expect(uploader.props('defaultUpload')).toBe(true)
+    const submit = uploader.props('customRequest')!
     const makeFile = (data: string) => new File([data], 'report.pptx', { lastModified: 100 })
     const file = makeFile('abc')
     for (const item of [file, file, makeFile('def')]) {

@@ -350,12 +350,18 @@ test('invitation registration validates username and password length before subm
   await expect.poll(() => acceptanceRequests).toBe(1)
 })
 
-test('media chooses a compatible output locally and downloads only the newly requested result', async ({
+test('media previews the default output and downloads only the newly requested result', async ({
   page
 }) => {
   await routeAuthenticatedShell(page)
   let uploads = 0
   let downloads = 0
+  let previews = 0
+  await page.route('**/api/tools/media/preview/', (route) => {
+    previews++
+    expect(route.request().postDataBuffer()?.toString()).toContain('picture.jpg')
+    return json(route, { estimated_bytes: 256, duration_seconds: null, method: 'estimate' })
+  })
   const result = {
     ...completedJob(),
     id: 'media-test',
@@ -384,6 +390,8 @@ test('media chooses a compatible output locally and downloads only the newly req
     buffer: Buffer.from('image')
   })
   await expect(page.locator('.n-select')).toContainText('PNG')
+  await expect(page.getByText('Output preview')).toBeVisible()
+  expect(previews).toBe(1)
   expect(uploads).toBe(0)
   const output = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Convert and download' }).click()
@@ -398,12 +406,13 @@ test('presentation upload queues one idempotent job and downloads its private re
 }) => {
   await routeAuthenticatedShell(page)
   let artifactRequested = false
-  let uploadQueued = false
+  let uploadCount = 0
   await page.route('**/api/tools/presentations/presentations/**', async (route) => {
     const request = route.request()
     if (request.method() === 'POST' && request.url().endsWith('/upload/')) {
       expect(request.headers()['idempotency-key']).toBeTruthy()
-      uploadQueued = true
+      expect(request.postDataBuffer()?.toString()).toMatch(/name="title"\r\n\r\nreviewed\r\n/)
+      uploadCount++
       return json(route, completedJob())
     }
     return json(route, { count: 0, next: null, previous: null, results: [] })
@@ -419,18 +428,24 @@ test('presentation upload queues one idempotent job and downloads its private re
 
   await page.goto('/app/pptxGallery')
   await page.getByRole('button', { name: 'Upload presentation' }).click()
-  await page.locator('input[type="file"]').setInputFiles({
-    name: 'reviewed.pptx',
-    mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-    buffer: Buffer.from('mocked-presentation')
+  await expect(page.getByRole('button', { name: 'Upload and convert' })).toHaveCount(0)
+  await page.getByText('Choose a PPTX file or drop it here').evaluate((target) => {
+    const file = new File(['mocked-presentation'], 'reviewed.pptx')
+    const event = new Event('drop', { bubbles: true, cancelable: true })
+    const entry = {
+      isFile: true,
+      fullPath: '/reviewed.pptx',
+      file: (receive: (value: File) => void) => receive(file)
+    }
+    Object.defineProperty(event, 'dataTransfer', {
+      value: { items: [{ webkitGetAsEntry: () => entry }] }
+    })
+    target.dispatchEvent(event)
   })
-
-  await expect(page.getByPlaceholder('Defaults to the file name')).toHaveValue('reviewed')
-  expect(uploadQueued).toBe(false)
-  await page.getByRole('button', { name: 'Upload and convert' }).click()
-  await expect.poll(() => uploadQueued).toBe(true)
+  await expect.poll(() => uploadCount).toBe(1)
   await page.getByRole('button', { name: 'Download result' }).click()
   await expect.poll(() => artifactRequested).toBe(true)
+  expect(uploadCount).toBe(1)
 })
 
 for (const width of [390, 1440]) {
@@ -483,7 +498,11 @@ for (const width of [390, 1440]) {
       const dialog = page.getByRole('dialog')
       await expect(dialog.getByAltText('Flight review, slide 1')).toBeVisible()
       expect(images).not.toContain('/api/gallery-test/slide-2')
-      await dialog.locator('input[type=file]').setInputFiles({
+      const chooser = page.waitForEvent('filechooser')
+      await dialog.getByText('Choose or drop an image to preview').click()
+      await (
+        await chooser
+      ).setFiles({
         name: 'test.png',
         mimeType: 'image/png',
         buffer: Buffer.from(
@@ -645,7 +664,7 @@ for (const theme of ['light', 'dark'] as const) {
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         buffer: Buffer.from('test')
       })
-      await page.getByRole('button', { name: 'Yükle ve incele' }).click()
+      await expect(page.getByRole('button', { name: 'Yükle ve incele' })).toHaveCount(0)
       const row = page.locator('.mapping-table tbody tr').first()
       const select = async (name: string) => {
         await row.locator('.n-select').click()

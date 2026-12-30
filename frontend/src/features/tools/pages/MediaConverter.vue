@@ -2,7 +2,7 @@
   <n-space vertical size="large">
     <n-card title="Media Converter">
       <n-text depth="3"
-        >Select a file to see its available formats. Conversion starts when you choose Convert and
+        >Select a file to estimate the output size. Conversion starts when you choose Convert and
         download.</n-text
       >
       <n-form :disabled="isQueueing || active" label-placement="top" style="margin-top: 16px">
@@ -57,8 +57,9 @@
         </details>
         <n-space>
           <n-button
+            v-if="selectedFile && !preview"
             :loading="isPreviewing"
-            :disabled="!selectedFile || isQueueing || active"
+            :disabled="isQueueing || active"
             @click="previewSize"
           >
             Preview output size
@@ -231,7 +232,10 @@ function setFile(file: File | null) {
         )
       : ''
   selectedFile.value = fileError.value ? null : file
-  if (selectedFile.value) parameters.output_extension = choices[0]
+  if (selectedFile.value) {
+    parameters.output_extension = choices[0]
+    void previewSize()
+  }
 }
 
 function conversionOptions() {

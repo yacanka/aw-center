@@ -172,6 +172,10 @@ async function download(attachment: IAttachment): Promise<void> {
   }
 }
 
+watch(fileList, () => {
+  if (validFile.value) void sendFile()
+})
+
 async function sendFile() {
   const file = fileList.value.length ? fileList.value[0]?.file : source.value
   if (!file?.size || !/\.msg$/i.test(file.name) || reading.value || pendingDownload.value) return
@@ -188,11 +192,11 @@ async function sendFile() {
     downloads.clear()
     msg.value = res
     runMailTask(res)
-    fileList.value = []
   } catch (error) {
     showErrorMessage(formatApiErrorFeedback(error))
     window.$loadingBar.error()
   } finally {
+    fileList.value = []
     reading.value = false
     window.$loadingBar.finish()
   }
@@ -253,14 +257,7 @@ function markConsumed(key: string) {
       <n-text v-if="fileList.length && !validFile" type="error" role="alert">{{
         errorText('Choose a non-empty .msg file.', 'Boş olmayan bir .msg dosyası seçin.')
       }}</n-text>
-      <n-button
-        v-if="fileList.length"
-        type="primary"
-        :loading="reading"
-        :disabled="!validFile"
-        @click="sendFile"
-        >Read message</n-button
-      >
+      <n-text v-if="reading" role="status">Reading message…</n-text>
     </n-card>
 
     <n-card v-if="msg && !fileList.length" title="Mail Info">

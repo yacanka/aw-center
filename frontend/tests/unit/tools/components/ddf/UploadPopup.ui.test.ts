@@ -8,7 +8,7 @@ import UploadPopup from '@/features/tools/components/ddf/UploadPopup.vue'
 const store = vi.hoisted(() => ({ saving: false, uploadDdf: vi.fn() }))
 vi.mock('@/features/tools/composables/ddfController', () => ({ useDdfController: () => store }))
 
-it('stages a valid file locally, retains it on failure and opens only a saved document', async () => {
+it('saves each valid selection automatically and opens only a saved document', async () => {
   const wrapper = mount(UploadPopup, {
     global: {
       plugins: [naiveUi],
@@ -29,22 +29,21 @@ it('stages a valid file locally, retains it on failure and opens only a saved do
     upload.vm.$emit('update:fileList', [{ id: '1', name: file.name, file, status: 'pending' }])
     await flushPromises()
   }
-  const button = () =>
-    wrapper.findAll('button').find((button) => button.text() === 'Upload and save')!
   await choose(new File(['data'], 'wrong.xlsx'))
-  expect(button().attributes('disabled')).toBeDefined()
-  await choose(new File(['data'], 'record.docx'))
+  expect(wrapper.text()).toContain('Select a non-empty .docx or .docm file.')
   expect(store.uploadDdf).not.toHaveBeenCalled()
   store.uploadDdf
-    .mockResolvedValueOnce({ ok: false })
+    .mockResolvedValueOnce({ ok: false, feedback: 'Invalid content' })
     .mockResolvedValueOnce({ ok: true, data: { id: 12 } })
-  await button().trigger('click')
-  await flushPromises()
+  await choose(new File(['data'], 'record.docx'))
+  expect(wrapper.text()).not.toContain('Upload and save')
+  expect(wrapper.text()).toContain('Invalid content')
+  expect(store.uploadDdf).toHaveBeenCalledOnce()
   expect(wrapper.emitted('saved')).toBeUndefined()
-  await button().trigger('click')
-  await flushPromises()
+  await choose(new File(['corrected'], 'fixed.docm'))
   expect(store.uploadDdf).toHaveBeenCalledTimes(2)
   expect(store.uploadDdf.mock.calls[0][0].get('file').name).toBe('record.docx')
+  expect(store.uploadDdf.mock.calls[1][0].get('file').name).toBe('fixed.docm')
   expect(wrapper.emitted('saved')).toEqual([[{ id: 12 }]])
   wrapper.unmount()
 })

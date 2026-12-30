@@ -37,18 +37,10 @@
         :action-label="errorText('Choose corrected DOCX', 'Düzeltilmiş DOCX’i seç')"
         @action="replaceDocument"
       />
-      <n-p>Uploading creates a new DDF record.</n-p>
+      <n-p role="status">{{
+        store.saving ? 'Saving DDF…' : 'Selecting a file creates a new DDF record.'
+      }}</n-p>
     </div>
-    <template #action>
-      <n-button
-        type="primary"
-        :loading="store.saving"
-        :disabled="!validFile || store.saving || !!failure"
-        @click="uploadAndSave"
-      >
-        Upload and save
-      </n-button>
-    </template>
   </n-modal>
 </template>
 
@@ -69,6 +61,7 @@ const failure = ref<ErrorFeedback>('')
 const upload = ref<UploadInst>()
 watch(files, () => {
   failure.value = ''
+  if (validFile.value) void uploadAndSave()
 })
 async function replaceDocument() {
   files.value = []

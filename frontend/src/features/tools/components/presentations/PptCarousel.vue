@@ -3,8 +3,9 @@ import { useFilePreview } from '@/shared/composables/useFilePreview'
 import { errorText } from '@/shared/api/errorLanguage'
 import { showErrorMessage } from '@/shared/services/notify'
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
+import FileDropzone from '@/shared/components/FileDropzone.vue'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { useThemeVars, type UploadFileInfo } from 'naive-ui'
+import { useThemeVars } from 'naive-ui'
 import { usePresentationController } from '@/features/tools/composables/presentationController'
 import type { PresentationSlide } from '@/features/tools/models/presentation'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
@@ -58,9 +59,9 @@ watch(
   },
   { flush: 'sync' }
 )
-function stage({ file }: { file: UploadFileInfo }) {
+function stage(file: File) {
   staged.value = undefined
-  if (!file.file?.size || !/\.(png|jpe?g|gif|webp)$/i.test(file.name)) {
+  if (!file.size || !/\.(png|jpe?g|gif|webp)$/i.test(file.name)) {
     window.$message.error(
       errorText(
         'Select a non-empty PNG, JPEG, GIF or WebP image.',
@@ -69,7 +70,7 @@ function stage({ file }: { file: UploadFileInfo }) {
     )
     return
   }
-  staged.value = file.file
+  staged.value = file
 }
 
 async function updateSlide(slide: PresentationSlide, file?: File | null) {
@@ -120,17 +121,13 @@ onMounted(load)
         <n-button :disabled="position + 1 >= slides.length" @click="move(1)">Next</n-button>
       </n-flex>
       <n-flex align="center">
-        <n-upload
+        <FileDropzone
           style="width: auto"
           accept=".png,.jpg,.jpeg,.gif,.webp"
-          :default-upload="false"
-          :show-file-list="false"
+          label="Choose or drop an image to preview"
           :disabled="saving"
-          :file-list="[]"
-          @change="stage"
-        >
-          <n-button :disabled="saving">Choose image</n-button>
-        </n-upload>
+          @selected="stage"
+        />
         <template v-if="staged">
           <n-button type="primary" :loading="saving" @click="updateSlide(current, staged)"
             >Replace image on slide {{ current.index }}</n-button

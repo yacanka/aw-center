@@ -113,13 +113,9 @@ describe('DOORS script mapping form', () => {
     expect(control.props('defaultUpload')).toBe(false)
     control.vm.$emit('change', { fileList: [file] })
     await flushPromises()
-    expect(api.getExcelColumns).not.toHaveBeenCalled()
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Upload and read columns')!
-      .trigger('click')
-    await flushPromises()
+    expect(wrapper.text()).not.toContain('Upload and read columns')
     expect(api.getExcelColumns).toHaveBeenCalledOnce()
+    expect(api.getExcelColumns.mock.calls[0][0].get('file')).toBe(file.file)
   }
 
   async function mapAll() {

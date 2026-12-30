@@ -130,8 +130,7 @@ for (const theme of ['light', 'dark']) {
         mimeType: 'application/octet-stream',
         buffer: Buffer.from('new')
       })
-      await expect(page.getByRole('button', { name: 'Compare and download' })).toBeEnabled()
-      await page.getByRole('button', { name: 'Inspect tables', exact: true }).click()
+      await expect(page.getByRole('button', { name: 'Inspect tables', exact: true })).toHaveCount(0)
       await expect(page.getByText('Suggested identity: ID.', { exact: false })).toBeVisible()
       await expect(page.getByRole('button', { name: 'Compare and download' })).toBeEnabled()
       await page.getByText('Column mapping', { exact: true }).click()
@@ -188,9 +187,9 @@ for (const uncertain of [false, true]) {
       }
       const action = page.getByRole('button', { name: 'Compare and download' })
       await expect(action).toBeEnabled()
-      expect(inspections).toBe(0)
+      await expect.poll(() => inspections).toBe(1)
+      expect(reports).toBe(0)
       if (uncertain) {
-        await action.click()
         await expect(page.getByText(/More than one worksheet found/)).toBeVisible()
         expect(reports).toBe(0)
       }

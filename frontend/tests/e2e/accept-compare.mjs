@@ -16,7 +16,7 @@ try {
   const uploads = page.locator('input[type=file]')
   await uploads.nth(0).setInputFiles(join(directory, 'old.xlsx'))
   await uploads.nth(1).setInputFiles(join(directory, 'new.xlsx'))
-  await page.getByRole('button', { name: 'Inspect tables', exact: true }).click()
+  await page.getByText('Table matching', { exact: false }).waitFor()
   const download = page.waitForEvent('download', { timeout: 90000 })
   await page.getByRole('button', { name: 'Compare and download' }).click()
   await (await download).saveAs(join(directory, 'download.xlsx'))

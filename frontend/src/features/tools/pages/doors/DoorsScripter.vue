@@ -64,14 +64,7 @@
           <n-alert v-if="fileError" type="error" role="alert">{{
             errorText(fileError, 'Boş olmayan bir .xlsx veya .xlsm dosyası seçin.')
           }}</n-alert>
-          <n-button
-            v-else-if="workbook && !columns.length"
-            type="primary"
-            :loading="reading"
-            @click="inspectWorkbook"
-          >
-            Upload and read columns
-          </n-button>
+          <n-text v-else-if="reading" role="status">Reading workbook columns…</n-text>
           <n-text v-if="columns.length && attributesLoaded" role="status">
             {{ matchedCount }} of {{ columns.length }} columns mapped. Check the matches and select
             your unique attributes.
@@ -359,6 +352,7 @@ function handleFileChange(options: { fileList: UploadFileInfo[] }) {
   reading.value = false
   selectWorkbook(options)
   columns.value = []
+  if (workbook.value) void inspectWorkbook()
 }
 
 function fixScriptInput() {

@@ -11,7 +11,6 @@ import {
   NUploadDragger,
   NIcon,
   NInput,
-  NButton,
   type UploadFileInfo,
   type UploadCustomRequestOptions
 } from 'naive-ui'
@@ -20,21 +19,13 @@ import type { Job } from '@/features/jobs/api/jobs'
 
 const msg = useMessage()
 const title = ref('')
-const uploader = ref<import('naive-ui').UploadInst>()
-const selected = ref<UploadFileInfo>()
-const generatedTitle = ref('')
 const busy = ref(false)
-function stage({ fileList }: { fileList: UploadFileInfo[] }) {
-  const item = fileList[0]
-  selected.value = undefined
-  if (item && (!item.file?.size || !/\.pptx$/i.test(item.name))) {
+function validatePresentation({ file }: { file: UploadFileInfo }) {
+  if (!file.file?.size || !/\.pptx$/i.test(file.name)) {
     msg.error(errorText('Select a non-empty PPTX file.', 'Boş olmayan bir PPTX dosyası seçin.'))
-    return
+    return false
   }
-  selected.value = item
-  const next = item?.name.replace(/\.pptx$/i, '').slice(0, 255) ?? ''
-  if (title.value === generatedTitle.value || !title.value) title.value = next
-  generatedTitle.value = next
+  return !busy.value
 }
 const controller = usePresentationController()
 const upload = useIdempotentAction()
@@ -44,7 +35,7 @@ async function handleUploadReq({ file, onFinish, onError }: UploadCustomRequestO
   busy.value = true
 
   const form = new FormData()
-  const fingerprint = title.value.trim() || file.name.replace(/\.pptx?$/i, '')
+  const fingerprint = title.value.trim() || file.name.replace(/\.pptx$/i, '').slice(0, 255)
   form.append('title', fingerprint)
   form.append('file', file.file)
 
@@ -74,39 +65,35 @@ const emit = defineEmits<{ queued: [job: Job] }>()
 <template>
   <n-space vertical>
     <n-form-item label="Presentation title (optional)">
-      <n-input v-model:value="title" placeholder="Defaults to the file name" :maxlength="255" />
+      <n-input
+        v-model:value="title"
+        :disabled="busy"
+        placeholder="Defaults to the file name"
+        :maxlength="255"
+      />
     </n-form-item>
     <n-upload
-      ref="uploader"
       :max="1"
-      :default-upload="false"
-      @change="stage"
+      @before-upload="validatePresentation"
       :custom-request="handleUploadReq"
       :show-file-list="true"
       accept=".pptx"
-      :disabled="controller.loading.value"
+      :disabled="busy || controller.loading.value"
     >
       <n-upload-dragger>
         <div>
           <n-icon size="48">
             <UploadIcon />
           </n-icon>
-          <div v-if="controller.loading.value">
+          <div v-if="busy || controller.loading.value">
             Please wait while the conversion job is queued...
           </div>
           <div v-else>Choose a PPTX file or drop it here</div>
         </div>
       </n-upload-dragger>
     </n-upload>
-    <n-button
-      type="primary"
-      :disabled="!selected || busy"
-      :loading="busy"
-      @click="uploader?.submit(selected?.id)"
-      >Upload and convert</n-button
-    >
     <n-text depth="3"
-      >Slides render in the background. You can leave this page after the upload.</n-text
+      >Choose a file to start conversion. You can leave this page after the upload.</n-text
     >
   </n-space>
 </template>

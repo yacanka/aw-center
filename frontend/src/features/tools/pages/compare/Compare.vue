@@ -136,15 +136,16 @@
         <n-button
           v-if="
             family === 'excel' &&
-            (!inspection || dirty || errorCode === 'COMPARE_INSPECTION_REQUIRED')
+            (dirty ||
+              errorCode === 'COMPARE_INSPECTION_REQUIRED' ||
+              job?.status === 'failed' ||
+              job?.status === 'cancelled')
           "
           :disabled="!canInspect"
           :loading="loadingInspection"
           @click="inspect"
         >
-          {{
-            errorText(inspection && dirty ? 'Inspect again' : 'Inspect tables', 'Tabloları incele')
-          }}
+          {{ errorText('Inspect again', 'Tabloları yeniden incele') }}
         </n-button>
         <n-button type="primary" :disabled="!canCompare" :loading="queueing" @click="compare"
           >Compare and download</n-button
@@ -187,7 +188,7 @@
 
 <script setup lang="ts">
 import ErrorMessage from '@/shared/components/ErrorMessage.vue'
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { UploadFileInfo, UploadInst } from 'naive-ui'
 import { errorText } from '@/shared/api/errorLanguage'
 import { selectedUploadFile } from '@/shared/utils/uploads'
@@ -233,6 +234,10 @@ const {
   download,
   openJobCenter
 } = useComparison()
+// Wait for both Excel files and the matching presets. Later setting changes stay deliberate.
+watch([first, second, presets, validOptions], () => {
+  if (first.value && second.value && !inspection.value && canInspect.value) void inspect()
+})
 const presetOptions = computed(() => [
   ...presets.value.map((item) => ({ label: item.label, value: item.id })),
   { label: 'Custom', value: 'custom' }

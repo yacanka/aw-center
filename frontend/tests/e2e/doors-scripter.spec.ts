@@ -59,15 +59,16 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(modeHelp).toContainText('Updates every matching object')
       await expect(page.getByText('DXL Library', { exact: true })).toHaveCount(0)
       await expect(page.getByText('Click or drag an Excel file (.xlsx, .xlsm)')).toBeVisible()
-      await page.locator('input[type=file]').setInputFiles({
+      const chooser = page.waitForEvent('filechooser')
+      await page.getByText('Click or drag an Excel file (.xlsx, .xlsm)').click()
+      await (
+        await chooser
+      ).setFiles({
         name: 'mapping.xlsx',
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         buffer: Buffer.from('workbook upload boundary is mocked')
       })
-      const readColumns = page.getByRole('button', { name: 'Upload and read columns' })
-      await expect(readColumns).toBeEnabled()
-      expect(inspections).toBe(0)
-      await readColumns.click()
+      await expect(page.getByRole('button', { name: 'Upload and read columns' })).toHaveCount(0)
       await page
         .getByRole('textbox', { name: 'DOORS attribute for Key', exact: true })
         .fill('Object Number')
