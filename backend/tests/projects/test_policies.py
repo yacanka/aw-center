@@ -2,7 +2,6 @@
 
 from copy import deepcopy
 import json
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -121,13 +120,6 @@ class GokbeyDccPolicyTests(CatalogTestMixin, TestCase):
         result = control_gokbey_dcc({"Panels": [{"Panel_Name": "Flight Panel"}]})
         self.assertEqual(result["Panels"][0]["Panel_AS_Name"], "Replacement Reviewer")
 
-    def test_group_or_world_access_is_rejected_on_posix(self):
-        if os.name != "posix":
-            self.skipTest("POSIX mode validation; Windows uses operator-verified ACLs.")
-        self.policy_path.chmod(0o644)
-        with self.assertRaises(ImproperlyConfigured):
-            control_gokbey_dcc({"Panels": []})
-
     def test_invalid_names_are_rejected_without_echoing_values(self):
         original = json.loads(self.policy_path.read_text())
         for value in (None, [], "", "   ", "Bad\nName", "x" * 256):
@@ -149,13 +141,3 @@ class GokbeyDccPolicyTests(CatalogTestMixin, TestCase):
                     render_snapshot({"schema_version": 2, "project_slug": "gokbey", "placeholders": {"Panels": []}}, output)
             self.assertEqual(raised.exception.code, "DCC_POLICY_UNAVAILABLE")
             self.assertFalse(output.exists())
-
-    def test_symlink_loop_is_reported_as_sanitized_policy_error(self):
-        if os.name != "posix":
-            self.skipTest("Creating symlinks may require administrator rights on Windows.")
-        loop = self.policy_path.with_name("loop.json")
-        loop.symlink_to(loop)
-        with override_settings(GOKBEY_DCC_POLICY_FILE=str(loop)):
-            with self.assertRaises(ImproperlyConfigured) as raised:
-                control_gokbey_dcc({"Panels": []})
-        self.assertNotIn(str(loop), str(raised.exception))

@@ -9,6 +9,7 @@ from unittest.mock import patch
 from django.test import SimpleTestCase, override_settings
 
 from awcenter.private_configuration import PrivateConfigurationError, read_private_json
+from tests.fixtures.filesystem import create_symlink
 
 
 class PrivateConfigurationLocationTests(SimpleTestCase):
@@ -70,11 +71,9 @@ class PrivateConfigurationLocationTests(SimpleTestCase):
                 self.read_configuration(path)
 
     def test_canonical_mount_cannot_link_back_into_sources(self):
-        if os.name != "posix":
-            self.skipTest("Symbolic-link fixture requires POSIX")
         source_path = self.write_configuration(self.source / "awcenter")
         self.assets.rmdir()
-        self.assets.symlink_to(source_path.parent, target_is_directory=True)
+        create_symlink(self.assets, source_path.parent, directory=True)
         with self.assertRaises(PrivateConfigurationError):
             self.read_configuration(self.assets / source_path.name)
 

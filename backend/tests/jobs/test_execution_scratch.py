@@ -15,6 +15,7 @@ from jobs.models import JobStatus
 from jobs.retention import cleanup_expired_jobs
 from jobs.services import create_job
 from jobs.worker import claim_next_job
+from tests.fixtures.filesystem import create_symlink
 
 
 class ExecutionScratchRetentionTests(TransactionTestCase):
@@ -91,10 +92,7 @@ class ExecutionScratchRetentionTests(TransactionTestCase):
         directory = self.scratch_directory(token=uuid4().hex)
         (directory / "input.json").unlink()
         directory.rmdir()
-        try:
-            directory.symlink_to(outside, target_is_directory=True)
-        except OSError:
-            self.skipTest("Creating directory symlinks is unavailable on this host.")
+        create_symlink(directory, outside, directory=True)
 
         cleanup_expired_jobs()
 
