@@ -164,6 +164,7 @@ function choose({ file: upload }: { file: UploadFileInfo }) {
   error.value = validSelection.value ? '' : 'Choose a non-empty .docx file.'
   placeholders.value = []
   showAll.value = false
+  if (validSelection.value) void inspect()
 }
 const validSelection = computed(() => !!file.value?.size && /\.docx$/i.test(file.value.name))
 async function inspect() {
@@ -230,23 +231,19 @@ async function save() {
           :default-upload="false"
           :show-file-list="false"
           :file-list="[]"
+          :max="1"
           accept=".docx"
           :disabled="saving"
           @change="choose"
         >
-          <n-button :disabled="saving">{{
-            template || file ? 'Replace DOCX' : 'Choose DOCX'
-          }}</n-button>
+          <n-upload-dragger>
+            <n-button :disabled="saving">{{
+              template || file ? 'Replace DOCX' : 'Choose DOCX'
+            }}</n-button>
+            <n-p depth="3">Drop a Word document here to inspect its placeholders.</n-p>
+          </n-upload-dragger>
         </n-upload>
-        <n-text v-if="file">{{ file.name }} · </n-text>
-        <n-button
-          v-if="file && !validFile"
-          type="primary"
-          :disabled="!validSelection || saving"
-          :loading="inspecting"
-          @click="inspect"
-          >Analyse DOCX</n-button
-        >
+        <n-p v-if="file" role="status">{{ inspecting ? 'Analysing ' : '' }}{{ file.name }}</n-p>
         <n-text depth="3"
           >Use <span v-pre>{{Field name}}</span> for each placeholder in your Word document.</n-text
         >
@@ -254,6 +251,7 @@ async function save() {
       <DocumentIssueLookup
         v-if="jira.isJiraConnected"
         label="Example JIRA issue"
+        library
         :initial-value="initialIssue?.issue"
         :disabled="saving"
         @resolved="issue = $event"

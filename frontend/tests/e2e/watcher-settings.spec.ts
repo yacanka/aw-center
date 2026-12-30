@@ -201,6 +201,8 @@ async function shell(page: Page, theme: 'light' | 'dark') {
   }
   page.on('pageerror', (error) => state.errors.push(error.message))
   await page.route('**/api/**', async (route) => {
+    if (route.request().url().endsWith('/jira/projects/?availability=1'))
+      return route.fulfill({ json: { jira: true, office: true } })
     const request = route.request()
     const url = new URL(request.url())
     const path = url.pathname

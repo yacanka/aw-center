@@ -18,6 +18,7 @@ for (const [theme, width] of [
       kind: 'jira.read_meeting_minutes',
       status: 'succeeded',
       input_name: 'minutes.docx',
+      result_summary: { project: 'hys' },
       jira_draft: { id: 'draft', status: 'published' }
     }
     const draft = {
@@ -56,6 +57,7 @@ for (const [theme, width] of [
         }
       ],
       'integrations/jira/session/': { state: 'connected', expires_at: '2027-01-01T00:00:00Z' },
+      'integrations/jira/projects/': [{ slug: 'hys', name: 'HYS' }],
       'integrations/jira/meeting-minutes/jobs/': job,
       'integrations/jira/issue-drafts/draft/': draft
     }
@@ -65,8 +67,14 @@ for (const [theme, width] of [
     })
     let published: unknown
     await page.route('**/api/**', async (route) => {
+      if (route.request().url().endsWith('/jira/projects/?availability=1'))
+        return route.fulfill({ json: { jira: true, office: true } })
       const path = new URL(route.request().url()).pathname.slice('/api/'.length)
-      if (path === 'integrations/jira/meeting-minutes/jobs/') await uploadPending
+      if (path === 'integrations/jira/meeting-minutes/jobs/') {
+        expect(route.request().postData()).toContain('name="project_slugs"')
+        expect(route.request().postData()).toContain('hys')
+        await uploadPending
+      }
       if (path.startsWith('releases/')) return route.fulfill({ status: 204 })
       if (path === 'integrations/jira/meeting-minutes/draft/actions/') {
         if (route.request().method() === 'POST') {
@@ -102,8 +110,9 @@ for (const [theme, width] of [
       mimeType: 'application/octet-stream',
       buffer: Buffer.from('upload-fixture')
     })
-    await expect(page.getByText('Uploading minutes.docx', { exact: true })).toHaveCount(0)
-    await page.getByRole('button', { name: 'Analyse minutes and prepare drafts' }).click()
+    await expect(
+      page.getByRole('button', { name: 'Analyse minutes and prepare drafts' })
+    ).toHaveCount(0)
     await expect(page.getByText('Uploading minutes.docx', { exact: true })).toBeVisible()
     finishUpload()
     await expect(page.getByRole('link', { name: 'Open in Job Center' })).toHaveAttribute(

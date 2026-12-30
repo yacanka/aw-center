@@ -202,9 +202,12 @@ class UploadEndpointSecurityTests(CatalogTestMixin, TestCase):
         for path, filename, content_type in endpoints:
             with self.subTest(path=path):
                 upload = SimpleUploadedFile(filename, b"spoofed", content_type=content_type)
+                payload = {"file": upload}
+                if path == "/api/integrations/jira/meeting-minutes/jobs/":
+                    payload["project_slugs"] = ["hys"]
                 response = self.client.post(
                     path,
-                    {"file": upload},
+                    payload,
                     format="multipart",
                     HTTP_IDEMPOTENCY_KEY=f"invalid-upload-{filename}",
                 )

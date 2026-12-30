@@ -65,10 +65,15 @@ export async function inspectDocumentTemplate(file: File): Promise<Placeholder[]
 
 export async function resolveDocumentIssue(
   issue: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  library = false
 ): Promise<ResolvedDocumentIssue> {
   return (
-    await apiClient.post<ResolvedDocumentIssue>(generationPath + 'resolve/', { issue }, { signal })
+    await apiClient.post<ResolvedDocumentIssue>(
+      generationPath + 'resolve/',
+      library ? { issue, library: true } : { issue },
+      { signal }
+    )
   ).data
 }
 

@@ -58,7 +58,7 @@ class MeetingMinutesTests(CatalogTestMixin, JobTestCase):
     def upload(self, data, name="minutes.docx"):
         return self.client.post(
             "/api/integrations/jira/meeting-minutes/jobs/",
-            {"file": SimpleUploadedFile(name, data, content_type="application/octet-stream")},
+            {"project_slugs": [self.project.slug], "file": SimpleUploadedFile(name, data, content_type="application/octet-stream")},
         )
 
     def execute(self, kind):
@@ -67,6 +67,16 @@ class MeetingMinutesTests(CatalogTestMixin, JobTestCase):
         execute_claimed_job(job, resolve_job_executor)
         job.refresh_from_db()
         return job
+
+    def test_meeting_scope_is_checked_before_processing_uploads(self):
+        url = "/api/integrations/jira/meeting-minutes/jobs/"
+        for slugs in ([], [self.project.slug, "aesa"]):
+            response = self.client.post(url, {"project_slugs": slugs})
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("project_slugs", str(response.data))
+        self.project.module_links.filter(domain="office").delete()
+        self.assertEqual(self.upload(b"not a document").status_code, 403)
+        self.assertFalse(Job.objects.exists())
 
     def test_unsupported_upload_and_unauthorized_upload_leave_no_job(self):
         self.assertEqual(self.upload(b"invalid").status_code, 400)

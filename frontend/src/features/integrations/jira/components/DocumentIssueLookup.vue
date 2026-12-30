@@ -15,6 +15,7 @@ const props = defineProps<{
   disabled?: boolean
   initialValue?: string
   autofocus?: boolean
+  library?: boolean
 }>()
 const emit = defineEmits<{ resolved: [value: ResolvedDocumentIssue | null] }>()
 const { readJira } = useJiraConnectionNavigation()
@@ -51,7 +52,7 @@ async function resolve() {
   loading.value = true
   emit('resolved', null)
   try {
-    const read = () => resolveDocumentIssue(reference, current.signal)
+    const read = () => resolveDocumentIssue(reference, current.signal, props.library)
     const issue = await readJira(read, () => !current.signal.aborted)
     if (current.signal.aborted) return
     input.value = issue.issue

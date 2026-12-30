@@ -22,6 +22,8 @@ def create_issue_draft(owner, source_job, project_key, projects, assigned_users=
     project_list = list(projects)
     assigned_list = list(assigned_users)
     require_project_scope(owner, project_list, MINUTES)
+    if source_job.parameters.get("project_ids") != [project_list[0].pk]:
+        raise ValidationError({"project_slugs": "Use the project selected for the meeting minutes."})
     normalized_key = normalize_project_key(project_key)
     existing = JiraIssueDraft.objects.filter(source_job=source_job).first()
     if existing:
@@ -80,6 +82,8 @@ def update_issue_draft(draft_id, actor, values, expected_version):
         ensure_editable(draft)
         projects = list(values.pop("projects", draft.projects.all()))
         require_project_scope(actor, projects, MINUTES)
+        if draft.source_job.parameters.get("project_ids") != [projects[0].pk]:
+            raise ValidationError({"project_slugs": "Use the project selected for the meeting minutes."})
         assigned_users = values.pop("assigned_users", None)
         apply_edit(draft, values)
         draft.projects.set(projects)

@@ -9,6 +9,7 @@ import {
   NP,
   NPopconfirm,
   NProgress,
+  NSelect,
   NUpload,
   NUploadDragger
 } from 'naive-ui'
@@ -37,6 +38,7 @@ const global = {
     NP,
     NPopconfirm,
     NProgress,
+    NSelect,
     NUpload,
     NUploadDragger
   },
@@ -68,23 +70,18 @@ afterEach(() => {
 })
 
 function page() {
+  get.mockResolvedValueOnce({ data: [{ slug: 'hys', name: 'HYS' }] })
   const wrapper = mount(MeetingMinutes, { global })
   const choose = async (name: string) => {
+    await flushPromises()
     wrapper.getComponent(NUpload).vm.$emit('change', { file: { file: new File(['word'], name) } })
     await flushPromises()
   }
-  const analyse = async () => {
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Analyse minutes and prepare drafts')!
-      .trigger('click')
-    await flushPromises()
-  }
-  return { wrapper, choose, analyse }
+  return { wrapper, choose }
 }
 
-it('discards the previous import when replacing a damaged Word file and requires an explicit upload', async () => {
-  const { wrapper, choose, analyse } = page()
+it('starts each Word import on selection and discards the previous damaged import', async () => {
+  const { wrapper, choose } = page()
   post.mockResolvedValueOnce({
     data: {
       ...job,
@@ -94,27 +91,29 @@ it('discards the previous import when replacing a damaged Word file and requires
     }
   })
   await choose('minutes.docx')
-  await analyse()
+  expect(post).toHaveBeenCalledOnce()
+  expect((post.mock.calls[0][1] as FormData).get('project_slugs')).toBe('hys')
   expect(wrapper.text()).toContain('Choose corrected file')
   expect(wrapper.text()).not.toContain('MEETING_MINUTES_INVALID')
+  post.mockResolvedValueOnce({ data: { ...job, id: 'fixed', input_name: 'fixed.docx' } })
   await choose('fixed.docx')
   expect(wrapper.text()).not.toContain('Missing meeting table.')
   expect(wrapper.text()).toContain('fixed.docx')
-  expect(post).toHaveBeenCalledOnce()
+  expect(post).toHaveBeenCalledTimes(2)
+  expect((post.mock.calls[1][1] as FormData).get('file')).toMatchObject({ name: 'fixed.docx' })
   wrapper.unmount()
 })
 
 it.each([true, false])(
   'recovers a lost Word upload only by its exact owner-scoped reference (matches %s)',
   async (match) => {
-    const { wrapper, choose, analyse } = page()
+    const { wrapper, choose } = page()
     post.mockRejectedValueOnce(lost)
     get.mockImplementationOnce(async () => {
       const requestId = post.mock.calls[0][2]?.headers?.['X-Request-ID']
       return { data: { count: 1, results: [{ ...job, request_id: match ? requestId : 'other' }] } }
     })
     await choose('minutes.docx')
-    await analyse()
     expect(post).toHaveBeenCalledOnce()
     const requestId = post.mock.calls[0][2]?.headers?.['X-Request-ID']
     expect(requestId).toBeTruthy()

@@ -5,6 +5,18 @@ export interface JiraProject {
   slug: string
 }
 
-export async function fetchJiraProjects(): Promise<JiraProject[]> {
-  return (await apiClient.get<JiraProject[]>('integrations/jira/projects/')).data
+export async function fetchJiraAvailability() {
+  return (
+    await apiClient.get<{ jira: boolean; office: boolean }>(
+      'integrations/jira/projects/?availability=1'
+    )
+  ).data
+}
+
+export async function fetchJiraProjects(office = false): Promise<JiraProject[]> {
+  return (
+    await apiClient.get<JiraProject[]>(
+      office ? 'integrations/jira/projects/?office=1' : 'integrations/jira/projects/'
+    )
+  ).data
 }

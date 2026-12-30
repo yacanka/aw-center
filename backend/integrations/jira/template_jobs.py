@@ -21,7 +21,10 @@ from jobs.services import (
     require_idempotency_key,
 )
 
-from .permissions import DOCUMENTS, require_job_access
+from .access_policy import enabled_projects_by_ids, require_job_access, require_project_scope
+from .document_snapshot import DccSnapshotError, resolve_enabled_projects
+from .permissions import DOCUMENTS
+from .services.project_resolver import DccProjectResolutionError, resolve_projects_from_jira_components
 from .template_catalog import jira_server_id, read_source
 from .template_docx import INVALID_XML_CHAR, MAX_FIELDS, MAX_VALUE_LENGTH, render_docx
 from .template_issue import ISSUE_KEY, read_template_issue, template_issue_key
@@ -56,8 +59,21 @@ def _json_bytes(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode("ascii")
 
 
+def generation_project(user, issue):
+    """Resolve the internal project from trusted issue components, never the vendor project ID."""
+    try:
+        definitions = resolve_projects_from_jira_components(issue.get("components", ()))
+        projects = resolve_enabled_projects(definitions)
+    except (DccProjectResolutionError, DccSnapshotError) as error:
+        raise ValidationError("The JIRA issue must identify exactly one enabled project.") from error
+    require_project_scope(user, projects, DOCUMENTS)
+    return projects[0]
+
+
 def _replay(job, parameters):
-    if job.parameters != parameters:
+    projects = enabled_projects_by_ids(job.parameters.get("project_ids"))
+    require_project_scope(job.owner, projects, DOCUMENTS)
+    if job.parameters != {"project_ids": [projects[0].pk], **parameters}:
         raise IdempotencyConflict()
     return job_creation_response(job, False)
 
@@ -94,6 +110,8 @@ def _enqueue(request, key, parameters, issue, manual):
                 return _replay(existing, parameters)
             if template is None:
                 raise NotFound("The document template is unavailable.")
+            project = generation_project(request.user, issue)
+            parameters = {**parameters, "project_ids": [project.pk]}
             _verify_selection(template, parameters["version"], issue)
             upload = _snapshot(template, issue, manual)
             job, created = persist_job(

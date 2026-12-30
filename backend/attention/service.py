@@ -3,7 +3,7 @@
 from datetime import timedelta
 from itertools import islice
 
-from django.db.models import Count, F, Q
+from django.db.models import Count, Q
 from django.utils import timezone
 
 from awcenter.job_links import visible_owned_jobs
@@ -106,13 +106,13 @@ def jira_draft_items(user, visible):
             project_count=Count("projects", distinct=True),
             authorized_project_count=Count(
                 "projects",
-                filter=Q(projects__id__in=project_ids, projects__enabled=True),
+                filter=Q(projects__id__in=project_ids, projects__module_links__domain="office"),
                 distinct=True,
             ),
         )
         .filter(
-            project_count__gt=0,
-            project_count=F("authorized_project_count"),
+            project_count=1,
+            authorized_project_count=1,
         )
         .order_by("-updated_at", "pk")
     )

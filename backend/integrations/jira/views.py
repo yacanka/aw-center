@@ -2,14 +2,14 @@
 
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from awcenter.api_errors import error_response
 
-from orgs.access_policy import enabled_for_module
-
-from .permissions import MINUTES, WATCHER, application_access
+from .access_policy import jira_projects
+from .permissions import MINUTES, WATCHER, can_use
 from .serializers import JiraSessionConnectSerializer
 from .session_http import jira_session_error_response
 from .sessions import (
@@ -23,10 +23,18 @@ from .sessions import (
 
 
 @api_view(["GET"])
-@permission_classes([IsAuthenticated, application_access(WATCHER, MINUTES)])
+@permission_classes([IsAuthenticated])
 def project_options(request):
-    """Expose only labels and identifiers for JIRA selections, never project settings."""
-    projects = enabled_for_module("jira").order_by("name", "slug").values("name", "slug")
+    """Allow workspace navigation hints, reserving project identifiers for the tools that select them."""
+    if request.query_params.get("availability") == "1":
+        return Response({
+            "jira": jira_projects().exists(),
+            "office": jira_projects(office=True).exists(),
+        }, headers={"Cache-Control": "private, no-store"})
+    if not (can_use(request.user, WATCHER) or can_use(request.user, MINUTES)):
+        raise PermissionDenied()
+    projects = jira_projects(office=request.query_params.get("office") == "1")
+    projects = projects.order_by("name", "slug").values("name", "slug")
     return Response(list(projects), headers={"Cache-Control": "private, no-store"})
 
 

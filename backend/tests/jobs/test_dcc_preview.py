@@ -92,27 +92,25 @@ class DccPreviewApiTests(CatalogTestMixin, JobTestCase):
         self.assertEqual(blocked.status_code, 403)
         self.assertEqual(confirmed.data["status"], JobStatus.QUEUED)
 
-    def test_multi_project_confirmation_checks_each_revision_by_id(self):
+    def test_legacy_multiple_project_preview_cannot_be_replayed_or_confirmed(self):
         other = Project.objects.get(slug="blok30")
         ProjectRoleAssignment.objects.create(
             user=self.user, project=other, domain="jira", role="operator",
         )
-        first, second = sorted([self.project, other], key=lambda p: -p.pk)
-        first.version = 3
-        first.save(update_fields=["version"])
-        self.capture.return_value.update(
-            project_ids=[first.pk, second.pk], project_slug=first.slug,
-            project_version=first.version,
-            project_versions={str(p.pk): p.version for p in (first, second)},
+        key = "dcc-multi-project"
+        preview = self.preview(key)
+        job = Job.objects.get(pk=preview.data["id"])
+        job.parameters.update(
+            project_ids=[self.project.pk, other.pk],
+            project_versions={str(p.pk): p.version for p in (self.project, other)},
         )
-        preview = self.preview("dcc-multi-order")
-        url = f"/api/integrations/jira/jobs/create-document/{preview.data['id']}/confirm/"
-        self.assertEqual(self.client.post(url, {}, format="json").status_code, 200)
-        preview = self.preview("dcc-multi-revision")
-        second.version += 1
-        second.save(update_fields=["version"])
-        url = f"/api/integrations/jira/jobs/create-document/{preview.data['id']}/confirm/"
-        self.assertEqual(self.client.post(url, {}, format="json").status_code, 409)
+        job.save(update_fields=["parameters"])
+        url = f"/api/integrations/jira/jobs/create-document/{job.pk}/confirm/"
+        self.assertEqual(self.preview(key).status_code, 403)
+        self.assertEqual(self.client.post(url, {}, format="json").status_code, 403)
+        job.refresh_from_db()
+        self.assertEqual(job.status, JobStatus.AWAITING_CONFIRMATION)
+        self.capture.assert_called_once()
 
     def test_preview_idempotency_replays_without_second_jira_read(self):
         first = self.preview("dcc-preview-request-3")

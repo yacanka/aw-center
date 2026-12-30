@@ -1,10 +1,20 @@
 <template>
   <n-card title="Meeting minutes">
     <n-space vertical>
+      <n-select
+        v-model:value="project"
+        :options="options"
+        :disabled="busy || active || !!reference"
+        :input-props="{ 'aria-label': 'Meeting project' }"
+        placeholder="Select meeting project"
+        filterable
+      />
       <n-upload
+        v-if="project"
         ref="picker"
         class="minutes-upload"
         accept=".docx"
+        :max="1"
         :default-upload="false"
         :show-file-list="false"
         :file-list="[]"
@@ -22,17 +32,6 @@
           <n-p depth="2">Drop a .docx file here to prepare Jira issue drafts for review.</n-p>
         </n-upload-dragger>
       </n-upload>
-      <n-flex v-if="selected" align="center">
-        <n-text class="source-name">{{ selected.name }}</n-text>
-        <n-button
-          v-if="!reference"
-          type="primary"
-          :disabled="active || busy"
-          :loading="!!uploadingFilename"
-          @click="readFile"
-          >Analyse minutes and prepare drafts</n-button
-        >
-      </n-flex>
       <n-text v-if="uploadingFilename" role="status" class="source-name"
         >Uploading {{ uploadingFilename }}</n-text
       >
@@ -102,7 +101,7 @@
 
 <script setup lang="ts">
 import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { UploadFileInfo, UploadInst } from 'naive-ui'
 import { usePageJob } from '@/features/jobs/composables/usePageJob'
@@ -117,6 +116,7 @@ import {
 import { formatApiErrorFeedback, getApiErrorCode, type ErrorFeedback } from '@/shared/api/apiError'
 import { errorText } from '@/shared/api/errorLanguage'
 import { createUuid } from '@/shared/utils/uuid'
+import { fetchJiraProjects } from '../api/jiraProjects'
 import { findMeetingImport, readMeetingMinutes } from '../api/meetingMinutes'
 
 const { job, active, errorMessage, setJob, reset, refresh } = usePageJob('minutes_job')
@@ -131,26 +131,41 @@ const replacement = computed(() => errorText('Choose corrected file', 'Düzeltil
 const reference = ref('')
 const checking = ref(false)
 const busy = computed(() => Boolean(uploadingFilename.value) || checking.value)
-const selected = ref<File | null>(null)
+const project = ref<string | null>(null)
+const options = ref<{ label: string; value: string }[]>([])
+onMounted(async () => {
+  try {
+    const projects = await fetchJiraProjects(true)
+    options.value = projects.map(({ name, slug }) => ({ label: name, value: slug }))
+    if (projects.length === 1) project.value = projects[0].slug
+  } catch (cause) {
+    error.value = formatApiErrorFeedback(cause)
+  }
+})
 let disposed = false
 onBeforeUnmount(() => {
   disposed = true
 })
 function choose({ file }: { file: UploadFileInfo }) {
-  if (busy.value || active.value) return
+  if (busy.value || active.value || !project.value) return
+  const selected = file.file
+  if (!selected?.size || !/\.docx$/i.test(selected.name)) {
+    replaceFile.value = true
+    error.value = errorText(
+      'Choose a non-empty .docx file.',
+      'İçeriği olan bir .docx dosyası seçin.'
+    )
+    return
+  }
   reference.value = ''
   code.value = undefined
-  selected.value = file.file?.size && /\.docx$/i.test(file.file.name) ? file.file : null
-  if (selected.value && (job.value || route.query.minutes_job || errorMessage.value)) reset()
-  replaceFile.value = !selected.value
-  error.value = selected.value
-    ? ''
-    : errorText('Choose a non-empty .docx file.', 'İçeriği olan bir .docx dosyası seçin.')
+  if (job.value || route.query.minutes_job || errorMessage.value) reset()
+  replaceFile.value = false
+  void readFile(selected, project.value)
 }
 function acceptImport(result: Job) {
   if (disposed) return
   setJob(result)
-  selected.value = null
   reference.value = ''
   code.value = undefined
   error.value = ''
@@ -175,15 +190,13 @@ async function checkImport() {
     checking.value = false
   }
 }
-async function readFile() {
-  const file = selected.value
-  if (!file || busy.value || active.value || reference.value) return
+async function readFile(file: File, projectSlug: string) {
   const requestId = createUuid()
   uploadingFilename.value = file.name
   error.value = ''
   code.value = undefined
   try {
-    acceptImport(await readMeetingMinutes(file, requestId))
+    acceptImport(await readMeetingMinutes(file, requestId, projectSlug))
   } catch (cause) {
     if (minutesOutcomeUnknown(cause)) reference.value = requestId
     else {
@@ -194,7 +207,6 @@ async function readFile() {
         [413, 415, 422].includes(
           (cause as { response?: { status: number } })?.response?.status ?? 0
         )
-      if (replaceFile.value) selected.value = null
     }
   } finally {
     uploadingFilename.value = ''

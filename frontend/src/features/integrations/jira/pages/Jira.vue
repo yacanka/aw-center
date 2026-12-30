@@ -14,6 +14,7 @@ import {
 import { useThemeVars } from 'naive-ui'
 import { useMediaQuery } from '@/shared/composables/mediaQuery'
 import { useSessionStore } from '@/features/session/stores/session'
+import { fetchJiraAvailability } from '../api/jiraProjects'
 import type { ResolvedDocumentIssue } from '../api/documentTemplates'
 import { formatApiErrorFeedback, getApiErrorCode, type ErrorFeedback } from '@/shared/api/apiError'
 import JiraDocumentGeneration from '../components/JiraDocumentGeneration.vue'
@@ -28,10 +29,13 @@ import SubtaskGenerator from '@/features/integrations/jira/pages/SubtaskGenerato
 import ExcelSubtaskGenerator from '@/features/integrations/jira/pages/ExcelSubtaskGenerator.vue'
 import { canUseJiraDocuments, jiraApplications } from '@/features/session/models/jiraAccess'
 
-const documentTabs = [
-  { name: 'generate', label: 'Generate document' },
-  { name: 'library', label: 'Template library' }
-]
+const available = ref({ jira: false, office: false })
+const documentTabs = computed(() =>
+  [
+    { name: 'generate', label: 'Generate document' },
+    { name: 'library', label: 'Template library' }
+  ].filter((tab) => tab.name === 'library' || available.value.office)
+)
 const jobTabs = [
   ['minutes_job', 'minutes'],
   ['subtask_job', 'subtask'],
@@ -59,9 +63,11 @@ const connectionError = ref<ErrorFeedback>('')
 const replacingToken = ref(false)
 const session = useSessionStore()
 const sections = computed(() =>
-  jiraApplications.filter(
-    (tool) => tool.value !== 'documents' || canUseJiraDocuments(session.getUser)
-  )
+  jiraApplications.filter((tool) => {
+    if (tool.value === 'documents') return canUseJiraDocuments(session.getUser)
+    if (tool.value === 'minutes' || tool.value === 'jira') return available.value.office
+    return available.value.jira
+  })
 )
 const canUse = (tool: (typeof jiraApplications)[number]) =>
   session.hasEffectiveRole('integrations', tool.permission)
@@ -79,10 +85,13 @@ function resolveTab(query: LocationQuery) {
   }
   if (typeof query.document_job === 'string') return 'documents'
   const jobTab = jobTabs.find(([key]) => typeof query[key] === 'string')
-  return jobTab?.[1] ?? sections.value.find(canUse)?.value ?? sections.value[0].value
+  return jobTab?.[1] ?? sections.value.find(canUse)?.value ?? sections.value[0]?.value ?? ''
 }
 
-const activeTab = computed(() => resolveTab(route.query))
+const activeTab = computed(() => {
+  const tab = resolveTab(route.query)
+  return tab === 'excelSubtask' && !available.value.office ? 'subtask' : tab
+})
 const listDirty = ref(false)
 function confirmListExit() {
   return !listDirty.value || window.confirm('Discard unsaved subtask list changes?')
@@ -113,7 +122,7 @@ const publisher = computed(() =>
   session.hasEffectiveRole('integrations', 'manage_jira_document_templates')
 )
 const documentView = computed(() =>
-  activeTab.value === 'templateLibrary' ? 'library' : 'generate'
+  activeTab.value === 'templateLibrary' || !available.value.office ? 'library' : 'generate'
 )
 const templateIssue = ref<ResolvedDocumentIssue | null>(null)
 function changeDocumentView(view: string) {
@@ -131,6 +140,7 @@ function startTemplate(issue: ResolvedDocumentIssue) {
 
 async function initialize(): Promise<void> {
   try {
+    available.value = await fetchJiraAvailability()
     const connection = await jira.restoreJiraConnection()
     if (disposed) return
     if (connection.state === 'connected') workspaceOpen.value = true
@@ -253,7 +263,9 @@ onMounted(initialize)
       </router-link>
     </nav>
     <div class="jira-panel">
-      <n-alert v-if="!currentTool" type="warning">Administrator access is required.</n-alert>
+      <n-alert v-if="!currentTool" type="warning"
+        >This JIRA tool is unavailable. Check project settings and permissions.</n-alert
+      >
       <n-alert
         v-else-if="!canUse(currentTool)"
         type="info"
@@ -268,6 +280,7 @@ onMounted(initialize)
       <DCCCreator v-else-if="section === 'jira'" />
       <template v-else-if="section === 'subtask'">
         <n-radio-group
+          v-if="available.office"
           :value="activeTab"
           aria-label="Subtask source"
           @update:value="handleTabChange"

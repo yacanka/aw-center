@@ -46,12 +46,12 @@ def validate_jira_project_slug(value):
 
 
 class JiraProjectSlugs(serializers.ListField):
-    """Resolve a set of project slugs in one query, preserving the submitted order."""
+    """Keep the list contract while requiring exactly one JIRA project."""
 
     child = serializers.SlugField(max_length=50)
 
     def __init__(self, *, required=True):
-        super().__init__(source="projects", allow_empty=False, required=required)
+        super().__init__(source="projects", allow_empty=False, max_length=1, required=required)
 
     def to_internal_value(self, data):
         slugs = super().to_internal_value(data)

@@ -37,11 +37,3 @@ def application_access(*permissions):
             return any(can_use(request.user, permission) for permission in permissions)
 
     return ApplicationAccess
-
-
-def require_job_access(job, permission):
-    """Check queued work against the owner's current grants before reading input."""
-    from jobs.contracts import JobExecutionFailure
-
-    if not can_use(job.owner, permission):
-        raise JobExecutionFailure("JIRA application access is no longer available.", "JIRA_APPLICATION_REQUIRED")

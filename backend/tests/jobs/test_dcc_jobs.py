@@ -149,6 +149,7 @@ class DccSnapshotTests(CatalogTestMixin, JobTestCase):
 
         self.assertEqual(raised.exception.code, "DCC_PROJECT_AMBIGUOUS")
         connector.get_client.assert_not_called()
+        connector.get_issues_bulk.assert_not_called()
 
 
 class DccDocumentExecutorTests(CatalogTestMixin, JobTestCase):
@@ -239,9 +240,10 @@ class DccDocumentExecutorTests(CatalogTestMixin, JobTestCase):
 
         template_path = self.media_directory / "dcc-template.docx"
         create_template(template_path)
-        upload = ContentFile(json.dumps(snapshot_contract()).encode(), name="dcc-DCC-1.json")
+        project = Project.objects.get(slug="hys")
+        upload = ContentFile(json.dumps(snapshot_contract([project.pk])).encode(), name="dcc-DCC-1.json")
         job, _created = create_job(
-            self.user, "dcc.create_document", "Create DCC", {"issue_key": "DCC-1"}, upload
+            self.user, "dcc.create_document", "Create DCC", {"issue_key": "DCC-1", "project_ids": [project.pk]}, upload
         )
 
         with patch("integrations.jira.document_job.resolve_dcc_template_path", return_value=template_path):
@@ -291,12 +293,25 @@ class DccDocumentExecutorTests(CatalogTestMixin, JobTestCase):
         self.assertTrue(summary["requires_readiness_acknowledgement"])
         self.assertNotIn("Change title", str(summary))
 
+    def test_worker_rechecks_office_before_reading_the_snapshot(self):
+        project = Project.objects.get(slug="hys")
+        upload = ContentFile(json.dumps(snapshot_contract([project.pk])).encode(), name="dcc-DCC-1.json")
+        job, _ = create_job(
+            self.user, "dcc.create_document", "Create DCC", {"issue_key": "DCC-1", "project_ids": [project.pk]}, upload,
+        )
+        project.module_links.filter(domain="office").delete()
+        with patch("integrations.jira.document_job.materialize_job_input") as read:
+            execute_claimed_job(claim_next_job("dcc-worker"), resolve_job_executor)
+            read.assert_not_called()
+        job.refresh_from_db()
+        self.assertEqual(job.error_code, "PROJECT_FEATURE_DISABLED")
+
     def test_worker_rejects_stale_project_revision_before_render(self):
         project = Project.objects.get(slug="hys")
         snapshot = dict(snapshot_contract([project.pk]), project_version=project.version)
         upload = ContentFile(json.dumps(snapshot).encode(), name="dcc-DCC-1.json")
         job, _created = create_job(
-            self.user, "dcc.create_document", "Create DCC", {"issue_key": "DCC-1"}, upload
+            self.user, "dcc.create_document", "Create DCC", {"issue_key": "DCC-1", "project_ids": [project.pk]}, upload
         )
         project.version += 1
         project.save(update_fields=["version"])
@@ -318,7 +333,8 @@ class DccDocumentExecutorTests(CatalogTestMixin, JobTestCase):
         data = snapshot_contract([primary.pk, secondary.pk])
         data["project_version"] = primary.version
         data["project_versions"] = {str(p.pk): p.version for p in (primary, secondary)}
-        self.assertEqual(rendering_project(data).slug, primary.slug)
+        with self.assertRaises(JobExecutionFailure):
+            rendering_project(data)
         secondary.version += 1
         secondary.save(update_fields=["version"])
         with self.assertRaises(JobExecutionFailure) as failure:
@@ -339,9 +355,10 @@ class DccDocumentExecutorTests(CatalogTestMixin, JobTestCase):
     def test_missing_template_has_a_retryable_stable_failure(self):
         """Deployment template failures remain recoverable without exposing paths."""
 
-        upload = ContentFile(json.dumps(snapshot_contract()).encode(), name="dcc-DCC-1.json")
+        project = Project.objects.get(slug="hys")
+        upload = ContentFile(json.dumps(snapshot_contract([project.pk])).encode(), name="dcc-DCC-1.json")
         job, _created = create_job(
-            self.user, "dcc.create_document", "Create DCC", {"issue_key": "DCC-1"}, upload
+            self.user, "dcc.create_document", "Create DCC", {"issue_key": "DCC-1", "project_ids": [project.pk]}, upload
         )
         with patch("integrations.jira.document_job.resolve_dcc_template_path") as resolver:
             resolver.side_effect = DccTemplateNotFoundError("private/path/template.docx")
@@ -402,7 +419,7 @@ def fake_connector(panels=None):
     """Return a connector double serving panel issues in order."""
 
     iterator = iter(panels or [])
-    return SimpleNamespace(get_client=lambda: SimpleNamespace(issue=lambda _key: next(iterator)))
+    return SimpleNamespace(get_issues_bulk=lambda keys, *, fields: [next(iterator) for _ in keys])
 
 
 def project_definition(slug="hys"):

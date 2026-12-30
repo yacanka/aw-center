@@ -89,7 +89,10 @@ def read_template_issue(user, issue):
             error, "load the JIRA issue for this document template", TemplateIssueUnavailable.default_code,
         )
         raise TemplateIssueUnavailable(detail, code=code) from None
-    return _project_issue(getattr(resource, "raw", None))
+    raw = getattr(resource, "raw", None)
+    issue = _project_issue(raw)
+    issue["components"] = raw["fields"].get("components") or []
+    return issue
 
 
 def _identity(fields, field_id):

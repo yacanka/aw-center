@@ -12,8 +12,13 @@ export interface MinutesAction {
   due_date: string
 }
 
-export async function readMeetingMinutes(file: File, reference: string): Promise<Job> {
+export async function readMeetingMinutes(
+  file: File,
+  reference: string,
+  project: string
+): Promise<Job> {
   const data = new FormData()
+  data.append('project_slugs', project)
   data.append('file', file)
   return (
     await apiClient.post<Job>('integrations/jira/meeting-minutes/jobs/', data, {

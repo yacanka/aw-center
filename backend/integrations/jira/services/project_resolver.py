@@ -22,9 +22,12 @@ class DccCapabilityMissingError(DccProjectResolutionError):
 
 
 def resolve_project_from_jira_components(components: Iterable[Any]) -> ProjectDefinition:
-    """Return the first DCC-capable project definition matching JIRA components."""
+    """Resolve one project without silently choosing among several matches."""
 
-    return resolve_projects_from_jira_components(components)[0]
+    projects = resolve_projects_from_jira_components(components)
+    if len(projects) != 1:
+        raise DccProjectResolutionError("The JIRA task must identify exactly one project.")
+    return projects[0]
 
 
 def resolve_projects_from_jira_components(
@@ -33,9 +36,14 @@ def resolve_projects_from_jira_components(
     """Return every distinct DCC-capable project represented by JIRA components."""
 
     component_names = tuple(_extract_component_names(components))
+    return distinct_dcc_projects(find_projects_by_jira_components(component_names))
+
+
+def distinct_dcc_projects(definitions: Iterable[ProjectDefinition | None]) -> tuple[ProjectDefinition, ...]:
+    """Apply module checks and deduplication to pre-resolved component names."""
     projects = []
     seen_slugs = set()
-    for project_definition in find_projects_by_jira_components(component_names):
+    for project_definition in definitions:
         if project_definition is None:
             continue
         if DCC_CAPABILITY not in project_definition.capabilities:
@@ -47,9 +55,7 @@ def resolve_projects_from_jira_components(
             projects.append(project_definition)
     if projects:
         return tuple(projects)
-    raise UnknownDccProjectComponentError(
-        f"No DCC project is registered for JIRA components: {component_names!r}"
-    )
+    raise UnknownDccProjectComponentError("No DCC project is registered for the JIRA components.")
 
 
 def _extract_component_names(components: Iterable[Any]) -> tuple[str, ...]:

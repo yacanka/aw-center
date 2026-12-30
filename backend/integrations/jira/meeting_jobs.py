@@ -9,7 +9,8 @@ from lxml.etree import XMLSyntaxError
 from jobs.artifacts import materialize_job_input, temporary_output
 from jobs.contracts import JobExecutionFailure, JobExecutionResult
 
-from .permissions import MINUTES, require_job_access
+from .access_policy import require_job_access
+from .permissions import MINUTES
 from .meeting_minutes import MinutesParseError, parse_minutes_document
 from .subtask_serializers import MAX_SUBTASKS_PER_BATCH
 
@@ -40,7 +41,7 @@ def minutes_report(data):
 
 
 def execute_meeting_minutes(job):
-    require_job_access(job, MINUTES)
+    project = require_job_access(job, MINUTES)
     source = materialize_job_input(job)
     try:
         report = minutes_report(parse_minutes_document(source))
@@ -62,7 +63,9 @@ def execute_meeting_minutes(job):
     output = temporary_output(".json")
     try:
         output.write_bytes(payload)
-        return JobExecutionResult(output, "meeting-minutes.json", "Meeting minutes ready for review.")
+        return JobExecutionResult(
+            output, "meeting-minutes.json", "Meeting minutes ready for review.", {"project": project.slug},
+        )
     except OSError:
         output.unlink(missing_ok=True)
         raise

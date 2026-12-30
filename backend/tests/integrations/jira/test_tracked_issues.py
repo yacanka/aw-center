@@ -38,7 +38,7 @@ class JiraTrackedIssueApiTests(CatalogTestMixin, TestCase):
             {
                 "issue": "DCC-42",
                 "title": "Canonical record",
-                "project_slugs": [self.first.slug, self.second.slug],
+                "project_slugs": [self.first.slug],
                 "assigned_users": [self.assignee.pk],
             },
             format="json",
@@ -52,7 +52,7 @@ class JiraTrackedIssueApiTests(CatalogTestMixin, TestCase):
 
         self.assertEqual(
             set(response.data["project_slugs"]),
-            {self.first.slug, self.second.slug},
+            {self.first.slug},
         )
         self.assertNotIn("projects", response.data)
         self.assertNotIn("dcc_path", response.data)
@@ -74,12 +74,18 @@ class JiraTrackedIssueApiTests(CatalogTestMixin, TestCase):
         self.assertEqual(readback.data["assigned_users"], [])
         self.assertIsNone(readback.data["jira_issue_url"])
 
-    def test_project_field_resolves_the_entire_selection_in_order(self):
+    def test_project_field_resolves_one_and_rejects_mixed_selection(self):
         from integrations.jira.serializers import JiraProjectSlugs
 
         with self.assertNumQueries(1):
-            projects = JiraProjectSlugs().run_validation([self.first.slug, self.second.slug])
-        self.assertEqual(projects, [self.first, self.second])
+            projects = JiraProjectSlugs().run_validation([self.first.slug])
+        self.assertEqual(projects, [self.first])
+        grant_jira(self.owner, "watcher")
+        response = self.client.post("/api/integrations/jira/records/", {
+            "issue": "DCC-43", "title": "Mixed", "project_slugs": [self.first.slug, self.second.slug],
+        }, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(JiraTrackedIssue.objects.exists())
 
     def test_new_project_is_available_in_filters_and_mutations_without_restart(self):
         project = Project.objects.create(slug="late-added", name="New recording project")
@@ -102,6 +108,7 @@ class JiraTrackedIssueApiTests(CatalogTestMixin, TestCase):
 
     def test_module_revocation_closes_multi_project_read_even_for_superuser(self):
         created = self.create_record()
+        JiraTrackedIssue.objects.get(pk=created.data["id"]).projects.add(self.second)
         self.second.module_links.filter(domain="jira").delete()
         admin = get_user_model().objects.create_superuser("record-admin")
         for actor in (self.owner, admin):

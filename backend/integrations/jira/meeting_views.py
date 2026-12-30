@@ -4,6 +4,7 @@ from collections import defaultdict
 
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
+from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
@@ -17,7 +18,8 @@ from orgs.models import Person
 
 from .failures import JIRA_READ_ERRORS
 from .session_http import jira_read_error_response, jira_session_error_response, reject_jira_credentials
-from .access_policy import OPERATOR, require_resource_role
+from .access_policy import OPERATOR, require_project_scope, require_resource_role
+from .serializers import JiraProjectSlugs
 from .permissions import MINUTES, application_access
 from .issue_draft_builder import load_draft_report
 from .issue_draft_models import JiraIssueDraft, JiraIssueDraftStatus
@@ -28,21 +30,32 @@ from .subtask_jobs import JOB_KIND, enqueue_subtask_batch
 from .subtask_serializers import SubtaskBatchSerializer
 
 
+class MeetingProjectSerializer(serializers.Serializer):
+    project_slugs = JiraProjectSlugs()
+
+
 @api_view(["POST"])
 @permission_classes([IsAuthenticated, application_access(MINUTES)])
 @reject_jira_credentials
 def read_minutes(request):
+    serializer = MeetingProjectSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    projects = serializer.validated_data["projects"]
+    require_project_scope(request.user, projects, MINUTES)
+    scope = {"project_ids": [projects[0].pk]}
     file = validate_request_upload(request, "file", WORD_DOCUMENT_POLICY)
     digest = calculate_upload_sha256(file)
     previous = Job.objects.filter(
-        owner=request.user, kind=MEETING_JOB_KIND, input_sha256=digest,
+        owner=request.user, kind=MEETING_JOB_KIND, input_sha256=digest, parameters__project_ids=scope["project_ids"],
     ).order_by("-created_at").first()
     if previous and previous.status not in {JobStatus.FAILED, JobStatus.CANCELLED}:
         return job_creation_response(previous, False)
     # Concurrent uploads converge on one job. A failed/cancelled read can be restarted.
-    operation_key = f"{digest}:{previous.id}" if previous else digest
+    operation_key = f"{projects[0].pk}:{digest}"
+    if previous:
+        operation_key += f":{previous.id}"
     job, created = create_job(
-        request.user, MEETING_JOB_KIND, "Read meeting minutes", {}, file,
+        request.user, MEETING_JOB_KIND, "Read meeting minutes", scope, file,
         operation_key, getattr(request, "request_id", ""),
     )
     return job_creation_response(job, created)

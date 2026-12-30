@@ -28,7 +28,7 @@ class JiraIssueDraftApiTests(CatalogTestMixin, JobTestCase):
             {
                 "source_job_id": str(self.source_job.id),
                 "project_key": "CHN",
-                "project_slugs": [self.first.slug, self.second.slug],
+                "project_slugs": [self.first.slug],
                 "assigned_users": [user.pk for user in assigned_users],
             },
             format="json",
@@ -44,6 +44,15 @@ class JiraIssueDraftApiTests(CatalogTestMixin, JobTestCase):
         )
         self.assertEqual(response.status_code, 200)
         return response.data
+
+    def test_meeting_draft_requires_the_single_source_project(self):
+        grant_jira(self.user, "minutes")
+        for selection in ([self.first.slug, self.second.slug], [self.second.slug]):
+            response = self.client.post("/api/integrations/jira/issue-drafts/", {
+                "source_job_id": str(self.source_job.pk), "project_slugs": selection, "project_key": "CHN",
+            }, format="json")
+            self.assertEqual(response.status_code, 400)
+        self.assertFalse(JiraIssueDraft.objects.exists())
 
     def test_draft_creation_requires_a_verified_meeting_source(self):
         grant_jira(self.user, "minutes")
@@ -77,7 +86,7 @@ class JiraIssueDraftApiTests(CatalogTestMixin, JobTestCase):
             "/api/integrations/jira/issue-drafts/",
             {
                 "source_job_id": str(self.source_job.id),
-                "project_slugs": [self.first.slug, self.second.slug],
+                "project_slugs": [self.first.slug],
             },
             format="json",
         )
@@ -92,7 +101,7 @@ class JiraIssueDraftApiTests(CatalogTestMixin, JobTestCase):
         self.assertEqual(replay.headers["Idempotency-Replayed"], "true")
         self.assertEqual(
             set(first.data["project_slugs"]),
-            {self.first.slug, self.second.slug},
+            {self.first.slug},
         )
         self.assertNotIn("projects", first.data)
         self.assertEqual(
@@ -277,6 +286,7 @@ def create_meeting_job(owner):
     job = Job.objects.create(
         owner=owner,
         kind="jira.read_meeting_minutes",
+        parameters={"project_ids": [Project.objects.get(slug="hys").pk]},
         title="Read meeting minutes",
         status=JobStatus.SUCCEEDED,
         input_name="minutes.docx",

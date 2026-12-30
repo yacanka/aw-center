@@ -29,6 +29,10 @@ const documentsUrl = '/app/jira?jira_tab=documents'
 async function shell(page: Page, theme: string, publisher = false) {
   await page.emulateMedia({ colorScheme: theme === 'dark' ? 'dark' : 'light' })
   await page.route('**/api/**', async (route) => {
+    if (route.request().url().endsWith('/jira/projects/?availability=1'))
+      return route.fulfill({ json: { jira: true, office: true } })
+    if (route.request().url().endsWith('/jira/projects/?office=1'))
+      return route.fulfill({ json: [{ slug: 'hys', name: 'HYS' }] })
     const path = new URL(route.request().url()).pathname
     let body: unknown = { count: 0, results: [] }
     const preferences = { theme, has_particles: false }
@@ -148,8 +152,9 @@ test('non-admin users see standard tools but cannot open document generation', a
   )
   const calls: string[] = []
   page.on('request', (request) => {
-    const path = new URL(request.url()).pathname
-    if (path.startsWith('/api/integrations/jira/') && !path.endsWith('/session/')) calls.push(path)
+    const { pathname, search } = new URL(request.url())
+    if (pathname.startsWith('/api/integrations/jira/') && !pathname.endsWith('/session/'))
+      calls.push(pathname + search)
   })
   await page.goto('/app/jira?jira_tab=excelSubtask')
   await expect(page.getByRole('link', { name: 'Documents', exact: true })).toHaveCount(0)
@@ -163,7 +168,7 @@ test('non-admin users see standard tools but cannot open document generation', a
     await page.goto('/app/jira?' + query)
     await expect(page).toHaveURL(/\/unauthorized\?/)
   }
-  expect(calls).toEqual([])
+  expect(calls).toEqual(['/api/integrations/jira/projects/?availability=1'])
 })
 
 test('keyboard navigation reaches Jira tools and document subtabs', async ({ page }) => {
@@ -514,20 +519,19 @@ test('publisher replaces the source, retains matching fields and sees upload err
     mimeType: 'application/octet-stream',
     buffer: Buffer.from('invalid')
   })
-  await expect(page.getByRole('button', { name: 'Analyse DOCX' })).toBeVisible()
-  expect(upload).toBe(0)
-  await page.getByRole('button', { name: 'Analyse DOCX' }).click()
+  await expect(page.getByRole('button', { name: 'Analyse DOCX' })).toHaveCount(0)
   await expect(page.getByText(/Select a Word DOCX file/)).toBeVisible()
+  expect(upload).toBe(1)
   await expect(page.getByRole('button', { name: 'Save changes' })).toBeDisabled()
   await uploadInput.setInputFiles({
     name: 'new.docx',
     mimeType: 'application/octet-stream',
     buffer: Buffer.from('fixture')
   })
-  await page.getByRole('button', { name: 'Analyse DOCX' }).click()
   await expect(
     page.getByText('Placeholders removed by the replacement: Notes, Owner')
   ).toBeVisible()
+  expect(upload).toBe(2)
   await expect(page.getByText('Title · 3 occurrences')).toBeVisible()
   await lookup(page, 'ABC-3')
   await expect(page.getByText('Summary (summary)', { exact: true })).toBeVisible()
@@ -576,7 +580,6 @@ test('publisher creates a searchable mapping and archives the template', async (
     mimeType: 'application/octet-stream',
     buffer: Buffer.from('fixture')
   })
-  await page.getByRole('button', { name: 'Analyse DOCX' }).click()
   await lookup(page, 'ABC-3')
   const field = page.getByRole('textbox', { name: 'Field for Title' })
   await field.click()

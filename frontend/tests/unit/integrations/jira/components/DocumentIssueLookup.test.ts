@@ -38,7 +38,7 @@ it.each([
   await input.setValue(value)
   await wrapper.get('form').trigger('submit')
   await flushPromises()
-  expect(resolveDocumentIssue).toHaveBeenCalledWith(expected, expect.any(AbortSignal))
+  expect(resolveDocumentIssue).toHaveBeenCalledWith(expected, expect.any(AbortSignal), false)
   expect(input.element.value).toBe('AB_2-14')
   expect(wrapper.emitted('resolved')?.at(-1)).toEqual([{ issue: 'AB_2-14' }])
   wrapper.unmount()
@@ -56,7 +56,8 @@ it('auto-resolves a pasted board selection without sending unrelated query param
   expect(resolveDocumentIssue).toHaveBeenCalledTimes(1)
   expect(resolveDocumentIssue).toHaveBeenCalledWith(
     'https://jira.test/ctx/browse/AB_2-14',
-    expect.any(AbortSignal)
+    expect.any(AbortSignal),
+    false
   )
   expect(input.element.value).toBe('AB_2-14')
   wrapper.unmount()

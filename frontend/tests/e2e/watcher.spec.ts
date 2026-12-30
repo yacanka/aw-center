@@ -45,6 +45,8 @@ async function shell(page: Page, theme: string) {
     seed: record
   }
   await page.route('**/api/**', async (route) => {
+    if (route.request().url().endsWith('/jira/projects/?availability=1'))
+      return route.fulfill({ json: { jira: true, office: true } })
     const path = new URL(route.request().url()).pathname
     if (!path.startsWith('/api/')) return route.fallback()
     let body: unknown = { count: 0, next: null, previous: null, results: [] }

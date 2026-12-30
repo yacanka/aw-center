@@ -16,6 +16,8 @@ from awcenter.job_executors import resolve_job_executor
 from jobs.models import Job, JobStatus
 from tests.fixtures.jira_access import grant_jira
 from tests.jobs.base import JobTestCase
+from tests.fixtures.workflow import CatalogTestMixin
+from orgs.models import Project
 from jobs.worker import claim_next_job, execute_claimed_job
 
 from integrations.jira.template_catalog import jira_server_id
@@ -28,7 +30,7 @@ READ = "integrations.jira.template_jobs.read_template_issue"
 
 
 @override_settings(JIRA_URL="https://jira.example.test")
-class TemplateDocumentJobTests(JobTestCase):
+class TemplateDocumentJobTests(CatalogTestMixin, JobTestCase):
     def setUp(self):
         super().setUp()
         self.user.is_staff = True
@@ -47,7 +49,7 @@ class TemplateDocumentJobTests(JobTestCase):
             source_file=ContentFile(content, name="source.docx"),
             source_sha256=hashlib.sha256(content).hexdigest(),
         )
-        self.issue = {"issue": "EX-10", "project_id": "12", "issue_type_id": "7", "fields": [
+        self.issue = {"issue": "EX-10", "components": ["HYS"], "project_id": "12", "issue_type_id": "7", "fields": [
             {"id": "summary", "name": "Summary", "value": "Changed\nTitle", "supported": True},
             {"id": "customfield_10", "name": "Optional", "value": "", "supported": True},
             {"id": "unused", "name": "Unused", "value": "unrelated-data", "supported": True},
@@ -95,6 +97,18 @@ class TemplateDocumentJobTests(JobTestCase):
         self.client.force_authenticate(self.user)
         self.assertEqual(self.client.get(url).status_code, 404)
         self.assertEqual(self.client.get(f"/api/jobs/{job.id}/").status_code, 404)
+
+    @patch(READ)
+    def test_office_revocation_prevents_new_jobs_replays_and_pending_render(self, read):
+        read.return_value = self.issue
+        self.assertEqual(self.post().status_code, 201)
+        Project.objects.get(slug="hys").module_links.filter(domain="office").delete()
+        self.assertEqual(self.post().status_code, 403)
+        self.assertEqual(self.post("another-generation").status_code, 403)
+        job = self.run_worker()
+        self.assertEqual(job.error_code, "PROJECT_FEATURE_DISABLED")
+        self.assertFalse(job.output_file)
+        self.assertEqual(self.client.get(f"/api/jobs/{job.pk}/").status_code, 404)
 
     @patch(READ)
     def test_worker_rechecks_staff_after_enqueue(self, read):

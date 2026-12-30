@@ -117,6 +117,20 @@ class ActionCenterTests(CatalogTestMixin, TestCase):
         self.assertEqual(response.data["items"][0]["action_path"], f"/jobs?job={source.pk}")
         self.assertNotIn("description", str(response.data))
 
+    def test_minutes_alert_is_limited_to_one_project_with_office(self):
+        source = create_job(self.user, "Minutes", JobStatus.SUCCEEDED, kind="jira.read_meeting_minutes")
+        draft = create_jira_draft(self.user, source, JiraIssueDraftStatus.APPROVED)
+        project = draft.projects.get()
+        grant_project_role(self.user, project, "jira", "viewer")
+        second = Project.objects.exclude(pk=project.pk).filter(enabled=True, module_links__domain="jira").first()
+        grant_project_role(self.user, second, "jira", "viewer")
+        draft.projects.add(second)
+        self.assertEqual(self.client.get("/api/attention/").data["items"], [])
+        draft.projects.remove(second)
+        self.assertEqual(self.client.get("/api/attention/").data["summary"]["total"], 1)
+        project.module_links.filter(domain="office").delete()
+        self.assertEqual(self.client.get("/api/attention/").data["items"], [])
+
     def test_all_sources_are_loaded_with_bounded_queries(self):
         """Cross-domain aggregation and trace discovery avoid per-item query growth."""
 

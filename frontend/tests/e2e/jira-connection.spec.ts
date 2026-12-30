@@ -2,6 +2,8 @@ import { expect, test, type Page } from '@playwright/test'
 
 async function shell(page: Page, theme = 'light') {
   await page.route('**/api/**', async (route) => {
+    if (route.request().url().endsWith('/jira/projects/?availability=1'))
+      return route.fulfill({ json: { jira: true, office: true } })
     const path = new URL(route.request().url()).pathname
     if (!path.startsWith('/api/')) return route.fallback()
     if (path === '/api/integrations/jira/session/') return route.fallback()

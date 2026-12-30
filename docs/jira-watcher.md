@@ -6,10 +6,14 @@ were removed in `60c0974`; the minimal frontend register was introduced in
 outbox contracts instead of restoring retired routes.
 
 - **Add JIRA issue:** enter a key or a browse URL on the configured JIRA host.
-  The server resolves the title and every project, requires DCC operator access,
+  The server resolves the title and exactly one enabled JIRA project, checks access,
   rejects subtasks, and prevents duplicate watches for the same owner.
-- **Check status / Sync:** fetch live task and subtask states. Sync processes
-  all records on the displayed page sequentially and updates the stored title from JIRA.
+- **Check status / Sync:** fetch live task and subtask states. **Sync this page**
+  groups up to 25 tracked records per request and updates stored titles and
+  components from JIRA. Single-record checks still use the individual status route.
+  A missing or changed record has its own error. **Sync this page**
+  appears only when all rows belong to one project. On a mixed page, check
+  individual rows.
   Parent issue status and subtask completion have separate columns. Failed checks show an error
   instead of retaining a stale completion badge. Open Details for
   subtask links and selected JIRA details; an unchecked issue is loaded automatically. Jira's done category determines completion;

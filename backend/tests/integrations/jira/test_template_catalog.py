@@ -23,6 +23,7 @@ from tests.fixtures.workflow import CatalogTestMixin
 ROOT = "/api/integrations/jira/"
 CATALOG = ROOT + "document-templates/"
 ISSUE = {
+    "components": ["HYS"],
     "issue": "EX-10", "project_id": "12", "project_name": "Example",
     "issue_type_id": "7", "issue_type_name": "Sub-task",
     "fields": [{"id": "summary", "name": "Summary", "value": "Sample data", "supported": True}],

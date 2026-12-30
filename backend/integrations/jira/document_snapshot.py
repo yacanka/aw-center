@@ -9,6 +9,7 @@ from projects.registry import GOKBEY_DCC_CONTROLLER
 from .permissions import DCC
 from .access_policy import require_project_scope
 from .document_fields import field, main_issue_fields, panel_fields
+from .issue_queries import JiraIncompleteResult
 from .service.text_parsing import classify_dcc
 from .services.project_resolver import resolve_projects_from_jira_components
 
@@ -16,6 +17,10 @@ ISSUE_PATTERN = re.compile(r"\b[A-Z][A-Z0-9]*-\d+\b")
 MAX_SUBTASKS = 200
 MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024
 SNAPSHOT_SCHEMA_VERSION = 2
+PANEL_FIELDS = (
+    "summary,status,updated,assignee,comment,customfield_45421,customfield_45004,"
+    "customfield_45005,customfield_45006,customfield_45007,customfield_45008"
+)
 
 
 class DccSnapshotError(ValueError):
@@ -47,11 +52,6 @@ def capture_dcc_snapshot(connector, issue_reference, actor):
     issue = connector.get_issue()
     validate_parent_issue(issue)
     definitions = resolve_projects_from_jira_components(field(issue.fields, "components"))
-    if len(definitions) != 1:
-        raise DccSnapshotError(
-            "The JIRA task must identify exactly one DCC project.",
-            "DCC_PROJECT_AMBIGUOUS",
-        )
     projects = resolve_enabled_projects(definitions)
     require_project_scope(actor, projects, DCC)
     snapshot = build_snapshot(connector, issue, issue_key, definitions, projects)
@@ -71,6 +71,11 @@ def validate_parent_issue(issue):
 
 
 def resolve_enabled_projects(definitions):
+    if len(definitions) != 1:
+        raise DccSnapshotError(
+            "The JIRA task must identify exactly one project. Check its components.",
+            "DCC_PROJECT_AMBIGUOUS",
+        )
     slugs = [definition.slug for definition in definitions]
     projects_by_slug = {
         project.slug: project
@@ -116,12 +121,23 @@ def build_snapshot(connector, issue, issue_key, definitions, projects):
 
 
 def fetch_panels(connector, issue):
-    """Fetch each bounded JIRA subtask once for project processing."""
-
-    return tuple(
-        connector.get_client().issue(subtask.key)
-        for subtask in field(issue.fields, "subtasks") or []
-    )
+    """Keep the parent's panel order and refuse snapshots with missing subtasks."""
+    keys = [field(task, "key") for task in field(issue.fields, "subtasks") or []]
+    if not keys:
+        return ()
+    try:
+        panels = tuple(connector.get_issues_bulk(keys, fields=PANEL_FIELDS))
+        if len(panels) != len(keys) or any(
+            not field(panel.fields, "summary") or not field(field(panel.fields, "status"), "name")
+            for panel in panels
+        ):
+            raise JiraIncompleteResult("Incomplete JIRA panel fields.")
+        return panels
+    except (JiraIncompleteResult, ValueError) as error:
+        raise DccSnapshotError(
+            "JIRA did not return all panel subtasks. Check access and retry.",
+            "DCC_PANELS_INCOMPLETE", 502,
+        ) from error
 
 
 def build_panel_values(panels, project):

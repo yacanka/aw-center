@@ -112,9 +112,10 @@ class AttentionJobTests(CatalogTestMixin, TestCase):
         self.assertEqual(self.client.get("/api/jobs/system/").json()["attention_count"], len(expected))
         self.assertEqual({job["job_id"] for job in self.changes(after=0)["items"]}, expected)
 
-    def test_snapshot_and_subtask_jobs_require_the_origin_application_and_every_project(self):
+    def test_snapshot_and_subtask_jobs_require_the_origin_application_and_one_project(self):
         first, second = enabled_for_module("jira")[:2]
-        scope = {"project_ids": [first.pk, second.pk]}
+        scope = {"project_ids": [second.pk]}
+        self.failure(kind="dcc.create_document", parameters={"project_ids": [first.pk, second.pk]})
         snapshot = self.failure(kind="dcc.create_document", parameters=scope)
         general = self.failure(kind="dcc.create_jira_subtasks", parameters=scope)
         meeting = self.failure(kind=general.kind, parameters={**scope, "meeting": True})
@@ -143,7 +144,11 @@ class AttentionJobTests(CatalogTestMixin, TestCase):
         grant_project_role(self.user, first, "jira", "publisher")
         self.assertEqual(self.pending()["count"], 0)
         grant_project_role(self.user, second, "jira", "publisher")
-        self.assertEqual([job["id"] for job in self.pending()["results"]], [str(publication.pk)])
+        self.assertEqual(self.pending()["count"], 0)
+        scoped = self.failure(kind=publication.kind, parameters={
+            "project_ids": [first.pk], "ecr_workflow_id": "workflow",
+        })
+        self.assertEqual([job["id"] for job in self.pending()["results"]], [str(scoped.pk)])
 
     def test_admin_writes_and_minutes_failures_require_current_access(self):
         self.user.is_staff = True
@@ -151,7 +156,8 @@ class AttentionJobTests(CatalogTestMixin, TestCase):
         self.client.force_authenticate(grant_jira(self.user, "minutes"))
         for kind in ("doors.update_object", "doors.create_object", "teamcenter.set_properties",
                      "jira.read_meeting_minutes"):
-            self.failure(kind=kind)
+            scope = {"project_ids": [enabled_for_module("jira").first().pk]} if kind == "jira.read_meeting_minutes" else {}
+            self.failure(kind=kind, parameters=scope)
         self.failure(kind="doors.link_requirements", reconcile_on_lease_loss=True)
         preview = self.failure(kind="doors.link_requirements", reconcile_on_lease_loss=False)
         self.assertEqual(self.pending()["count"], 6)

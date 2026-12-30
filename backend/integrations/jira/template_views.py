@@ -21,7 +21,7 @@ from .session_http import jira_session_error_response
 from .sessions import JiraSessionError
 from .template_catalog import PUBLIC_FIELDS, inspect_template, jira_server_id, read_source, save_template
 from .template_issue import read_template_issue
-from .template_jobs import generate_template_job
+from .template_jobs import generate_template_job, generation_project
 from .template_models import JiraDocumentTemplate
 
 
@@ -141,9 +141,15 @@ def document_template_source(request, template_id):
 
 @template_api(["POST"])
 def resolve_document_issue(request):
-    validate_keys(request, {"issue"})
+    validate_keys(request, {"issue", "library"})
+    library = serializers.BooleanField().run_validation(request.data.get("library", False))
+    if library:
+        require_publisher(request.user)
     reference = serializers.CharField(max_length=2048).run_validation(request.data.get("issue"))
     issue = read_template_issue(request.user, reference)
+    if not library:
+        generation_project(request.user, issue)
+    issue = {name: value for name, value in issue.items() if name != "components"}
     matches = JiraDocumentTemplate.objects.filter(
         archived=False, server_id=jira_server_id(), project_id=issue["project_id"],
         issue_type_id=issue["issue_type_id"],

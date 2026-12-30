@@ -75,7 +75,7 @@ function job(id: string, hasDraft = true): Job {
     error_code: '',
     input_name: '',
     output_name: '',
-    result_summary: {},
+    result_summary: { project: 'ozgur' },
     attempt: 1,
     max_attempts: 3,
     source_job: null,

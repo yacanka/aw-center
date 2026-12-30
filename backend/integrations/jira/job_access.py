@@ -2,14 +2,18 @@
 
 from django.db.models import BooleanField, F, Func, Q, Subquery
 
-from orgs.access_policy import authorized_project_ids, enabled_for_module
+from orgs.access_policy import authorized_project_ids
+
+from .access_policy import jira_projects
+from .meeting_jobs import MEETING_JOB_KIND
+from .template_jobs import JOB_KIND as TEMPLATE_JOB
 
 from .permissions import DCC, MINUTES, SUBTASKS, can_use
 from .subtask_jobs import JOB_KIND as SUBTASK_JOB
 
 
-class _EveryProjectAllowed(Func):
-    """Check the entire JSON array in SQL, including jobs with several projects."""
+class _SingleProjectAllowed(Func):
+    """Require exactly one authorized integer project ID before pagination."""
 
     output_field = BooleanField()
 
@@ -22,7 +26,7 @@ class _EveryProjectAllowed(Func):
         scope, params = compiler.compile(projects)
         return (
             f"(json_type({field}, '$.project_ids') = 'array' "
-            f"AND json_array_length({field}, '$.project_ids') > 0 "
+            f"AND json_array_length({field}, '$.project_ids') = 1 "
             f"AND NOT EXISTS (SELECT 1 FROM json_each({field}, '$.project_ids') p "
             f"WHERE p.type <> 'integer' OR p.value NOT IN {scope}))",
             params,
@@ -34,7 +38,7 @@ class _EveryProjectAllowed(Func):
         scope, params = compiler.compile(projects)
         ids = f"({field} -> 'project_ids')"
         return (
-            f"CASE WHEN jsonb_typeof({ids}) = 'array' THEN jsonb_array_length({ids}) > 0 "
+            f"CASE WHEN jsonb_typeof({ids}) = 'array' THEN jsonb_array_length({ids}) = 1 "
             f"AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements({ids}) p "
             f"WHERE jsonb_typeof(p.value) <> 'number' OR p.value::text NOT IN "
             f"(SELECT allowed.id::text FROM {scope} AS allowed(id))) ELSE FALSE END",
@@ -52,9 +56,15 @@ def readable_snapshot_jobs(user, jobs):
         jobs = jobs.exclude(batch & Q(parameters__has_key="meeting") & Q(parameters__meeting=True))
     if not can_use(user, SUBTASKS):
         jobs = jobs.filter(~batch | Q(parameters__meeting=True))
-    enabled = _EveryProjectAllowed(enabled_for_module("jira").values("pk"))
-    publisher = _EveryProjectAllowed(authorized_project_ids(user, "jira", "publisher"))
+    office_job = document | Q(kind__in=(TEMPLATE_JOB, MEETING_JOB_KIND)) | (
+        batch & (Q(parameters__has_key="workbook", parameters__workbook=True)
+                 | Q(parameters__has_key="meeting", parameters__meeting=True))
+    )
+    enabled = _SingleProjectAllowed(jira_projects().values("pk"))
+    office = _SingleProjectAllowed(jira_projects(office=True).values("pk"))
+    publisher = _SingleProjectAllowed(authorized_project_ids(user, "jira", "publisher"))
     return jobs.filter(
-        ~(document | batch) | Q(enabled),
+        ~batch | Q(enabled),
+        ~office_job | Q(office),
         ~(batch & Q(parameters__has_key="ecr_workflow_id")) | Q(publisher),
     )

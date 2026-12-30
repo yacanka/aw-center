@@ -2,18 +2,18 @@
   <n-card v-if="eligible" title="Meeting task" size="small">
     <n-space v-if="!draft" vertical>
       <n-alert type="info" :bordered="false">
-        Choose the projects for the meeting task, then prepare a draft for review.
+        Prepare a draft for the meeting project and review it before publishing.
       </n-alert>
       <n-alert v-if="!projectsLoading && !projectOptions.length" type="warning">
         No JIRA projects are available. Ask an administrator to check the project configuration.
       </n-alert>
       <n-select
-        v-model:value="selectedProjectSlugs"
+        :value="selectedProjectSlugs[0] ?? null"
         aria-label="Project scope for the JIRA draft"
         :options="projectOptions"
         :loading="projectsLoading"
-        multiple
-        placeholder="Select the projects governed by this draft"
+        disabled
+        placeholder="Meeting project"
       />
       <n-button
         type="primary"

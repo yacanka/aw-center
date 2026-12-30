@@ -11,12 +11,12 @@ from jobs.artifacts import (
 )
 from jobs.contracts import JobExecutionFailure, JobExecutionResult
 from jobs.worker import update_progress
-from orgs.access_policy import enabled_for_module
+from .access_policy import jira_projects, require_job_access
 from projects.registry import UnknownProjectDefinitionError, get_project_integration_definition
 from projects.policies.gokbey import DccPolicyConfigurationError
 from projects.configuration import ProjectConfigurationError
 
-from .permissions import DCC, require_job_access
+from .permissions import DCC
 from .job_parameters import revisions_match
 from .services.render_controllers import apply_project_dcc_controller
 from .services.template_resolver import (
@@ -34,12 +34,14 @@ LEGACY_PANEL_FIELD_PATTERN = re.compile(
 def execute_dcc_document_creation(job):
     """Render a stored credential-free JIRA snapshot into a DCC document."""
 
-    require_job_access(job, DCC)
+    project = require_job_access(job, DCC)
     input_path = materialize_job_input(job)
     output_path = temporary_output(".docx")
     result_ready = False
     try:
         snapshot = load_snapshot(input_path)
+        if snapshot.get("project_ids") != [project.pk] or snapshot["project_slug"] != project.slug:
+            raise JobExecutionFailure("The DCC source does not match the selected project.", "DCC_PROJECT_CHANGED")
         update_progress(job.id, 30, "JIRA snapshot verified.")
         render_snapshot(snapshot, output_path)
         validate_docx(output_path)
@@ -123,7 +125,7 @@ def rendering_project(snapshot):
 
     slug = snapshot["project_slug"]
     project = get_project_integration_definition(slug)
-    projects = enabled_for_module("jira")
+    projects = jira_projects(office=True)
     identifiers = snapshot.get("project_ids")
     projects = projects.filter(pk__in=identifiers) if identifiers else projects.filter(slug=slug)
     projects = list(projects.only("pk", "slug", "version"))
@@ -131,7 +133,7 @@ def rendering_project(snapshot):
     primary = next((p for p in projects if p.slug == slug), None)
     expected = snapshot.get("project_version", project.version)
     if (type(expected) is not int or expected != project.version
-            or primary is None or primary.version != project.version
+            or len(projects) != 1 or primary is None or primary.version != project.version
             or (identifiers and str(primary.pk) != str(identifiers[0]))
             or (identifiers and set(map(str, identifiers)) != set(current))
             or not revisions_match(snapshot, current)):

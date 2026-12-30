@@ -67,7 +67,7 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
       eligible.value &&
       !draft.value &&
       !busy.value &&
-      selectedProjectSlugs.value.length > 0 &&
+      selectedProjectSlugs.value.length === 1 &&
       selectedProjectSlugs.value.every((slug) =>
         projectOptions.value.some((option) => option.value === slug)
       )
@@ -339,12 +339,14 @@ export function useJiraIssueDraft(selectedJob: () => Job) {
   async function loadProjectOptions(isCurrent: () => boolean): Promise<void> {
     projectsLoading.value = true
     try {
-      const projects = await fetchJiraProjects()
+      const projects = await fetchJiraProjects(true)
       if (!isCurrent()) return
-      projectOptions.value = projects.map((project) => ({
-        label: project.name,
-        value: project.slug
-      }))
+      projectOptions.value = projects
+        .filter((project) => project.slug === selectedJob().result_summary.project)
+        .map((project) => ({
+          label: project.name,
+          value: project.slug
+        }))
       if (projectOptions.value.length === 1) {
         selectedProjectSlugs.value = [projectOptions.value[0].value]
       }

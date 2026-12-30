@@ -31,6 +31,21 @@ class ApplicationAccessTests(TestCase):
                 response = getattr(self.client, method)("/api/integrations/jira/" + path)
                 self.assertEqual(response.status_code, 403)
 
+    def test_workspace_availability_requires_both_features_on_the_same_project(self):
+        other = Project.objects.create(slug="office-only", name="Office")
+        other.module_links.create(domain="office")
+        projects = "/api/integrations/jira/projects/"
+        self.assertEqual(self.client.get(projects + "?availability=1").data, {"jira": True, "office": False})
+        self.assertEqual(self.client.get(projects + "?office=1").status_code, 403)
+        self.user.user_permissions.add(Permission.objects.get(codename="use_jira_minutes"))
+        self.client.force_authenticate(get_user_model().objects.get(pk=self.user.pk))
+        self.assertEqual(self.client.get(projects + "?office=1").data, [])
+        self.project.module_links.create(domain="office")
+        self.assertEqual(self.client.get(projects + "?availability=1").data, {"jira": True, "office": True})
+        self.assertEqual(self.client.get(projects + "?office=1").data, [{"name": "Enabled", "slug": "enabled"}])
+        self.project.module_links.filter(domain="jira").delete()
+        self.assertEqual(self.client.get(projects + "?availability=1").data, {"jira": False, "office": False})
+
     def test_document_grant_without_staff_does_not_allow_catalog_or_generation(self):
         self.user.user_permissions.add(Permission.objects.get(codename="use_jira_documents"))
         for method, path in (("get", "document-templates/"), ("post", "document-generation/resolve/"),
