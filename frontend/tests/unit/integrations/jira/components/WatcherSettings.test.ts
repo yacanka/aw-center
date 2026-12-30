@@ -8,12 +8,14 @@ const api = vi.hoisted(() => ({
   preferences: vi.fn(),
   update: vi.fn(),
   status: vi.fn(),
+  batch: vi.fn(),
   records: vi.fn()
 }))
 vi.mock('@/features/integrations/jira/api/watcher', () => ({
   fetchWatcherPreferences: api.preferences,
   updateWatcherPreferences: api.update,
-  fetchWatcherStatus: api.status
+  fetchWatcherStatus: api.status,
+  fetchWatcherStatuses: api.batch
 }))
 vi.mock('@/features/integrations/jira/api/jiraRecords', () => ({
   fetchJiraTrackedIssues: api.records
@@ -119,44 +121,81 @@ describe('Watcher component settings', () => {
     ])
     wrapper.unmount()
   })
+  it('isolates projects and keeps missing batch results separate from empty components', async () => {
+    api.records.mockResolvedValue({
+      results: [
+        record('one', null),
+        { ...record('other', null), project_slugs: ['other'] },
+        record('missing', null)
+      ],
+      pagination: { count: 3, previous: null, next: null }
+    })
+    api.batch.mockResolvedValue([
+      {
+        id: 'one',
+        status: { components: ['Safety'], project_slugs: ['hys'], detail_fields: fields }
+      },
+      { id: 'missing', error: { code: 'JIRA_RESOURCE_NOT_FOUND', detail: 'Hidden issue.' } }
+    ])
+    const wrapper = mount(WatcherSettings)
+    await flushPromises()
+    expect(api.batch).toHaveBeenCalledTimes(1)
+    expect(api.batch.mock.calls[0][0]).toEqual(['one', 'missing'])
+    expect(api.status).toHaveBeenCalledTimes(1)
+    expect(api.status.mock.calls[0][0]).toBe('other')
+    expect(wrapper.findAllComponents(NSelect)[0].props('options')).toEqual([
+      { label: 'Hydraulics', value: 'component:Hydraulics' },
+      { label: 'Safety', value: 'component:Safety' }
+    ])
+    expect(wrapper.text()).toContain('1 tracked issue(s) could not be loaded')
+    wrapper.unmount()
+  })
   it('limits parallel discovery, reuses a multi-component status and clears it on explicit reload', async () => {
-    const results = Array.from({ length: 9 }, (_, i) => record(String(i), null))
+    const results = Array.from({ length: 79 }, (_, i) => record(String(i), null))
     api.records.mockImplementation(async () => ({
       results: structuredClone(results),
-      pagination: { count: 9, previous: null, next: null }
+      pagination: { count: 79, previous: null, next: null }
     }))
     let active = 0
     let max = 0
-    api.status.mockImplementation(async () => {
+    api.batch.mockImplementation(async (ids: string[]) => {
       max = Math.max(max, ++active)
       await Promise.resolve()
       active--
-      return { components: ['Hydraulics', 'Safety'], project_slugs: [], detail_fields: fields }
+      return ids.map((id) => ({
+        id,
+        status: { components: ['Hydraulics', 'Safety'], project_slugs: [], detail_fields: fields }
+      }))
     })
     const wrapper = mount(WatcherSettings)
     await flushPromises()
     expect(max).toBe(3)
-    expect(api.status).toHaveBeenCalledTimes(9)
+    expect(api.batch.mock.calls.map(([ids]) => ids.length)).toEqual([25, 25, 25, 4])
+    expect(api.batch.mock.calls.flatMap(([ids]) => ids)).toEqual(results.map((row) => row.id))
     wrapper.findAllComponents(NSelect)[0].vm.$emit('update:value', 'component:Safety')
     await flushPromises()
-    expect(api.status).toHaveBeenCalledTimes(9)
+    expect(api.batch).toHaveBeenCalledTimes(4)
     await button(wrapper, 'Reload components').trigger('click')
     await flushPromises()
-    expect(api.status).toHaveBeenCalledTimes(18)
+    expect(api.batch).toHaveBeenCalledTimes(8)
+    expect(api.status).not.toHaveBeenCalled()
     wrapper.unmount()
   })
   it('finishes only in-flight status reads after closing discovery', async () => {
     api.records.mockResolvedValue({
-      results: Array.from({ length: 10 }, (_, i) => record(String(i), null)),
-      pagination: { count: 10, previous: null, next: null }
+      results: Array.from({ length: 90 }, (_, i) => record(String(i), null)),
+      pagination: { count: 90, previous: null, next: null }
     })
     let finish!: () => void
     const pending = new Promise<void>((resolve) => {
       finish = resolve
     })
-    api.status.mockImplementation(async () => {
+    api.batch.mockImplementation(async (ids: string[]) => {
       await pending
-      return { components: [], project_slugs: [], detail_fields: fields }
+      return ids.map((id) => ({
+        id,
+        status: { components: [], project_slugs: [], detail_fields: fields }
+      }))
     })
     const synced = vi.fn()
     const wrapper = mount(WatcherSettings, { props: { onRecordSynced: synced } })
@@ -164,8 +203,9 @@ describe('Watcher component settings', () => {
     wrapper.unmount()
     finish()
     await flushPromises()
-    expect(api.status).toHaveBeenCalledTimes(3)
-    expect(synced).toHaveBeenCalledTimes(3)
+    expect(api.batch).toHaveBeenCalledTimes(3)
+    expect(api.status).not.toHaveBeenCalled()
+    expect(synced).toHaveBeenCalledTimes(75)
   })
   it('reports an empty tracked list without offering unrelated projects', async () => {
     api.records.mockResolvedValue({

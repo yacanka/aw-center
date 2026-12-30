@@ -96,6 +96,7 @@ const {
   syncTotal,
   applyStatus,
   syncRow,
+  canSyncPage,
   syncPage
 } = useWatcherRecords()
 const duplicateCheck = useLatestRequest()
@@ -332,7 +333,7 @@ onMounted(() => {
     <div class="watcher-toolbar">
       <n-flex :size="8">
         <n-button
-          v-if="showListTools"
+          v-if="showListTools && canSyncPage"
           :loading="syncing"
           :disabled="loading || !records.length"
           @click="syncPage"

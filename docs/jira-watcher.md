@@ -46,6 +46,34 @@ uses `AI_API_URL`, `AI_API_ALLOWED_HOSTS`,
 the existing notification worker and SMTP configuration. Browser-provided filesystem paths and legacy raw credential
 endpoints remain retired by the current architecture.
 
+The batch endpoint `POST /api/integrations/jira/records/status/` accepts
+`record_ids` for one project. The server checks record access before and after
+the remote read, builds JQL from stored keys, and returns one status or error
+per ID in request order. The browser cannot submit JQL, user lookups, attachment
+URLs or vendor mutations. DCC uses the same ordered search for up to 200 panels
+in groups of 50 and stops preview creation if any panel is missing.
+
+### Connector reads and writes
+
+Watcher groups page refreshes and missing component discovery by project, up to
+25 tracked records per request. Single-record refresh keeps the existing read
+path. The [Data Center search API](https://developer.atlassian.com/server/jira/platform/rest/v10006/api-group-search/)
+may return fewer rows per page than requested. The connector follows the
+reported total, reconstructs the requested key order and rejects duplicate
+results. The four-search example for 200 DCC panels assumes pages of 50.
+
+| Python methods | Current use or proposed application |
+| --- | --- |
+| `search_issues`, `get_issues_bulk` | DCC panel snapshots, Watcher refresh and component discovery use ordered bulk reads. |
+| `get_transitions`, `transition_issue` | A future action on a tracked task can offer only the workflow transitions returned for the current user. |
+| `get_comments`, `get_changelog`, `add_comment` | A detail view could load discussion and changes on demand and offer a reviewed reply. |
+| `search_users`, `assign_issue`, `update_issue` | A future edit form can select an exact assignee and submit explicitly reviewed fields. |
+| `create_issue_link`, `download_attachment` | ECR and DCC tasks can be related by explicit key. A caller can fetch one attachment by ID, with a 16 MiB content limit. |
+
+New write operations are internal connector methods. A future UI action needs
+its own project authorization, confirmation and recovery flow. A lost write
+response must be reconciled before retrying. See the [Data Center REST reference](https://docs.atlassian.com/software/jira/docs/api/REST/9.12.0/).
+
 Tests use controlled Jira/AI responses and a local SMTP test server, not live
 external services. Verify production credentials and connectivity in the normal
 release environment. Development, CI and production use CPython 3.11.x;

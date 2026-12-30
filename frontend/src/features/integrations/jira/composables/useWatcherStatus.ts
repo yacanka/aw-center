@@ -2,7 +2,8 @@ import { isJiraConnectionError, useJiraConnectionNavigation } from './useJiraCon
 import { computed, onScopeDispose, ref, type Ref } from 'vue'
 import { formatApiErrorFeedback, type ErrorFeedback } from '@/shared/api/apiError'
 import type { IJiraTrackedIssue } from '../models/records'
-import { fetchWatcherStatus, type WatcherStatus } from '../api/watcher'
+import type { WatcherStatus } from '../api/watcher'
+import { readStatusBatch, statusBatches } from './watcherStatusBatches'
 
 // Django emits microseconds. Date.parse alone would tie two reads within a millisecond.
 function checkedMicros(value: string): number {
@@ -28,13 +29,24 @@ export function useWatcherStatus(
   const statusErrors = ref<Record<string, ErrorFeedback>>({})
   const syncingIds = ref<string[]>([])
   const syncing = ref(false)
+  const canSyncPage = computed(() => {
+    const project = records.value[0]?.project_slugs[0]
+    return (
+      Boolean(project) &&
+      records.value.every(
+        (row) => row.project_slugs.length === 1 && row.project_slugs[0] === project
+      )
+    )
+  })
   const checkedCount = computed(() => records.value.filter((row) => statuses.value[row.id]).length)
   const syncFinished = ref(0)
   const syncTotal = ref(0)
 
+  const controller = new AbortController()
   let disposed = false
   onScopeDispose(() => {
     disposed = true
+    controller.abort()
   })
 
   function reconcileRecords(rows: IJiraTrackedIssue[]) {
@@ -77,38 +89,45 @@ export function useWatcherStatus(
       if (record) updateMetadata(record, status)
     }
   }
-  async function syncRow(row: IJiraTrackedIssue) {
-    if (disposed || syncingIds.value.includes(row.id)) return
-    syncingIds.value.push(row.id)
-    const previous = statuses.value[row.id]
-    delete statusErrors.value[row.id]
+  async function syncBatch(rows: IJiraTrackedIssue[]) {
+    const ids = rows.map((row) => row.id).filter((id) => !syncingIds.value.includes(id))
+    if (disposed || !ids.length) return
+    syncingIds.value.push(...ids)
+    const previous = new Map(ids.map((id) => [id, statuses.value[id]]))
+    for (const id of ids) delete statusErrors.value[id]
+    function fail(id: string, error: unknown) {
+      if (disposed || statuses.value[id] !== previous.get(id)) return
+      clearStatus(id)
+      statusErrors.value[id] = formatApiErrorFeedback(error)
+    }
     try {
-      const status = await fetchWatcherStatus(row.id)
-      applyStatus(row.id, status)
+      for (const result of await readStatusBatch(ids, controller.signal)) {
+        if ('error' in result) fail(result.id, result.error)
+        else applyStatus(result.id, result.status)
+      }
     } catch (error) {
-      if (!disposed && statuses.value[row.id] === previous) {
-        clearStatus(row.id)
-        statusErrors.value[row.id] = formatApiErrorFeedback(error)
-        if (isJiraConnectionError(error)) {
-          await reconnectJira(error)
-          return false
-        }
+      for (const id of ids) fail(id, error)
+      if (!disposed && isJiraConnectionError(error)) {
+        await reconnectJira(error)
+        return false
       }
     } finally {
-      syncingIds.value = syncingIds.value.filter((id) => id !== row.id)
+      syncingIds.value = syncingIds.value.filter((id) => !previous.has(id))
     }
   }
+  function syncRow(row: IJiraTrackedIssue) {
+    return syncBatch([row])
+  }
   async function syncPage(): Promise<void> {
-    if (syncing.value) return
+    if (disposed || syncing.value || !canSyncPage.value) return
     syncing.value = true
     const rows = [...records.value]
     syncFinished.value = 0
     syncTotal.value = rows.length
     try {
-      for (const row of rows) {
-        if (disposed) break
-        if ((await syncRow(row)) === false) break
-        syncFinished.value++
+      for (const batch of statusBatches(rows)) {
+        if ((await syncBatch(batch)) === false || disposed) break
+        syncFinished.value += batch.length
       }
     } finally {
       syncing.value = false
@@ -127,6 +146,7 @@ export function useWatcherStatus(
     clearStatus,
     applyStatus,
     syncRow,
+    canSyncPage,
     syncPage
   }
 }

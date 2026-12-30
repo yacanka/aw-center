@@ -16,6 +16,7 @@ async function shell(page: Page, theme: string) {
     failList: false,
     reminders: 0,
     checks: 0,
+    statusRequests: 0,
     importGate: null as Promise<void> | null,
     importStarted: false,
     subtasks: [
@@ -91,13 +92,16 @@ async function shell(page: Page, theme: string) {
       state.records = [{ ...record }]
       body = record
     } else if (path.endsWith('/status/')) {
-      state.checks++
+      const batch = path === '/api/integrations/jira/records/status/'
+      const ids: string[] = batch ? route.request().postDataJSON().record_ids : []
+      state.statusRequests++
+      state.checks += batch ? ids.length : 1
       if (state.failStatus)
         return route.fulfill({
           status: 502,
           json: { detail: 'JIRA unavailable. Retry.', code: 'DCC_WATCHER_JIRA_UNAVAILABLE' }
         })
-      body = {
+      const status = {
         ...record,
         title: state.jiraTitle,
         status: state.issueStatus,
@@ -116,6 +120,14 @@ async function shell(page: Page, theme: string) {
         dcc_number: 'DCC-1',
         subtasks: state.hasSubtasks ? state.subtasks : []
       }
+      body = batch
+        ? {
+            results: ids.map((id) => ({
+              id,
+              status: { ...status, issue: state.records.find((row) => row.id === id)?.issue }
+            }))
+          }
+        : status
     } else if (path === '/api/integrations/jira/records/record-1/') {
       const values = route.request().postDataJSON()
       if (route.request().method() === 'DELETE') {
@@ -433,6 +445,22 @@ test('desktop double-click opens details and remembers the user subtask preferen
   await expect(page.getByRole('checkbox', { name: 'Outstanding only' })).toBeChecked()
   await expect(page.getByText('Software review', { exact: true })).toHaveCount(0)
   await expect(page.getByText('Safety review', { exact: true })).toBeVisible()
+})
+
+test('Watcher only offers page sync for records in the same project', async ({ page }) => {
+  const state = await shell(page, 'light')
+  const second = { ...state.seed, id: 'record-2', issue: 'CHN-43', title: 'Another document' }
+  state.records = [state.seed, { ...second, project_slugs: ['other'] }]
+  await page.goto('/app/jira')
+  await expect(page.getByText('Another document', { exact: true })).toBeVisible()
+  const sync = page.getByRole('button', { name: 'Sync this page', exact: true })
+  await expect(sync).toHaveCount(0)
+  expect(state.checks).toBe(0)
+  state.records = [state.seed, second]
+  await page.reload()
+  await sync.click()
+  await expect.poll(() => state.checks).toBe(2)
+  expect(state.statusRequests).toBe(1)
 })
 
 test('live desktop column filters reload and clear without active gating', async ({ page }) => {

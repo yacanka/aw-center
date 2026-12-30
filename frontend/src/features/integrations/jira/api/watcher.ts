@@ -1,4 +1,5 @@
 import { apiClient } from '@/shared/api/http'
+import { isApiErrorPayload, type ApiErrorPayload } from '@/shared/api/apiError'
 import type { IJiraTrackedIssue } from '../models/records'
 
 export interface WatcherIssueStatus {
@@ -45,8 +46,44 @@ export async function importWatcherIssue(issue: string): Promise<IJiraTrackedIss
   return (await apiClient.post<IJiraTrackedIssue>('integrations/jira/records/import/', { issue }))
     .data
 }
-export async function fetchWatcherStatus(id: string): Promise<WatcherStatus> {
-  return (await apiClient.post<WatcherStatus>(`integrations/jira/records/${id}/status/`, {})).data
+export async function fetchWatcherStatus(id: string, signal?: AbortSignal): Promise<WatcherStatus> {
+  const path = `integrations/jira/records/${id}/status/`
+  return (await apiClient.post<WatcherStatus>(path, {}, ...(signal ? [{ signal }] : []))).data
+}
+
+export type WatcherStatusResult =
+  { id: string; status: WatcherStatus } | { id: string; error: ApiErrorPayload }
+
+function isStatusResult(item: WatcherStatusResult, id: string) {
+  if (item?.id !== id) return false
+  if ('error' in item) return isApiErrorPayload(item.error) && !('status' in item)
+  const { status } = item
+  return (
+    Number.isSafeInteger(status?.record_version) &&
+    status.record_version > 0 &&
+    typeof status.title === 'string' &&
+    typeof status.checked_at === 'string' &&
+    typeof status.completed === 'boolean' &&
+    Array.isArray(status.detail_fields) &&
+    Array.isArray(status.subtasks)
+  )
+}
+
+/** The server guarantees one status or error per tracked ID, in request order. */
+export async function fetchWatcherStatuses(ids: string[], signal?: AbortSignal) {
+  const { data } = await apiClient.post<{ results: WatcherStatusResult[] }>(
+    'integrations/jira/records/status/',
+    { record_ids: ids },
+    { signal }
+  )
+  if (
+    !Array.isArray(data?.results) ||
+    data.results.length !== ids.length ||
+    data.results.some((item, index) => !isStatusResult(item, ids[index]))
+  ) {
+    throw new Error('Incomplete Watcher status response.')
+  }
+  return data.results
 }
 /** Read display preferences for the authenticated user. */
 export async function fetchWatcherPreferences(): Promise<WatcherPreferences> {

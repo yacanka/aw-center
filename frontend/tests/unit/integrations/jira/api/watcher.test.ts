@@ -4,6 +4,7 @@ vi.mock('@/shared/api/http', () => ({ apiClient: http }))
 import {
   importWatcherIssue,
   fetchWatcherStatus,
+  fetchWatcherStatuses,
   fetchWatcherPreferences,
   updateWatcherPreferences,
   deleteWatcherRecord,
@@ -36,6 +37,37 @@ describe('Watcher API', () => {
     expect(http.delete).toHaveBeenCalledWith('integrations/jira/records/record-1/', {
       data: { version: 7 }
     })
+  })
+  it('uses only tracked IDs for a cancellable batch and rejects incomplete responses', async () => {
+    const signal = new AbortController().signal
+    const ids = ['first', 'second']
+    const results = ids.map((id) => ({
+      id,
+      status: {
+        title: id,
+        record_version: 1,
+        checked_at: '2026-01-01T00:00:00Z',
+        completed: false,
+        detail_fields: [],
+        subtasks: []
+      }
+    }))
+    http.post.mockResolvedValueOnce({ data: { results } })
+    expect(await fetchWatcherStatuses(ids, signal)).toEqual(results)
+    expect(http.post).toHaveBeenCalledWith(
+      'integrations/jira/records/status/',
+      { record_ids: ids },
+      { signal }
+    )
+    for (const invalid of [
+      [results[0]],
+      [results[0], results[0]],
+      [{ id: 'first' }, results[1]],
+      [{ id: 'first', status: {} }, results[1]]
+    ]) {
+      http.post.mockResolvedValueOnce({ data: { results: invalid } })
+      await expect(fetchWatcherStatuses(ids)).rejects.toThrow()
+    }
   })
   it('reads and saves user-bound Watcher preferences without replacing unrelated settings', async () => {
     const preferences = { outstanding_only: true, detail_fields: { hys: ['priority'] } }

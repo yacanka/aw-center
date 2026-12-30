@@ -8,6 +8,15 @@ from .serializers import JiraProjectSlugs, validate_jira_project_slug
 from .services.jira_links import build_jira_issue_url
 
 
+class WatcherStatusBatchSerializer(serializers.Serializer):
+    record_ids = serializers.ListField(child=serializers.UUIDField(), min_length=1, max_length=25)
+
+    def validate_record_ids(self, values):
+        if len(values) != len(set(values)):
+            raise serializers.ValidationError("Select each tracked issue once.")
+        return values
+
+
 class JiraTrackedIssueFilterSerializer(serializers.Serializer):
     issue = serializers.CharField(required=False, max_length=64)
     title = serializers.CharField(required=False, max_length=255)

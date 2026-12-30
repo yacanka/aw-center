@@ -45,7 +45,8 @@ def issue_detail_fields(issue):
     raw_fields = field(field(issue, "raw"), "fields")
     fields = raw_fields if isinstance(raw_fields, dict) else field(issue, "fields")
     values = fields if isinstance(fields, dict) else vars(fields) if fields is not None else {}
-    names = field(issue, "names") or field(field(issue, "raw"), "names") or {}
+    # The SDK also exposes names as a PropertyHolder. The raw map keeps field IDs intact.
+    names = field(field(issue, "raw"), "names") or field(issue, "names") or {}
     if not isinstance(names, dict):
         names = {}
     keys = list(DEFAULT_LABELS) + [key for key in sorted(values) if key not in DEFAULT_LABELS]

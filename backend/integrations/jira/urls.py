@@ -16,7 +16,7 @@ from .subtask_views import (
     resume_subtask_job,
 )
 from .record_views import JiraTrackedIssueCollectionView, JiraTrackedIssueDetailView
-from .watcher_views import import_watcher_issue, watcher_status
+from .watcher_views import import_watcher_issue, watcher_status, watcher_status_batch
 from .watcher_assessment import assess_watcher_pdf
 from .watcher_preferences import watcher_preferences
 
@@ -38,6 +38,7 @@ urlpatterns = [
     path("session/", JiraSessionView.as_view(), name="jira-session"),
     path("watcher/preferences/", watcher_preferences, name="dcc-watcher-preferences"),
     path("records/import/", import_watcher_issue, name="dcc-watcher-import"),
+    path("records/status/", watcher_status_batch, name="dcc-watcher-status-batch"),
     path("records/<uuid:record_id>/status/", watcher_status, name="dcc-watcher-status"),
     path("assessments/", assess_watcher_pdf, name="dcc-watcher-assessment"),
     path("records/", JiraTrackedIssueCollectionView.as_view(), name="dcc-records"),

@@ -3,6 +3,7 @@ import { mapWithConcurrencyLimit } from '@/shared/utils/concurrency'
 import { fetchJiraTrackedIssues } from '../api/jiraRecords'
 import { fetchWatcherStatus, type WatcherStatus } from '../api/watcher'
 import type { IJiraTrackedIssue } from '../models/records'
+import { readStatusBatch, statusBatches } from './watcherStatusBatches'
 
 const DISCOVERY_CONCURRENCY = 3
 
@@ -38,14 +39,27 @@ export function useWatcherComponentDiscovery(
     const records = [...new Map(rows.map((row) => [row.id, row])).values()]
     const unknown = records.filter((row) => row.components == null)
     let unresolved = 0
-    await mapWithConcurrencyLimit(unknown, DISCOVERY_CONCURRENCY, async (row) => {
+    await mapWithConcurrencyLimit(statusBatches(unknown), DISCOVERY_CONCURRENCY, async (batch) => {
       if (!current()) return
+      let results
       try {
-        const status = await readStatus(row.id)
-        if (current()) row.components = status.components ?? []
+        results = await readStatusBatch(batch.map((row) => row.id))
       } catch {
         // Missing components must stay unknown, distinct from a confirmed empty list.
-        unresolved++
+        unresolved += batch.length
+        return
+      }
+      for (const [index, result] of results.entries()) {
+        if ('error' in result) {
+          unresolved++
+          continue
+        }
+        // Preserve parent metadata even when settings closed during the request.
+        onRecordSynced(result.id, result.status)
+        if (current()) {
+          statuses.set(result.id, Promise.resolve(result.status))
+          batch[index].components = result.status.components ?? []
+        }
       }
     })
     return { records, unresolved }

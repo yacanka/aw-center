@@ -12,9 +12,9 @@ from .failures import JIRA_READ_ERRORS
 from .session_http import jira_read_error_response, jira_session_error_response, reject_jira_credentials
 from .access_policy import project_records_for_user
 from .document_snapshot import DccSnapshotError
-from .record_serializers import JiraTrackedIssueSerializer
+from .record_serializers import JiraTrackedIssueSerializer, WatcherStatusBatchSerializer
 from .subtask_serializers import SubtaskTargetSerializer
-from .watcher_service import import_watcher_record, live_watcher_status
+from .watcher_service import import_watcher_record, live_watcher_status, live_watcher_statuses
 
 
 def watcher_response(operation):
@@ -44,3 +44,13 @@ def import_watcher_issue(request):
 def watcher_status(request, record_id):
     record = get_object_or_404(project_records_for_user(request.user), pk=record_id)
     return watcher_response(lambda: Response(live_watcher_status(request.user, record)))
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, application_access(WATCHER)])
+@reject_jira_credentials
+def watcher_status_batch(request):
+    serializer = WatcherStatusBatchSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    record_ids = serializer.validated_data["record_ids"]
+    return watcher_response(lambda: Response({"results": live_watcher_statuses(request.user, record_ids)}))

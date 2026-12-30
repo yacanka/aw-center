@@ -1,18 +1,24 @@
 """Regression coverage for restored Watcher workflows."""
 from types import SimpleNamespace as NS
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from jira import JIRAError
 from requests.exceptions import ConnectionError as RequestConnectionError
 from rest_framework.test import APIClient
 
 from orgs.models import Project, ProjectRoleAssignment
+from integrations.jira.client import JiraConnector
 from integrations.jira.workflow_models import JiraTrackedIssue
 from tests.fixtures.jira_access import grant_jira
 from tests.fixtures.workflow import CatalogTestMixin
+
+BULK_STATUS_URL = "/api/integrations/jira/records/status/"
 
 
 @override_settings(JIRA_URL="https://jira.example.test")
@@ -38,6 +44,189 @@ class WatcherTests(CatalogTestMixin, TestCase):
         record = JiraTrackedIssue.objects.create(owner=self.user, issue="CHN-42", title="Change")
         record.projects.add(self.project)
         return record
+
+    def status_batch(self, *records):
+        return self.client.post(BULK_STATUS_URL, {
+            "record_ids": [str(record.pk) for record in records],
+        }, format="json")
+
+    @patch("requests.sessions.Session.request")
+    @patch("integrations.jira.watcher_service.jira_connector_for")
+    def test_page_sync_reaches_jira_once_preserving_names_without_leaking_raw_fields(self, factory, send):
+        first, second = self.record(), self.record()
+        second.issue = "CHN-82"
+        second.save(update_fields=["issue"])
+        factory.return_value = JiraConnector("https://jira.example.test", "fixture-session")
+        common = {
+            "components": [{"name": "HYS"}], "issuetype": {"subtask": False},
+            "status": {"name": "In Review"}, "subtasks": [],
+            "customfield_45004": {"value": "Minor"}, "attachment": [{"content": "private"}],
+        }
+        send.return_value.status_code = 200
+        send.return_value.__enter__.return_value = send.return_value
+        send.return_value.json.return_value = {
+            "startAt": 0, "total": 2, "names": {"customfield_45004": "Classification"},
+            "issues": [
+                {"key": second.issue, "fields": {**common, "summary": "Second"}},
+                {"key": first.issue, "fields": {**common, "summary": "First"}},
+            ],
+        }
+        response = self.status_batch(first, second)
+        self.assertEqual(response.status_code, 200, response.content)
+        results = response.data["results"]
+        self.assertEqual([entry["status"]["title"] for entry in results], ["First", "Second"])
+        self.assertIn({"id": "customfield_45004", "label": "Classification", "value": "Minor"},
+                      results[0]["status"]["detail_fields"])
+        self.assertNotIn("private", str(response.data))
+        send.assert_called_once()
+        self.assertEqual(send.call_args.args, ("GET", "https://jira.example.test/rest/api/2/search"))
+
+    @patch("integrations.jira.watcher_service.jira_connector_for")
+    def test_page_sync_checks_scope_before_a_single_bulk_read_and_keeps_order(self, factory):
+        first, second = self.record(), self.record()
+        second.issue = "CHN-51"
+        second.save(update_fields=["issue"])
+        second_issue = self.issue()
+        second_issue.key = second.issue
+        second_issue.fields.summary = "Another document"
+        second_issue.fields.components = []
+        second_issue.names = {"customfield_45000": "Custom ECD"}
+        factory.return_value.get_issues_bulk.return_value = [second_issue, self.issue()]
+        response = self.status_batch(second, first)
+        self.assertEqual(response.status_code, 200, response.content)
+        results = response.data["results"]
+        self.assertEqual([item["id"] for item in results], [str(second.pk), str(first.pk)])
+        self.assertEqual([item["status"]["title"] for item in results], ["Another document", "Change document"])
+        self.assertEqual(results[0]["status"]["detail_fields"][0]["label"], "Custom ECD")
+        self.assertEqual(results[0]["status"]["components"], [])
+        self.assertEqual(results[1]["status"]["subtasks"][0]["status"], "In Review")
+        for record in (first, second):
+            record.refresh_from_db()
+            self.assertEqual(record.version, 2)
+        factory.assert_called_once_with(self.user)
+        factory.return_value.get_issue.assert_not_called()
+        factory.return_value.get_issues_bulk.assert_called_once_with(
+            ["CHN-51", "CHN-42"], fields="*all,-attachment,-comment,-issuelinks,-worklog",
+            include_field_names=True, allow_missing=True,
+        )
+
+    @patch("integrations.jira.watcher_service.jira_connector_for")
+    def test_page_reads_do_not_add_sql_queries_per_unchanged_row(self, factory):
+        records = [self.record() for _ in range(8)]
+        for index, record in enumerate(records, 1):
+            record.title = "Change document"
+            record.issue = f"CHN-{index}"
+            record.components = ["HYS"]
+            record.save()
+        self.assertTrue(self.user.has_perm("integrations.use_jira_watcher"))
+        counts = []
+        for size in (2, 8):
+            issues = [self.issue() for _ in range(size)]
+            for record, issue in zip(records[:size], issues, strict=True):
+                issue.key = record.issue
+            factory.return_value.get_issues_bulk.return_value = issues
+            with CaptureQueriesContext(connection) as queries:
+                response = self.status_batch(*records[:size])
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertEqual([item["status"]["record_version"] for item in response.data["results"]], [1] * size)
+            counts.append(len(queries))
+        self.assertEqual(counts[0], counts[1])
+
+    @patch("integrations.jira.watcher_service.jira_connector_for")
+    def test_status_batch_rejects_invalid_unauthorized_and_mixed_rows_before_io(self, factory):
+        first, second = self.record(), self.record()
+        for payload in (
+            {"record_ids": []}, {"record_ids": ["invalid"]},
+            {"record_ids": [str(first.pk)] * 2}, {"record_ids": [str(uuid4()) for _ in range(26)]},
+            {"record_ids": [str(first.pk)], "JSESSIONID": "invalid"},
+        ):
+            with self.subTest(keys=payload.keys()):
+                self.assertEqual(self.client.post(BULK_STATUS_URL, payload, format="json").status_code, 400)
+        second.projects.set([Project.objects.get(slug="gokbey_jandarma")])
+        self.assertEqual(self.status_batch(first, second).status_code, 403)
+        second.owner = get_user_model().objects.create_user("another-owner")
+        second.save(update_fields=["owner"])
+        self.assertEqual(self.status_batch(first, second).status_code, 404)
+        self.client.force_authenticate(second.owner)
+        self.assertEqual(self.status_batch(first, second).status_code, 403)
+        factory.assert_not_called()
+
+    @patch("integrations.jira.watcher_service.jira_connector_for")
+    def test_page_sync_reports_missing_invalid_and_stale_rows_without_overwriting_them(self, factory):
+        missing, mismatch, stale, valid = (self.record() for _ in range(4))
+        for index, record in enumerate([missing, mismatch, stale], start=50):
+            record.issue = f"CHN-{index}"
+            record.save(update_fields=["issue"])
+        moved = self.issue()
+        moved.key = mismatch.issue
+        moved.fields.components = [NS(name="GOKBEY")]
+        outdated = self.issue()
+        outdated.key = stale.issue
+
+        def read_after_mutation(*args, **kwargs):
+            stale.version += 1
+            stale.save(update_fields=["version"])
+            return [None, moved, outdated, self.issue()]
+
+        factory.return_value.get_issues_bulk.side_effect = read_after_mutation
+        response = self.status_batch(missing, mismatch, stale, valid)
+        self.assertEqual(response.status_code, 200, response.content)
+        results = response.data["results"]
+        self.assertEqual([item["error"]["code"] for item in results[:3]], [
+            "JIRA_RESOURCE_NOT_FOUND", "DCC_PROJECT_MISMATCH", "DCC_RECORD_VERSION_CONFLICT",
+        ])
+        self.assertEqual(results[3]["status"]["record_version"], 2)
+        for record in (missing, mismatch, stale):
+            record.refresh_from_db()
+            self.assertEqual(record.title, "Change")
+        factory.return_value.get_issue.assert_not_called()
+
+    @patch("integrations.jira.watcher_service.jira_connector_for")
+    def test_page_sync_rechecks_access_after_io_and_sanitizes_session_errors(self, factory):
+        first, second = self.record(), self.record()
+        bulk = factory.return_value.get_issues_bulk
+        bulk.side_effect = JIRAError(status_code=401, text="private error")
+        response = self.status_batch(first, second)
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.data["code"], "JIRA_SESSION_INVALID")
+        self.assertNotIn("private error", str(response.data))
+
+        def read_after_reassignment(*args, **kwargs):
+            second.owner = get_user_model().objects.create_user("reassigned")
+            second.save(update_fields=["owner"])
+            return [self.issue(), self.issue()]
+
+        bulk.side_effect = read_after_reassignment
+        self.assertEqual(self.status_batch(first, second).status_code, 404)
+        first.refresh_from_db()
+        self.assertEqual(first.version, 1)
+
+    @patch("integrations.jira.watcher_service.jira_connector_for")
+    def test_page_sync_rechecks_permission_revocation_during_issue_read(self, factory):
+        first, second = self.record(), self.record()
+
+        def read_after_revocation(*args, **kwargs):
+            self.user.user_permissions.clear()
+            return [self.issue(), self.issue()]
+
+        factory.return_value.get_issues_bulk.side_effect = read_after_revocation
+        self.assertEqual(self.status_batch(first, second).status_code, 404)
+        first.refresh_from_db()
+        self.assertEqual(first.version, 1)
+
+    @patch("integrations.jira.watcher_service.jira_connector_for")
+    def test_single_sync_rechecks_permission_revocation_after_read(self, factory):
+        record = self.record()
+
+        def read_after_revocation(**kwargs):
+            self.user.user_permissions.clear()
+            return self.issue()
+
+        factory.return_value.get_issue.side_effect = read_after_revocation
+        response = self.client.post(f"/api/integrations/jira/records/{record.id}/status/", {})
+        self.assertEqual(response.status_code, 403)
+        record.refresh_from_db()
+        self.assertEqual(record.version, 1)
 
     @patch("integrations.jira.watcher_service.jira_connector_for")
     def test_import_url_resolves_title_projects_and_rejects_duplicate(self, factory):
@@ -174,7 +363,7 @@ class WatcherTests(CatalogTestMixin, TestCase):
         record = self.record()
         issue = self.issue()
         factory.return_value.get_issue.return_value = issue
-        record.projects.add(Project.objects.get(slug="gokbey_jandarma"))
+        record.projects.set([Project.objects.get(slug="gokbey_jandarma")])
         ProjectRoleAssignment.objects.create(user=self.user, project=Project.objects.get(slug="gokbey_jandarma"), domain="jira", role="operator")
         url = f"/api/integrations/jira/records/{record.id}/status/"
         self.assertEqual(self.client.post(url, {}).status_code, 409)
@@ -238,7 +427,7 @@ class WatcherTests(CatalogTestMixin, TestCase):
     def test_watcher_unsafe_endpoints_require_csrf(self):
         client = APIClient(enforce_csrf_checks=True)
         client.force_login(self.user)
-        for url in ("/api/integrations/jira/records/import/", "/api/integrations/jira/assessments/"):
+        for url in ("/api/integrations/jira/records/import/", "/api/integrations/jira/assessments/", BULK_STATUS_URL):
             self.assertEqual(client.post(url, {}).status_code, 403)
 
     @patch("integrations.jira.watcher_service.jira_connector_for")
