@@ -102,6 +102,10 @@ def validate_format_context(contract, values):
             raise JobExecutionFailure(
                 "Complete the required number format fields.", "NUMARATOR_CONTEXT_INVALID",
             )
+        if field.get("type") == "select" and value not in {item["code"] for item in field["options"]}:
+            raise JobExecutionFailure(
+                "Select a valid number format option.", "NUMARATOR_CONTEXT_INVALID",
+            )
         if value is not None and len(str(value)) > field["max_length"]:
             raise JobExecutionFailure(
                 "A number format value exceeds its allowed length.", "NUMARATOR_CONTEXT_INVALID",

@@ -1,11 +1,10 @@
 # Numarator entegrasyon mimarisi
 
-Durum: yeni belge ve mevcut boş cover page tahsisi, arayüzden format seçimi, durable job,
-idempotent retry, yerel bağlama ve `used` bildirimi hazırdır. Replacement, cancel
-ve operatör mutabakat ekranı bu belgedeki sonraki dilim olarak kalır.
-İlk kullanım: Compliance Documents içinde cover page numarası oluşturma ve kullanma.
-Yerel kurulum ve birlikte çalıştırma: [yerel entegrasyon rehberi](numarator-local-development.md).
-İncelenen kaynaklar: AW Center `4a636f8`, Numarator `27a7d86` (5 Eylül 2026).
+Compliance Documents, yeni belge ve mevcut boş kapak için numara alır ve kullanımını
+bildirir. Sonucu belirsiz tahsisler aynı işlemde **Resume** ile doğrulanabilir.
+Format keşfi, sıra tüketmeyen önizleme ve iptal işlevleri sunucu istemcisinde
+bulunur. Tarayıcıya yeni bir yazma veya iptal yolu açılmaz.
+[Yerel entegrasyon rehberi](numarator-local-development.md) kurulum adımlarını açıklar.
 
 ## Karar
 
@@ -46,10 +45,26 @@ flowchart LR
 | Uzak durum | Yalnız `active → used` veya `active → cancelled`; aynı terminal durum tekrarlanabilir. `used` için `valid=false` dönmesi numaranın yanlış olduğu anlamına gelmez. |
 | Uzak yetki | Kayıt okuma/durum değiştirme format izinleriyle sınırlandırılmıştır; `source_credential` üzerinden sahiplik filtresi yoktur. |
 | Rotasyon | Idempotency `(credential, key)` kapsamındadır. Yeni API anahtarıyla aynı key yeni numara üretebilir. `external_reference` indekslidir, tekil değildir. |
-| Replay sınırı | Aktif format ve güncel context doğrulaması replay sorgusundan önce yapılır. Format değişikliği/devre dışı bırakma eski isteğin tekrarını engelleyebilir. |
+| Replay sınırı | Numarator kayıtlı sonucu güncel format kontrolünden önce arar. Anahtarın geçerliliği, kapsamları ve format erişimi yeniden denetlenir. |
 
-Numarator sözleşmesinin kaynağı kendi reposundaki `docs/private-api.md` ve
-`docnumber/apps/integrations/{private_views,services,models}.py` dosyalarıdır.
+Numarator sözleşmesi `248462d` sürümündeki `django-vue/docs/private-api.md` ve
+`django-vue/backend/apps/integrations/` altındaki private v1 koduyla karşılaştırıldı.
+
+### Sunucu istemcisi
+
+| İşlev | Numarator private v1 davranışı |
+| --- | --- |
+| `list_formats` | `GET formats/` ile anahtarın görebileceği etkin formatların giriş alanlarını okur. En fazla 10 sayfa, sayfa başına en fazla 100 kayıt ister. Uzak sayfalama bağlantılarını izlemez. Proje izinlerini yerel katalog belirler. |
+| `preview_number` | Yalnızca `POST formats/{code}/preview/` yoluna `context_data` gönderir. Örnek başlangıç değerini kullanır, sayaç ilerlemez ve kayıt oluşmaz. |
+| `get_number` | `GET numbers/{id}/` ile istenen revizyonun kimliğini doğrular. |
+| `find_by_reference` | `GET numbers/` üzerinde `format_code` ve `external_reference` ile tam eşleşme arar. Birden fazla eşleşmeyi ve tutarsız sayfalama sonuçlarını reddeder. |
+| `reconcile_allocation` | Tek eşleşmeyi kimlikle tekrar okur. Referans, format, bağlam, metadata, revizyon ve bilinen kimlik ile numarayı karşılaştırır. Yalnızca okuma yapar. |
+| `cancel_number` | Bilinen kimlik ve numarayla mutabakat yapar. Etkin, kullanılmamış, ilk ve hâlen güncel revizyon için çağıran worker'ın yerel yetki ve kullanılmama kontrolünü de ister. Ardından `PATCH numbers/{id}/status/` ile `cancelled` sonucunu doğrular. |
+
+Kaynak anahtarın kimliği private v1 yanıtında bulunmaz. AW Center kişisel anahtarı,
+proje kodunu, tahsis UUID'sini ve istek içeriğini kendi kayıtlarından doğrular.
+İptal işlevi genel job iptalinden çağrılmaz. Yeni bir iptal akışı eklenirse çağıran
+worker, yerel bağlama ve iptal yarışını aynı tahsis kilidiyle önlemelidir.
 
 ## Kullanıcı akışı
 
@@ -150,21 +165,22 @@ allocation endpointidir; artifact SHA-256/download/retention kuralları korunur.
 
 | Durum | Karar |
 | --- | --- |
-| Üretim timeout'u veya 5xx | Aynı credential/key/snapshot ile sınırlı retry; yeni tahsis yok. |
-| 429 | `Retry-After` ve sınırlı backoff; HTTP katmanında gizli POST retry yok. |
+| Üretim yanıtı zaman aşımına uğradı veya 5xx döndü | Sonuç belirsizdir. Devam işleminde yalnızca mevcut tahsis aranır. Sıfır sonuçta yeni üretim yapılmaz. |
+| Bağlantı kurma zaman aşımı veya 429 | İstek aynı anahtar ve içerikle yeniden denenebilir. HTTP katmanı POST işlemini kendiliğinden tekrarlamaz. |
 | 400/401/403/404/422 | Otomatik tekrar durur, güvenli yapılandırma/validasyon hatası gösterilir. |
 | 409 veya belirsiz response | Uzak ID/ref ile mutabakat; yeni key ile üretim yapılmaz. |
-| Tahsis sonrası yerel sürüm değişmiş | Belgeye yazılmaz. Tahsis korunur; editor güncel veriyi inceleyerek aynı tahsisi devam ettirir veya iptal eder. İlk snapshot audit için korunur; güncel bağlama onayı ayrı kaydedilir. |
-| Yerel commit sonrası status timeout | Aynı uzak ID'ye `used` tekrar gönderilir. Belge/numara ikinci kez oluşturulmaz. |
+| Tahsis sonrası yerel sürüm değişmiş | Belgeye yazılmaz. Tahsis ve özgün istek korunur, inceleme gerekir. |
+| Yerel kayıt sonrası durum yanıtı kayboldu | Devam işleminde önce uzak durum okunur. Eşleşen yerel bağlantı ve `used` doğrulanırsa yeni PATCH yapılmaz. Kayıt hâlâ `active` ise kullanım bildirilir. |
 | Uzak kayıt cancelled/expired | Başka numara otomatik atanmaz; inceleme gerekir. Yerelde bağlanmışsa operasyonel tutarsızlık görünür kılınır. |
 | Kullanıcı vazgeçti | Uzak çağrı başlamadıysa iptal. Çağrı başlamış/belirsizse önce mutabakat; doğrulanmış active ve bağlanmamış kayıt iptal edilebilir. |
 | Belge silindi / issue değişti | Kullanılmış numara iptal edilmez ve yeniden havuza alınmaz. |
 
-İlk dilimde işlem aşamaları `requested`, `allocated`, `use_pending`, `completed`
-ve `reconciliation_required` olarak tutulur. Retry
-edilebilir hata son tamamlanan aşamayı silmez. İptal niyeti ve hata bilgisi ayrıca
-saklanır. İptal ile bağlama aynı işlem kilidi altında yarışır: bağlama kazandıysa
-iptal uzak `cancelled` gönderemez; iptal kazandıysa bağlama yapılamaz.
+Üretim isteğinden önce worker kısa bir transaction içinde tahsise
+`remote_status=unknown` yazar. Böylece iş kaydı saklama süresi sonunda temizlense
+bile sonucu belirsiz bir istek yeniden gönderilmez. Kesin ret durumunda bu işaret
+temizlenir. Yerel belge ve kapak bağlandığında `use_pending` kalıcı kanıttır.
+Kullanım bildiriminin sonucu belirsizse job `reconciliation_required` olurken tahsis
+`use_pending` kalır. Önceden yerel bağlantısı olmayan bir `used` kaydı bağlanmaz.
 
 Başlamış uzak yan etkiden sonra generic job cancel durumu, allocation tamamlandı
 veya iptal edildi anlamına gelmez. Proje kapsamlı devam/mutabakat servisi gerekirse
@@ -186,9 +202,10 @@ Mevcut create/update endpointlerinin manuel sözleşmesi değişmez.
 | `POST number-allocations/` | Editor + CSRF; istemci UUID'si ve yeni belge formu; `202` ve allocation/job ID. |
 | `GET number-allocations/?document_id=<uuid>` | Editor; actor/manager görünürlüğüyle mevcut belgenin tamamlanmamış tek tahsisini döndürür. Form yeniden açılınca aynı işlem sürdürülebilir. |
 | `GET number-allocations/<uuid>/` | Proje erişimi ve actor/manager kontrolü; aşama, güvenli hata, kaydedilmiş belge/numara. |
-| `POST number-allocations/<uuid>/resume/` | Editor + actor/manager + CSRF; güncel allocation/domain sürümü ve gerekiyorsa açık bağlama onayı. Aynı tahsisle devam eder. |
+| `POST number-allocations/<uuid>/resume/` | Yalnızca işlemi başlatan kullanıcı, güncel proje ve işlem izinleri, aynı kişisel anahtar, geçerli tahsis sürümü ve CSRF ile devam edebilir. |
 
-Genel listeleme ve cancel endpointleri ile replacement işlemi henüz açılmamıştır.
+Tamamlanmamış işlemler `GET number-allocations/` ile listelenir. Uzak iptal ve
+numara değiştirme için tarayıcı endpointi yoktur.
 
 Numarator base URL'si, serbest format kodu, metadata ve project context'i
 tarayıcıdan güvenilir kabul edilmez. Backend proje eşlemesinden üretir; kullanıcı
@@ -200,8 +217,10 @@ sözleşmesine çevrilir; upstream mesajları doğrudan yansıtılmaz.
 - Ortam başına sabit Numarator instance kimliği ve HTTPS origin. Kişisel
   anahtarlar Integration Hub'da kurulur. Başlangıç HTTP connect/read timeout'ları 3/10 saniye;
   redirect kapalı, TLS doğrulaması açık, yanıt boyutu sınırlı.
-- Superuser, **Developer → Projeler** ekranında her etkin proje için izinli
-  format kodlarını kaydeder. Bu eşleme veritabanında tutulur. Aktarım dosyasında
+- Superuser, **Yönetim → Projeler → Proje özellikleri** ekranında **Numaratör**
+  seçeneğini işaretleyip izinli format kodlarını kaydeder. Seçim kaldırıldığında
+  kodlar saklanır ve kullanıma kapanır. Aktarım dosyasında `capabilities`
+  listesinde `numarator` bulunmalıdır.
   `numarator_formats` bir kod listesidir. Örneğin
   `["COVER_PAGE","COVER_PAGE_YEAR"]`. Seçenekler bu sunucu allowlist'inden
   arayüze verilir. Birden fazla format varsa kullanıcı seçim yapmalıdır;
@@ -209,8 +228,9 @@ sözleşmesine çevrilir; upstream mesajları doğrudan yansıtılmaz.
   aynı allowlist'e karşı doğrulanır ve idempotency snapshot'ına kaydedilir.
   Liste Numarator'dan her form açılışında otomatik keşfedilmez; yönetici gerçek
   aktif format kodlarıyla API anahtarının format izinlerini birlikte yapılandırır.
-- Proje için ayrı sayaç gerekiyorsa ayrı Numarator formatı gerekir. Mevcut sayaç
-  `(format, period)` kapsamındadır; yalnız context'e project eklemek sayacı ayırmaz.
+- Proje için ayrı sayaç gerekiyorsa ayrı format veya Numarator'da
+  `group_sequence` ile tanımlanmış seçim alanı gerekir. Yalnızca bağlama bir
+  `project` değeri eklemek sayacı ayırmaz.
 - İlk sürümde AW Center ortamına ayrılmış formatlar ve bu UUID'lerle sınırlı API
   anahtarı kullanılır. Boş `allowed_formats` tüm formatları açtığı için kullanılmaz.
   Gerekli scope'lar `formats:read`, `numbers:generate`, `numbers:read`, `numbers:status`.
@@ -225,9 +245,8 @@ sözleşmesine çevrilir; upstream mesajları doğrudan yansıtılmaz.
   rotasyonu ve `(client, idempotency_key)` tekilliği önerilir. Aynı format farklı
   uygulamalarca paylaşılacaksa kayıt sahipliği client ile scope edilmelidir.
   Bunlar mevcut private API'nin sunduğu garantiler değildir.
-- Açık tahsis varken format kodu/context sözleşmesi değiştirilmez veya format
-  kapatılmaz. Otomatik/serbest rotasyon ve format değişimi istenirse Numarator'da
-  replay'i yeni üretim validasyonundan ayıran uyumlu API geliştirmesi gerekir.
+- Açık tahsis varken format kodu ve erişim izinleri korunur. Mutabakat,
+  formatın bugünkü giriş alanları yerine tahsis sırasında kaydedilen değerleri kullanır.
 - Numaranın `active` olduğu yerel bağlama–`used` bildirimi aralığında başka
   yönetim işlemleriyle iptal edilmesini API atomik olarak engellemez. Ayrılmış
   formatların yönetim prosedürü bu tahsisleri değiştirmemeli; tespit edilen çakışma

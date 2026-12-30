@@ -2,7 +2,7 @@
 
 import json
 import re
-from dataclasses import dataclass
+from collections.abc import Callable
 from pathlib import Path
 
 import requests
@@ -15,11 +15,10 @@ from integrations.transport_errors import http_failure, transport_failure
 
 from awcenter.outbound_urls import normalize_outbound_base_url
 
-FORMAT_CODE_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
-
-
-class NumaratorError(Exception):
-    """Base safe integration failure."""
+from .contracts import (
+    AllocationIdentity, GeneratedNumber, NumberRecord, NumaratorConflictError, NumaratorError,
+    format_contract, number_record, response_page, valid_format_code, valid_id, valid_number,
+)
 
 
 class NumaratorConfigurationError(NumaratorError):
@@ -38,17 +37,8 @@ class NumaratorAuthenticationError(NumaratorRejectedError):
     """Numarator explicitly rejected the user's API key."""
 
 
-class NumaratorConflictError(NumaratorError):
-    """The remote state must be reconciled before continuing."""
-
-
-@dataclass(frozen=True)
-class GeneratedNumber:
-    remote_id: int
-    number: str
-    format_code: str
-    status: str
-    request_id: str
+class NumaratorNotSentError(NumaratorTemporaryError):
+    """The provider could not have consumed an allocation in this attempt."""
 
 
 def project_format_code(project_slug: str) -> str:
@@ -117,34 +107,48 @@ class NumaratorClient:
 
         self.session.close()
 
+    def list_formats(self) -> list[dict]:
+        """Read active API-key contracts. Project permissions still come from the local catalog."""
+        formats = {}
+        total = None
+        for page in range(1, 11):
+            payload = self._request(
+                "GET", "/api/private/v1/formats/", body=None, params={"page": page, "page_size": 100},
+            )
+            rows, count = response_page(payload, page, 100)
+            if total is not None and count != total:
+                raise NumaratorConflictError("The Numarator format list changed during lookup.")
+            total = count
+            for row in rows:
+                contract = format_contract(row)
+                if contract["code"] in formats:
+                    raise NumaratorConflictError("Numarator returned a duplicate format.")
+                formats[contract["code"]] = contract
+            if len(formats) == total:
+                return list(formats.values())
+        raise NumaratorConflictError("Numarator format discovery exceeded the page limit.")
+
     def describe_format(self, format_code: str) -> dict:
         """Read only the public input contract of an allowlisted format."""
-        if not FORMAT_CODE_PATTERN.fullmatch(format_code):
+        if not valid_format_code(format_code):
             raise NumaratorRejectedError("Select a valid Numarator format.")
         data = _response_data(self._request(
             "GET", f"/api/private/v1/formats/{format_code}/", body=None,
         ))
-        fields = data.get("required_context")
-        if data.get("code") != format_code or not isinstance(fields, list):
+        if data.get("code") != format_code:
             raise NumaratorConflictError("Numarator returned an invalid format contract.")
-        normalized = []
-        for field in fields:
-            if not isinstance(field, dict):
-                raise NumaratorConflictError("Numarator returned an invalid context field.")
-            key, maximum = field.get("key"), field.get("max_length")
-            default = field.get("default")
-            if (
-                not isinstance(key, str) or not key or len(key) > 200
-                or type(maximum) is not int or not 1 <= maximum <= 8192
-                or type(field.get("required")) is not bool
-                or (default is not None and not isinstance(default, (str, int, float, bool)))
-            ):
-                raise NumaratorConflictError("Numarator returned an invalid context field.")
-            normalized.append({
-                "key": key, "required": field["required"],
-                "default": default, "max_length": maximum,
-            })
-        return {"code": format_code, "fields": normalized}
+        return format_contract(data)
+
+    def preview_number(self, *, format_code: str, context_data: dict) -> str:
+        """Render a sample using only the non-persistent formats:read action."""
+        if not valid_format_code(format_code) or not isinstance(context_data, dict):
+            raise NumaratorRejectedError("Select a valid Numarator format and context.")
+        data = _response_data(self._request(
+            "POST", f"/api/private/v1/formats/{format_code}/preview/", body={"context_data": context_data},
+        ))
+        if not valid_number(data.get("preview")):
+            raise NumaratorConflictError("Numarator returned an invalid preview.")
+        return data["preview"]
 
     def generate_number(
         self,
@@ -155,6 +159,10 @@ class NumaratorClient:
         external_reference: str,
         idempotency_key: str,
     ) -> GeneratedNumber:
+        expected = AllocationIdentity(
+            format_code=format_code, context_data=context_data,
+            metadata=metadata, external_reference=external_reference,
+        )
         payload = self._request(
             "POST",
             "/api/private/v1/numbers/",
@@ -166,48 +174,106 @@ class NumaratorClient:
             },
             headers={"Idempotency-Key": idempotency_key},
         )
-        data = _response_data(payload)
-        try:
-            remote_id = int(data["id"])
-            number = str(data["document_number"])
-            response_format = str(data["format_code"])
-            remote_status = str(data["status"])
-        except (KeyError, TypeError, ValueError) as error:
-            raise NumaratorConflictError("Numarator returned an incomplete result.") from error
-        if remote_id <= 0 or not number or remote_status not in {"active", "used"}:
+        generated = number_record(_response_data(payload), payload["_request_id"])
+        generated.verify(expected)
+        if generated.status not in {"active", "used"}:
             raise NumaratorConflictError("Numarator returned an unexpected result.")
-        return GeneratedNumber(
-            remote_id=remote_id,
-            number=number,
-            format_code=response_format,
-            status=remote_status,
-            request_id=str(payload.get("_request_id", ""))[:128],
-        )
+        return generated
 
-    def mark_used(self, remote_id: int) -> GeneratedNumber:
+    def get_number(self, remote_id: int) -> NumberRecord:
+        """Read one exact revision by its provider ID."""
+        if not valid_id(remote_id):
+            raise NumaratorRejectedError("A valid Numarator record ID is required.")
+        payload = self._request("GET", f"/api/private/v1/numbers/{remote_id}/", body=None)
+        record = number_record(_response_data(payload), payload["_request_id"])
+        if record.remote_id != remote_id:
+            raise NumaratorConflictError("Numarator returned a different record.")
+        return record
+
+    def find_by_reference(self, *, format_code: str, external_reference: str) -> NumberRecord | None:
+        """Find a unique exact match. The provider does not enforce reference uniqueness."""
+        if (
+            not valid_format_code(format_code) or not valid_number(external_reference)
+            or external_reference != external_reference.strip()
+        ):
+            raise NumaratorRejectedError("A valid Numarator format and reference are required.")
         payload = self._request(
-            "PATCH",
-            f"/api/private/v1/numbers/{int(remote_id)}/status/",
-            body={"status": "used"},
+            "GET", "/api/private/v1/numbers/", body=None,
+            params={"format_code": format_code, "external_reference": external_reference, "page_size": 2},
         )
-        data = _response_data(payload)
-        try:
-            return GeneratedNumber(
-                remote_id=int(data["id"]),
-                number=str(data["document_number"]),
-                format_code=str(data["format_code"]),
-                status=str(data["status"]),
-                request_id=str(payload.get("_request_id", ""))[:128],
-            )
-        except (KeyError, TypeError, ValueError) as error:
-            raise NumaratorConflictError("Numarator returned an incomplete result.") from error
+        rows, count = response_page(payload, 1, 2)
+        if count > 1:
+            raise NumaratorConflictError("Numarator returned multiple matching allocations.")
+        if not rows:
+            return None
+        record = number_record(rows[0], payload["_request_id"])
+        if record.format_code != format_code or record.external_reference != external_reference:
+            raise NumaratorConflictError("Numarator returned a different reference.")
+        return record
 
-    def _request(self, method: str, path: str, *, body: dict | None, headers=None) -> dict:
+    def reconcile_allocation(self, expected: AllocationIdentity) -> NumberRecord:
+        """Verify the frozen request against one unambiguous remote record without writing."""
+        match = self.find_by_reference(
+            format_code=expected.format_code, external_reference=expected.external_reference,
+        )
+        if match is None:
+            raise NumaratorConflictError("No matching Numarator allocation was found.")
+        match.verify(expected)
+        current = self.get_number(match.remote_id)
+        current.verify(expected)
+        if current.number != match.number or current.status != match.status:
+            raise NumaratorConflictError("The Numarator allocation changed during verification.")
+        return current
+
+    def cancel_number(
+        self,
+        expected: AllocationIdentity,
+        *,
+        confirm_unused: Callable[[], bool],
+        reason: str = "",
+    ) -> NumberRecord:
+        """Require a worker-side authorization and local non-use check immediately before PATCH."""
+        if (
+            not expected.is_owned_allocation()
+            or not isinstance(reason, str) or len(reason) > 500
+            or not callable(confirm_unused)
+        ):
+            raise NumaratorRejectedError("Cancellation requires a known Numarator allocation.")
+        current = self.reconcile_allocation(expected)
+        if current.status != "active" or confirm_unused() is not True:
+            raise NumaratorConflictError("Only an active, unused allocation can be cancelled.")
+        cancelled = self._set_status(current.remote_id, "cancelled", reason)
+        cancelled.verify(expected)
+        return cancelled
+
+    def mark_used(self, remote_id: int, *, expected: AllocationIdentity | None = None) -> GeneratedNumber:
+        """Confirm the exact bound number when the caller supplies a saved allocation."""
+        if expected is not None and (not expected.is_owned_allocation() or expected.remote_id != remote_id):
+            raise NumaratorRejectedError("Usage confirmation requires a known Numarator allocation.")
+        used = self._set_status(remote_id, "used")
+        if expected is not None:
+            used.verify(expected)
+        return used
+
+    def _set_status(self, remote_id: int, status: str, reason: str = "") -> NumberRecord:
+        if not valid_id(remote_id):
+            raise NumaratorRejectedError("A valid Numarator record ID is required.")
+        payload = self._request(
+            "PATCH", f"/api/private/v1/numbers/{remote_id}/status/",
+            body={"status": status, **({"reason": reason} if reason else {})},
+        )
+        confirmed = number_record(_response_data(payload), payload["_request_id"])
+        if confirmed.remote_id != remote_id or confirmed.status != status:
+            raise NumaratorConflictError("Numarator did not confirm the expected status.")
+        return confirmed
+
+    def _request(self, method: str, path: str, *, body: dict | None, headers=None, params=None) -> dict:
         try:
             response = self.session.request(
                 method,
                 f"{self.base_url}{path}",
                 json=body,
+                params=params,
                 headers=headers or {},
                 timeout=(
                     settings.NUMARATOR_CONNECT_TIMEOUT_SECONDS,
@@ -220,20 +286,22 @@ class NumaratorClient:
                 verify=self.session.verify,
             )
         except SSLError as error:
-            raise NumaratorTemporaryError(
+            raise NumaratorNotSentError(
                 "Numarator TLS verification failed. Check the CA bundle and certificate hostname."
             ) from error
         except RequestException as error:
             failure = transport_failure("Numarator", error)
-            raise NumaratorTemporaryError(
+            error_type = NumaratorNotSentError if isinstance(error, requests.ConnectTimeout) else NumaratorTemporaryError
+            raise error_type(
                 failure[0] if failure else "AW Center could not send the number request to Numarator."
             ) from error
         try:
             if response.status_code == 409:
                 raise NumaratorConflictError("Numarator reported a state conflict.")
-            if response.status_code == 429 or response.status_code >= 500:
+            if response.status_code in {408, 429} or response.status_code >= 500:
                 failure = http_failure("Numarator", response.status_code)
-                raise NumaratorTemporaryError(failure[0] if failure else "Numarator could not process the number request.")
+                error_type = NumaratorNotSentError if response.status_code == 429 else NumaratorTemporaryError
+                raise error_type(failure[0] if failure else "Numarator could not process the number request.")
             if response.status_code == 401:
                 raise NumaratorAuthenticationError("Numarator rejected your API key. Connect again.")
             if response.status_code < 200 or response.status_code >= 300:
@@ -247,9 +315,10 @@ class NumaratorClient:
             payload = json.loads(_read_bounded(response).decode("utf-8"))
             if not isinstance(payload, dict) or payload.get("success") is not True:
                 raise NumaratorConflictError("Numarator returned an invalid result.")
-            payload["_request_id"] = response.headers.get("X-Request-ID", "")
+            request_id = response.headers.get("X-Request-ID", "")
+            payload["_request_id"] = request_id if re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", request_id) else ""
             return payload
-        except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+        except (ValueError, RecursionError) as error:
             raise NumaratorConflictError("The Numarator response could not be decoded.") from error
         except RequestException as error:
             # A partial response cannot tell us whether a number was already issued.

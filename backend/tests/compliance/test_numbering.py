@@ -3,7 +3,7 @@
 from tests.fixtures.workflow import CatalogTestMixin
 import shutil
 import tempfile
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -18,9 +18,12 @@ from awcenter.job_executors import resolve_job_executor
 from integrations.connections.models import PersonalIntegrationConnection
 from integrations.connections.service import seal_credential
 from integrations.connections.workflows import disconnect
-from integrations.numarator.client import GeneratedNumber, NumaratorAuthenticationError
+from integrations.numarator.client import (
+    AllocationIdentity, GeneratedNumber, NumaratorAuthenticationError, NumaratorConflictError,
+    NumaratorNotSentError, NumaratorTemporaryError,
+)
 from jobs.models import Job, JobStatus
-from jobs.worker import claim_next_job, execute_claimed_job
+from jobs.worker import claim_next_job, execute_claimed_job, recover_expired_job
 from orgs.models import Panel, PanelAtaChapter, Project, ProjectRoleAssignment
 
 from compliance.models import ComplianceDocument, CoverPage, CoverPageNumberAllocation, DocumentFollow
@@ -178,6 +181,7 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
         self.assertEqual(self.client.post(resume, {"version": allocation.version}, format="json").status_code, 403)
         grants.update(can_integrate=True)
         self.assertEqual(self.client.post(resume, {"version": allocation.version}, format="json").status_code, 202)
+        client.reconcile_allocation.return_value = GeneratedNumber(42, "CP-42", "COVER_PAGE", "active", "check")
         client.mark_used.return_value = GeneratedNumber(42, "CP-42", "COVER_PAGE", "used", "request-2")
         execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
         client.generate_number.assert_called_once()
@@ -428,7 +432,11 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
         self.assertEqual(allocation.document.cover_page.number, "CP-2026-0041")
         self.assertEqual(ComplianceDocument.objects.count(), 1)
         client.generate_number.assert_called_once()
-        client.mark_used.assert_called_once_with(41)
+        client.mark_used.assert_called_once_with(41, expected=AllocationIdentity(
+            remote_id=41, number="CP-2026-0041", format_code="COVER_PAGE", context_data={"project": self.project.slug},
+            external_reference=str(allocation.id),
+            metadata={"source": "aw-center", "project": self.project.slug, "allocation_id": str(allocation.id)},
+        ))
 
     @patch("compliance.numbering_executor.NumaratorClient")
     def test_calendar_dates_survive_idempotent_allocation_and_worker_execution(self, client_class):
@@ -591,8 +599,6 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
 
     @patch("compliance.numbering_executor.NumaratorClient")
     def test_use_notification_retry_does_not_create_another_document(self, client_class):
-        from integrations.numarator.client import NumaratorTemporaryError
-
         client = client_class.return_value
         client.generate_number.return_value = GeneratedNumber(
             42, "CP-2026-0042", "COVER_PAGE", "active", "num-request-1"
@@ -609,6 +615,7 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
         self.assertIn("did not respond in time", allocation.error_detail)
 
         client.mark_used.side_effect = None
+        client.reconcile_allocation.return_value = client.generate_number.return_value
         client.mark_used.return_value = GeneratedNumber(
             42, "CP-2026-0042", "COVER_PAGE", "used", "num-request-2"
         )
@@ -625,6 +632,179 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
         self.assertEqual(ComplianceDocument.objects.count(), 1)
         client.generate_number.assert_called_once()
         self.assertEqual(client.mark_used.call_count, 2)
+
+    def resume_numbering(self, allocation):
+        resumed = self.client.post(
+            f"{self.url}{allocation.id}/resume/", {"version": allocation.version}, format="json",
+        )
+        self.assertEqual(resumed.status_code, 202, resumed.data)
+        execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
+        allocation.refresh_from_db()
+
+    @patch("compliance.numbering_executor.NumaratorClient")
+    def test_missing_generation_response_reconciles_by_original_snapshot_before_binding(self, client_class):
+        client = client_class.return_value
+        client.generate_number.side_effect = NumaratorTemporaryError("Numarator did not respond in time.")
+        pending = self.client.post(self.url, self.payload(), format="json")
+        execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
+        allocation = CoverPageNumberAllocation.objects.get(pk=pending.data["id"])
+        self.assertEqual(allocation.status, CoverPageNumberAllocation.Status.RECONCILIATION_REQUIRED)
+        self.assertIsNone(allocation.remote_id)
+        client.reconcile_allocation.return_value = GeneratedNumber(49, "CP-49", "COVER_PAGE", "active", "read")
+        client.mark_used.return_value = GeneratedNumber(49, "CP-49", "COVER_PAGE", "used", "used")
+
+        self.resume_numbering(allocation)
+
+        self.assertEqual(allocation.status, CoverPageNumberAllocation.Status.COMPLETED)
+        self.assertEqual(allocation.document.cover_page.number, "CP-49")
+        client.generate_number.assert_called_once()
+        client.describe_format.assert_called_once()
+        client.reconcile_allocation.assert_called_once()
+        expected = client.reconcile_allocation.call_args.args[0]
+        self.assertEqual(expected.format_code, allocation.format_code)
+        self.assertEqual(expected.external_reference, str(allocation.id))
+        self.assertEqual(expected.context_data, allocation.context_data)
+        self.assertEqual(expected.metadata, client.generate_number.call_args.kwargs["metadata"])
+        self.assertEqual(client.mark_used.call_args.kwargs["expected"].remote_id, 49)
+        client.mark_used.assert_called_once()
+
+    @patch("compliance.numbering_executor.NumaratorClient")
+    def test_expired_worker_with_no_matching_number_never_reissues_even_after_another_resume(self, client_class):
+        pending = self.client.post(self.url, self.payload(), format="json")
+        claimed = claim_next_job("expired-worker")
+        Job.objects.filter(pk=claimed.pk).update(lease_expires_at=timezone.now() - timedelta(seconds=1))
+        recover_expired_job(claimed.pk)
+        allocation = CoverPageNumberAllocation.objects.get(pk=pending.data["id"])
+        self.assertEqual(allocation.current_job.status, JobStatus.RECONCILIATION_REQUIRED)
+        client = client_class.return_value
+        client.reconcile_allocation.side_effect = NumaratorConflictError("Allocation not verified.")
+
+        for _ in range(2):
+            self.resume_numbering(allocation)
+            self.assertEqual(allocation.current_job.status, JobStatus.RECONCILIATION_REQUIRED)
+            self.assertIsNone(allocation.remote_id)
+        client.generate_number.assert_not_called()
+        client.mark_used.assert_not_called()
+        self.assertEqual(client.reconcile_allocation.call_count, 2)
+        self.assertFalse(ComplianceDocument.objects.exists())
+
+    @patch("compliance.numbering_executor.NumaratorClient")
+    def test_lease_loss_during_generation_is_recoverable_after_job_retention(self, client_class):
+        pending = self.client.post(self.url, self.payload(), format="json")
+        claimed = claim_next_job("expired-worker")
+        client = client_class.return_value
+
+        def lose_lease(**kwargs):
+            Job.objects.filter(pk=claimed.pk).update(lease_expires_at=timezone.now() - timedelta(seconds=1))
+            return GeneratedNumber(53, "CP-53", "COVER_PAGE", "active", "lost")
+
+        client.generate_number.side_effect = lose_lease
+        execute_claimed_job(claimed, resolve_job_executor)
+        recover_expired_job(claimed.pk)
+        allocation = CoverPageNumberAllocation.objects.get(pk=pending.data["id"])
+        self.assertIsNone(allocation.remote_id)
+        self.assertEqual(allocation.current_job.status, JobStatus.RECONCILIATION_REQUIRED)
+        # A retained allocation survives the original job's SET_NULL on cleanup.
+        allocation.current_job = None
+        allocation.save(update_fields=["current_job"])
+        client.reconcile_allocation.return_value = GeneratedNumber(53, "CP-53", "COVER_PAGE", "active", "read")
+        client.mark_used.return_value = GeneratedNumber(53, "CP-53", "COVER_PAGE", "used", "used")
+        self.resume_numbering(allocation)
+        self.assertEqual(allocation.status, CoverPageNumberAllocation.Status.COMPLETED)
+        self.assertEqual(allocation.document.cover_page.number, "CP-53")
+        client.generate_number.assert_called_once()
+        client.reconcile_allocation.assert_called_once()
+
+    @patch("compliance.numbering_executor.NumaratorClient")
+    def test_throttled_generation_can_use_the_original_idempotency_key_on_resume(self, client_class):
+        client = client_class.return_value
+        client.generate_number.side_effect = [
+            NumaratorNotSentError("Numarator rate limit."),
+            GeneratedNumber(54, "CP-54", "COVER_PAGE", "active", "created"),
+        ]
+        client.mark_used.return_value = GeneratedNumber(54, "CP-54", "COVER_PAGE", "used", "used")
+        pending = self.client.post(self.url, self.payload(), format="json")
+        execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
+        allocation = CoverPageNumberAllocation.objects.get(pk=pending.data["id"])
+        self.assertEqual(allocation.current_job.status, JobStatus.FAILED)
+        self.assertTrue(allocation.current_job.retryable)
+        self.resume_numbering(allocation)
+        self.assertEqual(allocation.status, CoverPageNumberAllocation.Status.COMPLETED)
+        first, second = client.generate_number.call_args_list
+        self.assertEqual(first, second)
+        client.reconcile_allocation.assert_not_called()
+
+    @patch("compliance.numbering_executor.NumaratorClient")
+    def test_unbound_used_replay_cannot_number_an_existing_blank_cover(self, client_class):
+        document, payload = self.existing_payload()
+        client = client_class.return_value
+        client.generate_number.return_value = GeneratedNumber(50, "CP-50", "COVER_PAGE", "used", "replay")
+        pending = self.client.post(self.url, payload, format="json")
+        execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
+
+        document.refresh_from_db()
+        allocation = CoverPageNumberAllocation.objects.get(pk=pending.data["id"])
+        self.assertEqual(allocation.current_job.status, JobStatus.RECONCILIATION_REQUIRED)
+        self.assertEqual(document.cover_page.number, "")
+        self.assertEqual(document.version, 1)
+        client.mark_used.assert_not_called()
+
+    def test_ambiguous_usage_readback_finishes_without_rebinding_or_another_patch(self):
+        from integrations.numarator.client import NumaratorClient
+        from tests.integrations.test_numarator_client import FakeSession, number_record, result
+
+        pending = self.client.post(self.url, self.payload(), format="json")
+        allocation = CoverPageNumberAllocation.objects.get(pk=pending.data["id"])
+        record = number_record(
+            context_data=allocation.context_data, external_reference=str(allocation.id),
+            metadata={"source": "aw-center", "project": self.project.slug, "allocation_id": str(allocation.id)},
+        )
+        used = {**record, "status": "used", "valid": False, "used_at": "2026-01-01T00:00:00Z"}
+        detail = result(used)
+        detail.headers["X-Request-ID"] = "verified"
+        session = FakeSession(
+            result({"code": allocation.format_code, "required_context": []}),
+            result(record),
+            result({"id": record["id"], "status": "used", "valid": False}),
+            result([used], pagination={"count": 1, "total_pages": 1, "current_page": 1, "page_size": 2, "next": None}),
+            detail,
+        )
+        with patch("compliance.numbering_executor.NumaratorClient", side_effect=lambda token: NumaratorClient(
+            token=token, session=session,
+        )):
+            execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
+            allocation.refresh_from_db()
+            document_id = allocation.document_id
+            self.assertEqual(allocation.current_job.status, JobStatus.RECONCILIATION_REQUIRED)
+            self.assertEqual(allocation.status, CoverPageNumberAllocation.Status.USE_PENDING)
+            self.resume_numbering(allocation)
+
+        self.assertEqual(allocation.status, CoverPageNumberAllocation.Status.COMPLETED)
+        self.assertEqual(allocation.document_id, document_id)
+        self.assertEqual(allocation.remote_request_id, "verified")
+        self.assertEqual(ComplianceDocument.objects.count(), 1)
+        self.assertEqual([call[0] for call in session.calls], ["GET", "POST", "PATCH", "GET", "GET"])
+        self.assertEqual(session.calls[2][2]["json"], {"status": "used"})
+        self.assertEqual(session.calls[3][2]["params"]["external_reference"], str(allocation.id))
+
+    @patch("compliance.numbering_executor.NumaratorClient")
+    def test_recovery_checks_credential_again_after_readback_before_binding(self, client_class):
+        client = client_class.return_value
+        client.generate_number.side_effect = NumaratorConflictError("The response was interrupted.")
+        pending = self.client.post(self.url, self.payload(), format="json")
+        execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
+        allocation = CoverPageNumberAllocation.objects.get(pk=pending.data["id"])
+
+        def reconnect(expected):
+            self.connect_numbering(TOKEN)
+            return GeneratedNumber(52, "CP-52", "COVER_PAGE", "active", "read")
+
+        client.reconcile_allocation.side_effect = reconnect
+        self.resume_numbering(allocation)
+        self.assertEqual(allocation.current_job.error_code, "NUMARATOR_CONNECTION_CHANGED")
+        self.assertFalse(ComplianceDocument.objects.exists())
+        client.mark_used.assert_not_called()
+        client.generate_number.assert_called_once()
 
     def test_options_expose_readiness_without_secret_values(self):
         response = self.client.get(
@@ -953,6 +1133,20 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
         self.assertEqual(allocation.current_job.error_code, "NUMARATOR_CONTEXT_INVALID")
         client.generate_number.assert_not_called()
 
+    @patch("compliance.numbering_executor.NumaratorClient")
+    def test_select_context_accepts_only_provider_option_codes(self, client_class):
+        client = client_class.return_value
+        client.describe_format.return_value = {"fields": [{
+            "key": "branch", "type": "select", "required": True, "max_length": 3,
+            "options": [{"label": "Engineering", "code": "ENG"}],
+        }]}
+        payload = {**self.payload(), "context_data": {"branch": "BAD"}}
+        response = self.client.post(self.url, payload, format="json")
+        execute_claimed_job(claim_next_job("numbering-worker"), resolve_job_executor)
+        allocation = CoverPageNumberAllocation.objects.get(pk=response.data["id"])
+        self.assertEqual(allocation.current_job.error_code, "NUMARATOR_CONTEXT_INVALID")
+        client.generate_number.assert_not_called()
+
     def test_context_rejects_nested_null_and_oversized_values(self):
         for context in ({"key": {}}, {"key": None}, {"key": "x" * 8193}, []):
             with self.subTest(context_type=type(context).__name__):
@@ -963,7 +1157,6 @@ class CoverPageNumberingTests(CatalogTestMixin, TestCase):
 
     @patch("compliance.numbering_executor.NumaratorClient")
     def test_invalid_format_metadata_fails_without_external_write_reconciliation(self, client_class):
-        from integrations.numarator.client import NumaratorConflictError
         client = client_class.return_value
         client.describe_format.side_effect = NumaratorConflictError("Invalid format contract")
         response = self.client.post(self.url, self.payload(), format="json")

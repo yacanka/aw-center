@@ -11,10 +11,12 @@ from integrations.connections.service import (
     ConnectionsError, credential_fingerprint, invalidate_credential, require_credential,
 )
 from integrations.numarator.client import (
+    AllocationIdentity,
     NumaratorAuthenticationError,
     NumaratorClient,
     NumaratorConfigurationError,
     NumaratorConflictError,
+    NumaratorNotSentError,
     NumaratorRejectedError,
     NumaratorTemporaryError,
     is_configured,
@@ -46,29 +48,7 @@ def execute_cover_page_number_allocation(job):
     except NumaratorConfigurationError as error:
         raise JobExecutionFailure("Numarator is not configured.", "NUMARATOR_NOT_CONFIGURED") from error
     try:
-        if allocation.remote_id is None:
-            try:
-                contract = client.describe_format(allocation.format_code)
-            except NumaratorConflictError as error:
-                # Reading metadata cannot have allocated an external number.
-                raise JobExecutionFailure(
-                    "Number format fields could not be loaded.", "NUMARATOR_FORMAT_UNAVAILABLE",
-                ) from error
-            validate_format_context(contract, allocation.context_data)
-            update_progress(job.id, 15, "Requesting a cover page number.")
-            _bound_credential(job, allocation)
-            generated = client.generate_number(
-                format_code=allocation.format_code,
-                context_data=allocation.context_data,
-                metadata={
-                    "source": "aw-center",
-                    "project": allocation.project.slug,
-                    "allocation_id": str(allocation.id),
-                },
-                external_reference=str(allocation.id),
-                idempotency_key=f"awc-cover-page:{allocation.id}",
-            )
-            _record_remote_allocation(job, allocation.id, generated)
+        remote = _resolve_number(job, allocation, client)
         allocation.refresh_from_db()
         if allocation.status not in {
             CoverPageNumberAllocation.Status.USE_PENDING,
@@ -78,13 +58,12 @@ def execute_cover_page_number_allocation(job):
             _bound_credential(job, allocation)
             _bind_document(job, allocation.id)
         allocation.refresh_from_db()
-        if allocation.remote_status != "used":
+        _verify_local_binding(allocation)
+        if remote.status == "active":
             update_progress(job.id, 80, "Confirming number usage.")
             _bound_credential(job, allocation)
-            used = client.mark_used(allocation.remote_id)
-            _complete_allocation(job, allocation.id, used)
-        else:
-            _complete_existing_used_allocation(job, allocation.id)
+            remote = client.mark_used(allocation.remote_id, expected=_allocation_identity(allocation))
+        _complete_allocation(job, allocation.id, remote)
     except NumaratorTemporaryError as error:
         detail = str(error)
         if allocation.status == CoverPageNumberAllocation.Status.USE_PENDING:
@@ -130,6 +109,82 @@ def execute_cover_page_number_allocation(job):
             "number": allocation.remote_number,
         },
     )
+
+
+def _allocation_identity(allocation):
+    reference = str(allocation.id)
+    return AllocationIdentity(
+        format_code=allocation.format_code, context_data=allocation.context_data,
+        metadata={"source": "aw-center", "project": allocation.project.slug, "allocation_id": reference},
+        external_reference=reference, remote_id=allocation.remote_id, number=allocation.remote_number,
+    )
+
+
+def _resolve_number(job, allocation, client):
+    """An uncertain write can only be recovered by reading the original allocation."""
+    expected = _allocation_identity(allocation)
+    if (
+        allocation.status == CoverPageNumberAllocation.Status.REQUESTED
+        and allocation.remote_id is None and not allocation.remote_status
+    ):
+        remote = _generate_number(job, allocation, client, expected)
+    else:
+        update_progress(job.id, 15, "Checking the existing Numarator allocation.")
+        remote = client.reconcile_allocation(expected)
+        _bound_credential(job, allocation)
+    if allocation.status in {CoverPageNumberAllocation.Status.USE_PENDING, CoverPageNumberAllocation.Status.COMPLETED}:
+        if remote.status not in {"active", "used"}:
+            raise NumaratorConflictError("Numarator did not confirm the existing number.")
+    else:
+        _record_remote_allocation(job, allocation.id, remote)
+    return remote
+
+
+def _generate_number(job, allocation, client, expected):
+    try:
+        contract = client.describe_format(allocation.format_code)
+    except NumaratorConflictError as error:
+        # Reading metadata cannot have allocated an external number.
+        raise JobExecutionFailure(
+            "Number format fields could not be loaded.", "NUMARATOR_FORMAT_UNAVAILABLE",
+        ) from error
+    validate_format_context(contract, allocation.context_data)
+    update_progress(job.id, 15, "Requesting a cover page number.")
+    _set_generation_pending(job, allocation.id, pending=True)
+    try:
+        return client.generate_number(
+            format_code=expected.format_code, context_data=expected.context_data,
+            metadata=expected.metadata, external_reference=expected.external_reference,
+            idempotency_key=f"awc-cover-page:{allocation.id}",
+        )
+    except (NumaratorNotSentError, NumaratorRejectedError):
+        _set_generation_pending(job, allocation.id, pending=False)
+        raise
+    except NumaratorTemporaryError as error:
+        raise NumaratorConflictError("The number request may already have been processed.") from error
+
+
+@transaction.atomic
+def _set_generation_pending(job, allocation_id, *, pending):
+    """Keep an uncertain dispatch discoverable even if the worker dies and its job later expires."""
+    allocation = _lock(job, allocation_id)
+    if pending:
+        _bound_credential(job, allocation)
+        if allocation.remote_id is not None or allocation.remote_status:
+            raise NumaratorConflictError("This number request was already sent.")
+    allocation.remote_status = "unknown" if pending else ""
+    allocation.save(update_fields=["remote_status", "updated_at"])
+
+
+def _verify_local_binding(allocation):
+    if (
+        not allocation.document_id or not allocation.cover_page_id
+        or allocation.document.project_id != allocation.project_id
+        or allocation.cover_page.project_id != allocation.project_id
+        or allocation.document.cover_page_id != allocation.cover_page_id
+        or allocation.cover_page.number != allocation.remote_number
+    ):
+        raise NumaratorConflictError("The number has no verified local document.")
 
 
 def _load_authorized_allocation(job):
@@ -202,7 +257,7 @@ def _lock(job, allocation_id):
     allocation = CoverPageNumberAllocation.objects.select_for_update(of=("self",)).select_related(
         "project", "actor", "document", "cover_page"
     ).get(pk=allocation_id)
-    if allocation.current_job_id != job.id:
+    if allocation.current_job_id != job.id or allocation.actor_id != job.owner_id:
         raise JobExecutionFailure(
             "This cover page allocation attempt is stale.", "NUMARATOR_ALLOCATION_STALE"
         )
@@ -212,7 +267,9 @@ def _lock(job, allocation_id):
 @transaction.atomic
 def _record_remote_allocation(job, allocation_id, generated):
     allocation = _lock(job, allocation_id)
-    if generated.format_code.casefold() != allocation.format_code.casefold():
+    if generated.status != "active":
+        raise NumaratorConflictError("Only an active, unused number can be assigned to a cover page.")
+    if generated.format_code != allocation.format_code:
         raise NumaratorConflictError("Numarator returned a different format.")
     if (
         not generated.number
@@ -361,26 +418,16 @@ def _bind_existing_document(allocation):
 @transaction.atomic
 def _complete_allocation(job, allocation_id, used):
     allocation = _lock(job, allocation_id)
+    _verify_local_binding(allocation)
     if (
         used.remote_id != allocation.remote_id
         or used.number != allocation.remote_number
-        or used.format_code.casefold() != allocation.format_code.casefold()
+        or used.format_code != allocation.format_code
         or used.status != "used"
     ):
         raise NumaratorConflictError("Numarator did not confirm the expected number usage.")
     allocation.remote_status = "used"
     allocation.remote_request_id = used.request_id or allocation.remote_request_id
-    allocation.status = CoverPageNumberAllocation.Status.COMPLETED
-    allocation.error_code = ""
-    allocation.error_detail = ""
-    allocation.save()
-
-
-@transaction.atomic
-def _complete_existing_used_allocation(job, allocation_id):
-    allocation = _lock(job, allocation_id)
-    if not allocation.document_id or not allocation.cover_page_id:
-        raise NumaratorConflictError("The used number has no verified local document.")
     allocation.status = CoverPageNumberAllocation.Status.COMPLETED
     allocation.error_code = ""
     allocation.error_detail = ""
@@ -398,7 +445,9 @@ def _record_error(job, allocation_id, code, detail):
 @transaction.atomic
 def _record_reconciliation(job, allocation_id, detail):
     allocation = _lock(job, allocation_id)
-    allocation.status = CoverPageNumberAllocation.Status.RECONCILIATION_REQUIRED
+    # USE_PENDING is the durable proof that binding committed. Never infer it from a matching number.
+    if allocation.status != CoverPageNumberAllocation.Status.USE_PENDING:
+        allocation.status = CoverPageNumberAllocation.Status.RECONCILIATION_REQUIRED
     allocation.error_code = "RECONCILIATION_REQUIRED"
     allocation.error_detail = str(detail)[:500]
     allocation.save(update_fields=["status", "error_code", "error_detail", "updated_at"])

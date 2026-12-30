@@ -315,12 +315,18 @@ def resume_allocation(*, allocation, actor, expected_version, request_id=""):
             JobStatus.CANCEL_REQUESTED,
         }:
             return locked
+        # Lease loss can fence the worker after the remote commit but before its first local save.
+        if (
+            locked.status == CoverPageNumberAllocation.Status.REQUESTED
+            and locked.current_job_id and locked.current_job.status == JobStatus.RECONCILIATION_REQUIRED
+        ):
+            locked.status = CoverPageNumberAllocation.Status.RECONCILIATION_REQUIRED
         locked.version += 1
         locked.current_job = None
         locked.error_code = ""
         locked.error_detail = ""
         locked.save(
-            update_fields=["version", "current_job", "error_code", "error_detail", "updated_at"]
+            update_fields=["version", "current_job", "status", "error_code", "error_detail", "updated_at"]
         )
         ensure_allocation_job(locked, connection_version=connection_version, request_id=request_id)
     locked.refresh_from_db()

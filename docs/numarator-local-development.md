@@ -19,8 +19,9 @@ mevcut local job worker'ından Numarator özel API'sine gider.
 2. Numarator'de her yetkili kullanıcı için ayrı API anahtarı oluştur. `allowed_formats`
    yalnız bu formatların UUID'lerini içersin. Gerekli scope'lar:
    `formats:read`, `numbers:generate`, `numbers:read`, `numbers:status`.
-3. Superuser hesabıyla **Developer → Projeler** ekranını aç. Etkin projeye
-   Numarator'de oluşturduğun formatların kodlarını ekle. Aktarım dosyasında
+3. Superuser hesabıyla **Yönetim → Projeler** ekranında etkin projeyi düzenle.
+   **Proje özellikleri → Numaratör** seçeneğini işaretle ve format kodlarını ekle.
+   Aktarım dosyasında `capabilities` listesine `numarator` ekle.
    `numarator_formats` alanı örneğin `["COVER_PAGE","COVER_PAGE_YEAR"]` olabilir.
 4. AW Center'ın git dışındaki yerel environment dosyasında entegrasyonu aç.
 
