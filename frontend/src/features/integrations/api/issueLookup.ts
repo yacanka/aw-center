@@ -16,6 +16,8 @@ export interface IssueResult {
     | 'Connection required'
     | 'Lookup failed'
     | 'Incomplete results'
+    | 'Ambiguous company'
+    | 'Published, revision unavailable'
     | 'Document not found'
     | 'Not published'
 }
@@ -29,6 +31,12 @@ export function failureReason(error: unknown): IssueResult['error'] {
       return 'Document not found'
     case 'DOCPROOF_UNPUBLISHED':
       return 'Not published'
+    case 'DOCPROOF_INCOMPLETE_RESULTS':
+      return 'Incomplete results'
+    case 'DOCPROOF_PUBLISHED_REVISION_UNAVAILABLE':
+      return 'Published, revision unavailable'
+    case 'AMBIGUOUS_COMPANY':
+      return 'Ambiguous company'
     default:
       return 'Lookup failed'
   }

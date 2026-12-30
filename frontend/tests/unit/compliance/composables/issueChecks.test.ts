@@ -88,6 +88,18 @@ it('bounds requests without labeling a partial release as the latest', async () 
   })
 })
 
+it.each([
+  ['DOCPROOF_INCOMPLETE_RESULTS', 'Incomplete results'],
+  ['DOCPROOF_PUBLISHED_REVISION_UNAVAILABLE', 'Published, revision unavailable'],
+  ['AMBIGUOUS_COMPANY', 'Ambiguous company']
+])('does not retry or publish a revision on %s', async (code, error) => {
+  dp.mockRejectedValue({ response: { data: { code, detail: 'Cannot verify' } } })
+  const c = checks()
+  await c.checkOne(number, 'docproof')
+  expect(dp).toHaveBeenCalledTimes(1)
+  expect(c.values.get(number)?.docproof).toMatchObject({ issue: null, error })
+})
+
 it('keeps a valid Teamcenter result when DocProof has no published issue', async () => {
   dp.mockRejectedValue({
     response: { data: { code: 'DOCPROOF_UNPUBLISHED', detail: 'Unavailable' } }

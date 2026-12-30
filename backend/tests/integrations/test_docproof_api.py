@@ -8,6 +8,7 @@ from requests.exceptions import RequestException, Timeout
 
 from integrations import docproof_views as views
 from integrations.docproof import (
+    DocProofPublishedRevisionUnavailable, PublishedRevision, get_revision_history, get_workflow_status,
     base_url, configure_client, DocProofSessionRejected, search_document_issue,
     validate_connection,
 )
@@ -47,15 +48,104 @@ class DocProofHelperTests(SimpleTestCase):
 class DocProofSearchTests(SimpleTestCase):
     """Verify the search flow without calling the external DocProof service."""
 
+    @override_settings(DOCPROOF_URL="https://docproof.example.test/proof")
+    def test_incomplete_search_or_folder_is_never_a_publication_verdict(self):
+        for pages in (
+            [{"total": 2, "entries": [{"content": {"properties": {"pr_status": "DRAFT"}}}]}],
+            [{"total": 2, "entries": self.search_entries()}],
+            [{"total": 1, "entries": self.search_entries()}, {"total": 2, "entries": self.document_entries(1)}],
+            [{"total": 1, "entries": self.search_entries()},
+             {"entries": self.document_entries(1) + self.document_entries(2)}],
+            [{"total": 1, "entries": self.search_entries(),
+              "links": [{"rel": "next", "href": "https://other.example.test/path?page=2"}]}],
+        ):
+            with self.subTest(pages=pages), patch("integrations.connections.service.require_credential",
+                                                   return_value=("demo", 1)):
+                with patch("requests.Session.get", self.build_client(pages).get) as get:
+                    response = views.search_response("ABC-123", owner=Mock())
+                status = pages[0]["entries"][0]["content"]["properties"]["pr_status"]
+                expected = ("DOCPROOF_PUBLISHED_REVISION_UNAVAILABLE" if status == "EDMS"
+                            else "DOCPROOF_INCOMPLETE_RESULTS")
+                self.assertEqual(response.data["code"], expected)
+                self.assertEqual(get.call_count, len(pages))
+
+    @override_settings(DOCPROOF_URL="https://docproof.example.test/proof")
+    def test_only_a_complete_search_can_rule_out_an_edms_record_on_a_later_page(self):
+        draft = {"content": {"properties": {"pr_status": "DRAFT", "pr_no": 8, "id": "8"}}}
+        client = self.build_client([
+            {"total": 2, "entries": [draft], "links": [{"rel": "next", "href": "?items-per-page=1&page=2"}]},
+            {"total": 2, "entries": self.search_entries()},
+            {"entries": self.document_entries("05")},
+        ])
+        self.assertEqual(views.search_issue_number("TD-42/A", client), (5, None))
+        self.assertEqual(client.get.call_args_list[1].kwargs["params"], {
+            "inline": "true", "input_document_number": "TD-42", "items-per-page": "1", "page": "2",
+        })
+        self.assertEqual(views.search_issue_number("TD-42", self.build_client([{"total": 0, "entries": []}])),
+                         (None, "missing"))
+
+    @override_settings(DOCPROOF_URL="https://docproof.example.test/proof")
+    def test_never_follow_a_page_that_changes_search_identity_or_skips_records(self):
+        for href in ("?page=1", "?page=3", "?page=2&input_document_number=other", "?page=2&items-per-page=20",
+                     "?page=2&page=2", "?page=2&token=example", "/other?page=2"):
+            with self.subTest(href=href):
+                client = self.build_client([{
+                    "total": 2, "entries": self.search_entries(), "links": [{"rel": "next", "href": href}],
+                }])
+                with self.assertRaises(DocProofPublishedRevisionUnavailable):
+                    views.search_issue_number("T", client)
+                self.assertEqual(client.get.call_count, 1)
+
+    @override_settings(DOCPROOF_URL="https://docproof.example.test/proof")
+    def test_search_reads_the_next_page_before_selecting_the_latest_folder(self):
+        client = self.build_client([
+            {"total": 2, "entries": self.search_entries(), "links": [{"rel": "next", "href": "?page=2"}]},
+            {"total": 2, "entries": [{"content": {"properties": {"pr_status": "EDMS", "pr_no": 3, "id": "77"}}}]},
+            {"entries": self.document_entries(8)},
+        ])
+        self.assertEqual(views.search_issue_number("ABC-123", client), (8, None))
+        self.assertEqual(client.get.call_args_list[1].kwargs["params"], {
+            "input_document_number": "ABC-123", "inline": "true", "page": "2",
+        })
+        self.assertTrue(client.get.call_args.args[0].endswith("/77/objects"))
+
     @override_settings(DOCPROOF_URL="https://docproof.example.test")
-    def test_missing_or_invalid_issues_are_not_revision_zero(self):
+    def test_edms_proves_publication_even_when_the_revision_cannot_be_read(self):
         for entries in ([], [None], self.document_entries(None), self.document_entries("invalid")):
             with self.subTest(entries=entries):
                 client = self.build_client([
                     {"total": 1, "entries": self.search_entries()}, {"entries": entries},
                 ])
-                self.assertEqual(views.search_issue_number("ABC-123", client), (None, "unpublished"))
+                with self.assertRaises(DocProofPublishedRevisionUnavailable):
+                    views.search_issue_number("ABC-123", client)
         self.assertEqual(views.find_document_issue(self.document_entries(0)), 0)
+
+    @override_settings(DOCPROOF_URL="https://docproof.example.test")
+    def test_newer_draft_does_not_hide_edms_history_or_trigger_extra_folder_reads(self):
+        draft = {"content": {"properties": {"pr_status": "DRAFT", "pr_no": 3, "id": "draft"}}}
+        latest = {"content": {"properties": {"pr_status": "EDMS", "pr_no": 2, "id": "latest"}}}
+        search = {"total": 3, "entries": [draft, *self.search_entries(), latest]}
+        self.assertEqual(get_workflow_status("T", self.build_client([search])), "DRAFT")
+        self.assertEqual(views.search_issue_number("T", self.build_client([{"total": 1, "entries": [draft]}])),
+                         (None, "unpublished"))
+        client = self.build_client([search, {"entries": self.document_entries(3)}])
+        self.assertEqual(views.search_issue_number("T", client), (3, None))
+        self.assertEqual(client.get.call_count, 2)
+        self.assertTrue(client.get.call_args.args[0].endswith("/latest/objects"))
+        client = self.build_client([search, {"entries": self.document_entries(3)}, {"entries": self.document_entries(1)}])
+        self.assertEqual(get_revision_history("T", client), [
+            PublishedRevision("latest", 2, 3), PublishedRevision("42", 1, 1),
+        ])
+
+    @override_settings(DOCPROOF_URL="https://docproof.example.test")
+    def test_malformed_or_repeated_proofs_never_trigger_a_folder_request(self):
+        for entries in (self.search_entries() * 2, [
+            {"content": {"properties": {"pr_status": "EDMS", "pr_no": 1, "id": "../untrusted"}}},
+        ]):
+            client = self.build_client([{"total": len(entries), "entries": entries}])
+            with self.assertRaises(DocProofPublishedRevisionUnavailable):
+                views.search_issue_number("T", client)
+            self.assertEqual(client.get.call_count, 1)
 
     @override_settings(DOCPROOF_URL="https://docproof.example.test")
     def test_search_issue_number_uses_params_and_timeout(self):

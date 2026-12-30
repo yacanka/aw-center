@@ -126,6 +126,15 @@ const codes: Record<string, Copy> = {
   ],
   DOCPROOF_NOT_FOUND: ['DocProof belgesi bulunamadı.', 'Belge numarasını kontrol edin.'],
   DOCPROOF_UNPUBLISHED: ['Belge henüz yayımlanmadı.', 'Yayımlandıktan sonra tekrar kontrol edin.'],
+  DOCPROOF_INCOMPLETE_RESULTS: ['DocProof sonuçları eksik.', 'Daha sonra tekrar kontrol edin.'],
+  DOCPROOF_PUBLISHED_REVISION_UNAVAILABLE: [
+    'Belge EDMS’te yayımlandı.',
+    'Son revizyonu DocProof üzerinden kontrol edin.'
+  ],
+  AMBIGUOUS_COMPANY: [
+    'Belge numarası birden fazla şirkete ait.',
+    'Yayımlayan şirketi ve belge numarasını kontrol edin.'
+  ],
   DOORS_CLIENT_NOT_RUNNING: ['DOORS açık değil.', 'DOORS’u başlatın ve bağlantıyı kontrol edin.'],
   COMPDOC_DOORS_TARGET_OPEN: [
     'Hedef modül DOORS’ta açık.',

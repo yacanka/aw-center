@@ -2,9 +2,11 @@
 
 import json
 import re
+from dataclasses import dataclass
 from http.cookiejar import eff_request_host
+from time import monotonic
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit
 from urllib.request import Request
 
 import requests
@@ -22,6 +24,9 @@ REQUEST_TIMEOUT_SECONDS = 10
 VALIDATION_TIMEOUT_SECONDS = 4
 SEARCH_PATH = "/realtime-queries/dprf_search_proof_readin"
 CURRENT_USER_PATH = "/currentuser"
+MAX_PAGES = 20
+MAX_ENTRIES = 5000
+LOOKUP_SECONDS = 30
 SESSION_ID_PATTERN = re.compile(r"[A-Za-z0-9._~+%:=/-]{1,512}", re.ASCII)
 
 
@@ -31,6 +36,21 @@ class DocProofSessionRejected(RequestException):
 
 class DocProofAccessDenied(RequestException):
     """DocProof refused access to the requested resource."""
+
+
+class DocProofIncompleteResults(RequestException):
+    """No authoritative answer is possible from this collection."""
+
+
+class DocProofPublishedRevisionUnavailable(DocProofIncompleteResults):
+    """EDMS proves publication even if the latest issue cannot be verified."""
+
+
+@dataclass(frozen=True)
+class PublishedRevision:
+    proof_id: str
+    proof_number: int
+    issue: int
 
 
 def configure_client(client: Session, credential: str | None) -> None:
@@ -226,54 +246,201 @@ def normalize_document_number(raw_document_number: str) -> str:
     return raw_document_number.split("/")[0].strip()
 
 
-def find_latest_edms_object_id(entries: list[dict[str, Any]]) -> str | None:
-    """Return the newest EDMS proof-reading object id from search entries."""
+def _continuation(result, path, params, page):
+    """Only replay a next page number against our original endpoint and filters."""
+    links = result.get("links", [])
+    if not isinstance(links, list) or any(not isinstance(link, dict) for link in links):
+        raise DocProofIncompleteResults()
+    next_links = [link.get("href") for link in links if link.get("rel") == "next"]
+    if not next_links:
+        return None
+    if len(next_links) != 1 or not isinstance(next_links[0], str):
+        raise DocProofIncompleteResults()
+    original = urlsplit(base_url() + path)
+    try:
+        target = urlsplit(urljoin(original.geturl(), next_links[0]))
+        pairs = parse_qsl(target.query, strict_parsing=True, keep_blank_values=True, max_num_fields=8)
+    except ValueError:
+        raise DocProofIncompleteResults() from None
+    if target._replace(query="") != original or len(dict(pairs)) != len(pairs):
+        raise DocProofIncompleteResults()
+    query = dict(pairs)
+    for key, value in params.items():
+        if query.pop(key, value) != value:
+            raise DocProofIncompleteResults()
+    # Documentum may include the effective page size. Changing it can skip rows.
+    page_size = query.pop("items-per-page", None)
+    if page_size is not None and page_size != str(len(result["entries"])):
+        raise DocProofIncompleteResults()
+    if len(query) != 1 or not set(query) <= {"page", "page-number"} or str(page + 1) not in query.values():
+        raise DocProofIncompleteResults()
+    if page_size is not None:
+        query["items-per-page"] = page_size
+    return {**params, **query}
 
-    published = (_properties(entry) for entry in entries)
-    published = [item for item in published if item.get("pr_status") == "EDMS"]
-    latest = max(published, key=lambda item: _safe_number(item.get("pr_no")), default=None)
-    return str(latest.get("id")) if latest and latest.get("id") is not None else None
+
+def _pages(client, path, params, *, deadline, require_total):
+    count = 0
+    total = None
+    page_size = None
+    query = params
+    for page in range(1, MAX_PAGES + 1):
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise DocProofIncompleteResults()
+        result = get_json(client, path, query, timeout=min(REQUEST_TIMEOUT_SECONDS, remaining))
+        batch = result.get("entries")
+        if not isinstance(batch, list):
+            raise DocProofIncompleteResults()
+        yield batch
+        count += len(batch)
+        if count > MAX_ENTRIES:
+            raise DocProofIncompleteResults()
+        if require_total or "total" in result:
+            value = str(result.get("total"))
+            if not re.fullmatch(r"[0-9]{1,20}", value) or (total is not None and int(value) != total):
+                raise DocProofIncompleteResults()
+            total = int(value)
+        query = _continuation(result, path, params, page)
+        if query is None:
+            if total is not None and total != count:
+                raise DocProofIncompleteResults()
+            return
+        if not batch or (total is not None and count >= total):
+            raise DocProofIncompleteResults()
+        if page_size is not None and len(batch) != page_size:
+            raise DocProofIncompleteResults()
+        page_size = len(batch)
+    raise DocProofIncompleteResults()
+
+
+def search_documents(document_number: str, client: Session, *, deadline=None) -> list[dict]:
+    """Search the configured xCP proof-reading query by exact input number."""
+    number = normalize_document_number(document_number)
+    if not number:
+        raise ValueError("Document number required.")
+    entries = []
+    try:
+        for page in _pages(
+            client, SEARCH_PATH, search_params(number), require_total=True,
+            deadline=monotonic() + LOOKUP_SECONDS if deadline is None else deadline,
+        ):
+            entries.extend(page)
+        _validate_proofs(entries)
+    except (DocProofSessionRejected, DocProofAccessDenied):
+        raise
+    except RequestException:
+        if any(_properties(entry).get("pr_status") == "EDMS" for entry in entries):
+            raise DocProofPublishedRevisionUnavailable() from None
+        raise
+    return entries
+
+
+def _validate_proofs(entries):
+    seen = set()
+    for entry in entries:
+        item = _properties(entry)
+        if not isinstance(item.get("pr_status"), str) or not item["pr_status"].strip():
+            raise DocProofIncompleteResults()
+        if item.get("id") is not None:
+            object_id = _proof_id(item)
+            if object_id in seen:
+                raise DocProofIncompleteResults()
+            seen.add(object_id)
+
+
+def _proof_id(item):
+    value = str(item.get("id", ""))
+    if item.get("id") is None or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", value):
+        raise DocProofIncompleteResults()
+    return value
+
+
+def _ordered_proofs(entries, *, published_only):
+    proofs = {}
+    for entry in entries:
+        item = _properties(entry)
+        if published_only and item.get("pr_status") != "EDMS":
+            continue
+        value = str(item.get("pr_no", ""))
+        if not re.fullmatch(r"[0-9]{1,20}", value) or int(value) in proofs:
+            raise DocProofIncompleteResults()
+        proofs[int(value)] = item
+    return sorted(proofs.items(), reverse=True)
+
+
+def find_latest_edms_object_id(entries: list[dict[str, Any]]) -> str | None:
+    """Return the newest uniquely identified EDMS proof-reading folder."""
+    published = _ordered_proofs(entries, published_only=True)
+    return _proof_id(published[0][1]) if published else None
+
+
+def get_workflow_status(document_number: str, client: Session) -> str | None:
+    """Return the most recent proof's pr_status, without inferring approvers."""
+    proofs = _ordered_proofs(search_documents(document_number, client), published_only=False)
+    return proofs[0][1]["pr_status"] if proofs else None
+
+
+def get_document_details(object_id: str, client: Session, *, deadline=None) -> list[dict]:
+    """Read the inline object metadata exposed by one proof-reading folder."""
+    folder = _proof_id({"id": object_id})
+    pages = _pages(
+        client, f"/folders/dprf_proof_reading/{folder}/objects", {"inline": "true"}, require_total=False,
+        deadline=monotonic() + LOOKUP_SECONDS if deadline is None else deadline,
+    )
+    return [entry for page in pages for entry in page]
 
 
 def find_document_issue(entries: list[dict[str, Any]]) -> int | None:
-    """Return the first supported technical document issue number."""
-
+    """Accept only a single distinct issue across supported documents."""
     supported_types = ("dprf_technical_document", "dprf_cdcp_document")
+    issues = set()
     for entry in entries:
         content = entry.get("content") if isinstance(entry, dict) else None
         if not isinstance(content, dict) or content.get("type") not in supported_types:
             continue
         issue = str(_properties(entry).get("issue")).strip()
-        if re.fullmatch(r"[0-9]{1,255}", issue):
-            return int(issue)
-    return None
+        issues.add(int(issue) if re.fullmatch(r"[0-9]{1,255}", issue) else None)
+    if len(issues) > 1:
+        raise DocProofIncompleteResults()
+    return next(iter(issues), None)
 
 
-def search_issue_number(
-    document_number: str,
-    client: Session,
-) -> tuple[int | None, str | None]:
-    """Return the published DocProof issue number and optional failure reason."""
+def get_revision_history(document_number: str, client: Session) -> list[PublishedRevision]:
+    """List EDMS publications in proof order. Never return a truncated history."""
+    deadline = monotonic() + LOOKUP_SECONDS
+    entries = search_documents(document_number, client, deadline=deadline)
+    published = _ordered_proofs(entries, published_only=True)
+    if len(published) > MAX_PAGES:
+        raise DocProofIncompleteResults()
+    history = []
+    for number, proof in published:
+        object_id = _proof_id(proof)
+        issue = find_document_issue(get_document_details(object_id, client, deadline=deadline))
+        if issue is None:
+            raise DocProofIncompleteResults()
+        history.append(PublishedRevision(object_id, number, issue))
+    return history
 
-    total, entries = _search_payload(client, document_number)
-    if total <= 0:
+
+def search_issue_number(document_number: str, client: Session) -> tuple[int | None, str | None]:
+    """Read only the newest published folder for routine checks."""
+    deadline = monotonic() + LOOKUP_SECONDS
+    entries = search_documents(document_number, client, deadline=deadline)
+    if not entries:
         return None, "missing"
-    object_id = find_latest_edms_object_id(entries)
-    if not object_id:
-        return None, "unpublished"
-    result = get_json(client, f"/folders/dprf_proof_reading/{object_id}/objects", {"inline": "true"})
-    objects = result.get("entries", [])
-    issue = find_document_issue(objects if isinstance(objects, list) else [])
-    return (issue, None) if issue is not None else (None, "unpublished")
-
-
-def _search_payload(client, document_number, *, timeout=REQUEST_TIMEOUT_SECONDS):
-    result = get_json(client, SEARCH_PATH, search_params(document_number), timeout=timeout)
-    entries = result.get("entries")
-    total = result.get("total")
-    if not isinstance(entries, list) or not re.fullmatch(r"[0-9]{1,20}", str(total)):
-        raise RequestException("DocProof returned an invalid search response.")
-    return int(total), entries
+    try:
+        object_id = find_latest_edms_object_id(entries)
+        if not object_id:
+            return None, "unpublished"
+        issue = find_document_issue(get_document_details(object_id, client, deadline=deadline))
+    except (DocProofSessionRejected, DocProofAccessDenied):
+        raise
+    except RequestException:
+        raise DocProofPublishedRevisionUnavailable() from None
+    if issue is None:
+        raise DocProofPublishedRevisionUnavailable()
+    return issue, None
 
 
 def search_params(document_number: str) -> dict[str, str]:
@@ -286,10 +453,3 @@ def _properties(entry):
     content = entry.get("content", {}) if isinstance(entry, dict) else {}
     properties = content.get("properties", {}) if isinstance(content, dict) else {}
     return properties if isinstance(properties, dict) else {}
-
-
-def _safe_number(value):
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return 0

@@ -13,6 +13,8 @@ from integrations.connections.service import ConnectionsError
 from integrations.transport_errors import transport_failure
 from integrations.docproof import (
     DocProofAccessDenied,
+    DocProofIncompleteResults,
+    DocProofPublishedRevisionUnavailable,
     REQUEST_TIMEOUT_SECONDS,
     base_url,
     find_document_issue,
@@ -34,7 +36,10 @@ def search(request):
     if not str(document_number or "").strip():
         return error_response("Document number required.", "DOCPROOF_NUMBER_REQUIRED", response_status=400)
     normalized = normalize_document_number(document_number)
-    project_slug = request.query_params.get("project_slug")
+    project_slugs = request.query_params.getlist("project_slug")
+    if len(project_slugs) > 1:
+        return error_response("Select one project.", "PROJECT_ROLE_REQUIRED", response_status=400)
+    project_slug = project_slugs[0] if project_slugs else None
     if (project_slug is not None or is_dashboard_user(request.user)) and not dashboard_can_search_document(
         request.user, document_number, normalized, project_slug, provider="docproof",
     ):
@@ -65,6 +70,16 @@ def search_response(document_number: str, *, owner) -> Response:
 def docproof_failure_response(error):
     """Keep DocProof search and tracking refresh failures consistent."""
 
+    if isinstance(error, DocProofPublishedRevisionUnavailable):
+        return error_response(
+            "Published in EDMS. The latest revision could not be verified.",
+            "DOCPROOF_PUBLISHED_REVISION_UNAVAILABLE", response_status=502,
+        )
+    if isinstance(error, DocProofIncompleteResults):
+        return error_response(
+            "DocProof did not return a complete, unambiguous result.",
+            "DOCPROOF_INCOMPLETE_RESULTS", response_status=502,
+        )
     if isinstance(error, DocProofAccessDenied):
         return error_response("DocProof denied access to this document.", "DOCPROOF_ACCESS_DENIED", response_status=403)
     detail, code = transport_failure("DocProof", error) or (
