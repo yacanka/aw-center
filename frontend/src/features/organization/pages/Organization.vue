@@ -19,7 +19,8 @@ import { organizationProjectsKey } from '../composables/organizationController'
 
 import { viewPreferences } from '@/shared/utils/viewPreferences'
 import { useSessionStore } from '@/features/session/stores/session'
-const prefs = viewPreferences(useSessionStore().getUser.id, 'organization')
+const session = useSessionStore()
+const prefs = viewPreferences(session.getUser.id, 'organization')
 const previous = prefs.read()
 const catalog = useProjectCatalogStore()
 const theme = useThemeVars()
@@ -62,16 +63,21 @@ const projectSearch = ref('')
 const initialPanel = ref<number | null>(null)
 const { data, loading, error, load } = useOrganizationData(async () => {
   const [directory] = await Promise.all([fetchDirectory(), catalog.load()])
-  return directory.projects ?? []
+  return { projects: directory.projects ?? [], canManage: directory.can_manage }
 })
+const canConfigureProjects = computed(
+  () => session.getUser.is_superuser && !session.getUser.dashboard_only
+)
 const projects = computed(() => {
   const readable = new Set(
     catalog.projects
-      .filter((p) => p.capabilities.includes('organization') && p.roles.organization)
+      .filter((p) => p.capabilities.includes('certification') && p.roles.organization)
       .map((p) => p.slug)
   )
   return (
-    data.value?.filter((p) => p.can_manage || p.can_manage_access || readable.has(p.slug)) ?? []
+    data.value?.projects.filter(
+      (p) => p.can_manage || p.can_manage_access || readable.has(p.slug)
+    ) ?? []
   )
 })
 provide(organizationProjectsKey, projects)
@@ -304,6 +310,38 @@ function openAssignment(item: PersonAssignment) {
       </template>
     </div>
   </section>
+  <n-result
+    v-else-if="data?.canManage && !data.projects.length"
+    status="info"
+    :title="errorText('Contact admin', 'Kişi Yönetimi')"
+    :description="
+      errorText(
+        'No active project has Certification enabled.',
+        'Sertifikasyon özelliği açık olan etkin bir proje yok.'
+      )
+    "
+  >
+    <template #footer>
+      <router-link
+        v-if="canConfigureProjects"
+        :to="{ name: 'projects' }"
+        v-slot="{ href, navigate }"
+        custom
+      >
+        <n-button tag="a" type="primary" :href="href" @click="navigate">
+          {{ errorText('Manage projects', 'Projeleri yönet') }}
+        </n-button>
+      </router-link>
+      <n-text v-else>
+        {{
+          errorText(
+            'Ask a superuser to enable Certification.',
+            'Bir sistem yöneticisinden Sertifikasyon özelliğini açmasını isteyin.'
+          )
+        }}
+      </n-text>
+    </template>
+  </n-result>
   <Unauthorized v-else />
 </template>
 <style scoped>

@@ -1,4 +1,25 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
+
+async function dropWorkbook(zone: Locator, filename: string) {
+  await zone.evaluate((target, name) => {
+    const file = new File(['replacement workbook'], name)
+    const event = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'dataTransfer', {
+      value: {
+        items: [
+          {
+            webkitGetAsEntry: () => ({
+              isFile: true,
+              fullPath: '/' + name,
+              file: (receive: (value: File) => void) => receive(file)
+            })
+          }
+        ]
+      }
+    })
+    target.dispatchEvent(event)
+  }, filename)
+}
 
 const person = {
   id: 2,
@@ -18,14 +39,14 @@ const panel = {
 async function organizationApi(
   page: Page,
   theme: string,
-  access: 'manager' | 'visitor' | 'admin' = 'manager'
+  access: 'manager' | 'visitor' | 'admin' | 'superuser' = 'manager'
 ) {
-  const admin = access === 'admin'
+  const admin = access === 'admin' || access === 'superuser'
   const manages = access !== 'visitor'
   const project = (slug: string, role: string) => ({
     name: slug.toUpperCase(),
     slug,
-    capabilities: ['organization'],
+    capabilities: slug === 'alpha' ? ['certification', 'office'] : ['certification'],
     roles: { jira: null, compliance: null, organization: role }
   })
   const collection = (results: unknown[]) => ({
@@ -47,14 +68,16 @@ async function organizationApi(
           username: 'lead',
           is_active: true,
           is_staff: admin,
-          permissions: manages
-            ? [
-                {
-                  codename: admin ? 'manage_project_roles' : 'manage_people_directory',
-                  content_type: { app_label: 'orgs' }
-                }
-              ]
-            : []
+          is_superuser: access === 'superuser',
+          permissions:
+            manages && access !== 'superuser'
+              ? [
+                  {
+                    codename: admin ? 'manage_project_roles' : 'manage_people_directory',
+                    content_type: { app_label: 'orgs' }
+                  }
+                ]
+              : []
         }
       }
     else if (path === '/api/projects/')
@@ -67,6 +90,7 @@ async function organizationApi(
             slug: 'alpha',
             name: 'ALPHA',
             can_manage: manages,
+            can_import_panels: manages,
             can_manage_people: manages,
             can_manage_access: admin
           },
@@ -74,6 +98,7 @@ async function organizationApi(
             slug: 'beta',
             name: 'BETA',
             can_manage: admin,
+            can_import_panels: false,
             can_manage_people: admin,
             can_manage_access: admin
           }
@@ -179,6 +204,106 @@ async function organizationApi(
   })
 }
 
+for (const access of ['superuser', 'admin', 'visitor'] as const) {
+  test(`empty organization directory for ${access}`, async ({ page }) => {
+    await organizationApi(page, access === 'admin' ? 'dark' : 'light', access)
+    await page.route('**/api/organization/directory/', (route) =>
+      route.fulfill({ json: { can_manage: access !== 'visitor', projects: [], results: [] } })
+    )
+    const people: string[] = []
+    page.on('request', (request) => {
+      if (request.url().includes('/api/organization/people/')) people.push(request.url())
+    })
+    await page.goto('/app/organization')
+    const setup = page.getByRole('link', { name: 'Manage projects', exact: true })
+    if (access === 'visitor') {
+      await expect(page.getByText('Access denied', { exact: true })).toBeVisible()
+    } else {
+      await expect(page.getByText('No active project has Certification enabled.')).toBeVisible()
+      await expect(page.getByText('Access denied', { exact: true })).toHaveCount(0)
+    }
+    expect(people).toEqual([])
+    if (access === 'superuser') {
+      await setup.click()
+      await expect(page).toHaveURL(/\/app\/projects$/)
+    } else {
+      await expect(setup).toHaveCount(0)
+    }
+  })
+}
+
+for (const project of ['ALPHA', 'BETA']) {
+  test(`panel import follows Office for ${project} while shared people import stays available`, async ({
+    page
+  }) => {
+    await organizationApi(page, 'light', 'admin')
+    await page.goto('/app/organization')
+    await expect(page.getByRole('button', { name: 'Import people', exact: true })).toBeVisible()
+    await page.locator('label').getByText('Project organization', { exact: true }).click()
+    await page.getByRole('button', { name: project, exact: true }).click()
+    await page.locator('label').getByText('Panels', { exact: true }).click()
+    await expect(page.getByRole('button', { name: 'New panel', exact: true })).toBeVisible()
+    const upload = page.getByRole('button', { name: 'Import Excel', exact: true })
+    if (project === 'ALPHA') await expect(upload).toBeVisible()
+    else await expect(upload).toHaveCount(0)
+  })
+}
+
+test('panel workbook previews immediately and only commits the corrected file after confirmation', async ({
+  page
+}) => {
+  await organizationApi(page, 'light', 'admin')
+  const calls: string[] = []
+  await page.route('**/api/projects/alpha/organization/panels/imports/**', (route) => {
+    const request = route.request()
+    const confirm = request.url().endsWith('/confirm/')
+    const body = request.postData() ?? ''
+    const corrected = body.includes('corrected.xlsx')
+    calls.push(confirm ? 'confirm' : corrected ? 'corrected' : 'first')
+    if (confirm) {
+      expect(corrected).toBe(true)
+      expect(body).toContain('corrected-token')
+    }
+    return route.fulfill({
+      json: {
+        header_row: 1,
+        created_count: 1,
+        updated_count: 0,
+        unchanged_count: 0,
+        rejected_count: corrected ? 0 : 1,
+        mapped_columns: [{ source: 'Panel', target: 'panel' }],
+        invalid_panels: corrected
+          ? []
+          : [{ row: 3, code: 'INVALID', fields: { panel: 'Missing' } }],
+        unmapped_columns: [],
+        confirmation_token: corrected ? 'corrected-token' : 'first-token'
+      }
+    })
+  })
+  await page.goto('/app/organization')
+  await page.locator('label').getByText('Project organization', { exact: true }).click()
+  await page.getByRole('button', { name: 'ALPHA', exact: true }).click()
+  await page.locator('label').getByText('Panels', { exact: true }).click()
+  await page.getByRole('button', { name: 'Import Excel', exact: true }).click()
+  const chooser = page.waitForEvent('filechooser')
+  await page.getByText('Click or drag a workbook here').click()
+  await (
+    await chooser
+  ).setFiles({
+    name: 'panels.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: Buffer.from('first')
+  })
+  const correction = page.getByRole('button', { name: 'Choose corrected file' })
+  await expect(correction).toBeVisible()
+  expect(calls).toEqual(['first'])
+  await dropWorkbook(correction, 'corrected.xlsx')
+  await expect.poll(() => calls).toEqual(['first', 'corrected'])
+  await expect(page.getByText('Reject: 0')).toBeVisible()
+  await page.getByRole('button', { name: 'Confirm Import' }).click()
+  await expect.poll(() => calls).toEqual(['first', 'corrected', 'confirm'])
+})
+
 test('the read-only directory does not grant access to the people or permissions APIs', async ({
   page
 }) => {
@@ -275,7 +400,7 @@ for (const [width, theme] of [
   [1440, 'dark'],
   [390, 'light']
 ] as const) {
-  test(`people workbook import separates file selection and review in ${theme} at ${width}px`, async ({
+  test(`people workbook import previews picks and drops automatically in ${theme} at ${width}px`, async ({
     page
   }) => {
     await page.setViewportSize({ width, height: 900 })
@@ -300,14 +425,10 @@ for (const [width, theme] of [
     await importPeople.click()
     const dialog = page.getByRole('dialog', { name: 'Import shared people directory' })
     const dropzone = dialog.locator('.people-upload-dropzone')
-    const review = dialog.getByRole('button', { name: 'Upload and review' })
+    await expect(dialog.getByRole('button', { name: 'Upload and review' })).toHaveCount(0)
+    const commit = dialog.getByRole('button', { name: 'Import accepted rows' })
     const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true })
-    await expect(review).toBeDisabled()
-    await expect(review).toBeInViewport({ ratio: 1 })
-    const dropBounds = (await dropzone.boundingBox())!
-    const reviewBounds = (await review.boundingBox())!
-    expect(reviewBounds.y).toBeGreaterThan(dropBounds.y + dropBounds.height)
-    expect(reviewBounds.x).toBeGreaterThan((await cancel.boundingBox())!.x)
+    await expect(commit).toHaveCount(0)
     await cancel.click()
     await expect(dialog).toBeHidden()
     await importPeople.click()
@@ -322,33 +443,21 @@ for (const [width, theme] of [
       buffer: Buffer.from('synthetic workbook')
     })
     await expect(dropzone.getByText('people.xlsx')).toBeVisible()
-
-    await dropzone.evaluate((target) => {
-      const file = new File(['replacement workbook'], 'replacement.xlsx')
-      const event = new Event('drop', { bubbles: true, cancelable: true })
-      Object.defineProperty(event, 'dataTransfer', {
-        value: {
-          items: [
-            {
-              webkitGetAsEntry: () => ({
-                isFile: true,
-                fullPath: '/replacement.xlsx',
-                file: (receive: (value: File) => void) => receive(file)
-              })
-            }
-          ]
-        }
-      })
-      target.dispatchEvent(event)
-    })
-    await expect(dropzone.getByText('replacement.xlsx')).toBeVisible()
-    expect(writes).toEqual([])
-    await review.click()
-    await expect(dialog.getByText('1 accepted · 0 rejected.', { exact: false })).toBeVisible()
+    await expect(commit).toBeEnabled()
+    await expect(commit).toBeInViewport({ ratio: 1 })
+    const dropBounds = (await dropzone.boundingBox())!
+    const commitBounds = (await commit.boundingBox())!
+    expect(commitBounds.y).toBeGreaterThan(dropBounds.y + dropBounds.height)
+    expect(commitBounds.x).toBeGreaterThan((await cancel.boundingBox())!.x)
     expect(writes).toEqual(['preview'])
-    await dialog.getByRole('button', { name: 'Import accepted rows' }).click()
+
+    await dropWorkbook(dropzone, 'replacement.xlsx')
+    await expect(dropzone.getByText('replacement.xlsx')).toBeVisible()
+    await expect(dialog.getByText('1 accepted · 0 rejected.', { exact: false })).toBeVisible()
+    expect(writes).toEqual(['preview', 'preview'])
+    await commit.click()
     await expect(dialog).toBeHidden()
-    expect(writes).toEqual(['preview', 'import'])
+    expect(writes).toEqual(['preview', 'preview', 'import'])
   })
 }
 

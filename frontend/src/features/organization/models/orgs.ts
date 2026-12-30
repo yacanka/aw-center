@@ -2,6 +2,7 @@ export interface IProject {
   slug: string
   name: string
   can_manage: boolean
+  can_import_panels: boolean
   can_manage_people: boolean
   can_manage_access: boolean
 }

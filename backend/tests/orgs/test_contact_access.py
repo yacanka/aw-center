@@ -15,10 +15,40 @@ class ContactAccessTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.actor)
         self.project = Project.objects.create(slug="sample", name="Example")
-        for domain in ("organization", "compliance"):
-            self.project.module_links.create(domain=domain)
+        self.project.module_links.create(domain="certification")
         self.root = "/api/projects/sample/organization/"
         self.person = Person.objects.create(person_id="P1", name="Contact", email="c@example.test")
+
+    def test_project_uploads_require_office_but_directory_is_shared(self):
+        other = Project.objects.create(slug="other", name="Other")
+        other.module_links.create(domain="certification")
+        other.module_links.create(domain="office")
+        for suffix in ("panels/imports/preview/", "panels/imports/confirm/", "people/import/"):
+            with self.subTest(suffix=suffix):
+                blocked = self.client.post(self.root + suffix)
+                self.assertEqual(blocked.status_code, 403, blocked.data)
+                self.assertEqual(blocked.data["code"], "PROJECT_FEATURE_DISABLED")
+        other.module_links.filter(domain="office").delete()
+        # The shared endpoint reaches file validation even when every project has Office off.
+        self.assertEqual(self.client.post("/api/organization/people/import/").status_code, 400)
+        self.project.module_links.create(domain="office")
+        self.assertEqual(self.client.post(self.root + "panels/imports/preview/").status_code, 400)
+
+    def test_organization_manager_has_no_document_grant_and_can_resume_after_reenable(self):
+        ProjectRoleAssignment.objects.create(
+            user=self.user, project=self.project, role="manager", domain="organization",
+        )
+        self.client.force_authenticate(self.user)
+        self.assertFalse(has_compliance_permission(self.user, self.project, "edit"))
+        self.assertFalse(has_compliance_permission(self.user, self.project, "delete"))
+        self.assertEqual(self.client.get(self.root + "panels/").status_code, 200)
+        self.project.module_links.filter(domain="certification").delete()
+        self.assertEqual(self.client.get("/api/projects/").data, [])
+        self.assertEqual(self.client.get(self.root + "panels/").status_code, 403)
+        self.assertEqual(catalog_permissions(self.actor, [self.project]), {})
+        self.project.module_links.create(domain="certification")
+        self.assertEqual(self.client.get(self.root + "panels/").status_code, 200)
+        self.assertFalse(has_compliance_permission(self.user, self.project, "read"))
 
     def test_project_assignment_and_last_contact_removal(self):
         response = self.client.post(self.root + "responsible-assignments/", {

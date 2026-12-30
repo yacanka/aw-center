@@ -21,12 +21,14 @@ describe('people workbook import', () => {
       const notification = vi.fn()
       const finish = vi.fn()
       const error = vi.fn()
+      const requests: string[] = []
       window.$notification = { success: notification, error: vi.fn() } as never
       window.$loadingBar = { start: vi.fn(), finish, error } as never
       const priorAdapter = apiClient.defaults.adapter
       apiClient.defaults.adapter = async (config) => {
         if (config.method === 'post') {
           const isPreview = (config.data as FormData).get('preview') === 'true'
+          requests.push(isPreview ? 'preview' : 'import')
           return {
             config,
             status: 200,
@@ -86,14 +88,16 @@ describe('people workbook import', () => {
         const picker = wrapper.findComponent({ name: 'Upload' })
         expect(picker.props('defaultUpload')).toBe(false)
         expect(wrapper.get('.people-upload-dropzone button').text()).toBe('Choose file')
-        expect(wrapper.get('footer button:last-child').attributes('disabled')).toBeDefined()
+        expect(wrapper.findAll('footer button').map((button) => button.text())).toEqual(['Cancel'])
+        picker.vm.$emit('change', { fileList: [{ file: new File([], 'empty.xlsx') }] })
+        await flushPromises()
+        expect(wrapper.text()).toContain('Choose a non-empty')
+        expect(requests).toEqual([])
         picker.vm.$emit('change', { fileList: [{ file: new File(['workbook'], 'people.xlsx') }] })
         await flushPromises()
         expect(wrapper.get('.people-upload-filename').text()).toBe('people.xlsx')
-        expect(wrapper.text()).not.toContain('1 accepted')
-        expect(finish).not.toHaveBeenCalled()
-        await wrapper.get('footer button:last-child').trigger('click')
-        await flushPromises()
+        expect(requests).toEqual(['preview'])
+        expect(finish).toHaveBeenCalledOnce()
         expect(finishRefresh).toBeUndefined()
         expect(notification).not.toHaveBeenCalled()
         expect(wrapper.text()).toContain('1 accepted')
@@ -103,14 +107,16 @@ describe('people workbook import', () => {
         expect(wrapper.text()).toContain('Choose corrected file')
         expect(popupStore().visible).toBe(false)
         picker.vm.$emit('change', { fileList: [{ file: new File(['new'], 'correction.xlsx') }] })
-        await flushPromises()
+        await wrapper.vm.$nextTick()
         expect(wrapper.find('details').exists()).toBe(false)
         expect(wrapper.text()).not.toContain('Import accepted rows')
-        await wrapper.get('footer button:last-child').trigger('click')
         await flushPromises()
+        expect(requests).toEqual(['preview', 'preview'])
+        expect(wrapper.get('footer button:last-child').text()).toBe('Import accepted rows')
         finish.mockClear()
         await wrapper.get('footer button:last-child').trigger('click')
         await flushPromises()
+        expect(requests).toEqual(['preview', 'preview', 'import'])
         expect(finish).not.toHaveBeenCalled()
         expect(finishRefresh).toBeTypeOf('function')
         expect(popupStore().visible).toBe(true)

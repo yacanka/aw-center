@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { formatApiErrorFeedback, getApiErrorCode, type ErrorFeedback } from '@/shared/api/apiError'
+import { errorText } from '@/shared/api/errorLanguage'
 import PanelReferences from '../components/PanelReferences.vue'
 import { provideOrganizationDirectory } from '../composables/organizationController'
 import { assignmentRemovalNotice, type IPanel } from '../models/orgs'
@@ -13,6 +14,11 @@ const props = defineProps<{ project: string }>()
 const store = provideOrganizationDirectory(props.project)
 const refreshAccess = useRefreshAccess()
 const canManage = computed(() => store.canManageProject(props.project))
+const canImport = computed(
+  () =>
+    canManage.value &&
+    store.getProjects.some((p) => p.slug === props.project && p.can_import_panels)
+)
 const editor = ref<InstanceType<typeof PanelsPopup>>()
 const upload = ref<InstanceType<typeof PanelUpload>>()
 const search = ref('')
@@ -51,10 +57,13 @@ function remove(panel: IPanel) {
   if (panel.id === undefined || deleting.value) return
   const id = panel.id
   window.$dialog.warning({
-    title: 'Delete panel?',
-    content: `Delete ${panel.name} and its responsible assignments? ${assignmentRemovalNotice}`,
-    positiveText: 'Delete panel',
-    negativeText: 'Cancel',
+    title: errorText('Delete panel?', 'Panel silinsin mi?'),
+    content: errorText(
+      `Delete ${panel.name} and its responsible assignments? ${assignmentRemovalNotice}`,
+      `${panel.name} paneli ve sorumlu atamaları silinsin mi? Projedeki son atama kaldırıldığında otomatik okuma izni ve tüm kişisel sertifikasyon izinleri kaldırılır. Grup izinleri korunur.`
+    ),
+    positiveText: errorText('Delete panel', 'Paneli sil'),
+    negativeText: errorText('Cancel', 'Vazgeç'),
     async onPositiveClick() {
       if (deleting.value) return false
       deleting.value = true
@@ -75,27 +84,38 @@ onMounted(load)
 </script>
 <template>
   <OrganizationDirectory
-    title="Panels"
-    description="Manage panels and their ATA chapters for this project."
+    :title="errorText('Panels', 'Paneller')"
+    :description="
+      errorText(
+        'Manage panels and their ATA chapters for this project.',
+        'Bu projenin panellerini ve ATA bölümlerini yönetin.'
+      )
+    "
     :loading="store.isLoading"
     :error="error"
     :count="matches.length"
-    :empty="search ? 'No panels match your search.' : 'No panels in this project.'"
+    :empty="
+      search
+        ? errorText('No panels match your search.', 'Aramanızla eşleşen panel yok.')
+        : errorText('No panels in this project.', 'Bu projede panel yok.')
+    "
     @retry="load"
   >
     <template v-if="canManage" #actions
-      ><n-button @click="upload?.openModal()">Import Excel</n-button
-      ><n-button type="primary" @click="editor?.openModal({ project, name: '', ata: '' }, 'new')"
-        >New panel</n-button
-      ></template
+      ><n-button v-if="canImport" @click="upload?.openModal()">{{
+        errorText('Import Excel', 'Excel’den içe aktar')
+      }}</n-button
+      ><n-button type="primary" @click="editor?.openModal({ project, name: '', ata: '' }, 'new')">{{
+        errorText('New panel', 'Yeni panel')
+      }}</n-button></template
     >
     <template #filters>
       <PanelReferences v-if="linkedPanel" :panel-id="linkedPanel" :project="project" />
       <n-input
         v-model:value="search"
         clearable
-        placeholder="Find a panel or ATA chapter"
-        :input-props="{ 'aria-label': 'Find panels' }"
+        :placeholder="errorText('Find a panel or ATA chapter', 'Panel veya ATA bölümü ara')"
+        :input-props="{ 'aria-label': errorText('Find panels', 'Panel ara') }"
     /></template>
     <n-list-item
       v-for="panel in matches.slice((page - 1) * pageSize, page * pageSize)"
@@ -103,12 +123,18 @@ onMounted(load)
     >
       <div class="record">
         <strong>{{ panel.name }}</strong>
-        <span>{{ chapters(panel) ? 'ATA ' + chapters(panel) : 'No ATA chapters' }}</span>
+        <span>{{
+          chapters(panel)
+            ? 'ATA ' + chapters(panel)
+            : errorText('No ATA chapters', 'ATA bölümü yok')
+        }}</span>
         <n-flex v-if="canManage" size="small"
-          ><n-button size="small" @click="editor?.openModal(panel, 'update')">Edit</n-button
-          ><n-button size="small" quaternary type="error" @click="remove(panel)"
-            >Delete</n-button
-          ></n-flex
+          ><n-button size="small" @click="editor?.openModal(panel, 'update')">{{
+            errorText('Edit', 'Düzenle')
+          }}</n-button
+          ><n-button size="small" quaternary type="error" @click="remove(panel)">{{
+            errorText('Delete', 'Sil')
+          }}</n-button></n-flex
         >
       </div>
     </n-list-item>
@@ -121,5 +147,5 @@ onMounted(load)
         :page-slot="3"
     /></template>
   </OrganizationDirectory>
-  <PanelsPopup ref="editor" /><PanelUpload ref="upload" />
+  <PanelsPopup ref="editor" /><PanelUpload v-if="canImport" ref="upload" />
 </template>

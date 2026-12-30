@@ -18,12 +18,11 @@
       :disabled="loading"
       :max="1"
       accept=".xlsm,.xlsx"
-      @change="selectWorkbook"
+      @change="replaceWorkbook"
     >
       <n-upload-dragger>
-        <n-text style="font-size: 16px">{{
-          pendingFile?.name || 'Click or drag a workbook here'
-        }}</n-text>
+        <n-text v-if="loading" role="status">Checking {{ pendingFile?.name }}…</n-text>
+        <n-button v-else text>Click or drag a workbook here</n-button>
         <n-p depth="3" style="margin: 8px 0 0">
           Only Panel and ATA Chapter columns are imported. One panel may contain multiple ATA values
           separated by commas, semicolons, or new lines.
@@ -37,13 +36,6 @@
       :busy="loading"
       @action="picker?.openOpenFileDialog()"
     />
-    <n-button
-      type="primary"
-      :disabled="!pendingFile || loading"
-      :loading="loading"
-      @click="pendingFile && loadPreview(pendingFile)"
-      >Upload and review</n-button
-    >
   </n-modal>
 
   <n-modal
@@ -93,11 +85,17 @@
       :default-upload="false"
       :show-file-list="false"
       :file-list="[]"
+      :max="1"
       :disabled="confirming || loading"
       accept=".xlsm,.xlsx"
       @change="replaceWorkbook"
     >
-      <n-button :disabled="loading || confirming">{{ replaceLabel }}</n-button>
+      <n-upload-dragger>
+        <n-p depth="3">{{
+          errorText('Drop a corrected workbook here.', 'Düzeltilmiş dosyayı buraya bırakın.')
+        }}</n-p>
+        <n-button :disabled="loading || confirming">{{ replaceLabel }}</n-button>
+      </n-upload-dragger>
     </n-upload>
 
     <template #footer>
@@ -121,7 +119,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import type { DataTableColumns, UploadInst, UploadOnChange } from 'naive-ui'
 import RecoveryAlert from '@/shared/components/RecoveryAlert.vue'
 import { errorText } from '@/shared/api/errorLanguage'
@@ -151,13 +149,6 @@ const preview = ref<PanelImportPreview | null>(null)
 const picker = ref<UploadInst>()
 const replaceLabel = computed(() => errorText('Choose corrected file', 'Düzeltilmiş dosyayı seç'))
 const loadError = ref<ErrorFeedback>('')
-watch(
-  pendingFile,
-  () => {
-    loadError.value = ''
-  },
-  { flush: 'sync' }
-)
 const replaceWorkbook: UploadOnChange = (event) => {
   if (confirming.value || loading.value) return
   reset()

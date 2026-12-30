@@ -29,7 +29,7 @@
         :max="1"
         accept=".xlsm,.xlsx"
         trigger-style="width: 100%"
-        @change="selectWorkbook"
+        @change="onWorkbook"
       >
         <n-upload-dragger class="people-upload-dropzone" :class="{ 'has-workbook': upload }">
           <div v-if="upload" class="people-upload-file">
@@ -37,7 +37,12 @@
               <n-icon :component="DocumentTable24Regular" :size="24" />
             </span>
             <n-text strong class="people-upload-filename">{{ upload.name }}</n-text>
-            <n-button size="small" :disabled="busy" @click.stop="picker?.openOpenFileDialog()">
+            <n-button
+              size="small"
+              :loading="busy && !preview"
+              :disabled="busy"
+              @click.stop="picker?.openOpenFileDialog()"
+            >
               {{ chooseFileLabel }}
             </n-button>
           </div>
@@ -94,16 +99,13 @@
       <n-flex justify="end" size="small">
         <n-button :disabled="busy" @click="closeModal">{{ errorText('Cancel', 'İptal') }}</n-button>
         <n-button
+          v-if="preview"
           type="primary"
-          :disabled="busy || !upload || (preview !== null && !preview.accepted_count)"
+          :disabled="busy || !upload || !preview.accepted_count"
           :loading="busy"
-          @click="submit(!preview)"
+          @click="submit(false)"
         >
-          {{
-            preview
-              ? errorText('Import accepted rows', 'Geçerli satırları içe aktar')
-              : errorText('Upload and review', 'Yükle ve incele')
-          }}
+          {{ errorText('Import accepted rows', 'Geçerli satırları içe aktar') }}
         </n-button>
       </n-flex>
     </template>
@@ -111,8 +113,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { NModal, NUpload, useThemeVars, type UploadInst } from 'naive-ui'
+import { computed, ref } from 'vue'
+import { NModal, NUpload, useThemeVars, type UploadInst, type UploadOnChange } from 'naive-ui'
 import { ArrowUpload24Regular, DocumentTable24Regular } from '@vicons/fluent'
 import { errorText } from '@/shared/api/errorLanguage'
 import { useWorkbookSelection } from '@/shared/composables/useWorkbookSelection'
@@ -172,15 +174,14 @@ defineExpose({
   openModal
 })
 
-watch(
-  upload,
-  () => {
-    preview.value = null
-  },
-  { flush: 'sync' }
-)
+const onWorkbook: UploadOnChange = (event) => {
+  if (busy.value) return
+  preview.value = null
+  selectWorkbook(event)
+  if (upload.value) void submit(true)
+}
 
-async function submit(isPreview = false) {
+async function submit(isPreview: boolean) {
   if (!upload.value || busy.value || (!isPreview && !preview.value?.accepted_count)) return
   busy.value = true
   const formData = new FormData()
@@ -194,6 +195,7 @@ async function submit(isPreview = false) {
       preview.value = res
     } else {
       // A directory refresh failure cannot undo an already committed import.
+      preview.value = null
       resetWorkbook()
       closeModal()
       if (res.rejected.length) {

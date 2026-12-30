@@ -53,13 +53,14 @@ def directory(request):
     admin = access_admin(user)
     managers = set(authorized_project_ids(user, "organization", "manager"))
     people = admin or user.has_perm("orgs.manage_people_directory")
-    projects = enabled_for_module("organization")
+    projects = enabled_for_module("organization").prefetch_related("module_links")
     options = []
     for project in projects:
         manage = admin or project.pk in managers
         options.append({
             "slug": project.slug, "name": project.name, "can_manage": manage,
             "can_manage_people": manage and people, "can_manage_access": admin,
+            "can_import_panels": manage and any(link.domain == "office" for link in project.module_links.all()),
         })
     assignments = ResponsibleAssignment.objects.filter(project__in=projects).select_related(
         "person", "project", "panel", "ata_chapter",

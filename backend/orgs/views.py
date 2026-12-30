@@ -18,7 +18,7 @@ from awcenter.file_security import EXCEL_POLICY, OOXML_WORKBOOK_POLICY, validate
 from utils.arrays import find_missing_elements
 
 from .contact_access import access_admin, check_version, record
-from .access_policy import authorized_project_ids, enabled_for_module, require_project_role
+from .access_policy import authorized_project_ids, enabled_for_module, require_project_features, require_project_role
 from .models import Panel, Person, Project, ProjectRoleAssignment, ResponsibleAssignment
 from .panel_imports import (
     PanelImportColumnsMissing,
@@ -83,7 +83,7 @@ class ProjectOrganizationMixin:
             slug=kwargs["project_slug"],
             enabled=True,
         )
-        if access_admin(request.user) and self.project.module_links.filter(domain="organization").exists():
+        if access_admin(request.user) and self.project.module_links.filter(domain="certification").exists():
             return
         required_role = (
             ProjectRoleAssignment.Role.VIEWER
@@ -127,6 +127,7 @@ class PanelImportPreviewView(ProjectOrganizationMixin, APIView):
     """Inspect a panel workbook without changing project data."""
 
     def post(self, request, project_slug):
+        require_project_features(self.project, "certification", "office")
         uploaded_file = validate_request_upload(request, "file", OOXML_WORKBOOK_POLICY)
         plan = prepare_panel_import(uploaded_file, self.project)
         if plan.mapping["missing_columns"]:
@@ -154,6 +155,7 @@ class PanelImportConfirmView(ProjectOrganizationMixin, APIView):
     """Apply only the exact panel workbook reviewed in preview."""
 
     def post(self, request, project_slug):
+        require_project_features(self.project, "certification", "office")
         uploaded_file = validate_request_upload(request, "file", OOXML_WORKBOOK_POLICY)
         fingerprint = verify_panel_import_confirmation(
             request.data.get("confirmation_token"),
@@ -293,6 +295,7 @@ class UploadPeople(APIView):
             project = get_object_or_404(enabled_for_module("organization"), slug=project_slug)
             if not access_admin(request.user):
                 require_project_role(request.user, project, "organization", "manager")
+            require_project_features(project, "certification", "office")
         _require_directory_manager(request.user)
 
         excel_file = validate_request_upload(request, "file", EXCEL_POLICY)
