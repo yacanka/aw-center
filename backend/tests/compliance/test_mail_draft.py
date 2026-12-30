@@ -20,9 +20,11 @@ from orgs.models import (
 class MailDraftTests(TestCase):
     def setUp(self):
         self.project = Project.objects.create(slug="sample", name="Örnek")
-        self.project.module_links.create(domain="compliance")
+        self.project.module_links.create(domain="certification")
+        self.project.module_links.create(domain="office")
         self.other = Project.objects.create(slug="other", name="Other")
-        self.other.module_links.create(domain="compliance")
+        self.other.module_links.create(domain="certification")
+        self.other.module_links.create(domain="office")
         self.user = get_user_model().objects.create_user("viewer")
         self.grant = ProjectRoleAssignment.objects.create(
             project=self.project, user=self.user, domain="compliance", role="viewer",
@@ -120,8 +122,6 @@ class MailDraftTests(TestCase):
         self.assertEqual(self.client.get(self.url).status_code, 403)
 
     def test_admin_settings_apply_to_future_drafts_in_one_project_only(self):
-        self.project.module_links.create(domain="organization")
-        self.other.module_links.create(domain="organization")
         self.assign("AS", "contact@example.test")
         settings_url = "/api/projects/sample/organization/mail-settings/"
         self.assertEqual(self.client.get(settings_url).status_code, 403)

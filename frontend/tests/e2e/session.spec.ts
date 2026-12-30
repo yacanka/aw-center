@@ -220,7 +220,7 @@ for (const [theme, width] of [
               slug: 'mmu',
               name: 'MMU',
               selection: { order: 0, label: 'MMU', group: null },
-              capabilities: ['compliance'],
+              capabilities: ['certification', 'office', 'doors'],
               roles: { compliance: 'viewer', organization: null, jira: null }
             }
           ])
@@ -788,10 +788,8 @@ for (const theme of ['light', 'dark'] as const) {
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         buffer: Buffer.from('mocked-workbook')
       })
-      const review = page.getByRole('button', { name: 'Upload and review' })
-      await expect(review).toBeEnabled()
-      expect(previewsRequested).toBe(0)
-      await review.click()
+      await expect(page.getByRole('button', { name: 'Upload and review' })).toHaveCount(0)
+      await expect.poll(() => previewsRequested).toBe(1)
       const progress = page.getByRole('progressbar', { name: 'Import progress' })
       await expect(progress).toHaveAttribute('aria-valuenow', '53')
       await expect(page.getByText('Validating documents…', { exact: true })).toBeVisible()
@@ -1232,7 +1230,7 @@ async function routeComplianceImportProject(
       {
         slug: 'aesa',
         name: 'AESA',
-        capabilities: ['compliance'],
+        capabilities: ['certification', 'office', 'doors'],
         roles: { compliance: role, organization: null, jira: null }
       }
     ])

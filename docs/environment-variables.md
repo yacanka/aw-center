@@ -155,7 +155,7 @@ Eski dosyalardaki `FRONTEND_RESET_URL` ve `FRONTEND_INVITATION_URL` değerleri h
 | `TRUST_PROXY_HEADERS` | Proxy üzerinden gelen protokol ve host bilgilerine güvenir. Windows’ta kapalı kalır. | True / False | Yalnız container `True` |
 | `TRUSTED_PROXY_COUNT` | İstemci IP’sini belirlerken güvenilen proxy sayısı. Windows’ta sıfır kalır. | Proxy sayısı | Container `1`, diğerleri `0` |
 | `DOORS_WORKER_LOCK_FILE` | Aynı Windows oturumunda ikinci DOORS worker’ını önleyen kilit dosyası. | Dosya yolu | `%LOCALAPPDATA%/AWCenter/state/doors-worker.lock` |
-| `COVER_PAGE_TEMPLATE_PATH` | Kapak sayfası oluşturulurken kullanılacak dosya. | DOCX yolu | `CUSTOM_TEMPLATE_DIR/cover_page_template.docx` |
+| `COVER_PAGE_TEMPLATE_PATH` | Excel’den toplu kapak üretiminde ve Compliance Docs’ta proje şablonu seçilmediğinde kullanılan ortak dosya. | DOCX yolu | `CUSTOM_TEMPLATE_DIR/cover_page_template.docx` |
 | `AWCENTER_ENV_FILE` | Özel profili süreçten veya `backend/.env` içinden seçer. Manager’a aktarılan dosyaya eklemeyin. | Dosya yolu | `backend/.env` |
 | `AWCENTER_TLS_CERT_FILE` | Bağımsız başlatıcı, üretim denetimine sertifika yolunu iletir. `--tls-cert-file` ile seçilir. | Dosya yolu | Boş |
 | `AWCENTER_TLS_KEY_FILE` | Bağımsız başlatıcı, üretim denetimine özel anahtar yolunu iletir. `--tls-key-file` ile seçilir. | Dosya yolu | Boş |

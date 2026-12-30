@@ -49,8 +49,8 @@ class QualityViewsTests(TestCase):
     def setUp(self):
         self.today = timezone.localdate()
         self.project = Project.objects.create(name="Project", slug="sample")
-        self.project.module_links.create(domain="compliance")
-        self.project.module_links.create(domain="organization")
+        self.project.module_links.create(domain="certification")
+        self.project.module_links.create(domain="office")
         self.panel = Panel.objects.create(project=self.project, name="Systems", ata="27")
         self.user = get_user_model().objects.create_user("reader")
         self.grant = ProjectRoleAssignment.objects.create(
@@ -70,13 +70,30 @@ class QualityViewsTests(TestCase):
             status="custom", target_date=self.today,
         )
         foreign = Project.objects.create(name="Foreign", slug="foreign")
-        foreign.module_links.create(domain="compliance")
+        foreign.module_links.create(domain="certification")
+        foreign.module_links.create(domain="office")
         self.foreign_doc = ComplianceDocument.objects.create(
             project=foreign, document_name="Hidden", cover_page=CoverPage.objects.create(project=foreign),
         )
 
     def check(self, **data):
         return self.client.post(self.root + "quality/check/", data, format="json")
+
+    def test_office_disabled_keeps_register_and_quality_checks_but_blocks_all_office_files(self):
+        self.project.module_links.filter(domain="office").delete()
+        self.grant.role = "editor"
+        self.grant.save()
+        self.assertEqual(self.client.get(self.root).status_code, 200)
+        self.assertEqual(self.check().status_code, 200)
+        for method, paths in (
+            (self.client.get, ("export/", f"{self.late.pk}/cover-page/", "dashboard/presentation/")),
+            (self.client.post, ("imports/preview/", "imports/confirm/", "quality/export/")),
+        ):
+            for path in paths:
+                with self.subTest(path=path):
+                    response = method(self.root + path)
+                    self.assertEqual(response.status_code, 403)
+                    self.assertEqual(response.data["code"], "PROJECT_FEATURE_DISABLED")
 
     def test_scopes_counts_delivery_and_download(self):
         result = self.check(scope="project").data
@@ -85,7 +102,8 @@ class QualityViewsTests(TestCase):
         subset = self.check(scope="filtered", filters={"moc": ["6"], "dashboard_delivery": "delayed"})
         self.assertEqual(subset.data["checked"], 1)
         self.assertEqual(subset.data["results"][0]["document_id"], str(self.late.pk))
-        self.assertEqual(self.check(scope="selected", ids=[str(self.foreign_doc.pk)]).data["checked"], 0)
+        for ids in ([str(self.foreign_doc.pk)], [str(self.late.pk), str(self.foreign_doc.pk)]):
+            self.assertEqual(self.check(scope="selected", ids=ids).status_code, 400)
         self.assertEqual(self.check(scope="selected", ids=[]).status_code, 400)
         self.assertEqual(self.check(scope="filtered", filters={"cat": [None]}).status_code, 400)
         for delivery, count in (("issued", 0), ("remaining", 2), ("all", 2), ("approved", 0), ("delayed", 1)):

@@ -109,9 +109,11 @@ def _validate_schema(db):
 
 def _visible_projects(db):
     rows = db.execute("""
-        SELECT p.id, p.slug, p.name, p.label, p."order", p.artwork, g.key AS group_key, g.label AS group_label
+        SELECT p.id, p.slug, p.name, p.label, p."order", p.artwork, g.key AS group_key, g.label AS group_label,
+               EXISTS(SELECT 1 FROM orgs_projectcapability AS f
+                      WHERE f.project_id = p.id AND f.domain = 'office') AS office
         FROM orgs_project AS p
-        JOIN orgs_projectcapability AS c ON c.project_id = p.id AND c.domain = 'compliance'
+        JOIN orgs_projectcapability AS c ON c.project_id = p.id AND c.domain = 'certification'
         LEFT JOIN orgs_projectgroup AS g ON g.id = p.group_id
         WHERE p.enabled = 1
         ORDER BY p."order", p.name, p.id
@@ -150,8 +152,9 @@ def _selection(row):
     return selection
 
 
-def _project_id(db, slug):
-    if (row := _visible_projects(db).get(slug)) is not None:
+def _project_id(db, slug, *, require_office=False):
+    row = _visible_projects(db).get(slug)
+    if row is not None and (not require_office or row["office"]):
         return row["id"]
     raise ProjectNotFound("This Certification Dashboard project is unavailable.")
 
@@ -288,7 +291,7 @@ class DashboardReader:
             raise DashboardReadError("The selected AW Center database could not be read.") from exc
 
     def projects(self):
-        """Validate the source and return enabled projects with the installed compliance capability."""
+        """Validate the source and return enabled projects with the Certification feature."""
         with self._snapshot() as (db, schema):
             if self.immutable:
                 # Verify the copied register pages before replacing the last good backup.
@@ -301,6 +304,7 @@ class DashboardReader:
                     "slug": slug,
                     "name": row["name"],
                     "selection": _selection(row),
+                    "office": bool(row["office"]),
                 }
                 for slug, row in _visible_projects(db).items()
             ]
@@ -324,7 +328,7 @@ class DashboardReader:
     def presentation(self, slug):
         # This offline reader cannot verify live Organization grants for personal names.
         with self._snapshot() as (db, layout):
-            project_id = _project_id(db, slug)
+            project_id = _project_id(db, slug, require_office=True)
             now = datetime.now(timezone.utc)
             statuses = db.execute(
                 "SELECT value, label FROM compliance_documentstatus WHERE project_id = ? ORDER BY label, value",

@@ -35,6 +35,7 @@ for (const [width, theme] of [
       projects: [
         {
           slug: 'blok30',
+          office: true,
           name: 'Blok 30',
           has_tc_certificate: true,
           selection: {
@@ -46,6 +47,7 @@ for (const [width, theme] of [
         },
         {
           slug: 'aesa',
+          office: false,
           name: 'AESA',
           selection: {
             order: 14,
@@ -56,11 +58,13 @@ for (const [width, theme] of [
         },
         {
           slug: 'bkm',
+          office: false,
           name: 'BKM',
           selection: { order: 17, label: 'BKM', group: null }
         },
         {
           slug: 'hrj',
+          office: false,
           name: 'HRJ',
           selection: {
             order: 1,
@@ -71,6 +75,7 @@ for (const [width, theme] of [
         },
         {
           slug: 'ogm_sah_10_ton_gmh',
+          office: false,
           name: 'OGM SAH / 10 TON GMH',
           selection: {
             order: 10,

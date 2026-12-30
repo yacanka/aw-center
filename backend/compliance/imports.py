@@ -13,7 +13,7 @@ from django.core import signing
 from django.db import IntegrityError
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
-from orgs.access_policy import has_compliance_permission, require_compliance_permission
+from orgs.access_policy import has_compliance_permission, require_compliance_permission, require_project_features
 from orgs.models import normalize_panel_name
 
 from awcenter.file_security import calculate_upload_sha256
@@ -672,6 +672,7 @@ def prepare_tabular_plan(
     )
     report_import_progress(request, "checking")
     if lock_existing:
+        require_project_features(project, "doors" if doors else "office")
         require_compliance_permission(request.user, project, "read")
         require_compliance_permission(request.user, project, "integrate" if doors else "add")
     planned, warnings, snapshot, skipped = _plan_authorized_rows(

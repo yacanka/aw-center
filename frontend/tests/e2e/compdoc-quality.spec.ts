@@ -37,7 +37,7 @@ for (const [theme, width] of [
           {
             slug: 'sample',
             name: 'Sample',
-            capabilities: ['compliance'],
+            capabilities: ['certification', 'office', 'doors'],
             roles: { compliance: 'viewer', jira: null, organization: null }
           }
         ]

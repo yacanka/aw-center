@@ -286,6 +286,11 @@ def _valid_references(parts, by_id):
     for part in parts:
         uid = part.key("id")
         if uid and uid not in by_id:
+            # Fail the batch without revealing whether a missing ID exists in another project.
+            if len(parts) > 1:
+                raise ValidationError({
+                    "id": "Choose documents from this project only.", "code": "IMPORT_DOCUMENT_NOT_FOUND",
+                })
             part.reject_identity("id", "Document UUID does not exist in this project.", "IMPORT_DOCUMENT_NOT_FOUND")
         elif uid and "company" not in part.values:
             # Older workbooks did not export this column. Resolve it before grouping.

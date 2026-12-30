@@ -43,7 +43,7 @@ def seed(path, count, *, legacy=False):
             INSERT INTO orgs_projectgroup VALUES (1, 'sample', 'Sample group');
             INSERT INTO orgs_project VALUES (1, 'demo_tc', 'Test project', 1, 'TC', 3, '', 1);
             INSERT INTO orgs_project VALUES (2, 'other', 'Other', 1, '', 1, '', NULL);
-            INSERT INTO orgs_projectcapability VALUES (1, 'compliance'), (2, 'jira');
+            INSERT INTO orgs_projectcapability VALUES (1, 'certification'), (1, 'office'), (2, 'jira');
             INSERT INTO orgs_panel VALUES (1, 1, 'Test panel', '27');
             INSERT INTO compliance_coverpage VALUES (1, 1, 'T-1', '1');
             INSERT INTO compliance_documentstatus VALUES (1, 'to_be_issued', 'To be issued');
@@ -169,7 +169,7 @@ def run(directory, count, share=None, *, legacy=False):
         initial = query('projects')
         assert initial['source_kind'] == ('backup' if share else 'local')
         project = {
-            'slug': 'demo_tc', 'name': 'Test project',
+            'slug': 'demo_tc', 'name': 'Test project', 'office': True,
             'selection': {'order': 3, 'label': 'TC', 'artwork': artwork_key,
                           'group': {'key': 'sample', 'label': 'Sample group'}},
         }

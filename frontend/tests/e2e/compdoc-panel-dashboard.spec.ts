@@ -54,7 +54,7 @@ for (const theme of ['light', 'dark'] as const) {
             {
               slug: 'mmu',
               name: 'MMU',
-              capabilities: ['compliance'],
+              capabilities: ['certification', 'office', 'doors'],
               roles: { compliance: 'manager', jira: null, organization: null },
               selection: { order: 0, label: 'MMU', group: null },
               has_tc_certificate: hasCertificate
@@ -62,7 +62,7 @@ for (const theme of ['light', 'dark'] as const) {
             {
               slug: 'bkm',
               name: 'BKM',
-              capabilities: ['compliance'],
+              capabilities: ['certification', 'office', 'doors'],
               roles: { compliance: 'manager', jira: null, organization: null },
               selection: { order: 17, artwork: projectImageKey, label: 'BKM', group: null }
             }
@@ -74,7 +74,7 @@ for (const theme of ['light', 'dark'] as const) {
               slug: 'mmu',
               name: 'MMU',
               enabled: true,
-              capabilities: ['compliance'],
+              capabilities: ['certification', 'office', 'doors'],
               roles: { compliance: 'manager', jira: null, organization: null },
               configuration: {}
             }

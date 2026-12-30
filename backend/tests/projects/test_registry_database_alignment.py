@@ -3,7 +3,6 @@
 from tests.fixtures.workflow import CatalogTestMixin
 
 from django.core.management import call_command
-from django.core.management.base import CommandError
 from django.test import TestCase
 
 from orgs.models import Project
@@ -46,10 +45,9 @@ class ProjectRegistryDatabaseAlignmentTests(CatalogTestMixin, TestCase):
         self.assertEqual(project.name, "Hürjet")
         self.assertFalse(project.enabled)
 
-    def test_project_without_modules_fails_and_is_not_rewritten(self):
+    def test_project_without_features_is_valid_and_is_not_rewritten(self):
         project = Project.objects.create(name="Unknown", slug="unknown")
-        with self.assertRaisesMessage(CommandError, "unknown"):
-            call_command("check_project_registry")
+        call_command("check_project_registry")
         self.assertFalse(project.module_links.exists())
 
     def test_missing_historical_code_does_not_trigger_reseeding(self):

@@ -9,46 +9,59 @@ the catalog under **Administration → Projects** (`/app/projects`). A project r
 alone does not grant these controls.
 
 1. Add the first project manually or import a reviewed catalog. Choose a stable
-   lowercase code, display name and at least one of `jira`, `compliance` or
-   `organization`. A code cannot be edited after creation. Disable a project
+   lowercase code and display name. A code cannot be edited after creation. Disable a project
    to keep its records and history while withdrawing normal access.
 2. Set the display order, optional group and short label. The picker uses the
    project name when the short label is blank. Use the same group key and title
    for all members. A new project receives one protected `Unknown` status.
-3. Use the **Proje** tab to select modules. Set the optional DOORS module
-   path and independent Numaratör formats under **Entegrasyonlar**. JIRA and
-   DCC options appear when the JIRA module is selected.
-4. Assign user roles separately. Enabling a module never grants access by itself.
-   Verify the project with a user who has the intended domain role.
+3. Open **Proje özellikleri**. New forms select **Sertifikasyon** and **Office**.
+   Clear both to save a project with no features. The enabled switch remains
+   independent. Configure DOORS paths and JIRA mappings under their selections.
+   Select **Numaratör** to show the format codes. Clearing it preserves the codes
+   and stops using them. After saving **Sertifikasyon**, reopen the project to
+   manage its TC certificate, choose a cover template and edit TC/STC targets
+   for an active project. Existing projects open with all sections collapsed.
+4. Assign roles separately. Certification enables documents and organization.
+   The `compliance` and `organization` roles stay separate. Linked responsible
+   contacts automatically receive document read access in that project.
+   Enabling a feature never assigns a role.
 5. Open the project again to review changes. If another administrator saved a newer
    version, reload it and review the differences before saving. The catalog is read
    from the database without restarting the web process or workers.
 
 ## Move project definitions between installations
 
-Use **Projeler** to export a catalog, or obtain the separately delivered
-`output/project-catalog/aw-center-projects.v1.json` starter file. It contains
-27 projects (18 enabled, 9 disabled). Use the supplied SHA-256 digest to verify
-the starter file. The application never imports it on startup.
+Export `aw-center-projects.v2.json` from **Projeler**. The seven feature keys are
+`certification`, `office`, `doors`, `jira`, `docproof`, `teamcenter` and `numarator`.
+The database upgrade enables `numarator` for projects with certification and
+existing format codes. When importing an older v2 file, include `numarator` in
+`capabilities` for each project that should use its format codes.
+An explicit empty `capabilities` array is allowed. Issue check sources are
+derived from the features. Do not submit a separate `issue_check_providers` field.
+
+Use a fresh database for this release. The migration stops on legacy document
+or organization feature assignments or stored issue provider settings. Keep
+the old database and private files intact. There is no import of v1 catalogs
+or automatic conversion of assignments.
 
 Preview the UTF-8 JSON file (up to 2 MiB, 1–1,000 rows) and review the changes
 by project code. Select only the new or changed rows to apply. Confirmation is
 bound to the administrator, file and preview for ten minutes. If the file or
 affected records change, generate another preview. A failed confirmation rolls
-back the selection. A second preview of the same starter file immediately after
-a full import should report 27 unchanged rows.
+back the selection. A second preview of the same file immediately after a
+full import should report unchanged rows.
 
 A minimal synthetic import looks like this.
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "projects": [
     {
       "slug": "demo_tc",
       "name": "Example certification",
       "enabled": true,
-      "capabilities": ["compliance"],
+      "capabilities": ["certification", "office"],
       "order": 3,
       "label": "TC",
       "group": {"key": "demo", "label": "Example"}
@@ -65,27 +78,37 @@ Back up the database and private files together.
 
 ## Configure integrations and shared settings
 
-- Verify private mappings after import. The starter file leaves unknown values
-  for the operator to supply. Previous private mapping files are not read at
+- Verify private mappings after import. Previous private mapping files are not read at
   runtime. Enter approved values in **Projeler** or use the versioned import
   format. Retain the original files privately until the results are verified.
-- Use a unique `jira_component` and up to 20 `aliases`. Matching normalizes
+- Use a unique `jira_component`. The editor preserves existing aliases. The
+  versioned import supports up to 20 `aliases`. Matching normalizes
   whitespace at the edges, case and Turkish dotted I. Select a supported
   `dcc_controller`, `dcc_label`, `dcc_template_name` and `mail_template_name`
-  where required. DOCX templates must be plain filenames under `CUSTOM_TEMPLATE_DIR`.
+  where required. DCC templates must be plain filenames under `CUSTOM_TEMPLATE_DIR`.
   Install actual templates separately. Regenerate outstanding previews after changes.
-- Enter `numarator_formats` as an array of authorized format codes. Configure at
+  Watcher reminders use a built-in layout and ignore the saved `mail_template_name`.
+- Enable `numarator` and enter `numarator_formats` as an array of authorized format codes. Configure at
   least one enabled project before turning on `NUMARATOR_BASE_URL`. Production
   checks report `E028` if the service is enabled without a format mapping.
 - Upload a TC certificate PDF (up to 20 MiB) to its project. The system stores
   it privately, verifies size and SHA-256 on download and embeds only authorized
   PDFs in the [Windows dashboard](compliance-dashboard.md). Download a new
   executable after a certificate update.
-- Configure approved `\\server\share` roots in shared settings. An empty list
-  requires confirmation for new network locations. Configure all three shared
-  cover-page values together (`match_text`, `match_label`, `default_label`).
-  The first workbook row determines the label for the entire ZIP using a
-  case-insensitive substring match.
+- Under **Sertifikasyon → Kapak sayfası şablonu**, drop or select a passive DOCX
+  (up to 20 MiB). The upload immediately replaces the project's previous template.
+  The private file stays on this installation and is excluded from catalog transfers.
+  With Office enabled, right-click a saved document in Compliance Docs and choose
+  **Create cover page**. The existing cover fields, such as `{{ cover_page_number }}`,
+  are filled as plain text. Unknown placeholders remain visible. If the project
+  has no template, the shared or built-in cover is used. An unreadable project
+  template blocks generation until replaced. Excel batches use the shared settings.
+- As a superuser, open **Document Tools → Cover Page → Kapak ayarları**.
+  Set the search text, matching label and default label together. If the
+  first data row's `Cover Page Number` contains the search text, ignoring case,
+  the matching label applies to the entire ZIP. Otherwise the default label
+  applies. Compliance Docs checks the selected document's cover number for
+  individual covers. The label rule applies to all users.
 
 ## DDF policy file
 

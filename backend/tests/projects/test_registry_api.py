@@ -46,7 +46,8 @@ class ProjectRegistryApiTests(CatalogTestMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data), 1)
         project = response.data[0]
-        self.assertEqual(set(project), SAFE_KEYS)
+        self.assertEqual(set(project), SAFE_KEYS | {"issue_check_providers"})
+        self.assertEqual(project["issue_check_providers"], ["docproof", "teamcenter"])
         self.assertEqual(project["slug"], "hys")
         self.assertEqual(project["roles"]["compliance"], "editor")
         self.assertIsNone(project["roles"]["jira"])
@@ -133,7 +134,7 @@ class ProjectRegistryApiTests(CatalogTestMixin, TestCase):
                 )
                 catalog = self.client.get("/api/projects/").data
                 self.assertEqual([item["slug"] for item in catalog], [slug])
-                self.assertEqual(set(catalog[0]["capabilities"]), {"compliance", "organization"})
+                self.assertEqual(set(catalog[0]["capabilities"]), {"certification", "office", "doors", "docproof", "teamcenter"})
                 self.assertEqual(catalog[0]["roles"]["compliance"], "viewer")
                 self.assertIsNone(catalog[0]["roles"]["jira"])
                 self.assertEqual(self.client.get(url).status_code, 200)
@@ -188,7 +189,8 @@ class ProjectRegistryApiTests(CatalogTestMixin, TestCase):
         for project in projects.values():
             for domain, role in project["roles"].items():
                 with self.subTest(slug=project["slug"], domain=domain):
-                    self.assertEqual(role is not None, domain in project["capabilities"])
+                    feature = "jira" if domain == "jira" else "certification"
+                    self.assertEqual(role is not None, feature in project["capabilities"])
 
     def test_overview_enforces_scope_and_redacts_values_even_for_staff(self):
         url = "/api/projects/overview/"

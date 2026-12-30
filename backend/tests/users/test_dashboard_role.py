@@ -77,7 +77,7 @@ class DashboardRoleTests(CatalogTestMixin, TestCase):
 
         response = self.client.get("/api/projects/")
         self.assertEqual(response.data, [{
-            "slug": "hys", "name": "HYS", "capabilities": ["compliance"],
+            "slug": "hys", "name": "HYS", "capabilities": ["certification", "office", "doors", "docproof"],
             "selection": {"order": 13, "label": "HYS", "group": {"key": "ozgur", "label": "Özgür"}},
             "roles": {"compliance": "viewer", "organization": None, "jira": None},
         }])
@@ -169,7 +169,11 @@ class DashboardRoleTests(CatalogTestMixin, TestCase):
         upstream.assert_not_called()
         ProjectRoleAssignment.objects.filter(user=self.user, project=self.project).update(role="editor")
         self.assertEqual(self.client.get(url, {"document_no": "VISIBLE", "project_slug": self.other_project.slug}).status_code, 403)
-        response = self.client.get(url, {"document_no": "VISIBLE"})
+        self.assertEqual(self.client.get(url, {"document_no": "VISIBLE"}).status_code, 403)
+        mixed = {"document_no": "VISIBLE", "project_slug": [self.other_project.slug, self.project.slug]}
+        self.assertEqual(self.client.get(url, mixed).status_code, 400)
+        upstream.assert_not_called()
+        response = self.client.get(url, {"document_no": "VISIBLE", "project_slug": self.project.slug})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data, "B")
         upstream.assert_called_once_with("VISIBLE", owner=self.user)
@@ -194,6 +198,7 @@ class DashboardRoleTests(CatalogTestMixin, TestCase):
             response = self.client.post(url, {"module_path": module}, format="json", **headers)
             self.assertEqual(response.status_code, 201, response.data)
             job = Job.objects.get(pk=response.data["id"])
+            self.assertEqual(job.parameters["project_slug"], self.project.slug)
             encoded = json.dumps({
                 "type": "doors_module_export", "schema_version": 1, "module_path": module,
                 "columns": ["Title"], "count": 1, "results": [{"attributes": {"Title": "Document"}}],

@@ -9,8 +9,10 @@ from django.db.models.deletion import ProtectedError
 from django.db.models.signals import post_delete, pre_delete
 from django.dispatch import receiver
 
+from jobs.storage import private_job_storage
 
 from .ata import is_single_line, normalize_ata_chapter, validate_ata_chapter
+from .project_catalog import PROJECT_FEATURES
 from .doors_paths import MAX_DOORS_PATH_LENGTH, validate_doors_folder_path, validate_doors_module_path
 
 
@@ -70,7 +72,7 @@ class ProjectCapability(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=("domain", "project"), name="unique_project_module"),
-            models.CheckConstraint(condition=Q(domain__in=("jira", "organization", "compliance")),
+            models.CheckConstraint(condition=Q(domain__in=PROJECT_FEATURES),
                                    name="supported_project_domain"),
         ]
 
@@ -84,8 +86,8 @@ class ProjectConfiguration(models.Model):
     doors_module_path = models.CharField(
         max_length=MAX_DOORS_PATH_LENGTH, blank=True, validators=[validate_doors_module_path],
     )
+    doors_module_path_editable = models.BooleanField(default=True)
     numarator_formats = models.JSONField(default=list, blank=True)
-    issue_check_providers = models.JSONField(default=list, blank=True)
 
 
 class DoorsExportTarget(models.Model):
@@ -94,9 +96,14 @@ class DoorsExportTarget(models.Model):
     project = models.ForeignKey(Project, related_name="doors_export_targets", on_delete=models.CASCADE)
     database_id = models.CharField(max_length=128)
     folder_path = models.CharField(max_length=MAX_DOORS_PATH_LENGTH, validators=[validate_doors_folder_path])
+    managed_by_project = models.BooleanField(default=False, editable=False)
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=("database_id", "folder_path"), name="orgs_doors_export_target_unique")]
+        constraints = [
+            models.UniqueConstraint(fields=("database_id", "folder_path"), name="orgs_doors_export_target_unique"),
+            models.UniqueConstraint(fields=("project",), condition=Q(managed_by_project=True),
+                                    name="orgs_one_managed_doors_target"),
+        ]
 
     def __str__(self):
         return f"{self.project}: {self.folder_path}"
@@ -123,12 +130,22 @@ class ProjectCertificate(models.Model):
     version = models.PositiveIntegerField()
 
 
+class ProjectCoverTemplate(models.Model):
+    """Private Word template for single-document covers in Compliance Docs."""
+
+    project = models.OneToOneField(Project, related_name="cover_template", on_delete=models.CASCADE)
+    name = models.CharField(max_length=180)
+    source = models.FileField(storage=private_job_storage, upload_to="project-cover-templates")
+    sha256 = models.CharField(max_length=64)
+
+
 class CatalogSettings(models.Model):
-    """Shared cover rules and trusted shares for this installation (pk=1)."""
+    """Shared cover rules for this installation (pk=1)."""
 
     match_text = models.CharField(max_length=255, blank=True)
     match_label = models.CharField(max_length=255, blank=True)
     default_label = models.CharField(max_length=255, blank=True)
+    # Retain historical settings without using or exposing them in the application.
     dashboard_shares = models.JSONField(default=list, blank=True)
     version = models.PositiveIntegerField(default=0)
 

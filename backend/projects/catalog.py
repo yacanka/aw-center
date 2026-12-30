@@ -11,13 +11,13 @@ from orgs.doors_paths import MAX_DOORS_PATH_LENGTH, validate_doors_module_path
 from orgs.models import (
     Project, ProjectCapability, ProjectChange, ProjectComponent, ProjectConfiguration, ProjectGroup,
 )
-from orgs.project_catalog import ARTWORK_KEY
+from orgs.project_catalog import ARTWORK_KEY, PROJECT_FEATURES
 from .artwork import validate_artwork
 
 from .configuration import (
     CONFIGURATION_FIELDS, catalog_queryset, domains, integration_values, normalize_component,
 )
-from .constants import ALLOWED_PROJECT_CAPABILITIES, ISSUE_CHECK_PROVIDERS
+from .doors_targets import sync_export_target
 from .tc_certificates import has_project_certificate
 
 
@@ -62,7 +62,7 @@ class ProjectInput(StrictSerializer):
     name = Text(max_length=255)
     enabled = serializers.BooleanField(default=True)
     capabilities = serializers.ListField(
-        child=serializers.ChoiceField(choices=sorted(ALLOWED_PROJECT_CAPABILITIES)), allow_empty=False, max_length=3,
+        child=serializers.ChoiceField(choices=PROJECT_FEATURES), max_length=len(PROJECT_FEATURES),
     )
     order = serializers.IntegerField(min_value=0, max_value=2147483647, default=0)
     label = Text(max_length=255, allow_blank=True, default="")
@@ -77,12 +77,9 @@ class ProjectInput(StrictSerializer):
         max_length=MAX_DOORS_PATH_LENGTH, allow_blank=True, default="", trim_whitespace=False,
         validators=[validate_doors_module_path],
     )
+    doors_module_path_editable = serializers.BooleanField(default=True)
     numarator_formats = serializers.ListField(
         child=serializers.RegexField(r"^[A-Za-z0-9._-]{1,100}\Z"), max_length=100, default=list,
-    )
-    issue_check_providers = serializers.ListField(
-        child=serializers.ChoiceField(choices=ISSUE_CHECK_PROVIDERS),
-        max_length=len(ISSUE_CHECK_PROVIDERS), default=list,
     )
     dcc_controller = serializers.ChoiceField(
         choices=("flight_manuals_dcc", "gokbey_dcc", "gokbey_variant_dcc", "hurkus_dcc"),
@@ -105,17 +102,16 @@ class ProjectInput(StrictSerializer):
         return value
 
     def validate(self, attrs):
+        if type(self.initial_data.get("doors_module_path_editable", True)) is not bool:
+            raise ValidationError({"doors_module_path_editable": "Boolean bekleniyor."})
         if type(self.initial_data.get("enabled", True)) is not bool:
             raise ValidationError({"enabled": "Boolean bekleniyor."})
         if type(self.initial_data.get("order", 0)) is not int:
             raise ValidationError({"order": "Tam sayı bekleniyor."})
-        for key in ("capabilities", "numarator_formats", "issue_check_providers"):
+        for key in ("capabilities", "numarator_formats"):
             if len(attrs[key]) != len(set(attrs[key])):
                 raise ValidationError({key: "Yinelenen kayıt."})
-        attrs["capabilities"] = [d for d in ("jira", "compliance", "organization") if d in attrs["capabilities"]]
-        attrs["issue_check_providers"] = [
-            provider for provider in ISSUE_CHECK_PROVIDERS if provider in attrs["issue_check_providers"]
-        ]
+        attrs["capabilities"] = [key for key in PROJECT_FEATURES if key in attrs["capabilities"]]
         names = component_keys(attrs)
         if "" in names or len(names) != len(set(names)):
             raise ValidationError({"aliases": "Bileşen ve takma adlar benzersiz olmalıdır."})
@@ -137,7 +133,11 @@ def project_data(project):
 
 
 def management_data(project):
+    managed = next((t for t in project.doors_export_targets.all() if t.managed_by_project), None)
     return {**project_data(project), "version": project.version,
+            "cover_template_name": getattr(getattr(project, "cover_template", None), "name", ""),
+            "doors_export_target": ({"database_id": managed.database_id, "folder_path": managed.folder_path}
+                                    if managed else None),
             "has_tc_certificate": has_project_certificate(project)}
 
 
@@ -200,7 +200,7 @@ def _save_components(project, data):
 
 
 @transaction.atomic
-def save_project(data, actor, *, current=None, version=None, import_id=""):
+def save_project(data, actor, *, current=None, version=None, import_id="", verified_database_id=None):
     """Persist validated values. The version update fences all related changes."""
     before = project_data(current) if current else {}
     if current:
@@ -224,6 +224,9 @@ def save_project(data, actor, *, current=None, version=None, import_id=""):
         )
     if changed.intersection(("jira_component", "aliases")):
         _save_components(project, data)
+    if verified_database_id is not None or (current and "doors_module_path" in changed):
+        if sync_export_target(project, data["doors_module_path"], verified_database_id):
+            changed.add("doors_export_target")
     action = "import" if import_id else ("update" if current else "create")
     record_change(project, actor, action, changed, import_id)
     return catalog_queryset().get(pk=project.pk)

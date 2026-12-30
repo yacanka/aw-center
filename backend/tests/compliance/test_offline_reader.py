@@ -222,11 +222,15 @@ class OfflineParityTests(TestCase):
             self.reader.documents(self.project.slug)
 
     def test_project_list_and_direct_lookups_use_same_enabled_capability_scope(self):
+        numbering = Project.objects.create(slug="numbering", name="Numbering")
+        ProjectCapability.objects.create(project=numbering, domain="numarator")
+        ProjectCapability.objects.create(project=self.project, domain="numarator")
+        self.path.write_bytes(connection.connection.serialize())
         projects = self.reader.projects()
         self.assertEqual(next(row for row in projects if row["slug"] == self.project.slug)["selection"], {
             "order": 13, "label": "HYS", "group": {"key": "ozgur", "label": "Özgür"},
         })
-        for slug in ("mmu", "hurkus", "unknown-local-project", self.project.slug + "'"):
+        for slug in ("mmu", "hurkus", "numbering", "unknown-local-project", self.project.slug + "'"):
             self.assertNotIn(slug, [project["slug"] for project in projects])
             for operation in (self.reader.dashboard, self.reader.documents):
                 with self.subTest(slug=slug, operation=operation), self.assertRaises(ProjectNotFound):
@@ -234,16 +238,18 @@ class OfflineParityTests(TestCase):
 
     def test_project_name_and_settings_come_from_the_selected_database(self):
         project = Project.objects.create(slug="new_tc", name="New project", order=100)
-        ProjectCapability.objects.create(project=project, domain="compliance")
+        ProjectCapability.objects.create(project=project, domain="certification")
         cover = CoverPage.objects.create(project=project, number="NEW-COVER")
         document = ComplianceDocument.objects.create(project=project, cover_page=cover, document_name="New record")
         self.path.write_bytes(connection.connection.serialize())
         before = self.path.read_bytes()
         self.assertEqual(self.reader.projects()[-1], {
-            "slug": "new_tc", "name": "New project",
+            "slug": "new_tc", "name": "New project", "office": False,
             "selection": {"label": "New project", "order": 100, "group": None},
         })
         self.assertEqual(self.reader.dashboard("new_tc")["total"], 1)
+        with self.assertRaises(ProjectNotFound):
+            self.reader.presentation("new_tc")
         self.assertEqual([row["id"] for row in self.reader.documents("new_tc")], [str(document.pk)])
         self.assertEqual(self.path.read_bytes(), before)
         with closing(sqlite3.connect(self.path)) as db, db:

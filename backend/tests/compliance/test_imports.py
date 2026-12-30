@@ -617,6 +617,21 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         self.assertFalse(doc.ata_links.exists())
         self.assertEqual(self.preview(clear).data["unchanged_count"], 1)
 
+    def test_mixed_project_workbook_cannot_confirm_a_partial_import(self):
+        foreign_project = Project.objects.exclude(pk=self.project.pk).first()
+        foreign = ComplianceDocument.objects.create(
+            project=foreign_project, cover_page=CoverPage.objects.create(project=foreign_project),
+            document_name="Foreign",
+        )
+        content = workbook_bytes([("Data", [
+            ["Document Name", "Record ID"], ["Local", ""], ["Foreign", str(foreign.pk)],
+        ])])
+        response = self.preview(content)
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertNotIn("confirmation_token", response.data)
+        self.assertFalse(ComplianceDocument.objects.filter(project=self.project).exists())
+        self.assertFalse(ImportAudit.objects.exists())
+
     def test_uuid_can_correct_a_free_number_and_collision_rejects_both_targets(self):
         page = CoverPage.objects.create(project=self.project, number="")
         first = ComplianceDocument.objects.create(project=self.project, cover_page=page, document_name="A", document_no="D1")
@@ -989,6 +1004,23 @@ class ComplianceImportTests(CatalogTestMixin, TestCase):
         document.refresh_from_db()
         self.assertEqual(document.document_name, "Concurrent edit")
         self.assertIsNone(document.document_no)
+        self.assertEqual(ImportAudit.objects.get().status, ImportAudit.Status.FAILED)
+
+    def test_confirmation_rechecks_office_after_workbook_parsing(self):
+        content = self.workbook()
+        token = self.preview(content).data["confirmation_token"]
+        read_excel = pd.read_excel
+
+        def disable_office(*args, **kwargs):
+            frame = read_excel(*args, **kwargs)
+            self.project.module_links.filter(domain="office").delete()
+            return frame
+
+        with patch.object(pd, "read_excel", disable_office):
+            response = self.confirm(content, token)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.data["code"], "PROJECT_FEATURE_DISABLED")
+        self.assertFalse(ComplianceDocument.objects.exists())
         self.assertEqual(ImportAudit.objects.get().status, ImportAudit.Status.FAILED)
 
     def test_confirmation_source_rejection_still_records_failed_audit(self):

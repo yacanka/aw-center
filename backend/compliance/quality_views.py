@@ -64,7 +64,10 @@ def _query(project, options):
         return document_list_queryset(project, params).prefetch_related(None)
     rows = ComplianceDocument.objects.filter(project=project)
     if options["scope"] == "selected":
-        rows = rows.filter(pk__in=options["ids"])
+        ids = set(options["ids"])
+        rows = rows.filter(pk__in=ids)
+        if rows.count() != len(ids):
+            raise serializers.ValidationError({"ids": "Choose documents from this project only."})
     return rows
 
 
@@ -129,6 +132,10 @@ def _workbook(report):
 
 class QualityView(ProjectComplianceMixin, APIView):
     export = False
+
+    @property
+    def required_feature(self):
+        return "office" if self.export else None
 
     def post(self, request, project_slug):
         report = quality_report(self.project, request.data)

@@ -136,6 +136,14 @@ const codes: Record<string, Copy> = {
     'Yayımlayan şirketi ve belge numarasını kontrol edin.'
   ],
   DOORS_CLIENT_NOT_RUNNING: ['DOORS açık değil.', 'DOORS’u başlatın ve bağlantıyı kontrol edin.'],
+  DOORS_WORKER_UNAVAILABLE: [
+    'DOORS worker kullanılamıyor.',
+    'Windows üzerindeki DOORS worker bağlantısını kontrol edin.'
+  ],
+  COMPDOC_DOORS_PATH_LOCKED: [
+    'Modül yolu yönetici tarafından sabitlendi.',
+    'Aktarımı yeniden açıp projenin varsayılan DOORS modülünü kullanın.'
+  ],
   COMPDOC_DOORS_TARGET_OPEN: [
     'Hedef modül DOORS’ta açık.',
     'Modülü kaydedip kapatın ve yeni bir önizleme oluşturun.'
@@ -153,6 +161,10 @@ const codes: Record<string, Copy> = {
   NUMARATOR_OPEN_ALLOCATIONS: [
     'Açık numara talepleri var.',
     'Bağlantıyı değiştirmeden önce açık talepleri kontrol edin.'
+  ],
+  COVER_TEMPLATE_UNAVAILABLE: [
+    'Projenin kapak şablonu kullanılamadı.',
+    'Yöneticinizden Proje özellikleri → Sertifikasyon altındaki Word şablonunu kontrol etmesini isteyin.'
   ],
   COVER_PAGE_INCOMPLETE: [
     'Kapak numarası veya revizyonu eksik.',

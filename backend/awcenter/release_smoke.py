@@ -74,9 +74,9 @@ def run_core_smoke(*, operator_username: str, project_slug: str) -> dict:
     assert_fresh_install()
     require_operator(operator_username)
     project = Project.objects.filter(slug=project_slug, enabled=True).first()
-    required = {"jira", "organization", "compliance"}
+    required = {"jira", "certification", "office"}
     if project is None or not required.issubset(project.module_links.values_list("domain", flat=True)):
-        raise ReleaseSmokeError("Select an enabled --project with JIRA, Organization and Compliance.")
+        raise ReleaseSmokeError("Select an enabled --project with JIRA, Certification and Office.")
 
     run_id = uuid.uuid4().hex
     username = _smoke_username("S")

@@ -12,6 +12,7 @@ from excel.cover_pages import build_template_row, load_template_bytes, render_co
 from orgs.access_policy import has_project_role
 from orgs.models import PanelAtaChapter, ResponsibleAssignment
 from projects.configuration import ProjectConfigurationError
+from projects.cover_templates import CoverTemplateUnavailable, render_project_cover
 
 from .models import ComplianceDocument
 from .panel_assignments import document_panel_data, with_document_panels
@@ -72,9 +73,11 @@ def _cover_row(document, user):
 
 
 class DocumentCoverView(ProjectComplianceMixin, APIView):
+    required_feature = "office"
+
     def get(self, request, project_slug, document_id):
         document = get_object_or_404(
-            with_document_panels(ComplianceDocument.objects.select_related("project", "panel", "cover_page")),
+            with_document_panels(ComplianceDocument.objects.select_related("project__cover_template", "panel", "cover_page")),
             pk=document_id, project=self.project, cover_page__project=self.project,
         )
         if not document.cover_page.number.strip() or not (document.cover_page.issue or "").strip():
@@ -82,8 +85,16 @@ class DocumentCoverView(ProjectComplianceMixin, APIView):
                 "Save a cover page number and issue before creating the cover page.",
                 "COVER_PAGE_INCOMPLETE", response_status=422,
             )
+        row = _cover_row(document, request.user)
+        try:
+            content = render_project_cover(document.project, row)
+        except CoverTemplateUnavailable:
+            return error_response(
+                "The project cover page template could not be used. Contact your project administrator.",
+                "COVER_TEMPLATE_UNAVAILABLE", response_status=422,
+            )
         return HttpResponse(
-            render_cover_page(_cover_row(document, request.user), load_template_bytes()),
+            content if content is not None else render_cover_page(row, load_template_bytes()),
             content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             headers={
                 "Cache-Control": "private, no-store",

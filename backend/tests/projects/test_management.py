@@ -1,4 +1,5 @@
 import json
+from itertools import combinations
 from io import BytesIO
 
 from PIL import Image
@@ -17,11 +18,31 @@ from rest_framework.test import APIClient
 from compliance.models import DocumentStatus
 from orgs.models import Project, ProjectRoleAssignment
 from projects.catalog import save_project
-from projects.configuration import dashboard_shares, numarator_project_formats
+from projects.configuration import numarator_project_formats
 from tests.fixtures.workflow import sample_catalog
 
 
 class ProjectManagementTests(TestCase):
+    def test_every_feature_combination_round_trips_including_empty(self):
+        keys = ("certification", "office", "doors", "jira", "docproof", "teamcenter", "numarator")
+        root = "/api/projects/management/"
+        for size in range(len(keys) + 1):
+            for selection in combinations(keys, size):
+                slug = "case-" + "".join("1" if key in selection else "0" for key in keys)
+                with self.subTest(slug=slug):
+                    response = self.client.post(root, {
+                        "name": slug, "slug": slug, "capabilities": list(reversed(selection)),
+                    }, format="json")
+                    self.assertEqual(response.status_code, 201, response.data)
+                    saved = self.client.get(f"{root}items/{slug}/").data
+                    self.assertEqual(saved["capabilities"], list(selection))
+        download = self.client.get("/api/projects/export/")
+        self.assertIn('filename="aw-center-projects.v2.json"', download["Content-Disposition"])
+        exported = download.json()
+        self.assertEqual(exported["schema_version"], 2)
+        self.assertEqual(len(exported["projects"]), 128)
+        self.assertEqual(self.upload(exported).status_code, 200)
+
     def setUp(self):
         self.user = get_user_model().objects.create_superuser("catalog-owner")
         self.client = APIClient()
@@ -30,7 +51,7 @@ class ProjectManagementTests(TestCase):
     def test_reorder_requires_complete_versions_and_records_changes_atomically(self):
         url = "/api/projects/management/"
         for slug in ("one", "two"):
-            self.client.post(url, {"slug": slug, "name": slug, "capabilities": ["compliance"]}, format="json")
+            self.client.post(url, {"slug": slug, "name": slug, "capabilities": ["certification"]}, format="json")
         rows = [{"slug": "two", "version": 1}, {"slug": "one", "version": 1}]
         url += "order/"
         for invalid in (rows[:1], [rows[0], rows[0]], [rows[1], dict(rows[0], version=2)]):
@@ -63,7 +84,7 @@ class ProjectManagementTests(TestCase):
             image = self.client.get(preview)
             self.assertEqual(image["Content-Type"], "image/webp")
             self.assertEqual(Image.open(BytesIO(image.content)).format, "WEBP")
-            payload = {"slug":"first", "name":"First", "capabilities":["compliance"], "artwork":key}
+            payload = {"slug":"first", "name":"First", "capabilities":["certification"], "artwork":key}
             self.assertEqual(self.client.post("/api/projects/management/", payload, format="json").status_code, 201)
             self.client.force_authenticate(get_user_model().objects.create_user("observer"))
             self.assertEqual(self.client.get(preview).status_code, 403)
@@ -77,7 +98,7 @@ class ProjectManagementTests(TestCase):
 
     def test_retired_artwork_is_not_offered_and_does_not_block_edits(self):
         root = "/api/projects/management/"
-        payload = {"slug": "sample", "name": "Sample", "capabilities": ["compliance"]}
+        payload = {"slug": "sample", "name": "Sample", "capabilities": ["certification"]}
         self.assertEqual(self.client.post(root, {**payload, "artwork": "kaan"}, format="json").status_code, 400)
         self.assertEqual(self.client.post(root, payload, format="json").status_code, 201)
         project = Project.objects.get(slug="sample")
@@ -94,7 +115,7 @@ class ProjectManagementTests(TestCase):
     def test_empty_install_and_create(self):
         self.assertFalse(Project.objects.exists())
         response = self.client.post("/api/projects/management/", {
-            "slug": "sample", "name": "Sample", "capabilities": ["compliance"],
+            "slug": "sample", "name": "Sample", "capabilities": ["certification"],
         }, format="json")
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(self.client.get("/api/projects/").data[0]["slug"], "sample")
@@ -130,7 +151,7 @@ class ProjectManagementTests(TestCase):
 
     def test_partial_changes_and_stale_preview(self):
         first, second = sample_catalog()["projects"][:2]
-        doc = {"schema_version": 1, "projects": [first, second]}
+        doc = {"schema_version": 2, "projects": [first, second]}
         codes = [first["slug"], second["slug"]]
         token = self.upload(doc).data["confirmation_token"]
         self.assertEqual(self.upload(doc, token, codes).status_code, 200)
@@ -145,7 +166,7 @@ class ProjectManagementTests(TestCase):
         for raw in (b'{"schema_version":1,"schema_version":1}', b'[]', b'bad'):
             self.assertEqual(self.upload(raw).status_code, 400)
         item = sample_catalog()["projects"][0]
-        data = {"schema_version": 1, "projects": [item, item, dict(item, slug="new", password="bad")]}
+        data = {"schema_version": 2, "projects": [item, item, dict(item, slug="new", password="bad")]}
         response = self.upload(data).data
         self.assertEqual([r["status"] for r in response["rows"]], ["error"] * 3)
         self.assertNotIn("bad", str(response))
@@ -165,7 +186,7 @@ class ProjectManagementTests(TestCase):
 
     def test_doors_default_is_private_validated_and_versioned(self):
         root = "/api/projects/management/"
-        payload = {"name": "Example", "slug": "example", "capabilities": ["compliance"],
+        payload = {"name": "Example", "slug": "example", "capabilities": ["certification", "doors"],
                    "doors_module_path": "/Engineering/Register"}
         created = self.client.post(root, payload, format="json")
         self.assertEqual(created.status_code, 201)
@@ -181,9 +202,26 @@ class ProjectManagementTests(TestCase):
         self.assertEqual(self.client.get(item + "history/").data[0]["fields"], ["doors_module_path"])
         self.assertEqual(self.client.get(base + "imports/doors/settings/").data, {"module_path": ""})
 
+    def test_disabling_features_preserves_private_configuration_without_using_it(self):
+        url = "/api/projects/management/"
+        payload = {
+            "name": "Example", "slug": "example", "capabilities": ["certification", "doors", "numarator"],
+            "numarator_formats": ["CP"], "doors_module_path": "/Example/Module",
+        }
+        self.assertEqual(self.client.post(url, payload, format="json").status_code, 201)
+        item = url + "items/example/"
+        selections = (["certification", "doors"], [], ["numarator"], payload["capabilities"])
+        for version, features in enumerate(selections, start=1):
+            response = self.client.patch(item, {"version": version, "capabilities": features}, format="json")
+            self.assertEqual(response.status_code, 200, response.data)
+            stored = self.client.get(item).data
+            self.assertEqual(stored["doors_module_path"], payload["doors_module_path"])
+            self.assertEqual(stored["numarator_formats"], ["CP"])
+            self.assertEqual(numarator_project_formats(), {"example": ["CP"]} if "numarator" in features else {})
+
     def test_versioned_settings_and_catalog(self):
         url = "/api/projects/management/"
-        self.client.post(url, {"name": "Example", "slug": "example", "capabilities": ["compliance"],
+        self.client.post(url, {"name": "Example", "slug": "example", "capabilities": ["certification", "numarator"],
                                "numarator_formats": ["CP"]}, format="json")
         item = url + "items/example/"
         for status in (200, 409):
@@ -193,39 +231,45 @@ class ProjectManagementTests(TestCase):
         self.assertEqual(numarator_project_formats(), {"example": ["CP"]})
         self.assertNotIn("numarator_formats", self.client.get("/api/projects/").data[0])
         payload = self.client.get(url + "settings/").data
-        payload["dashboard_shares"] = [r"\\server\approved"]
+        self.assertEqual(set(payload), {"version", "cover_pages"})
+        removed = {**payload, "dashboard_shares": [r"\\server\approved"]}
+        self.assertEqual(self.client.patch(url + "settings/", removed, format="json").status_code, 400)
+        payload["cover_pages"] = {"match_text": "CP", "match_label": "TC", "default_label": "Other"}
         for status in (200, 409):
             self.assertEqual(self.client.patch(url + "settings/", payload, format="json").status_code, status)
-        self.assertEqual(list(dashboard_shares()), payload["dashboard_shares"])
+        self.assertEqual(self.client.get(url + "settings/").data, {**payload, "version": payload["version"] + 1})
 
     def test_issue_check_providers_are_validated_versioned_and_exported(self):
         root = "/api/projects/management/"
         created = self.client.post(root, {
-            "name": "Example", "slug": "example", "capabilities": ["compliance"],
+            "name": "Example", "slug": "example", "capabilities": ["certification"],
         }, format="json")
         self.assertEqual(created.status_code, 201, created.data)
-        self.assertEqual(created.data["issue_check_providers"], [])
+        self.assertNotIn("issue_check_providers", created.data)
         item = root + "items/example/"
-        for invalid in (["both"], ["docproof", "docproof"], "teamcenter"):
+        self.assertEqual(self.client.patch(item, {
+            "version": 1, "issue_check_providers": ["docproof"],
+        }, format="json").status_code, 400)
+        for invalid in (["both"], ["docproof", "docproof"], "teamcenter", ["organization"], ["compliance"]):
             response = self.client.patch(item, {
-                "version": 1, "issue_check_providers": invalid,
+                "version": 1, "capabilities": invalid,
             }, format="json")
             self.assertEqual(response.status_code, 400, response.data)
         response = self.client.patch(item, {
-            "version": 1, "issue_check_providers": ["teamcenter", "docproof"],
+            "version": 1, "capabilities": ["certification", "teamcenter", "docproof"],
         }, format="json")
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(response.data["issue_check_providers"], ["docproof", "teamcenter"])
-        self.assertEqual(self.client.get(item + "history/").data[0]["fields"], ["issue_check_providers"])
+        self.assertEqual(response.data["capabilities"], ["certification", "docproof", "teamcenter"])
+        self.assertEqual(self.client.get(item + "history/").data[0]["fields"], ["capabilities"])
         catalog = self.client.get("/api/projects/").data
         self.assertEqual(catalog[0]["issue_check_providers"], ["docproof", "teamcenter"])
         exported = self.client.get("/api/projects/export/").json()
-        self.assertEqual(exported["projects"][0]["issue_check_providers"], ["docproof", "teamcenter"])
-        row = {"slug": "example", "issue_check_providers": ["teamcenter"]}
-        upload = {"schema_version": 1, "projects": [row]}
+        self.assertEqual(exported["projects"][0]["capabilities"], ["certification", "docproof", "teamcenter"])
+        row = {"slug": "example", "capabilities": ["certification", "teamcenter"]}
+        upload = {"schema_version": 2, "projects": [row]}
         token = self.upload(upload).data["confirmation_token"]
         self.assertEqual(self.upload(upload, token, ["example"]).status_code, 200)
-        self.assertEqual(self.client.get(item).data["issue_check_providers"], ["teamcenter"])
+        self.assertEqual(self.client.get(item).data["capabilities"], ["certification", "teamcenter"])
 
     def test_expired_wrong_actor_and_changed_upload_require_new_preview(self):
         data = sample_catalog()
@@ -262,7 +306,7 @@ class ProjectManagementTests(TestCase):
         first = {"slug": "one", "name": "One", "group": {"key": "test", "label": "Shared"},
                  "capabilities": ["jira"], "jira_component": "İlk"}
         other = dict(first, slug="two", jira_component="Two")
-        data = {"schema_version": 1, "projects": [first, other]}
+        data = {"schema_version": 2, "projects": [first, other]}
         token = self.upload(data).data["confirmation_token"]
         self.assertEqual(self.upload(data, token, ["one", "two"]).status_code, 200)
         data["projects"] = [
@@ -283,14 +327,14 @@ class ProjectManagementTests(TestCase):
         self.assertEqual(Project.objects.filter(group__label="Renamed", version=2).count(), 3)
 
     def test_oversize_upload_and_wrong_schema_are_rejected(self):
-        for raw in (b" " * (2 * 1024 * 1024 + 1), {"schema_version": 2, "projects": [{}]}):
+        for raw in (b" " * (2 * 1024 * 1024 + 1), {"schema_version": 1, "projects": [{}]}):
             self.assertEqual(self.upload(raw).status_code, 400)
         self.assertFalse(Project.objects.exists())
 
     def test_failed_certificate_replacement_preserves_verified_file_and_revision(self):
         root = "/api/projects/management/"
         self.client.post(root, {
-            "slug": "docs", "name": "Documents", "capabilities": ["compliance"],
+            "slug": "docs", "name": "Documents", "capabilities": ["certification"],
         }, format="json")
         endpoint = root + "items/docs/certificate/"
         pdf = b"%PDF-1.4\n%%EOF\n"

@@ -8,7 +8,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from orgs.access_policy import accessible_projects, authorized_project_ids, catalog_permissions, catalog_roles
-from orgs.models import ROLE_PERMISSIONS, Project, ProjectRoleAssignment
+from orgs.models import ROLE_PERMISSIONS, Project
+from orgs.project_catalog import ROLE_FEATURE
 from users.dashboard_role import is_dashboard_user
 
 from .artwork import image_response
@@ -24,7 +25,7 @@ def _capability_filter(raw_value: str | None) -> str:
     return value
 
 
-def serialize_project(project, roles, capabilities) -> dict:
+def serialize_project(project, roles, capabilities, *, dashboard_only=False) -> dict:
     return {
         "slug": project.slug,
         "name": project.name,
@@ -33,14 +34,10 @@ def serialize_project(project, roles, capabilities) -> dict:
         "roles": {
             domain: (
                 roles.get((project.pk, domain))
-                if domain in capabilities
+                if feature in capabilities and (not dashboard_only or domain == "compliance")
                 else None
             )
-            for domain in (
-                ProjectRoleAssignment.Domain.COMPLIANCE,
-                ProjectRoleAssignment.Domain.ORGANIZATION,
-                ProjectRoleAssignment.Domain.JIRA,
-            )
+            for domain, feature in ROLE_FEATURE.items()
         },
     }
 
@@ -61,22 +58,29 @@ def project_catalog(request):
 
     capability = _capability_filter(request.query_params.get("capability"))
     dashboard_only = is_dashboard_user(request.user)
-    if dashboard_only and capability and capability != ProjectRoleAssignment.Domain.COMPLIANCE:
+    dashboard_features = {"certification", "office", "doors", "docproof"}
+    if dashboard_only and capability and capability not in dashboard_features:
         response = Response([])
         patch_cache_control(response, private=True, no_store=True)
         return response
-    if dashboard_only:
-        capability = ProjectRoleAssignment.Domain.COMPLIANCE
     projects = accessible_projects(request.user)
+    if dashboard_only:
+        projects = projects.filter(pk__in=authorized_project_ids(request.user, "compliance", "viewer"))
     if capability:
-        projects = projects.filter(pk__in=authorized_project_ids(request.user, capability, "viewer"))
+        projects = projects.filter(module_links__domain=capability)
     projects = list(projects.select_related("group", "certificate", "configuration").prefetch_related("module_links"))
     roles = catalog_roles(request.user, projects)
     permissions = catalog_permissions(request.user, projects)
     payload = []
     for project in projects:
-        modules = (capability,) if dashboard_only else domains(project)
-        item = serialize_project(project, roles, modules)
+        modules = domains(project)
+        if dashboard_only:
+            modules = tuple(key for key in modules if key in dashboard_features)
+        item = serialize_project(project, roles, modules, dashboard_only=dashboard_only)
+        if capability in ROLE_FEATURE.values() and not any(
+            item["roles"][key] for key, feature in ROLE_FEATURE.items() if feature == capability
+        ):
+            continue
         if not any(item["roles"].values()):
             continue
         role = item["roles"]["compliance"]

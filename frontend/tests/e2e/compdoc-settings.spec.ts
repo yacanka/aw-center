@@ -47,7 +47,7 @@ for (const theme of ['light', 'dark'] as const) {
             {
               slug: 'aesa',
               name: 'AESA',
-              capabilities: ['compliance'],
+              capabilities: ['certification', 'office', 'doors'],
               roles: { compliance: complianceRole, jira: null, organization: null }
             }
           ]

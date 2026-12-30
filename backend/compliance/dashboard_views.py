@@ -46,6 +46,8 @@ class DashboardView(ProjectComplianceMixin, APIView):
 
 
 class DashboardPresentationView(ProjectComplianceMixin, APIView):
+    required_feature = "office"
+
     @transaction.atomic
     def get(self, request, project_slug):
         project = self.project

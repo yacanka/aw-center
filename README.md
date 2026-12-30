@@ -75,9 +75,17 @@ python launcher.py prod --help
 
 Proje JSON dosyası yalnız görsel anahtarını taşır. Başka bir kuruluma aktarırken özel görselleri önce aynı adlarla yükleyin. Yedeklere özel görsel klasörünü dahil edin. Windows görüntüleyicisi indirildiği anda erişilebilen projelerin özel görsellerini içerir. Görseller değiştiğinde EXE’yi yeniden indirin.
 
+## Proje özellikleri
+
+Aktif Superuser, **Administration → Projects → Proje yönetimi → Proje özellikleri** bölümünde Sertifikasyon, Office, DOORS, JIRA, DocProof ve Teamcenter seçeneklerini yönetir. Yeni projede Sertifikasyon ve Office seçili gelir. Tümünü kaldırıp kaydedebilirsiniz. Kapalı özelliklerin işlemleri görünmez. Bir özelliği açmak kullanıcıya rol vermez.
+
+Sertifikasyon, proje dokümanlarını ve organizasyonu birlikte açar. Projeye bağlı Excel, Word ve PowerPoint işlemleri için Office gerekir. Ortak kişi dizininin Excel yüklemesi proje ayarlarından bağımsızdır. Revizyon kontrolü ve otomatik takip yalnız o projede açık olan ve kullanıcının erişebildiği kaynakları kullanır. Toplu işlemler tek proje içinde yapılır.
+
+Yeni kurulum boş katalogla başlar. [Katalog rehberi](docs/private-workflow-configuration.md) v2 dosya biçimini açıklar. Eski proje ayarları otomatik taşınmaz.
+
 ## Panel, kişi ve doküman izinleri
 
-**Certification → Panels & Contacts** ekranında proje, panel, ATA, rol, ad veya e-posta ile arama yapabilirsiniz. Rehber, organizasyon modülü açık etkin projelerdeki atamaları gösterir. Rehberi görmek doküman erişimi sağlamaz. Yalnızca Dashboard kullanabilen hesapların mevcut sınırları geçerlidir.
+**Certification → Panels & Contacts** ekranında proje, panel, ATA, rol, ad veya e-posta ile arama yapabilirsiniz. Rehber, Sertifikasyon özelliği açık etkin projelerdeki atamaları gösterir. Rehberi görmek doküman erişimi sağlamaz. Yalnızca Dashboard kullanabilen hesapların mevcut sınırları geçerlidir.
 
 **Administration → Contact admin** altında önce projeyi seçin. Projenin organizasyon yöneticisi panel ve görevleri yönetebilir. Ortak kişi rehberini düzenlemek için ayrıca `orgs.manage_people_directory` gerekir. Superuser veya `orgs.manage_project_roles` izni olan aktif personel hesabı, kişilerle birlikte hesap bağlantılarını, izinleri ve e-posta ayarlarını yönetebilir. Proje kataloğunu yalnızca Superuser değiştirebilir.
 

@@ -41,7 +41,7 @@ def measure(root, documents, repetitions):
     call_command("migrate", verbosity=0)
     projects = [Project.objects.create(slug=f"sample-{i}", name=f"Sample {i}") for i in range(3)]
     for project in projects:
-        ProjectCapability.objects.create(project=project, domain="compliance")
+        ProjectCapability.objects.create(project=project, domain="certification")
         cover = CoverPage.objects.create(project=project, number="TEST-001")
         for index in range(documents):
             due = date.today() + timedelta(days=index % 28 - 14)

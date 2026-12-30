@@ -3,7 +3,9 @@
 from django.shortcuts import get_object_or_404
 from rest_framework.permissions import IsAuthenticated
 
-from orgs.access_policy import enabled_for_module, require_compliance_permission, require_project_role
+from orgs.access_policy import (
+    enabled_for_module, require_compliance_permission, require_project_features, require_project_role,
+)
 from orgs.models import ProjectRoleAssignment
 
 from .models import ComplianceDocument
@@ -13,6 +15,7 @@ class ProjectComplianceMixin:
     permission_classes = [IsAuthenticated]
     minimum_role = ProjectRoleAssignment.Role.VIEWER
     required_permission = None
+    required_feature = None
     project = None
 
     def initial(self, request, *args, **kwargs):
@@ -27,6 +30,8 @@ class ProjectComplianceMixin:
             ProjectRoleAssignment.Domain.COMPLIANCE,
             self.minimum_role,
         )
+        if self.required_feature:
+            require_project_features(self.project, self.required_feature)
         if self.required_permission:
             require_compliance_permission(request.user, self.project, self.required_permission)
 

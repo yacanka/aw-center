@@ -429,10 +429,21 @@ class DocumentIdentityTests(CatalogTestMixin, TestCase):
             {"Document Name": "After", "Record ID": renamed["id"]},
             {"Document Name": "After", "Record ID": str(uuid4()), "Document No": "BAD"},
         ]
+        # An unknown UUID and another project's UUID must be indistinguishable.
+        # Neither can authorize a partial import, regardless of row order.
+        for batch in (rows, list(reversed(rows))):
+            preview = self.preview(batch)
+            self.assertEqual(preview.status_code, 400, preview.data)
+            self.assertNotIn("confirmation_token", preview.data)
+            document = ComplianceDocument.objects.get()
+            self.assertEqual((document.document_name, document.document_no, document.version), ("Before", None, 1))
+
+        rejected = self.preview(rows[1:])
+        self.assertEqual(rejected.data["rejected_count"], 1, rejected.data)
         for expected in ("updated_count", "unchanged_count"):
-            preview = self.preview(rows)
+            preview = self.preview(rows[:1])
             self.assertEqual(preview.data[expected], 1, preview.data)
-            self.assertEqual(preview.data["rejected_count"], 1)
+            self.assertEqual(preview.data["rejected_count"], 0)
             self.assertEqual(self.confirm(preview).status_code, 201)
         document = ComplianceDocument.objects.get()
         self.assertEqual((document.document_name, document.document_no, document.version), ("After", None, 2))

@@ -15,17 +15,21 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from awcenter.file_security import PDF_POLICY, calculate_upload_sha256, validate_request_upload
-from compliance.executable_config import validate_database_path
+from awcenter.file_security import PDF_POLICY, WORD_DOCUMENT_POLICY, calculate_upload_sha256, validate_request_upload
+from integrations.doors.api_views import enqueue_validated_job
+from orgs.doors_paths import MAX_DOORS_PATH_LENGTH, validate_doors_module_path
 from orgs.models import CatalogSettings, Project, ProjectCertificate, ProjectChange
 from users.dashboard_role import is_dashboard_user
 
 from . import artwork
 from .catalog import (
-    Conflict, StrictSerializer, Text, bump_version, management_data, project_data, record_change,
+    Code, Conflict, StrictSerializer, Text, bump_version, management_data, project_data, record_change,
     save_project, validate_data,
 )
 from .configuration import catalog_queryset, shared_settings
+from .cover_templates import save_cover_template
+from .doors_targets import verification_scope, verified_database
+from .constants import CATALOG_SCHEMA_VERSION
 from .tc_certificates import MAX_CERTIFICATE_BYTES
 from .transfers import confirm_import, preview_import
 
@@ -53,12 +57,48 @@ def administration(*methods):
     return decorate
 
 
+class DoorsVerificationInput(StrictSerializer):
+    slug = Code()
+    version = serializers.IntegerField(min_value=1, allow_null=True, default=None)
+    module_path = Text(max_length=MAX_DOORS_PATH_LENGTH, trim_whitespace=False,
+                       validators=[validate_doors_module_path])
+
+
+@administration("POST")
+def verify_doors_target(request):
+    serializer = DoorsVerificationInput(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    values = serializer.validated_data
+    scope = verification_scope(values["slug"], values["version"])
+    existing = Project.objects.filter(slug=values["slug"]).values_list("version", flat=True).first()
+    if existing != values["version"]:
+        raise Conflict()
+    return enqueue_validated_job(
+        request, {"operation": "verify_export_target", "module_path": values["module_path"]},
+        "doors.run_dxl", "Verify DOORS export target", parameters=scope,
+    )
+
+
+def _save_request(request, project=None):
+    if not isinstance(request.data, dict):
+        raise ValidationError("Proje bilgileri gerekli.")
+    updates = request.data.copy()
+    version = updates.pop("version", None) if project else None
+    if project and (type(version) is not int or version != project.version):
+        raise Conflict()
+    approving = "doors_export_approval" in updates
+    approval = updates.pop("doors_export_approval", None)
+    data = validate_data({**project_data(project), **updates} if project else updates)
+    database_id = verified_database(request.user, approval, data, version) if approving else None
+    return save_project(data, request.user, current=project, version=version, verified_database_id=database_id)
+
+
 @administration("GET", "POST")
 def manage_projects(request):
     if request.method == "GET":
-        return Response([management_data(p) for p in catalog_queryset().order_by("order", "slug")])
-    data = validate_data(request.data)
-    return Response(management_data(save_project(data, request.user)), status=201)
+        projects = catalog_queryset().prefetch_related("doors_export_targets").order_by("order", "slug")
+        return Response([management_data(p) for p in projects])
+    return Response(management_data(_save_request(request)), status=201)
 
 
 @administration("GET", "POST")
@@ -101,12 +141,7 @@ def reorder(request):
 def manage_item(request, slug):
     project = get_object_or_404(catalog_queryset(), slug=slug)
     if request.method == "PATCH":
-        if not isinstance(request.data, dict):
-            raise ValidationError("Proje bilgileri gerekli.")
-        updates = request.data.copy()
-        version = updates.pop("version", None)
-        data = validate_data({**project_data(project), **updates})
-        project = save_project(data, request.user, current=project, version=version)
+        project = _save_request(request, project)
     return Response(management_data(project))
 
 
@@ -132,25 +167,10 @@ class CoverRule(StrictSerializer):
 class SettingsInput(StrictSerializer):
     version = serializers.IntegerField(min_value=0)
     cover_pages = CoverRule()
-    dashboard_shares = serializers.ListField(child=Text(max_length=255), max_length=100)
-
-    def validate_dashboard_shares(self, entries):
-        roots = []
-        for value in entries:
-            root = value.rstrip("\\")
-            if not root.startswith("\\\\") or root.count("\\") != 3:
-                raise ValidationError("Sunucu ve paylaşım kökü gerekli.")
-            try:
-                validate_database_path(root + r"\catalog.sqlite3")
-            except ValueError:
-                raise ValidationError("Geçersiz ağ paylaşımı.") from None
-            if root.lower() not in {s.lower() for s in roots}:
-                roots.append(root)
-        return roots
 
 
 def settings_data(obj):
-    return {"version": obj.version, "dashboard_shares": obj.dashboard_shares,
+    return {"version": obj.version,
             "cover_pages": {k: getattr(obj, k) for k in ("match_text", "match_label", "default_label")}}
 
 
@@ -163,7 +183,7 @@ def manage_settings(request):
     serializer.is_valid(raise_exception=True)
     data = serializer.validated_data
     version = data["version"]
-    updates = dict(data["cover_pages"], dashboard_shares=data["dashboard_shares"])
+    updates = data["cover_pages"]
     with transaction.atomic():
         if version == 0:
             current = CatalogSettings.objects.create(pk=1, version=1, **updates)
@@ -175,6 +195,15 @@ def manage_settings(request):
         ProjectChange.objects.create(actor=request.user, action="settings",
                                      version=current.version, fields=sorted(updates))
     return Response(settings_data(current))
+
+
+@administration("POST")
+def cover_template(request, slug):
+    project = get_object_or_404(catalog_queryset(), slug=slug)
+    upload = validate_request_upload(request, "file", WORD_DOCUMENT_POLICY)
+    version = serializers.IntegerField(min_value=1).run_validation(request.data.get("version"))
+    save_cover_template(project, version, upload, request.user)
+    return Response(management_data(catalog_queryset().get(pk=project.pk)))
 
 
 @administration("POST")
@@ -228,7 +257,7 @@ def confirm(request):
 @administration("GET")
 def export(request):
     rows = [project_data(p) for p in catalog_queryset().order_by("order", "slug")]
-    response = JsonResponse({"schema_version": 1, "projects": rows},
+    response = JsonResponse({"schema_version": CATALOG_SCHEMA_VERSION, "projects": rows},
                             json_dumps_params={"ensure_ascii": False, "indent": 2})
-    response["Content-Disposition"] = 'attachment; filename="aw-center-projects.v1.json"'
+    response["Content-Disposition"] = f'attachment; filename="aw-center-projects.v{CATALOG_SCHEMA_VERSION}.json"'
     return response

@@ -32,7 +32,7 @@ class PrivateProjectConfigurationTests(CatalogTestMixin, TestCase):
             definition = find_project_by_jira_component(component)
             self.assertEqual(definition.slug, "hys")
             self.assertEqual(definition.dcc_label, "Example hys")
-            self.assertEqual(definition.capabilities, ("jira", "compliance", "organization"))
+            self.assertEqual(definition.capabilities, ("certification", "office", "doors", "jira", "docproof", "teamcenter"))
         self.assertIsNone(get_project_definition("hys").jira_component)
 
     def test_invalid_fields_rejected_before_writing(self):

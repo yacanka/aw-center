@@ -9,7 +9,7 @@ import type { CertificationProject } from '@/features/compliance/models/certific
 import type { DashboardSettingsStore } from '@/features/compliance/composables/dashboardSettings'
 
 export interface ViewerSource {
-  projects: CertificationProject[]
+  projects: (CertificationProject & { office: boolean })[]
   source_kind: 'local' | 'backup'
   read_at: string
   warning: string

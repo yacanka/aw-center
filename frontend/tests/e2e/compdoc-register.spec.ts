@@ -89,7 +89,7 @@ for (const theme of ['light', 'dark']) {
               {
                 slug: 'atlas',
                 name: 'Atlas X1',
-                capabilities: ['compliance'],
+                capabilities: ['certification', 'office', 'doors'],
                 roles: { compliance: 'manager', jira: null, organization: null }
               }
             ]

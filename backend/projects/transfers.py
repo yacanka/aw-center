@@ -13,10 +13,11 @@ from orgs.models import ProjectGroup
 
 from .catalog import Conflict, component_keys, project_data, save_project, validate_data
 from .configuration import catalog_queryset
+from .constants import CATALOG_SCHEMA_VERSION
 
 
 POLICY = UploadPolicy(frozenset({".json"}), "PROJECT_IMPORT_MAX_BYTES", 2 * 1024 * 1024)
-SALT = "projects.catalog.import.v1"
+SALT = "projects.catalog.import.v2"
 MAX_ROWS = 1000
 
 
@@ -46,9 +47,9 @@ def load_file(request):
     except UnicodeError:
         raise ValidationError("UTF-8 kodlaması gerekli.") from None
     if (not isinstance(obj, dict) or set(obj) != {"schema_version", "projects"}
-            or type(obj["schema_version"]) is not int or obj["schema_version"] != 1
+            or type(obj["schema_version"]) is not int or obj["schema_version"] != CATALOG_SCHEMA_VERSION
             or not isinstance(obj["projects"], list) or not 1 <= len(obj["projects"]) <= MAX_ROWS):
-        raise ValidationError("Sürüm 1 ve 1–1000 proje gerekli.")
+        raise ValidationError("Sürüm 2 ve 1–1000 proje gerekli.")
     return obj["projects"], sha256(raw).hexdigest()
 
 

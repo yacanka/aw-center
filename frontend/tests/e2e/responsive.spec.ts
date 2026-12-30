@@ -127,7 +127,7 @@ async function routeResponsiveApi(
         {
           slug: 'aesa',
           name: 'AESA',
-          capabilities: ['compliance', 'organization', 'jira'],
+          capabilities: ['certification', 'office', 'doors', 'jira'],
           roles: { compliance: 'manager', organization: 'manager', jira: 'publisher' }
         }
       ])

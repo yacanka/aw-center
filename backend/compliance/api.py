@@ -204,6 +204,8 @@ class ReferenceOptionCollectionView(ProjectComplianceMixin, APIView):
 
 
 class ExportView(ProjectComplianceMixin, APIView):
+    required_feature = "office"
+
     def get(self, request, project_slug):
         queryset = ComplianceDocument.objects.filter(project=self.project)
         export_limit = max(1, int(settings.AWCENTER_MAX_COMPDOC_EXPORT_ROWS))

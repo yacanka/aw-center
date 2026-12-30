@@ -1,13 +1,16 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "projects": [
     {
       "slug": "mmu",
       "name": "MMU",
       "enabled": true,
       "capabilities": [
-        "compliance",
-        "organization"
+        "certification",
+        "office",
+        "doors",
+        "docproof",
+        "teamcenter"
       ],
       "order": 0,
       "label": "MMU",
@@ -20,8 +23,11 @@
       "name": "HRJ",
       "enabled": true,
       "capabilities": [
-        "compliance",
-        "organization"
+        "certification",
+        "office",
+        "doors",
+        "docproof",
+        "teamcenter"
       ],
       "order": 1,
       "label": "HRJ",
@@ -37,8 +43,11 @@
       "name": "HSP",
       "enabled": true,
       "capabilities": [
-        "compliance",
-        "organization"
+        "certification",
+        "office",
+        "doors",
+        "docproof",
+        "teamcenter"
       ],
       "order": 2,
       "label": "HSP",
@@ -54,8 +63,11 @@
       "name": "Navy",
       "enabled": true,
       "capabilities": [
-        "compliance",
-        "organization"
+        "certification",
+        "office",
+        "doors",
+        "docproof",
+        "teamcenter"
       ],
       "order": 3,
       "label": "Navy",
@@ -71,8 +83,11 @@
       "name": "Hürkuş-2 TC",
       "enabled": true,
       "capabilities": [
-        "compliance",
-        "organization"
+        "certification",
+        "office",
+        "doors",
+        "docproof",
+        "teamcenter"
       ],
       "order": 4,
       "label": "TC",
@@ -88,8 +103,11 @@
       "name": "HYEU",
       "enabled": true,
       "capabilities": [
-        "compliance",
-        "organization"
+        "certification",
+        "office",
+        "doors",
+        "docproof",
+        "teamcenter"
       ],
       "order": 5,
       "label": "HYEU",
@@ -105,9 +123,12 @@
       "name": "Gökbey Sivil TC",
       "enabled": true,
       "capabilities": [
+        "certification",
+        "office",
+        "doors",
         "jira",
-        "compliance",
-        "organization"
+        "docproof",
+        "teamcenter"
       ],
       "order": 6,
       "label": "TC",
@@ -123,8 +144,11 @@
       "name": "Gökbey Sivil MC HEMS",
       "enabled": true,
       "capabilities": [
-        "compliance",
-        "organization"
+        "certification",
+        "office",
+        "doors",
+        "docproof",
+        "teamcenter"
       ],
       "order": 7,
       "label": "MC HEMS",
@@ -140,9 +164,12 @@
       "name": "Gökbey Jandarma TC",
       "enabled": true,
       "capabilities": [
+        "certification",
+        "office",
+        "doors",
         "jira",
-        "compliance",
-        "organization"
+        "docproof",
+        "teamcenter"
       ],
       "order": 8,
       "label": "TC",
@@ -158,8 +185,11 @@
       "name": "Gökbey Jandarma MC TEI",
       "enabled": true,
       "capabilities": [
-        "compliance",
-        "organization"
+        "certification",
+        "office",
+        "doors",
+        "docproof",
+        "teamcenter"
       ],
       "order": 9,
       "label": "MC TEI",
@@ -175,8 +205,11 @@
       "name": "OGM SAH / 10 TON GMH",
       "enabled": true,
       "capabilities": [
-        "compliance",
-        "organization"
+        "certification",
+        "office",
+        "doors",
+        "docproof",
+        "teamcenter"
       ],
       "order": 10,
       "label": "OGM SAH / 10 TON GMH",
@@ -189,9 +222,12 @@
       "name": "Blok 30",
       "enabled": true,
       "capabilities": [
+        "certification",
+        "office",
+        "doors",
         "jira",
-        "compliance",
-        "organization"
+        "docproof",
+        "teamcenter"
       ],
       "order": 11,
       "label": "Blok 30",
@@ -207,9 +243,12 @@
       "name": "Blok 40/50",
       "enabled": true,
       "capabilities": [
+        "certification",
+        "office",
+        "doors",
         "jira",
-        "compliance",
-        "organization"
+        "docproof",
+        "teamcenter"
       ],
       "order": 12,
       "label": "Blok 40/50",
@@ -225,9 +264,12 @@
       "name": "HYS",
       "enabled": true,
       "capabilities": [
+        "certification",
+        "office",
+        "doors",
         "jira",
-        "compliance",
-        "organization"
+        "docproof",
+        "teamcenter"
       ],
       "order": 13,
       "label": "HYS",
@@ -243,9 +285,12 @@
       "name": "AESA",
       "enabled": true,
       "capabilities": [
+        "certification",
+        "office",
+        "doors",
         "jira",
-        "compliance",
-        "organization"
+        "docproof",
+        "teamcenter"
       ],
       "order": 14,
       "label": "AESA",
@@ -261,8 +306,11 @@
       "name": "Havasoj STC1",
       "enabled": true,
       "capabilities": [
-        "compliance",
-        "organization"
+        "certification",
+        "office",
+        "doors",
+        "docproof",
+        "teamcenter"
       ],
       "order": 15,
       "label": "STC1",
@@ -278,8 +326,11 @@
       "name": "Havasoj STC2",
       "enabled": true,
       "capabilities": [
-        "compliance",
-        "organization"
+        "certification",
+        "office",
+        "doors",
+        "docproof",
+        "teamcenter"
       ],
       "order": 16,
       "label": "STC2",
@@ -295,8 +346,11 @@
       "name": "BKM",
       "enabled": true,
       "capabilities": [
-        "compliance",
-        "organization"
+        "certification",
+        "office",
+        "doors",
+        "docproof",
+        "teamcenter"
       ],
       "order": 17,
       "label": "BKM",
@@ -309,9 +363,12 @@
       "name": "Özgür",
       "enabled": false,
       "capabilities": [
+        "certification",
+        "office",
+        "doors",
         "jira",
-        "compliance",
-        "organization"
+        "docproof",
+        "teamcenter"
       ],
       "order": 18,
       "label": "Özgür",
@@ -324,9 +381,12 @@
       "name": "Piku",
       "enabled": false,
       "capabilities": [
+        "certification",
+        "office",
+        "doors",
         "jira",
-        "compliance",
-        "organization"
+        "docproof",
+        "teamcenter"
       ],
       "order": 19,
       "label": "Piku",
@@ -339,9 +399,12 @@
       "name": "Havasoj",
       "enabled": false,
       "capabilities": [
+        "certification",
+        "office",
+        "doors",
         "jira",
-        "compliance",
-        "organization"
+        "docproof",
+        "teamcenter"
       ],
       "order": 20,
       "label": "Havasoj",
@@ -354,9 +417,12 @@
       "name": "Gökbey",
       "enabled": false,
       "capabilities": [
+        "certification",
+        "office",
+        "doors",
         "jira",
-        "compliance",
-        "organization"
+        "docproof",
+        "teamcenter"
       ],
       "order": 21,
       "label": "Gökbey",
@@ -369,9 +435,12 @@
       "name": "Hürjet",
       "enabled": false,
       "capabilities": [
+        "certification",
+        "office",
+        "doors",
         "jira",
-        "compliance",
-        "organization"
+        "docproof",
+        "teamcenter"
       ],
       "order": 22,
       "label": "Hürjet",
@@ -397,8 +466,11 @@
       "name": "Hürkuş Aviyonik",
       "enabled": false,
       "capabilities": [
-        "compliance",
-        "organization"
+        "certification",
+        "office",
+        "doors",
+        "docproof",
+        "teamcenter"
       ],
       "order": 24,
       "label": "Hürkuş Aviyonik",
@@ -411,7 +483,11 @@
       "name": "AKSUNGUR",
       "enabled": false,
       "capabilities": [
-        "compliance"
+        "certification",
+        "office",
+        "doors",
+        "docproof",
+        "teamcenter"
       ],
       "order": 25,
       "label": "AKSUNGUR",
@@ -424,7 +500,11 @@
       "name": "İHA",
       "enabled": false,
       "capabilities": [
-        "compliance"
+        "certification",
+        "office",
+        "doors",
+        "docproof",
+        "teamcenter"
       ],
       "order": 26,
       "label": "İHA",

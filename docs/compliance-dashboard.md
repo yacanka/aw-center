@@ -358,8 +358,9 @@ not grant Windows permissions.
 
 The selected SQLite copy must include project groups, display settings and module
 assignments. Use a new backup if the viewer rejects an older catalog schema.
-The reader lists enabled projects with the Compliance module, including projects
-added after the executable was built. Refresh to see new labels and ordering.
+The reader lists enabled projects with Certification. Presentation generation
+requires Office in the same SQLite snapshot. Refresh to see new labels and
+ordering. Replace the snapshot to reflect changes made on the server.
 The offline viewer does not query live user roles. Limit access to the SQLite
 copy accordingly.
 

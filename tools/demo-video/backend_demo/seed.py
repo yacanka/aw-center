@@ -28,15 +28,15 @@ def seed_catalog(admin):
     """Retain the recording's route codes while keeping its data in the isolated database."""
     from number_demo import FORMAT
 
-    modules = ['jira', 'compliance', 'organization']
+    features = ['certification', 'office', 'doors', 'jira', 'docproof', 'teamcenter']
     main = save_project(validate_data({
-        'slug': 'gokbey', 'name': 'Atlas Demo Projesi', 'capabilities': modules,
+        'slug': 'gokbey', 'name': 'Atlas Demo Projesi', 'capabilities': features,
         'jira_component': 'Atlas Demo', 'dcc_controller': 'gokbey_dcc', 'dcc_label': 'Atlas',
         'dcc_template_name': 'Atlas-DCC.docx', 'mail_template_name': 'atlas',
         'numarator_formats': [FORMAT],
     }), admin)
     save_project(validate_data({
-        'slug': 'ozgur', 'name': 'Deniz Demo Projesi', 'capabilities': modules, 'order': 1,
+        'slug': 'ozgur', 'name': 'Deniz Demo Projesi', 'capabilities': features, 'order': 1,
         'jira_component': 'Demo ozgur', 'dcc_controller': 'flight_manuals_dcc',
     }), admin)
     CatalogSettings.objects.create(
